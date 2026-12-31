@@ -1,21 +1,22 @@
 //! Turns a Dokploy project into what Podnest creates, with a note for everything that is
 //! different here or cannot come over. A note never holds a value of an env var or a password.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_actions::areas::{
     databases::Limits,
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
-        MountKind, What,
+        MOST_PLACES, MountKind, What,
     },
     services::SourceSpec,
 };
+use podnest_core::{Error, Result};
 use podnest_db::kinds::SourceKind;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::env::Env;
+use super::env::{Env, Room};
 
 /// The file changes with every version of Dokploy, so nothing in it has to be there.
 #[derive(Default, Deserialize)]
@@ -67,7 +68,11 @@ impl Row {
     }
 }
 
-pub fn describe(export: &Export) -> Found {
+pub fn describe(export: &Export) -> Result<Found> {
+    if export.environments.len() + export.services.len() > MOST_PLACES {
+        let message = "This project has too many services for one import.";
+        return Err(Error::invalid("export", message));
+    }
     let project = Env::read(export.project.text("env"));
     let mut environments: Vec<_> = export
         .environments
@@ -81,20 +86,23 @@ pub fn describe(export: &Export) -> Found {
     if environments.is_empty() {
         environments.push(FoundEnvironment { name: "production".into(), ..Default::default() });
     }
+    let shared: Vec<_> = export.environments.iter().map(|row| Env::read(row.text("env"))).collect();
+    let nothing = Env::default();
+    let mut room = Room::default();
     for row in &export.services {
         let id = row.text("environmentId");
         let place =
             export.environments.iter().position(|one| one.text("environmentId") == id).unwrap_or(0);
-        let environment = export.environments.get(place).and_then(|one| one.text("env"));
-        let scopes = Scopes { project: &project, environment: &Env::read(environment) };
-        environments[place].services.push(service(row, &scopes));
+        let scopes =
+            Scopes { project: &project, environment: shared.get(place).unwrap_or(&nothing) };
+        environments[place].services.push(service(row, &scopes, &mut room)?);
     }
     let mut found = FoundProject {
         name: export.project.owned("name").unwrap_or_default(),
         environments,
         ..Default::default()
     };
-    if !project.is_empty() || export.environments.iter().any(|one| one.text("env").is_some()) {
+    if !project.is_empty() || shared.iter().any(|env| !env.is_empty()) {
         found.notes.push(
             "Env vars of the project and its environments are filled in where a service refers to \
              them. They are not created as shared env vars."
@@ -104,7 +112,7 @@ pub fn describe(export: &Export) -> Found {
     if !export.tags.is_empty() {
         found.notes.push("Tags are not brought over.".into());
     }
-    Found {
+    Ok(Found {
         from: "Dokploy".into(),
         projects: vec![found],
         notes: vec![
@@ -116,7 +124,7 @@ pub fn describe(export: &Export) -> Found {
             "Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.".into(),
             "Nothing is deployed yet, and nothing changes on the old server.".into(),
         ],
-    }
+    })
 }
 
 struct Scopes<'a> {
@@ -124,7 +132,7 @@ struct Scopes<'a> {
     environment: &'a Env,
 }
 
-fn service(row: &Row, scopes: &Scopes) -> FoundService {
+fn service(row: &Row, scopes: &Scopes, room: &mut Room) -> Result<FoundService> {
     let name = row.owned("name").or_else(|| row.owned("appName")).unwrap_or_default();
     let mut notes = Vec::new();
     let mut found = match row.text("kind").unwrap_or_default() {
@@ -145,24 +153,30 @@ fn service(row: &Row, scopes: &Scopes) -> FoundService {
     found.old_address = row.owned("appName");
     found.mounts = row.rows("mounts").iter().filter_map(mount).collect();
     if matches!(found.what, What::App { .. } | What::Compose { .. }) {
-        found.env = env(row, scopes, &mut found.notes);
+        found.env = env(row, scopes, room, &mut found.notes)?;
         found.domains = domains(row, &mut found.notes);
         found.protected = !row.rows("security").is_empty()
             || row.rows("domains").iter().any(|domain| domain.yes("forwardAuthEnabled"));
     }
-    found
+    Ok(found)
 }
 
-fn env(row: &Row, scopes: &Scopes, notes: &mut Vec<String>) -> Vec<FoundVar> {
-    let mut all: Vec<FoundVar> = Vec::new();
+fn env(
+    row: &Row,
+    scopes: &Scopes,
+    room: &mut Room,
+    notes: &mut Vec<String>,
+) -> Result<Vec<FoundVar>> {
+    let mut all = Vec::new();
+    let mut names = BTreeSet::new();
     // The build ones come last: with the same name, the one of the running app counts.
     for (field, only_build) in [("env", false), ("buildSecrets", true), ("buildArgs", true)] {
         let read = Env::read(row.text(field));
-        let (vars, left_out) = read.resolve(scopes.project, scopes.environment);
+        let (vars, left_out) = read.resolve(scopes.project, scopes.environment, room)?;
         notes.extend(left_out);
         let mut added = false;
         for var in vars {
-            if !all.iter().any(|there| there.name == var.name) {
+            if names.insert(var.name.clone()) {
                 all.push(var);
                 added = true;
             }
@@ -175,7 +189,7 @@ fn env(row: &Row, scopes: &Scopes, notes: &mut Vec<String>) -> Vec<FoundVar> {
             ));
         }
     }
-    all
+    Ok(all)
 }
 
 fn app(row: &Row, notes: &mut Vec<String>) -> What {
@@ -342,20 +356,31 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
     Some(source)
 }
 
-/// `https://name:token@host/…` without the login, and whether there was one. An SSH address keeps
-/// its user name, which is needed and no secret.
+/// `https://name:token@host/…` without the login, and whether there was one. Everything after `?`
+/// goes too, because some servers take a token there. An SSH address keeps its user name, which is
+/// needed and no secret.
 fn without_login(address: &str) -> (String, bool) {
-    let Some((scheme, rest)) = address.split_once("://") else {
-        return (address.to_owned(), false);
+    let plain = address.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) =
+        plain.split_once("://").map_or(("", plain), |(scheme, rest)| (scheme, rest));
+    let start = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let port = start.split_once(':').map_or("", |(_, port)| port);
+    let at = match start.find('@') {
+        // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
+        Some(at) if !start[..at].contains(':') => Some(at),
+        Some(_) => start.rfind('@'),
+        // No port, so it is a password that has a `/` in it.
+        None if !port.chars().all(|c| c.is_ascii_digit()) => rest.rfind('@'),
+        None => None,
     };
-    let (login, host) = rest[..rest.find('/').unwrap_or(rest.len())]
-        .rsplit_once('@')
-        .map_or(("", rest), |(login, _)| (login, &rest[login.len() + 1..]));
-    match login.split_once(':') {
-        Some((user, _)) if scheme == "ssh" => (format!("ssh://{user}@{host}"), true),
-        None if scheme == "ssh" => (address.to_owned(), false),
-        _ => (format!("{scheme}://{host}"), !login.is_empty()),
-    }
+    let (login, host) = at.map_or(("", rest), |at| (&rest[..at], &rest[at + 1..]));
+    let (user, password) = login.split_once(':').unwrap_or((login, ""));
+    let keeps_user = scheme == "ssh" || (scheme.is_empty() && password.is_empty());
+    let user = if keeps_user && !user.is_empty() { format!("{user}@") } else { String::new() };
+    let scheme = if scheme.is_empty() { String::new() } else { format!("{scheme}://") };
+    let clean = format!("{scheme}{user}{host}");
+    let changed = clean != address;
+    (clean, changed)
 }
 
 /// Dokploy writes the whole repo as `/`. Here it is empty. `..` stays, so that Podnest refuses it.

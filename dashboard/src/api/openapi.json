@@ -2222,7 +2222,7 @@
             "type": "array"
           },
           "state": {
-            "description": "`waiting` until a person approves it, `done`, or `undone`",
+            "description": "`waiting` until a person approves it, `rejected`, `expired`, `failed`, `done` or `undone`",
             "type": "string"
           }
         },

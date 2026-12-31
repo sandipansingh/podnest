@@ -4,10 +4,13 @@ mod common;
 
 use common::Web;
 use podnest_actions::testing::Team;
+use podnest_api::guard;
+use podnest_core::new_id;
 use podnest_db::{
-    entities::{audit_events, projects, services, sources},
-    sea_orm::{EntityTrait, PaginatorTrait},
+    entities::{api_keys, audit_events, projects, services, sources},
+    sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait},
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 
@@ -123,6 +126,48 @@ async fn only_people_who_may_create_projects_can_import() {
         let line = format!("GET /imports/{}", done["id"].as_str().unwrap());
         web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
         web.call(&owner, "GET /imports/imp_none", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+async fn new_key(web: &Web, team: &Team) -> String {
+    let token = guard::new_token("pod_").unwrap();
+    let tx = web.cx.db.begin_write().await.unwrap();
+    api_keys::Entity::insert(api_keys::ActiveModel {
+        id: Set(new_id("key")),
+        team_id: Set(team.id.clone()),
+        user_id: Set(team.owner.id.clone()),
+        name: Set("test".to_owned()),
+        token_hash: Set(guard::hash_token(&token)),
+        permissions: Set(Json(json!(["*"]))),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    token
+}
+
+#[tokio::test]
+async fn an_ai_waits_and_the_import_says_what_became_of_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let token = new_key(&web, &team).await;
+        let mut request = common::request("", "POST /imports/dokploy", sample(&team));
+        let headers = request.headers_mut();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        headers.insert("x-podnest-client", "mcp".parse().unwrap());
+        let waiting = web.send(request).await.is(202);
+        assert_eq!(projects::Entity::find().count(db.read()).await.unwrap(), 0);
+
+        let event = audit_events::Entity::find().all(db.read()).await.unwrap().pop().unwrap();
+        let one = format!("GET /imports/{}", event.target_id.unwrap());
+        assert_eq!(web.call(&owner, &one, Value::Null).await.is(200)["state"], "waiting");
+        let reject = format!("POST /plans/{}/reject", waiting["plan_id"].as_str().unwrap());
+        assert!(web.call(&owner, &reject, Value::Null).await.status < 300);
+        assert_eq!(web.call(&owner, &one, Value::Null).await.is(200)["state"], "rejected");
     })
     .await;
 }

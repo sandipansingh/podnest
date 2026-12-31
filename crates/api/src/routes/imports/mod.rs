@@ -10,7 +10,11 @@ use axum::{
 use podnest_actions::{Target, areas::imports::RunImport};
 use podnest_core::{Error, OrInternal};
 use podnest_db::{
-    entities::audit_events::{Column, Entity},
+    entities::{
+        audit_events::{Column, Entity},
+        plans,
+    },
+    kinds::PlanState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
@@ -21,12 +25,12 @@ use self::{
     coolify::{__path_from_coolify, from_coolify},
     dokploy::{__path_from_dokploy, from_dokploy},
 };
-use crate::{Answer, AppState, Caller, Routes};
+use crate::{Answer, ApiError, AppState, Caller, Routes};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Import {
     pub id: String,
-    /// `waiting` until a person approves it, `done`, or `undone`
+    /// `waiting` until a person approves it, `rejected`, `expired`, `failed`, `done` or `undone`
     pub state: String,
     /// The platform, such as `Dokploy`
     pub from: String,
@@ -77,7 +81,7 @@ async fn read(
     let made = made.ok_or_else(missing)?;
     caller.require("projects.read", &team_target(made.team_id.as_deref().ok_or_else(missing)?))?;
     let state = match events[0].action.as_str() {
-        "imports.run.waiting" => "waiting",
+        "imports.run.waiting" => plan_state(&state, &id).await?,
         "imports.remove" => "undone",
         _ => "done",
     };
@@ -89,6 +93,22 @@ async fn read(
     let after = made.after.as_ref().ok_or_else(missing)?;
     let Saved { from, items } = serde_json::from_value(after.0.clone()).internal()?;
     Ok(Json(Import { id, state: state.to_owned(), from, items }))
+}
+
+/// What became of an import that needed a yes, and was not carried out.
+async fn plan_state(state: &AppState, id: &str) -> Result<&'static str, ApiError> {
+    let plan = plans::Entity::find()
+        .filter(plans::Column::TargetType.eq("import"))
+        .filter(plans::Column::TargetId.eq(id))
+        .order_by_desc(plans::Column::Id)
+        .one(state.cx.db.read())
+        .await?;
+    Ok(match plan {
+        Some(plan) if plan.state == PlanState::Rejected => "rejected",
+        Some(plan) if plan.state == PlanState::Failed => "failed",
+        Some(plan) if plan.expires_at > state.cx.clock.now_ms() => "waiting",
+        _ => "expired",
+    })
 }
 
 fn team_target(team_id: &str) -> Target {

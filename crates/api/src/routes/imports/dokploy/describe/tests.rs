@@ -8,7 +8,7 @@ fn export(value: Value) -> Export {
 fn one(mut fields: Value) -> FoundService {
     let kind = fields["kind"].as_str().unwrap_or("application").to_owned();
     fields["kind"] = kind.into();
-    let mut found = describe(&export(json!({ "services": [fields] })));
+    let mut found = describe(&export(json!({ "services": [fields] }))).unwrap();
     found.projects.remove(0).environments.remove(0).services.remove(0)
 }
 
@@ -26,7 +26,7 @@ fn noted(service: &FoundService, text: &str) -> bool {
 #[test]
 fn the_sample_has_everything() {
     let sample = serde_json::from_str(include_str!("../sample.json")).unwrap();
-    let found = describe(&sample);
+    let found = describe(&sample).unwrap();
     let project = &found.projects[0];
     assert_eq!(project.name, "Corner Shop");
     let [staging, production] = &project.environments[..] else { panic!() };
@@ -80,7 +80,7 @@ fn the_sample_has_everything() {
 #[test]
 fn no_note_holds_a_secret() {
     let sample = serde_json::from_str(include_str!("../sample.json")).unwrap();
-    let found = describe(&sample);
+    let found = describe(&sample).unwrap();
     let project = &found.projects[0];
     let services = project.environments.iter().flat_map(|environment| &environment.services);
     let notes: Vec<_> = services.flat_map(|service| &service.notes).collect();
@@ -129,10 +129,20 @@ fn a_login_in_the_address_is_taken_out() {
         ("http://t@git.example.com/x@y", "http://git.example.com/x@y"),
         ("https://a:p@ss@git.example.com", "https://git.example.com"),
         ("ssh://git:secret@example.com:22/x", "ssh://git@example.com:22/x"),
+        ("me:s3cr3t@git.example.com/o/shop.git", "git.example.com/o/shop.git"),
+        ("https://me:s3/cr3t@git.example.com/o/x.git", "https://git.example.com/o/x.git"),
+        ("me:s3/cr3t@git.example.com/o/x.git", "git.example.com/o/x.git"),
+        ("https://git.example.com/x.git?private_token=s", "https://git.example.com/x.git"),
     ] {
         assert_eq!(without_login(address), (clean.to_owned(), true), "{address}");
     }
-    for address in ["https://git.example.com/x@y", "ssh://git@example.com/x", "git@example.com:x"] {
+    for address in [
+        "https://git.example.com/x@y",
+        "ssh://git@example.com/x",
+        "git@example.com:x",
+        "git@example.com:o/x@y.git",
+        "https://git.example.com:8443/x@y",
+    ] {
         assert_eq!(without_login(address), (address.to_owned(), false), "{address}");
     }
 }
@@ -202,7 +212,10 @@ fn databases_keep_their_version_or_image() {
 
 #[test]
 fn odd_files_do_not_stop_it() {
-    assert_eq!(describe(&Export::default()).projects[0].environments[0].name, "production");
+    assert_eq!(
+        describe(&Export::default()).unwrap().projects[0].environments[0].name,
+        "production"
+    );
     let odd = one(json!({
         "kind": "kubernetes", "name": 5, "appName": "x", "domains": "no", "mounts": [1, {}],
     }));
@@ -230,4 +243,34 @@ fn redis_and_mongo_get_what_the_file_does_not_say() {
     // The one in every address that Dokploy shows for it.
     assert_eq!(username.as_deref(), Some("default"));
     assert!(noted(&one(json!({ "kind": "mongo" })), "backups"));
+}
+
+/// Both would otherwise fill the memory of the server, or keep it busy for minutes.
+#[test]
+fn a_small_file_cannot_ask_for_a_huge_import() {
+    let refused = |file: Value| match describe(&export(file)).unwrap_err() {
+        Error::Invalid { message, .. } => message,
+        other => panic!("{other}"),
+    };
+    let start = std::time::Instant::now();
+    let long = format!("X={}", "x".repeat(500_000));
+    let many = "${{project.X}}".repeat(2_000);
+    let own = format!("{long}\nA={}", "${{X}}".repeat(2_000));
+    for (project, env) in [(long.as_str(), format!("A={many}")), ("", own)] {
+        let services = [json!({ "kind": "application", "env": env })];
+        let message = refused(json!({ "project": { "env": project }, "services": services }));
+        assert!(message.contains("too much"), "{message}");
+    }
+    // Also spread over many services.
+    let one = json!({ "kind": "application", "env": "A=${{project.X}}" });
+    refused(json!({ "project": { "env": long }, "services": vec![one; 100] }));
+
+    let lines: String = (0..20_000).map(|number| format!("A{number}=1\n")).collect();
+    let services = vec![json!({ "environmentId": "e" }); 150];
+    let environments = [json!({ "environmentId": "e", "env": lines })];
+    describe(&export(json!({ "environments": environments, "services": services }))).unwrap();
+    let services = [json!({ "kind": "application", "env": lines })];
+    refused(json!({ "services": services }));
+    refused(json!({ "services": vec![json!({}); 1_000] }));
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }

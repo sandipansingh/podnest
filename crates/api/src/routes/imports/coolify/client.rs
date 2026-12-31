@@ -10,6 +10,7 @@ use std::{
 };
 
 use futures_util::{StreamExt, TryStreamExt, stream};
+use podnest_actions::areas::imports::{MOST_PLACES, MOST_VARS};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
 use reqwest::{Client, StatusCode, header, redirect::Policy};
@@ -18,8 +19,6 @@ use url::Url;
 
 /// Every answer together, while it is read.
 const MOST_BYTES: usize = 32 * 1024 * 1024;
-/// As many as one import may create.
-const MOST_SERVICES: usize = 500;
 const AT_ONCE: usize = 6;
 const LONGEST: Duration = Duration::from_secs(180);
 
@@ -180,9 +179,8 @@ impl Coolify {
             });
             lists.push((list, all));
         }
-        if lists.iter().map(|(_, all)| all.len()).sum::<usize>() > MOST_SERVICES {
-            let message = "This is too much for one import. Bring over a few projects at a time.";
-            return Err(Error::invalid("projects", message));
+        if lists.iter().map(|(_, all)| all.len()).sum::<usize>() > MOST_PLACES {
+            return Err(too_much());
         }
         let mut full = Vec::new();
         for (list, all) in lists {
@@ -192,6 +190,11 @@ impl Coolify {
                 .try_collect()
                 .await?;
             full.push(all);
+        }
+        let vars = full.iter().flatten().filter_map(|one| one.0.get("envs")?.as_array());
+        // Every env var has a copy for previews, which stays there.
+        if vars.map(Vec::len).sum::<usize>() > 2 * MOST_VARS {
+            return Err(too_much());
         }
         let [applications, databases, services] =
             <[Vec<Row>; 3]>::try_from(full).unwrap_or_default();
@@ -311,6 +314,11 @@ fn is(project: &Row, name: &str) -> bool {
 fn id(row: &Row) -> Option<String> {
     let plain = |id: &&str| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     row.text("uuid").filter(plain).map(str::to_owned)
+}
+
+fn too_much() -> Error {
+    let message = "This is too much for one import. Bring over a few projects at a time.";
+    Error::invalid("projects", message)
 }
 
 fn not_coolify() -> Error {
