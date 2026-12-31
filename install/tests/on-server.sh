@@ -90,6 +90,10 @@ install_podnest() {
     --server-ip 192.0.2.10 --yes "$@" >"$work/out" 2>&1 </dev/null
 }
 
+wait_for_dashboard() {
+  for _ in $(seq 40); do [ "$(status $domain /api/v1/system/health)" = 200 ] && return; sleep 0.25; done
+  docker logs --tail 5 podnest-caddy; return 1
+}
 hosted_app() { # what engine will do: an app on a network of its own, and a route to it
   docker network create --label dev.podnest.managed=true --subnet 10.211.125.0/26 -o com.docker.network.bridge.name=podnest-x500 podnest-test-env >/dev/null
   docker volume create --label dev.podnest.managed=true podnest-test-files >/dev/null
@@ -172,9 +176,17 @@ scenario() {
   check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -vc -- '-i podnest-+ ')" 0
   if [ -d /run/systemd/system ]; then
     check "the rules come back after a restart" systemctl is-enabled podnest-firewall.service podnest-firewall.path podnest-firewall.timer
+    check "it watches for a full disk" systemctl is-enabled podnest-room-boot.service podnest-room.timer
     iptables -t mangle -F; systemctl start podnest-firewall.service
     check "or when another program removes them" app_is_kept_out
   fi
+  # A full disk or a power cut left half of the config that Caddy saved.
+  saved=/var/lib/podnest/caddy/config/caddy/autosave.json
+  docker kill podnest-caddy >/dev/null; cp "$saved" "$work/saved"; truncate -s 100 "$saved"; docker start podnest-caddy >/dev/null
+  check "Caddy starts without its saved config if that is damaged" wait_for_dashboard
+  # The stand-in for engine does not bring the app's route back.
+  docker kill podnest-caddy >/dev/null; cat "$work/saved" >"$saved"; docker start podnest-caddy >/dev/null
+  check "and with it if it is whole" app_answers
   before=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' podnest-web)
   check "web publishes no port on the server" is "$(docker inspect -f '{{json .HostConfig.PortBindings}}' podnest-web)" "{}"
   check "a hosted app cannot open web's port" no docker exec podnest-test-app sh -c "for ip in $before 172.17.0.1; do wget -qO- -T 2 http://\$ip:3000/api/v1/system/health && exit 0; done; exit 1"
@@ -269,6 +281,17 @@ scenario() {
   check "replaces Caddy when asked" admin update --with-caddy --yes
   check "with the new one" is "$(docker inspect -f '{{.Config.Image}}' podnest-caddy)" "$registry/caddy:two"
   check "a hosted app answers again without engine's help" app_answers
+  # A new version can also start the same Caddy in another way.
+  before=$(id_of podnest-caddy)
+  sed -i 's/stop_grace_period: 35s/stop_grace_period: 36s/' /opt/podnest/compose.yml
+  check "an update that starts Caddy in another way leaves it alone too" admin update
+  check "and says that too" said "with-caddy"
+  check "Caddy still runs as before" is "$(id_of podnest-caddy)" "$before"
+  check "starts it in the new way when asked" admin update --with-caddy --yes
+  check "really" no is "$(id_of podnest-caddy)" "$before"
+  check "a hosted app answers after that" app_answers
+  admin update
+  check "then there is nothing left to do" no said "with-caddy"
   check "keeps at most three update copies" test "$(ls -d /var/lib/podnest/updates/*_update | wc -l)" -le 3
 
   echo "== $db: damaged settings"

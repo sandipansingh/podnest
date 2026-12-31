@@ -6,6 +6,7 @@
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
 | `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor`, `change-email` and `tunnel-off` on to `podnest-server admin` |
 | `server/podnest-firewall` | Keeps apps out of the server's private network. See below |
+| `server/podnest-room` | Brings the server through a full disk. See below |
 | `tests/` | See below |
 
 ## On the server
@@ -18,6 +19,7 @@
 | `/var/lib/podnest/updates` | A copy from before each of the last three updates, and from before the move to PostgreSQL |
 | `/var/lib/podnest/backups` | Backups of databases, if they are kept on the server. Only `engine` sees it. Uninstall keeps it unless told otherwise |
 | `/var/lib/podnest/run` | The sockets of `engine` and of Caddy's admin |
+| `/var/lib/podnest/spare-room` | 256 MB that are kept back for a full disk |
 | `/usr/local/lib/podnest` | `podnest-firewall`. Uninstall leaves it there while hosted apps stay |
 
 ## How an update stays safe
@@ -75,6 +77,22 @@ look at packets from the networks of apps and builds, so they cannot get in the 
 - `podnest-firewall.service` sets the rules before Docker starts. The timer puts them back within a minute
   if another program removes them, and `podnest-firewall.path` when the server gets other DNS servers.
 
+## A full disk
+
+Without any free space Docker cannot start a container, and after a restart it does not even find all of them.
+
+- `podnest-room` keeps a file of 256 MB, `spare-room`, once 3 GB are free. When less than 100 MB are left, it
+  deletes the file and says so in the server's log. `podnest-room-boot.service` does this before Docker starts,
+  and the timer each minute.
+- When there is room again, it starts the parts of Podnest that could not run, and keeps the space back again.
+  `engine` starts the apps. A part that a person stopped while the disk was not full stays stopped.
+- `restore-database` needs room for two copies of the database, and changes nothing without it.
+- Caddy saves its config without care for a full disk or a power cut. If only half of it is there, it is put
+  aside when Caddy starts, and `engine` brings the sites back within about a minute.
+- **Not covered:** Docker's data on another disk than `/var/lib/podnest`, a server without systemd, and a disk
+  that fills up again after the 256 MB are given up. If a container is missing then, free some space and run
+  `systemctl restart docker`.
+
 ## What the image must do
 
 The scripts depend on this. Change both sides together.
@@ -107,6 +125,7 @@ The scripts depend on this. Change both sides together.
 ```
 install/tests/clean-system.sh                           # three systems side by side, in containers
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
+install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
 # or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
