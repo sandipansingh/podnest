@@ -7,9 +7,10 @@
 //! `space::check` measures the disk space of the apps for which a person asked for it.
 //!
 //! Lost servers and full disks are always looked for. Sites are only asked, and usage is only
-//! measured, while the setting `monitoring.enabled` is `true`.
+//! measured and compared with what there is, while the setting `monitoring.enabled` is `true`.
 
 mod disks;
+mod limits;
 pub mod notify;
 mod servers;
 mod sites;
@@ -66,8 +67,9 @@ pub async fn check(watch: &Watch<'_>) -> Result<()> {
     let all = Servers::find().all(watch.db.read()).await?;
     let lost = servers::check(watch, &all).await;
     let full = disks::check(watch, &all).await;
+    let limits = limits::check(watch, &all).await;
     let down = sites::check(watch, &all).await;
-    lost.and(full).and(down)
+    lost.and(full).and(limits).and(down)
 }
 
 /// Whether the setting `monitoring.enabled` is on.

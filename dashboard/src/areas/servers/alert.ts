@@ -6,13 +6,18 @@ export const GROUPS = [
   {
     event: 'app.*',
     label:
-      'An app keeps crashing, takes too much disk space or has a new security hole, or is fine again',
+      'An app keeps crashing, runs out of memory or processor time, takes too much disk space or has a new security hole, or is fine again',
   },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
   { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
-  { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
+  {
+    event: 'server.*',
+    label:
+      'A server does not answer, or runs out of memory or processor time, or is fine again, or was restarted',
+  },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
+  { event: 'cron.*', label: 'A scheduled job failed or did not run, or works again' },
 ] as const
 
 /** A place gets this only if it is named: `*` and `deploy.*` are about what goes wrong. */
@@ -47,6 +52,13 @@ export function describeEvents(events: string[]): string {
   return `Gets: ${all.join('; ')}`
 }
 
+const RUNS_OUT: Record<string, [of: string, what: string]> = {
+  'server.memory_high': ['A server', 'memory'],
+  'server.cpu_high': ['A server', 'processor time'],
+  'app.memory_high': ['An app', 'memory'],
+  'app.cpu_high': ['An app', 'processor time'],
+}
+
 /** What is wrong, in words. `name` is the site or server. */
 export function describeAlert(alert: Alert, name: string | undefined): string {
   const closed = alert.state === 'closed'
@@ -58,13 +70,18 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'app.disk_reached') {
     return `${name ?? 'An app'} ${closed ? 'used' : 'uses'} too much disk space`
   }
-  // A database inside a project has its name after a colon.
+  const runsOut = RUNS_OUT[alert.rule]
+  if (runsOut) return `${name ?? runsOut[0]} ${closed ? 'ran' : 'runs'} out of ${runsOut[1]}`
+  // A database inside a project has its name after a colon, and a scheduled job its ID.
   const [rule, part] = alert.rule.split(/:(.*)/)
   if (rule === 'backup.failed') {
     // Without a service it is Podnest's own backup.
     const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
     const what = part ? `${part} in ${whole}` : whole
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
+  }
+  if (rule === 'cron.failed') {
+    return `A scheduled job${name ? ` of ${name}` : ''} ${closed ? 'failed' : 'fails'}`
   }
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`

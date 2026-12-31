@@ -48,6 +48,11 @@ impl Known {
         self.open.iter().any(|alert| subject.is(alert))
     }
 
+    /// The services that have one.
+    pub fn services(&self) -> impl Iterator<Item = &str> {
+        self.open.iter().filter_map(|alert| alert.service_id.as_deref())
+    }
+
     /// Opens an alert and tells the team, unless it knows already.
     pub async fn open(
         &self,

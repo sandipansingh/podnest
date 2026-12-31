@@ -38,8 +38,15 @@ function alertTitle(rule: string, over: boolean): string {
 const ALERTS: Record<string, [now: string, before: string]> = {
   'site.down': ['The app is down', 'The app was down'],
   'app.crashing': ['The app keeps crashing', 'The app kept crashing'],
+  'app.memory_high': ['The app runs out of memory', 'The app ran out of memory'],
+  'app.cpu_high': ['The app runs out of processor time', 'The app ran out of processor time'],
   'backup.failed': ['Its backup fails', 'Its backup failed'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],
+  'server.memory_high': ['Its server runs out of memory', 'Its server ran out of memory'],
+  'server.cpu_high': [
+    'Its server runs out of processor time',
+    'Its server ran out of processor time',
+  ],
   'disk.full': ['The disk of its server is almost full', 'The disk of its server was almost full'],
 }
 

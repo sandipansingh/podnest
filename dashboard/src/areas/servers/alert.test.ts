@@ -44,6 +44,7 @@ test('an event that a script has set can still be ticked', () => {
     'server.*',
     'disk.*',
     'tunnel.*',
+    'cron.*',
     'deploy.failed',
     'cron.failed',
   ])
@@ -85,7 +86,20 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...backup, rule: 'backup.failed:db' }, 'Shop')).toBe(
     'The backup of db in Shop fails',
   )
+  const cron = { ...alert, rule: 'cron.failed:crn_1' }
+  expect(describeAlert(cron, 'Shop')).toBe('A scheduled job of Shop fails')
+  expect(describeAlert({ ...cron, state: 'closed' }, undefined)).toBe('A scheduled job failed')
   expect(describeAlert({ ...alert, rule: 'new.rule' }, 'Berlin')).toBe('new.rule: Berlin')
+})
+
+test('an alert says what runs out', () => {
+  const said = (rule: string, name?: string, state: Alert['state'] = 'open') =>
+    describeAlert({ ...alert, rule, state }, name)
+  expect(said('server.memory_high', 'Berlin')).toBe('Berlin runs out of memory')
+  expect(said('server.cpu_high', 'Berlin', 'closed')).toBe('Berlin ran out of processor time')
+  expect(said('server.cpu_high')).toBe('A server runs out of processor time')
+  expect(said('app.memory_high', 'Shop')).toBe('Shop runs out of memory')
+  expect(said('app.cpu_high', undefined, 'closed')).toBe('An app ran out of processor time')
 })
 
 test('a duration has at most two parts', () => {
