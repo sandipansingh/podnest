@@ -124,7 +124,14 @@ async fn find(tx: &WriteTx, service_id: &str, id: &str) -> Result<(Found, volume
 async fn find_any(tx: &WriteTx, id: &str) -> Result<(Found, volumes::Model)> {
     let row = volumes::Entity::find_by_id(id).one(&**tx).await?;
     let row = row.ok_or_else(|| Error::not_found("volume"))?;
-    Ok((Found::find_active(&**tx, &row.service_id).await?.app()?, row))
+    let found = Found::find_active(&**tx, &row.service_id).await?;
+    if found.service.kind == podnest_db::kinds::ServiceKind::Database {
+        return Err(Error::conflict(
+            "This is the data of a database from before an update. Go back to it on the page of the \
+             database.",
+        ));
+    }
+    Ok((found.app()?, row))
 }
 
 fn target(found: &Found, id: &str) -> Target {

@@ -12,6 +12,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod tunnel;
+mod upgrade;
 
 use std::collections::BTreeMap;
 
@@ -46,6 +47,9 @@ pub use password::SetPassword;
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;
+pub use upgrade::{
+    GoBackToVersion, UPGRADE, Upgrade, UpgradeDatabase, WayBack, newer, volume_in_use, way_back,
+};
 
 /// The name of the job's handler in `engine`. The job's payload also holds the `service_id`.
 pub const APPLY: &str = "databases.apply";
