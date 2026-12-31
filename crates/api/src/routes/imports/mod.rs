@@ -84,6 +84,8 @@ pub struct ImportedRules {
     pub pages: BTreeMap<String, u64>,
     #[serde(default)]
     pub redirects: Vec<SiteRedirect>,
+    #[serde(default)]
+    pub compress: bool,
 }
 
 pub fn routes() -> Routes {

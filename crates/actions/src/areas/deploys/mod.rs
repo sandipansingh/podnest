@@ -35,7 +35,7 @@ use crate::{
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
         env_vars::{FromDatabase, FromStore, open},
-        previews,
+        pending_changes, previews,
         services::{Found, Reach, SourceSpec},
         teams::limits,
         volumes::{beside_folders, needs_for_version},
@@ -221,7 +221,7 @@ impl Action for CreateDeploy {
             .exec(&**tx)
             .await?;
 
-        let env = current_env(cx, tx, &found).await?;
+        let env = current_env(cx, &**tx, &found).await?;
         deploys::Entity::insert(deploys::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
@@ -239,6 +239,7 @@ impl Action for CreateDeploy {
         })
         .exec_without_returning(&**tx)
         .await?;
+        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
         let mut payload = json!({ "handler": "deploy", "deploy_id": self.id });
         if self.no_cache {
             payload[NO_CACHE] = true.into();
@@ -595,17 +596,21 @@ async fn enqueue(
 }
 
 /// What a deploy made now would get. The nearest one wins: service, environment, project, team.
-async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
+pub(crate) async fn current_env(
+    cx: &Cx,
+    db: &impl ConnectionTrait,
+    found: &Found,
+) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
     // First, so that what a person sets wins.
-    if let Some(number) = previews::number_of(&**tx, &found.service.environment_id).await? {
+    if let Some(number) = previews::number_of(db, &found.service.environment_id).await? {
         let value = number.to_string().into();
         let value =
             EnvValue { value, build_time: true, secret: false, store: None, database: None };
         env.insert(previews::NUMBER.to_owned(), value);
     }
-    let fork = previews::is_fork(&**tx, &found.service.id).await?;
-    let swap = previews::Swap::find(cx, tx, &found.service.id).await?;
+    let fork = previews::is_fork(db, &found.service.id).await?;
+    let swap = previews::Swap::find(cx, db, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {
         // A stranger's code gets only what a person set for it on purpose.
         if fork && scope_type != ScopeType::Service {
@@ -614,7 +619,7 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
         let vars = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeType.eq(scope_type))
             .filter(env_vars::Column::ScopeId.eq(scope_id))
-            .all(&**tx)
+            .all(db)
             .await?;
         for var in vars {
             let mut value = open(cx, &var)?.unwrap_or_else(|| "".into());
