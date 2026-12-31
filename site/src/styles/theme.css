@@ -690,3 +690,20 @@ site-search button[data-open-modal] {
 .social-icons::after {
   display: none;
 }
+
+/* On a phone the button of the menu lies at the end of the bar: the search stands beside it. */
+@media (max-width: 49.99rem) {
+  [data-has-sidebar] .docs-top {
+    padding-inline-end: 3.75rem;
+  }
+  site-search button[data-open-modal] {
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+  }
+}
+/* One ring around the field is enough. */
+site-search dialog input:focus-visible {
+  outline: 0;
+}
