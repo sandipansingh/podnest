@@ -362,14 +362,16 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
 pub(in crate::routes::imports) fn without_login(address: &str) -> (String, bool) {
     let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
     let start = &rest[..rest.find('/').unwrap_or(rest.len())];
-    let at = match start.find('@') {
-        // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
-        Some(at) if !start[..at].contains(':') => Some(at),
-        Some(_) => start.rfind('@'),
-        // Perhaps a port, and an `@` in the path. But it can also be a password that has a `/` in
-        // it, and a wrong address does less harm than a password that everyone can read.
-        None if start.contains(':') => rest.rfind('@'),
-        None => None,
+    // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
+    let usual = !scheme.starts_with("http") && start.matches('@').count() == 1;
+    let at = if usual && start.starts_with("git@") {
+        start.find('@')
+    } else if start.contains(['@', ':']) {
+        // Perhaps the last `@` is in the path. But a name or a password can hold an `@`, `:` or `/`
+        // too, and a wrong address does less harm than a password that everyone can read.
+        rest.rfind('@')
+    } else {
+        None
     };
     let (login, host) = at.map_or(("", rest), |at| (&rest[..at], &rest[at + 1..]));
     // Only now, because a password can hold these as well.
