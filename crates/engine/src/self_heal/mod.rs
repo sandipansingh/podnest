@@ -25,7 +25,9 @@ use podnest_actions::{
     areas::{
         backups::is_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
-        self_heal::{HealApp, RESTART, Seen, Silent, all_on, all_seen, forget, is_on, save_seen},
+        self_heal::{
+            HealApp, RESTART, Seen, Silent, all_on, all_seen, forget, is_on, replace_seen,
+        },
         services::{AppSettings, Found, Reach},
         site_rules,
     },
@@ -311,8 +313,11 @@ async fn look_at(engine: &Engine, host: &dyn Host, app: Asked, until: Instant) -
     }
     if before.as_ref() != Some(&seen) {
         let tx = engine.cx.db.begin_write().await?;
-        save_seen(&tx, &service.id, &seen).await?;
+        let saved = replace_seen(&tx, &service.id, before.as_ref(), &seen).await?;
         tx.commit().await?;
+        if !saved {
+            return Ok(());
+        }
     }
     if due.is_empty() || seen.gave_up {
         return Ok(());

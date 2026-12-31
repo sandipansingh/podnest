@@ -132,8 +132,22 @@ pub async fn seen(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
     serde_json::from_value(value).internal().map(Some)
 }
 
-/// Only for `engine`.
-pub async fn save_seen(tx: &WriteTx, service_id: &str, seen: &Seen) -> Result<()> {
+/// Only for `engine`. Saves nothing and says no if what is there is not `before` any more: a look
+/// takes a while, and what it saves must not take back the count of a restart.
+pub async fn replace_seen(
+    tx: &WriteTx,
+    service_id: &str,
+    before: Option<&Seen>,
+    new: &Seen,
+) -> Result<bool> {
+    if seen(&**tx, service_id).await?.as_ref() != before {
+        return Ok(false);
+    }
+    save_seen(tx, service_id, new).await?;
+    Ok(true)
+}
+
+async fn save_seen(tx: &WriteTx, service_id: &str, seen: &Seen) -> Result<()> {
     put(tx, SEEN, service_id, Some(serde_json::to_value(seen).internal()?)).await
 }
 

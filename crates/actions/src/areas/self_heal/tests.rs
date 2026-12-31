@@ -181,6 +181,31 @@ async fn switching_it_off_and_on_allows_no_more_restarts() {
     .await;
 }
 
+#[tokio::test]
+async fn a_look_that_took_long_does_not_take_back_a_restart() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let shop = service(&cx, &team, ServiceKind::App).await;
+        run(&cx, &team.owner, set(&shop, true)).await.unwrap();
+        silent(&cx, &shop).await;
+        let old = seen(cx.db.read(), &shop).await.unwrap().unwrap();
+        heal(&cx, &shop, &["dep_1"]).await.unwrap();
+        let save = async |before: Option<&Seen>| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let saved = replace_seen(&tx, &shop, before, &old).await.unwrap();
+            tx.commit().await.unwrap();
+            saved
+        };
+        for before in [None, Some(&old)] {
+            assert!(!save(before).await);
+            assert_eq!(seen(cx.db.read(), &shop).await.unwrap().unwrap().restarts.len(), 1);
+        }
+        let now = seen(cx.db.read(), &shop).await.unwrap();
+        assert!(save(now.as_ref()).await);
+    })
+    .await;
+}
+
 #[test]
 fn restarts_that_help_are_limited_too() {
     let mut seen = Seen::new("dep_1");
