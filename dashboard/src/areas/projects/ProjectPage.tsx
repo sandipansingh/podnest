@@ -37,6 +37,12 @@ function Page({ project }: { project: Project }) {
                 One-click service
               </Link>
               <Link
+                to={`/compose/new/${project.id}`}
+                className="rounded-sm border border-line-strong px-3 py-1.5 font-medium"
+              >
+                New Compose project
+              </Link>
+              <Link
                 to={`${base}/new-app`}
                 className="rounded-sm bg-button px-3 py-1.5 font-medium text-button-text"
               >
@@ -111,12 +117,11 @@ const KINDS = {
   template: 'One-click service',
 }
 
-/** Compose stacks get their page with their own area. */
 function Name({ service }: { service: Service }) {
   const to = {
     app: `/projects/${service.project_id}/apps/${service.id}`,
     database: `/databases/${service.id}`,
-    compose: undefined,
+    compose: `/compose/${service.id}`,
     template: `/templates/installed/${service.id}`,
   }[service.kind]
   if (!to) return <span className="break-words">{service.name}</span>

@@ -6,6 +6,7 @@ mod file;
 mod fill;
 mod power;
 mod stack;
+mod state;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,7 @@ pub use stack::{
     Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
     for_sealing_map,
 };
+pub use state::{PartNow, PartState};
 
 /// The handler in `engine` that makes the containers of a project what the database says.
 pub const APPLY: &str = "compose.apply";
