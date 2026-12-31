@@ -36,7 +36,8 @@ export function DeployHooks({ app, project }: { app: Service; project: Project }
     <Section title="Deploy hooks">
       <p className="text-muted">
         A secret address that deploys the newest version when another program calls it, for example
-        after somebody changed a text in your CMS.
+        after somebody changed a text in your CMS. It works until it is deleted, also if the person
+        who made it leaves the team.
       </p>
       {secret && (
         <OnlyOnce
