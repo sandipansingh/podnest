@@ -6,6 +6,8 @@ mod common;
 #[allow(dead_code)]
 mod stand_in;
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use common::{Reply, Web};
 use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
 use podnest_core::new_id;
@@ -393,6 +395,28 @@ async fn the_last_way_in_cannot_be_disconnected() {
         tx.commit().await.unwrap();
         web.call(&session, &remove, Value::Null).await.is(200);
         problem(&install.sign_in(person("7")).await, "unknown");
+    })
+    .await;
+}
+
+/// Every start asks the provider, and nobody has to be signed in for it.
+#[tokio::test]
+async fn one_address_cannot_start_without_end() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        // One for each database, because they share the counts.
+        static NEXT: AtomicU8 = AtomicU8::new(1);
+        let ip = format!("203.0.113.{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let from = async |ip: &str| {
+            let mut request = common::request("", START, Value::Null);
+            request.headers_mut().insert("x-forwarded-for", ip.parse().unwrap());
+            install.web.send(request).await
+        };
+        for _ in 0..200 {
+            assert!(from(&ip).await.location.starts_with(&install.gitlab.issuer));
+        }
+        problem(&from(&ip).await, "too_many");
+        assert!(from("198.51.100.1").await.location.starts_with(&install.gitlab.issuer));
     })
     .await;
 }

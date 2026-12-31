@@ -136,7 +136,7 @@ impl Web {
     }
 
     /// Puts a person into a new team that allows only company login.
-    pub async fn join_strict_team(&self, user_id: &str, role: &str) {
+    pub async fn join_strict_team(&self, user_id: &str, role: &str) -> String {
         let tx = self.cx.db.begin_write().await.unwrap();
         let team = new_id("team");
         teams::Entity::insert(teams::ActiveModel {
@@ -151,7 +151,7 @@ impl Web {
         .unwrap();
         members::Entity::insert(members::ActiveModel {
             id: Set(new_id("mbr")),
-            team_id: Set(team),
+            team_id: Set(team.clone()),
             user_id: Set(user_id.to_owned()),
             role_id: Set(role.to_owned()),
             ..Default::default()
@@ -160,6 +160,7 @@ impl Web {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        team
     }
 
     pub async fn new_project(&self, cookie: &str, team: &Team, name: &str) -> String {

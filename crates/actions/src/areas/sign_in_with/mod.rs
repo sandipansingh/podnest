@@ -14,7 +14,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::password::{account, ways_in};
+use super::password::{account, needs_company_login, ways_in};
 use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// Each provider has a row in `settings` with this and its name.
@@ -301,8 +301,12 @@ impl Action for UnlinkAccount {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let linked = self.find(tx).await?;
-        if works(&**tx, &linked).await? && ways_in(tx, &self.user_id).await? == 1 {
-            let message = "This account is your only way to sign in. Add a passkey first.";
+        if ways_in(tx, &self.user_id).await? == [&*self.id] {
+            let message = if needs_company_login(&**tx, &self.user_id).await? {
+                "Your team lets you in only with this account, so it stays connected."
+            } else {
+                "This account is your only way to sign in. Add a passkey first."
+            };
             return Err(Error::conflict(message));
         }
         Ok(Change { before: json!({ "account": linked.provider }), ..Default::default() })

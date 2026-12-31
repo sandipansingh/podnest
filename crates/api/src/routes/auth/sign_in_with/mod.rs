@@ -143,7 +143,8 @@ async fn set(
         settings.extend(old.remove_entry(SECRET));
     }
     // Checks the settings, but does not connect.
-    podnest_integrations::open::<dyn SignInProvider>(&provider, settings.clone())?;
+    let checked = settings.clone().into();
+    podnest_integrations::open_with::<dyn SignInProvider>(&provider, checked, true)?;
     caller.change(&state, plan, SetProvider::new(provider, &settings)).await
 }
 

@@ -4,6 +4,11 @@
 //! person connected the two before, while signed in. An email is never enough, also not one that the
 //! provider has checked: whoever gets hold of an old address would get the account too.
 
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex, PoisonError},
+};
+
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
@@ -41,6 +46,28 @@ use crate::{
 const COOKIE: &str = "__Host-podnest_sign_in_with";
 const TICKET: &str = "sign_in_with";
 const LASTS_MS: i64 = 10 * 60 * 1000;
+
+/// One address may stand for a whole office, but nobody needs more than this in 10 minutes.
+const MOST_STARTS: usize = 200;
+const MOST_ADDRESSES: usize = 10_000;
+
+/// When each address began, and how often since. Every start can ask the provider something, and
+/// nobody has to be signed in for it.
+static STARTS: LazyLock<Mutex<HashMap<String, (i64, usize)>>> = LazyLock::new(Mutex::default);
+
+fn may_start(visitor: &Visitor, now_ms: i64) -> bool {
+    // Not known in tests.
+    let Some(address) = known(visitor).map(guard::counted_address) else { return true };
+    let mut starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
+    starts.retain(|_, (since, _)| now_ms < *since + LASTS_MS);
+    if starts.len() >= MOST_ADDRESSES && !starts.contains_key(&address) {
+        // Somebody has very many addresses. Counting again is better than keeping people out.
+        starts.clear();
+    }
+    let (_, count) = starts.entry(address).or_insert((now_ms, 0));
+    *count += 1;
+    *count <= MOST_STARTS
+}
 
 /// What the browser keeps while the person is at the provider's page. It is encrypted.
 #[derive(Serialize, Deserialize)]
@@ -123,7 +150,8 @@ fn cookie(value: &str) -> String {
 
 fn open(state: &AppState, row: &Connection) -> Result<Box<dyn SignInProvider>> {
     let settings = row.open(&state.cx.secrets)?;
-    podnest_integrations::open::<dyn SignInProvider>(&row.provider, settings)
+    // Only the first team's Owner sets a provider up, so it may be in a private network.
+    podnest_integrations::open_with::<dyn SignInProvider>(&row.provider, settings.into(), true)
 }
 
 /// Returns the provider's page and our cookie.
@@ -147,7 +175,14 @@ pub(super) async fn begin(
 #[utoipa::path(get, path = "/sign-in/with/{provider}/start", operation_id = "start_sign_in_with",
     params(("provider" = String, Path)),
     responses((status = 303, description = "To the provider, or to `/sign-in?problem=…`")))]
-pub(super) async fn start(State(state): State<AppState>, Path(provider): Path<String>) -> Response {
+pub(super) async fn start(
+    State(state): State<AppState>,
+    visitor: Visitor,
+    Path(provider): Path<String>,
+) -> Response {
+    if !may_start(&visitor, state.cx.clock.now_ms()) {
+        return Problem::TooMany.into_response();
+    }
     let row = match find(state.cx.db.read(), &provider).await {
         Ok(Some(row)) => row,
         Ok(None) => return Problem::Off.into_response(),

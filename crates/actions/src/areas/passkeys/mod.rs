@@ -100,7 +100,7 @@ impl Action for RemovePasskey {
         let own = own.all(&**tx).await?;
         let passkey = own.iter().find(|passkey| passkey.id == self.id);
         let passkey = passkey.ok_or_else(|| Error::not_found("passkey"))?;
-        if ways_in(tx, &self.user_id).await? == 1 {
+        if ways_in(tx, &self.user_id).await? == [&*self.id] {
             let message = "This passkey is your only way to sign in. Add another one first.";
             return Err(Error::conflict(message));
         }
