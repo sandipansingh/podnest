@@ -65,7 +65,7 @@ async function play(page: Page) {
 test('a firewall is switched on after a warning, and then kept', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const sent = await play(page)
-  await page.goto('/server-safety/srv_paris')
+  await page.goto(`${podnest.url}/server-safety/srv_paris`)
   await expect(page.getByRole('heading', { name: 'Safety of Paris' })).toBeVisible()
   await expect(page.getByRole('row', { name: /5432\/tcp shop-db \(container\)/ })).toBeVisible()
 
@@ -90,7 +90,7 @@ test('a firewall is switched on after a warning, and then kept', async ({ page, 
 
 test("Podnest's own server is shown as planned", async ({ page, podnest }) => {
   await setUp(page, podnest)
-  await page.goto('/server-safety')
+  await page.goto(`${podnest.url}/server-safety`)
   await page.getByRole('main').getByRole('link').first().click()
   await expect(page.getByText('Planned: for now, this works only on other servers.')).toBeVisible()
 })
