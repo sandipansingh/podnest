@@ -3,12 +3,12 @@
 //! A version keeps the env vars that it was built with. Whoever may use a running one can read them
 //! in its terminal, and an earlier one runs again when somebody goes back to it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use podnest_core::Result;
 use podnest_db::{
     WriteTx,
-    entities::{deploys, env_vars, services},
+    entities::{build_logs, deploys, env_vars, services},
     kinds::{DeployState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
@@ -16,10 +16,14 @@ use podnest_db::{
     },
 };
 
-use super::found::{InUse, environments_of, services_of};
+use super::found::{Found, InUse, environments_of, services_of};
 use crate::{
     Cx,
-    areas::{deploys::open_env, env_vars::open},
+    areas::{
+        compose::{Project, StackSettings, read_env_file},
+        deploys::open_env,
+        env_vars::open,
+    },
 };
 
 /// The names of the env vars in a version whose value the project does not have itself. Closed by
@@ -53,14 +57,11 @@ fn can_hold(service: &services::Model) -> bool {
     service.kind != ServiceKind::Template
 }
 
-/// What stops the move, as sentences. They name env vars and never their values.
-pub(super) async fn live_problems(
-    cx: &Cx,
-    tx: &WriteTx,
-    in_use: &[InUse<'_>],
-) -> Result<Vec<String>> {
-    let mut problems = Vec::new();
-    for InUse { service, environment } in in_use {
+/// What stops the move and takes a key to see, as sentences. They name env vars and never their
+/// values.
+pub(super) async fn problems(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<Vec<String>> {
+    let mut problems = folders(cx, tx, found).await?;
+    for InUse { service, environment } in &found.services_in_use() {
         let Some(live) = service.live_deploy_id.as_ref().filter(|_| can_hold(service)) else {
             continue;
         };
@@ -76,6 +77,51 @@ pub(super) async fn live_problems(
             ));
         }
     }
+    Ok(problems)
+}
+
+/// Folders of the server in the files of Compose projects. The settings only say which ones were
+/// allowed, and nobody asks again when an earlier version comes back.
+async fn folders(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    for service in found.services.iter().filter(|one| one.kind == ServiceKind::Compose) {
+        let versions = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&service.id))
+            .filter(deploys::Column::EnvSealed.is_not_null());
+        let versions = versions.all(&**tx).await?;
+        let mut files = vec![(&service.settings, BTreeMap::new(), false)];
+        for version in &versions {
+            let env = open_env(cx, version)?.into_iter().map(|(name, one)| (name, one.value));
+            files.push((&version.settings, env.collect(), version.state == DeployState::Ready));
+        }
+        for (settings, own, can_run) in files {
+            let content = StackSettings::read(&settings.0)?.open(cx, &service.id)?;
+            // It comes from Git, and no deploy has read it yet.
+            if content.compose.expose().is_empty() {
+                continue;
+            }
+            // The same values that `engine` fills in.
+            let file = content.files.get(".env");
+            let mut env = file.map(|text| read_env_file(text.expose())).unwrap_or_default();
+            env.extend(own);
+            let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
+            let name = &service.name;
+            match Project::read(content.compose.expose(), &get) {
+                Ok(project) if project.server_folders().is_empty() => {}
+                Ok(_) => problems.push(format!(
+                    "The Compose file of \"{name}\" uses a folder of the server, or did in an \
+                     earlier version. Only the team that runs Podnest may do that."
+                )),
+                Err(error) if can_run => problems.push(format!(
+                    "The Compose file of a version of \"{name}\" cannot be read. {}",
+                    error.public_message()
+                )),
+                // It never ran, and the next deploy fails the same way.
+                Err(_) => {}
+            }
+        }
+    }
+    problems.dedup();
     Ok(problems)
 }
 
@@ -126,6 +172,11 @@ pub async fn forget(tx: &WriteTx, deploy_id: &str) -> Result<()> {
     }
     .update(&**tx)
     .await?;
+    // Only what is marked as secret was hidden in it.
+    build_logs::Entity::delete_many()
+        .filter(build_logs::Column::DeployId.eq(deploy_id))
+        .exec(&**tx)
+        .await?;
     // Only something in the bin can still name it.
     services::Entity::update_many()
         .col_expr(services::Column::LiveDeployId, Expr::value(None::<String>))

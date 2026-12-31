@@ -4,10 +4,10 @@ use podnest_core::Result;
 use podnest_db::{
     WriteTx,
     entities::{
-        alerts, api_keys, backup_plans, backups, deploy_hooks, deploys, invites, members, plans,
+        alerts, api_keys, backup_plans, backups, cron_runs, crons, deploy_hooks, deploys, invites, members, plans,
         service_tags, services, settings, sources,
     },
-    kinds::PlanState,
+    kinds::{PlanState, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, QueryFilter,
         sea_query::Expr,
@@ -27,11 +27,7 @@ pub(super) async fn all(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
 
 async fn connections(tx: &WriteTx, found: &Found) -> Result<()> {
     let ids = found.service_ids();
-    sources::Entity::update_many()
-        .col_expr(sources::Column::ConnectionId, Expr::value(None::<String>))
-        .filter(sources::Column::ServiceId.is_in(&ids))
-        .exec(&**tx)
-        .await?;
+    sources_of(tx, &ids).await?;
     for service in &found.services {
         let mut settings = service.settings.0.clone();
         let Some(fields) = settings.as_object_mut() else { continue };
@@ -50,6 +46,36 @@ async fn connections(tx: &WriteTx, found: &Found) -> Result<()> {
     let keys =
         CUT_SETTINGS.iter().flat_map(|name| own.iter().map(move |id| format!("{name}:{id}")));
     settings::Entity::delete_many().filter(settings::Column::Key.is_in(keys)).exec(&**tx).await?;
+    Ok(())
+}
+
+/// Without their connections, and so that nothing deploys by itself. The old team often still owns
+/// the code, and a deploy gives that code the shared env vars of the new team. So a person of the new
+/// team has to look at the source first.
+async fn sources_of(tx: &WriteTx, services: &[String]) -> Result<()> {
+    let all = sources::Entity::find().filter(sources::Column::ServiceId.is_in(services));
+    for source in all.all(&**tx).await? {
+        let (kind, repo) = match (source.kind, &source.connection_id, &source.repo) {
+            // A public one follows every push that any GitHub connection of the team hears of. An
+            // address on the web does not.
+            (SourceKind::Github, _, Some(repo)) => {
+                (SourceKind::Git, Some(format!("https://github.com/{repo}")))
+            }
+            // It is a name on the host of the connection. Git would take it for a path on this
+            // server.
+            (SourceKind::Git, Some(_), _) => (SourceKind::Git, None),
+            (kind, _, repo) => (kind, repo.clone()),
+        };
+        sources::ActiveModel {
+            id: Set(source.id),
+            kind: Set(kind),
+            repo: Set(repo),
+            connection_id: Set(None),
+            ..Default::default()
+        }
+        .update(&**tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -108,6 +134,13 @@ async fn access(tx: &WriteTx, found: &Found) -> Result<()> {
         .await?;
     api_keys::Entity::delete_many()
         .filter(api_keys::Column::ProjectId.eq(project))
+        .exec(&**tx)
+        .await?;
+    let own = crons::Entity::find().filter(crons::Column::ServiceId.is_in(&ids)).all(&**tx).await?;
+    // Only what is marked as secret was hidden in it.
+    cron_runs::Entity::update_many()
+        .col_expr(cron_runs::Column::Output, Expr::value(None::<String>))
+        .filter(cron_runs::Column::CronId.is_in(own.iter().map(|one| &one.id)))
         .exec(&**tx)
         .await?;
     // A change that an AI of the old team asked for.

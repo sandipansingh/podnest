@@ -420,6 +420,8 @@ impl Export<'_> {
             host: host.clone(),
             labels: container.labels.clone(),
             container: key.container,
+            service_id: service_id.to_owned(),
+            connection_id: key.connection,
             source: service.slug.clone(),
             sink: sink.clone(),
             at: copy.at.clone(),

@@ -5,7 +5,7 @@ use podnest_db::{
     Db,
     entities::{limits, *},
     kinds::{
-        BackupReason, BackupState, ConnectionKind, DeployState, DeployTrigger, JobKind, JobState,
+        BackupReason, BackupState, ConnectionKind, CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState,
         ScopeType, ServerKind, SourceKind, StoreKind, VolumeKind,
     },
     queue::{self, NewJob},
@@ -22,9 +22,12 @@ use super::*;
 use crate::{
     Actor, ActorKind, LOCAL_SERVER, Outcome,
     areas::{
+        backups::{RestoreData, hold_data},
+        compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
         deploys::{DeployEnv, EnvValue, seal_env},
         env_vars::CreateEnvVar,
+        git::{Pushed, received},
         projects::{CreateProject, RenameProject},
         services::{CreateService, SourceSpec},
     },
@@ -1025,6 +1028,233 @@ async fn a_sealed_setting_that_nobody_knows_and_a_swarm_stop_the_move() {
         }
         all.setting(format!("swarm:{}", all.app), json!({})).await;
         all.blocked("Swarm").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_push_deploys_it_after_the_move() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let git = all.connection(&all.team.id, ConnectionKind::Git).await;
+        let other = all.new_app(&all.production, "other").await;
+        let public = all.new_app(&all.production, "public").await;
+        let source = async |app: &str, kind, repo: &str, connection: Option<&String>| {
+            all.save(async |tx| {
+                sources::Entity::update_many()
+                    .col_expr(sources::Column::Kind, Expr::value(kind))
+                    .col_expr(sources::Column::Repo, Expr::value(repo))
+                    .col_expr(sources::Column::ConnectionId, Expr::value(connection.cloned()))
+                    .filter(sources::Column::ServiceId.eq(app))
+                    .exec(&**tx)
+                    .await
+                    .unwrap();
+            })
+            .await;
+        };
+        source(&all.app, SourceKind::Github, "agency/shop", Some(&git)).await;
+        source(&other, SourceKind::Git, "/srv/agency", Some(&git)).await;
+        source(&public, SourceKind::Github, "agency/public", None).await;
+        assert!(all.look().await.stays.join(" ").contains("\"other\""));
+        all.go(all.away()).await;
+
+        // The new team's own GitHub hears of pushes to public repositories too.
+        let theirs = new_id("con");
+        all.insert(connections::ActiveModel {
+            id: Set(theirs.clone()),
+            team_id: Set(all.client.id.clone()),
+            kind: Set(ConnectionKind::Git),
+            provider: Set("github".into()),
+            name: Set("theirs".into()),
+            settings_sealed: Set("x".to_owned().into()),
+            status: Set("ok".into()),
+        })
+        .await;
+        let theirs = connections::Entity::find_by_id(theirs).one(db.read()).await.unwrap();
+        for repo in ["agency/shop", "agency/public"] {
+            let pushed = Pushed {
+                repo: repo.into(),
+                branch: "main".into(),
+                commit: "0123456789".into(),
+                message: None,
+            };
+            let actor = Actor::system("git");
+            let count = received(&all.cx, &actor, theirs.as_ref().unwrap(), &pushed).await;
+            assert_eq!(count.unwrap(), 0, "{repo}");
+        }
+
+        // A public repository can still be read. A path on the old team's host means nothing here.
+        let source = async |app: &str| {
+            let row = sources::Entity::find().filter(sources::Column::ServiceId.eq(app));
+            row.one(db.read()).await.unwrap().unwrap()
+        };
+        let shop = source(&all.app).await;
+        let repo = Some("https://github.com/agency/shop".to_owned());
+        assert_eq!((shop.kind, shop.repo), (SourceKind::Git, repo));
+        assert_eq!(source(&other).await.repo, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_folder_that_is_only_in_the_file_of_a_version_stops_the_move() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let file = |more: &str| {
+            let web = "services:\n  web:\n    image: nginx:1\n    volumes: [";
+            format!("{web}{more}]\nvolumes:\n  data:\n")
+        };
+        let new = CreateCompose::new(&all.production, "wiki", Stack::new(file("data:/data")));
+        let wiki = all.go(new).await.0.id;
+        all.finish_jobs().await;
+        // The settings say nothing of it.
+        let version = async |volume: &str, live| {
+            let id = all.version(&wiki, live, &[]).await;
+            let content = Content { compose: file(volume).as_str().into(), ..Default::default() };
+            let mut settings = StackSettings::default();
+            settings.seal(&all.cx, &wiki, &content).unwrap();
+            all.save(async |tx| {
+                let row = deploys::ActiveModel {
+                    id: Set(id.clone()),
+                    settings: Set(Json(settings.to_json())),
+                    ..Default::default()
+                };
+                row.update(&**tx).await.unwrap();
+            })
+            .await;
+        };
+        version("data:/data", true).await;
+        all.free().await;
+        version("/srv/data:/data", false).await;
+        all.blocked("folder").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_the_old_team_has_elsewhere_no_longer_names_it() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        // Such as a page of the old team that shows whether the app works.
+        let page = new_id("pag");
+        let shows = json!({ "team_id": all.team.id, "services": [{ "id": all.app }] });
+        all.setting(format!("new_page:{page}"), shows).await;
+        all.blocked("new_page").await;
+        all.save(async |tx| {
+            settings::Entity::delete_many()
+                .filter(settings::Column::Key.starts_with("new_page"))
+                .exec(&**tx)
+                .await
+                .unwrap();
+        })
+        .await;
+        all.free().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_backup_of_the_old_team_comes_back_into_it() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let (store, backup) = (all.store().await, new_id("bak"));
+        all.insert(backups::ActiveModel {
+            id: Set(backup.clone()),
+            service_id: Set(Some(all.database.clone())),
+            store_id: Set(store),
+            state: Set(BackupState::Done),
+            reason: Set(BackupReason::Manual),
+            ..Default::default()
+        })
+        .await;
+        all.save(async |tx| hold_data(tx, &all.database, &backup).await.unwrap()).await;
+        all.go(all.away()).await;
+        // A lost server would be filled from it.
+        assert!(!all.has_setting(&format!("backups.held:{}", all.database)).await);
+        // Also not by somebody who may do everything in both teams.
+        for into in [None, Some(all.database.clone())] {
+            let restore = RestoreData::new(&backup, false).into_service(into);
+            assert!(run(&all.cx, &all.boss, restore).await.is_err());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_backup_plans_takes_the_right_for_it() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let needs = async || {
+            let tx = db.begin_write().await.unwrap();
+            let needs = all.away().needs(&tx).await.unwrap();
+            needs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        assert!(!needs().await.contains(&"backups.delete".to_owned()));
+        all.insert(backup_plans::ActiveModel {
+            id: Set(new_id("bpl")),
+            service_id: Set(Some(all.database.clone())),
+            store_id: Set(all.store().await),
+            schedule: Set("0 3 * * *".into()),
+            time_zone: Set("UTC".into()),
+            enabled: Set(true),
+            ..Default::default()
+        })
+        .await;
+        assert!(needs().await.contains(&"backups.delete".to_owned()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn texts_that_may_hold_values_of_the_old_team_go() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.var(ScopeType::Team, &all.team.id, "MAIL_KEY", "agency-mail-key").await;
+        let old = all.version(&all.app, false, &[("MAIL_KEY", "agency-mail-key")]).await;
+        all.version(&all.app, true, &[]).await;
+        all.insert(build_logs::ActiveModel {
+            id: Set(new_id("log")),
+            deploy_id: Set(old.clone()),
+            sequence: Set(1),
+            at: Set(1),
+            stream: Set("out".into()),
+            line: Set("agency-mail-key".into()),
+        })
+        .await;
+        let cron = new_id("crn");
+        all.insert(crons::ActiveModel {
+            id: Set(cron.clone()),
+            service_id: Set(Some(all.app.clone())),
+            name: Set("clean".into()),
+            schedule: Set("0 3 * * *".into()),
+            time_zone: Set("UTC".into()),
+            command: Set("env".into()),
+            run_if_missed: Set(false),
+            enabled: Set(true),
+            overlap: Set(false),
+            limit_minutes: Set(1),
+            ..Default::default()
+        })
+        .await;
+        all.insert(cron_runs::ActiveModel {
+            id: Set(new_id("run")),
+            cron_id: Set(cron),
+            reason: Set(CronReason::Schedule),
+            state: Set(CronState::Done),
+            due_at: Set(1),
+            finished_at: Set(Some(1)),
+            output: Set(Some("agency-mail-key".into())),
+            ..Default::default()
+        })
+        .await;
+        // The images and volumes may hold it as well, and nobody can look for it there.
+        let look = all.look().await;
+        assert!(look.warnings.iter().any(|one| one.contains("MAIL_KEY")), "{look:?}");
+        all.save(async |tx| forget_version(tx, &old).await.unwrap()).await;
+        all.go(all.away()).await;
+        assert!(build_logs::Entity::find().all(db.read()).await.unwrap().is_empty());
+        let runs = cron_runs::Entity::find().all(db.read()).await.unwrap();
+        assert_eq!(runs.iter().map(|run| &run.output).collect::<Vec<_>>(), [&None]);
     })
     .await;
 }

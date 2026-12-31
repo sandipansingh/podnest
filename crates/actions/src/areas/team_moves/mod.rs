@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::{jobs, projects, teams, volumes},
+    entities::{backup_plans, jobs, projects, teams, volumes},
     kinds::{JobState, ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -96,10 +96,10 @@ pub async fn look(cx: &Cx, actor: &Actor, action: &MoveProject) -> Result<Look> 
         ),
         preparing: is_preparing(&*tx, &project.id).await?,
         stays: found.stays(&tx).await?,
-        warnings: found.warnings(),
+        warnings: found.warnings(&tx).await?,
         problem: None,
     };
-    look.blockers.extend(versions::live_problems(cx, &tx, &found.services_in_use()).await?);
+    look.blockers.extend(versions::problems(cx, &tx, &found).await?);
     if look.prepare.is_some() && !look.preparing {
         look.problem = last_problem(&*tx, &project.id).await?;
     }
@@ -150,11 +150,12 @@ macro_rules! place {
             async fn both_sides(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
                 let project = self.project(tx).await?;
                 let (from, to) = (projects_area::target(project), whole_team(&self.team_id));
-                let (database, file) = kinds_in(tx, &self.project_id).await?;
+                let Kinds { database, file, plan } = kinds_in(tx, &self.project_id).await?;
                 let old = ["services.update", "env_vars.update"]
                     .into_iter()
                     .chain(database.then_some("databases.update"))
-                    .chain(file.then_some("volumes.update"));
+                    .chain(file.then_some("volumes.update"))
+                    .chain(plan.then_some("backups.delete"));
                 let new = ["projects.create", "services.create", "env_vars.create"]
                     .into_iter()
                     .chain(database.then_some("databases.create"));
@@ -177,14 +178,27 @@ fn whole_team(team_id: &str) -> Target {
     }
 }
 
-/// Whether there is a database, and a config file. What is in the bin comes along, so it counts.
-async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<(bool, bool)> {
+/// What there is that takes a right of its own. What is in the bin comes along, so it counts.
+struct Kinds {
+    database: bool,
+    /// A config file.
+    file: bool,
+    /// A backup plan, which the move deletes.
+    plan: bool,
+}
+
+async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
     let services = found::services_of(&**tx, project_id).await?;
+    let ids = || services.iter().map(|one| &one.id);
     let files = volumes::Entity::find()
-        .filter(volumes::Column::ServiceId.is_in(services.iter().map(|one| &one.id)))
+        .filter(volumes::Column::ServiceId.is_in(ids()))
         .filter(volumes::Column::Kind.eq(VolumeKind::File));
-    let database = services.iter().any(|one| one.kind == ServiceKind::Database);
-    Ok((database, files.one(&**tx).await?.is_some()))
+    let plans = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids()));
+    Ok(Kinds {
+        database: services.iter().any(|one| one.kind == ServiceKind::Database),
+        file: files.one(&**tx).await?.is_some(),
+        plan: plans.one(&**tx).await?.is_some(),
+    })
 }
 
 /// Gives a project to another team, with everything in it. Nothing stops running.
@@ -268,7 +282,7 @@ impl Action for MoveProject {
             return Err(prepare_first());
         }
         let mut warnings = found.stays(tx).await?;
-        warnings.extend(found.warnings());
+        warnings.extend(found.warnings(tx).await?);
         Ok(Change {
             before: describe(&project, &project.team_id, &team_name(tx, &project.team_id).await?),
             after: describe(&project, &self.team_id, &team_name(tx, &self.team_id).await?),
@@ -279,7 +293,7 @@ impl Action for MoveProject {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = self.project(tx).await?;
         let found = Found::all(tx, &project, &self.team_id).await?;
-        let problems = versions::live_problems(cx, tx, &found.services_in_use()).await?;
+        let problems = versions::problems(cx, tx, &found).await?;
         if !problems.is_empty() {
             return Err(Error::conflict(problems.join(" ")));
         }

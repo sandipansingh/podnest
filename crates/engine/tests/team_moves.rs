@@ -21,13 +21,17 @@ use podnest_actions::{
 };
 use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{environments, members, settings},
-    kinds::{DeployState, ScopeType},
+    entities::{environments, members, servers, service_servers, settings},
+    kinds::{DeployState, ScopeType, ServerKind},
     sea_orm::{ActiveValue::Set, EntityTrait},
     values::Json,
 };
-use podnest_engine::network::{Reach, next_subnet};
+use podnest_engine::{
+    network::{Reach, next_subnet},
+    team_moves::prepare,
+};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
 /// Somebody visits the app until this is true.
@@ -126,6 +130,8 @@ fn a_project_goes_to_another_team_while_it_runs() {
         );
         let wiki = world.act(CreateCompose::new(&world.environment, "wiki", stack)).await.id;
         world.remember_images(&wiki);
+        let own = Secret::from("client-mail-key");
+        world.act(CreateEnvVar::new(ScopeType::Service, &wiki, "MAIL_KEY", own)).await;
         world.act(CreateDeploy::new(&wiki, None)).await;
         world.finish().await;
         let label = format!("label=dev.podnest.service={wiki}");
@@ -261,5 +267,54 @@ fn a_network_that_was_half_made_is_finished() {
         assert_eq!(app.visit("/").await, (200, "one".into()));
         assert!(!is_private(&range(&world)));
         world.act(client.away()).await;
+    });
+}
+
+#[test]
+fn a_project_with_something_on_a_server_that_is_away_keeps_its_range() {
+    run(async {
+        let world = World::new().await;
+        let client = Client::new(&world).await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+
+        // A second copy, on a server where the old network cannot be removed.
+        let (server, tx) = (new_id("srv"), world.cx.db.begin_write().await.unwrap());
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set(server.clone()),
+            name: Set("away".into()),
+            kind: Set(ServerKind::Ssh),
+            status: Set("offline".into()),
+            host: Set(Some("192.0.2.1".into())),
+            port: Set(Some(22)),
+            username: Set(Some("root".into())),
+            roles: Set(Json(json!(["apps"]))),
+            builds_at_once: Set(1),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set(new_id("ssv")),
+            service_id: Set(app.id.clone()),
+            server_id: Set(server),
+            replicas: Set(1),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let before = (range(&world), environment(&world).await.network_subnet);
+        let stop = CancellationToken::new();
+        let result = prepare(&world.engine, &client.project, &client.team.id, &stop).await;
+        assert!(result.is_err());
+        assert_eq!((range(&world), environment(&world).await.network_subnet), before);
+        assert!(act(&world.cx, &client.boss, client.away()).await.is_err());
+        assert_eq!(app.visit("/").await, (200, "one".into()));
     });
 }

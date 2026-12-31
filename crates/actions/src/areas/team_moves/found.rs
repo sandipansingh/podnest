@@ -14,7 +14,7 @@ use podnest_db::{
         previews, projects, servers, service_servers, service_tags, services, settings, sources,
         tags, volumes,
     },
-    kinds::{EnvironmentKind, JobState, VolumeKind},
+    kinds::{EnvironmentKind, JobState, SourceKind, VolumeKind},
     queue::JobKind,
     sea_orm::{
         ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -56,6 +56,8 @@ pub(super) struct Found {
     foreign: HashMap<String, String>,
     /// The settings whose key ends with the ID of something here, as `(name, ID, row)`.
     settings: Vec<(String, String, settings::Model)>,
+    /// All other settings that name something here, as `(name, ID of what they name)`.
+    elsewhere: Vec<(String, String)>,
 }
 
 pub(super) struct InUse<'a> {
@@ -99,12 +101,15 @@ fn names<'a>(value: &Value, ids: &'a HashMap<String, String>) -> Option<&'a Stri
     }
 }
 
-fn holds(value: &Value, ids: &HashSet<String>) -> bool {
+/// The first of these IDs that a value holds, as [`names`] looks for them.
+fn held<'a>(value: &Value, ids: &'a HashSet<String>) -> Option<&'a String> {
     match value {
-        Value::String(text) => ids.contains(text),
-        Value::Array(all) => all.iter().any(|one| holds(one, ids)),
-        Value::Object(all) => all.iter().any(|(key, one)| ids.contains(key) || holds(one, ids)),
-        _ => false,
+        Value::String(text) => ids.get(text),
+        Value::Array(all) => all.iter().find_map(|one| held(one, ids)),
+        Value::Object(all) => {
+            all.iter().find_map(|(key, one)| ids.get(key).or_else(|| held(one, ids)))
+        }
+        _ => None,
     }
 }
 
@@ -123,22 +128,21 @@ impl Found {
         let volumes =
             volumes::Entity::find().filter(volumes::Column::ServiceId.is_in(ids())).all(db).await?;
 
-        let mut own: HashSet<&str> = HashSet::from([&*project.id]);
-        own.extend(environments.iter().map(|one| &*one.id));
-        own.extend(services.iter().map(|one| &*one.id));
-        own.extend(domains.iter().map(|one| &*one.id));
-        own.extend(volumes.iter().map(|one| &*one.id));
-        let settings = settings::Entity::find().filter(settings::Column::Key.contains(":"));
-        let settings = settings
-            .order_by_asc(settings::Column::Key)
-            .all(db)
-            .await?
-            .into_iter()
-            .filter_map(|row| {
-                let (name, id) = row.key.rsplit_once(':')?;
-                own.contains(id).then(|| (name.to_owned(), id.to_owned(), row.clone()))
-            })
-            .collect();
+        let mut own: HashSet<String> = HashSet::from([project.id.clone()]);
+        own.extend(environments.iter().map(|one| one.id.clone()));
+        own.extend(services.iter().map(|one| one.id.clone()));
+        own.extend(domains.iter().map(|one| one.id.clone()));
+        own.extend(volumes.iter().map(|one| one.id.clone()));
+        let (mut settings, mut elsewhere) = (Vec::new(), Vec::new());
+        let rows = settings::Entity::find().order_by_asc(settings::Column::Key);
+        for row in rows.all(db).await? {
+            let (name, id) = row.key.rsplit_once(':').unwrap_or((&*row.key, ""));
+            if own.contains(id) {
+                settings.push((name.to_owned(), id.to_owned(), row.clone()));
+            } else if let Some(id) = row.value.as_ref().and_then(|value| held(&value.0, &own)) {
+                elsewhere.push((name.to_owned(), id.clone()));
+            }
+        }
 
         let servers: HashMap<_, _> = servers::Entity::find()
             .all(db)
@@ -181,6 +185,7 @@ impl Found {
             servers,
             foreign,
             settings,
+            elsewhere,
         })
     }
 
@@ -288,7 +293,7 @@ impl Found {
         let busy = open.all(db).await?.iter().any(|job| {
             let group = job.group_key.as_deref().unwrap_or_default();
             group != preparing
-                && (group.split(':').any(|part| own.contains(part)) || holds(&job.payload.0, &own))
+                && (group.split(':').any(|part| own.contains(part)) || held(&job.payload.0, &own).is_some())
         });
         let building = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.is_in(services()))
@@ -391,6 +396,18 @@ impl Found {
                      team that runs Podnest may do that."
                 ));
             }
+            // Also one that only its next deploy takes off.
+            let on_swarm = |settings: &Value| settings["swarm"] == true;
+            if on_swarm(&service.settings.0)
+                || versions
+                    .iter()
+                    .any(|one| one.service_id == service.id && on_swarm(&one.settings.0))
+            {
+                all.push(format!(
+                    "\"{name}\" runs on a Docker Swarm, or did in an earlier version. Only the team \
+                     that runs Podnest may do that."
+                ));
+            }
             if !self.owns(&service.server_id) {
                 if gpu::wanted(db, &service.id).await? > 0 {
                     all.push(format!(
@@ -429,6 +446,13 @@ impl Found {
                 ));
             }
         }
+        for (name, id) in &self.elsewhere {
+            all.push(format!(
+                "The setting \"{name}\", which is not part of the project, still names {}. Take it \
+                 off there first.",
+                self.name_of(id)
+            ));
+        }
         for service in &self.services {
             let Some(settings) = service.settings.0.as_object() else { continue };
             let rest = settings.iter().filter(|(key, _)| !CUT_KEYS.contains(&&***key));
@@ -450,9 +474,13 @@ impl Found {
         let mut all = Vec::new();
 
         let mut connections = HashSet::new();
+        let mut without_source = Vec::new();
         for source in
             sources::Entity::find().filter(sources::Column::ServiceId.is_in(ids())).all(db).await?
         {
+            if source.kind == SourceKind::Git && source.connection_id.is_some() {
+                without_source.push(self.name_of(&source.service_id));
+            }
             connections.extend(source.connection_id);
         }
         for service in &self.services {
@@ -472,6 +500,12 @@ impl Found {
                 "It loses {}. Apps go on running, but private code and images need a connection of \
                  the new team before the next deploy.",
                 names.join(", ")
+            ));
+        }
+        if !without_source.is_empty() {
+            all.push(format!(
+                "The new team has to choose the source again for {}.",
+                without_source.join(", ")
             ));
         }
 
@@ -548,6 +582,10 @@ impl Found {
         if let Some(keys) = count(keys.all(db).await?.len(), "API key") {
             all.push(format!("{keys} that is only for this project is deleted."));
         }
+        let crons = crons::Entity::find().filter(crons::Column::ServiceId.is_in(ids()));
+        if crons.one(db).await?.is_some() {
+            all.push("What earlier runs of its scheduled jobs wrote is deleted.".to_owned());
+        }
         Ok(all)
     }
 
@@ -563,22 +601,40 @@ impl Found {
         }
     }
 
-    pub fn warnings(&self) -> Vec<String> {
+    pub async fn warnings(&self, tx: &WriteTx) -> Result<Vec<String>> {
         let mut all = vec![
             "People of the old team may still know passwords and env vars of this project. Change \
              them after the move."
                 .to_owned(),
-            "With the next deploy, its apps get the shared env vars of the new team.".to_owned(),
+            "Nothing deploys by itself after the move. With its next deploy, an app gets the \
+             shared env vars of the new team, so look at where its code comes from first."
+                .to_owned(),
+            "The domains, the request logs and the numbers of visitors go along.".to_owned(),
             "Undo moves the project back, but not what it lost on the way.".to_owned(),
         ];
+        // Every app got them with its deploys. Nobody can look for them everywhere.
+        let services = self.services.iter().filter(|one| one.live_deploy_id.is_some());
+        let shared = env_vars::Entity::find()
+            .select_only()
+            .column(env_vars::Column::Name)
+            .filter(env_vars::Column::ScopeId.eq(&self.project.team_id))
+            .order_by_asc(env_vars::Column::Name);
+        let shared: Vec<String> = shared.into_tuple().all(&**tx).await?;
+        if !shared.is_empty() && services.count() > 0 {
+            all.push(format!(
+                "Its apps may have written shared env vars of the old team into images, volumes or \
+                 logs. If the new team must not know them, change them in the old team: {}.",
+                shared.join(", ")
+            ));
+        }
         if self.first_team.as_ref() == Some(&self.new_team) {
             all.push(
-                "Its apps cannot reach the private network of the server, unlike other apps of the \
-                 new team."
+                "Its apps cannot reach the private network of the server. Those in a new \
+                 environment of the project can, as for other projects of the new team."
                     .to_owned(),
             );
         }
-        all
+        Ok(all)
     }
 }
 
