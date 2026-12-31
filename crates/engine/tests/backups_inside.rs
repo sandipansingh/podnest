@@ -373,7 +373,7 @@ fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
         let made = shop.backup().await;
         shop.write(id, "second");
         let db = format!("{id}-db");
-        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"START TRANSACTION; SELECT * FROM t; \
+        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"LOCK TABLES t READ; \
                      SELECT SLEEP(3000)\"";
         docker(&["exec", "-d", &db, "sh", "-c", holds]);
         let sleeps = "MYSQL_PWD=s3cret mariadb -Ne 'SHOW PROCESSLIST' | grep -c SLEEP; true";

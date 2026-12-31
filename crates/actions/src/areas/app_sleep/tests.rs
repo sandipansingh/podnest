@@ -52,7 +52,7 @@ async fn live_version(cx: &Cx, service: &services::Model, reach: &str) -> String
     deploys::Entity::insert(deploys::ActiveModel {
         id: Set(id.clone()),
         service_id: Set(service.id.clone()),
-        number: Set(reach.len() as i64),
+        number: Set(if reach == "public" { 2 } else { 1 }),
         state: Set(DeployState::Ready),
         url_id: Set(id.clone()),
         settings: Set(Json(json!({ "reach": reach }))),
