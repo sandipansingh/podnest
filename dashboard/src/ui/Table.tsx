@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode, useSyncExternalStore } from 'react'
 import { Empty } from '.'
 
 export type Column<Row> = {
@@ -18,14 +18,26 @@ type TableProps<Row> = {
   id: (row: Row) => string
   /** The first one names the row. */
   columns: Column<Row>[]
-  /** Buttons of a row. They show when the row is pointed at or focused, and always on a phone. */
+  /** Buttons of a row. They show when it is pointed at or focused. On a phone they stand below it. */
   actions?: (row: Row) => ReactNode
   /** Said when there are no rows. */
   empty: string
 }
 
+const phone = () => window.matchMedia('(width < 48rem)')
+const onPhone = (changed: () => void) => {
+  const query = phone()
+  query.addEventListener('change', changed)
+  return () => query.removeEventListener('change', changed)
+}
+
 /** The one table for everything: members, keys, domains, servers, services. */
 export function Table<Row>({ label, rows, id, columns, actions, empty }: TableProps<Row>) {
+  const below = useSyncExternalStore(
+    onPhone,
+    () => phone().matches,
+    () => false,
+  )
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const look = ({ right, wideOnly }: Column<Row>) =>
     `px-5 ${right ? 'text-right tabular-nums' : 'text-left'} ${wideOnly ? 'max-md:hidden' : ''}`
@@ -43,7 +55,7 @@ export function Table<Row>({ label, rows, id, columns, actions, empty }: TablePr
                 {column.title}
               </th>
             ))}
-            {actions && (
+            {actions && !below && (
               <th scope="col">
                 <span className="sr-only">Actions</span>
               </th>
@@ -52,30 +64,43 @@ export function Table<Row>({ label, rows, id, columns, actions, empty }: TablePr
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((row) => (
-            <tr key={id(row)} className="group transition-colors hover:bg-raised">
-              {columns.map((column, at) =>
-                at === 0 ? (
-                  <th
-                    key={column.title}
-                    scope="row"
-                    className={`py-3 font-medium wrap-anywhere ${look(column)}`}
-                  >
-                    {column.cell(row)}
-                  </th>
-                ) : (
-                  <td key={column.title} className={`py-3 ${look(column)}`}>
-                    {column.cell(row)}
+            <Fragment key={id(row)}>
+              <tr
+                className={`group transition-colors hover:bg-raised ${actions && below ? 'border-b-0!' : ''}`}
+              >
+                {columns.map((column, at) =>
+                  at === 0 ? (
+                    <th
+                      key={column.title}
+                      scope="row"
+                      className={`py-3 font-medium wrap-anywhere ${look(column)}`}
+                    >
+                      {column.cell(row)}
+                    </th>
+                  ) : (
+                    <td key={column.title} className={`py-3 ${look(column)}`}>
+                      {column.cell(row)}
+                    </td>
+                  ),
+                )}
+                {actions && !below && (
+                  <td className="px-4 py-2">
+                    <div className="flex justify-end gap-2 group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0">
+                      {actions(row)}
+                    </div>
                   </td>
-                ),
+                )}
+              </tr>
+              {actions && below && (
+                <tr>
+                  <td colSpan={columns.length}>
+                    <div className="flex flex-wrap gap-2 px-5 pb-3 empty:hidden">
+                      {actions(row)}
+                    </div>
+                  </td>
+                </tr>
               )}
-              {actions && (
-                <td className="px-4 py-2">
-                  <div className="flex justify-end gap-2 group-focus-within:opacity-100 group-hover:opacity-100 md:pointer-fine:opacity-0">
-                    {actions(row)}
-                  </div>
-                </td>
-              )}
-            </tr>
+            </Fragment>
           ))}
         </tbody>
       </table>
