@@ -10,6 +10,30 @@ the app, choose **Previews**, and switch them on.
 
 A push to the pull request updates its preview. Closing the pull request removes it.
 
+Podnest writes one comment with the address on the pull request and keeps it up to date. If your GitHub
+app may only read pull requests, give it the permission **Pull requests: Read and write** in its
+settings at GitHub, and then accept that where it is installed. Gitea and Forgejo tokens need to write
+issues. Without it, previews work and only the comment is missing. Take away the tick on the
+**Previews** tab if you want no comments.
+
+## Find the backend of the same pull request
+
+The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number of the
+pull request. The app itself and previews of branches do not have it.
+
+If a frontend and a backend come from one repository and both have previews, the frontend can work out
+the address of its backend:
+
+```js
+const number = process.env.PODNEST_PULL_REQUEST
+const api = number ? `https://api-pr-${number}.apps.example.com` : 'https://api.example.com'
+```
+
+A framework may show only some env vars to code in the browser, such as those that start with
+`NEXT_PUBLIC_` or `VITE_`. With a Dockerfile, write `ARG PODNEST_PULL_REQUEST` before the build
+command. Set the address in its config file at build time then. If you set an env var
+with the name `PODNEST_PULL_REQUEST` yourself, yours wins.
+
 ## Branches without a pull request
 
 Under **Previews of branches**, choose **Choose branches**. The next push to a branch then makes its

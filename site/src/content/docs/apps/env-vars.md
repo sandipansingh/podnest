@@ -15,6 +15,27 @@ paste the text of a `.env` file. The next deploy uses what you change.
 
 Live logs hide the values of secrets.
 
+## What Podnest gives by itself
+
+The app gets these when it runs, and so does its build:
+
+| Name | Value |
+|---|---|
+| `PODNEST_URL` | The app's address, such as `https://shop.com`. Its oldest own domain, or else the address that every app has |
+| `PODNEST_COMMIT` | The full ID of the commit |
+| `PODNEST_BRANCH` | The branch or tag |
+
+The running app also gets `PORT`, where it must listen, unless it opens no port.
+
+- What is not known is left out. Uploaded files have no commit, and an app that visitors cannot
+  open has no address.
+- If you set one of these names yourself, your value is used.
+- In a Dockerfile, write `ARG PODNEST_COMMIT` before the step that needs it.
+- If a new commit changes no file of the app, the build uses what it kept, with the old commit and
+  branch in it. The running app always gets the new ones.
+- After you add a domain, deploy again so that the app sees the new address.
+- Compose projects do not get them.
+
 A value can also come from a [secret store](/docs/apps/secret-stores/), such as Vault or Infisical.
 
 Secrets are encrypted in Podnest's database. The key is `secret.key` on your server, so

@@ -29,6 +29,7 @@ use crate::{
         deploys::deploy_group,
         env_vars::CreateEnvVar,
         environments::Place,
+        servers::check_place,
         services::{Found, free_slug},
         teams::limits,
     },
@@ -156,9 +157,7 @@ impl Action for InstallTemplate {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        server
-            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        check_place(server, &team_id)?;
         check_registries(tx, &team_id, &self.registries).await?;
         let (template, slug, Filled { stack, addresses }) = self.fill(tx).await?;
         for (name, value) in &self.variables {
