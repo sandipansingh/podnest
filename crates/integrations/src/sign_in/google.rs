@@ -1,8 +1,8 @@
 //! Google: <https://developers.google.com/identity/openid-connect/openid-connect>
 //!
 //! Google calls an address of another company verified if it was so when the account was made. It
-//! can have a new owner since, so only Gmail addresses count as verified here. Addresses of Google
-//! Workspace could count too, but telling them apart needs the claim `hd`. See
+//! can have a new owner since. So an address counts as verified here only if Google runs it: Gmail,
+//! or Google Workspace, which the claim `hd` shows. See
 //! <https://developers.google.com/identity/gsi/web/guides/verify-google-id-token>
 
 use async_trait::async_trait;
@@ -50,9 +50,10 @@ impl SignInProvider for Google {
     }
 
     async fn finish(&self, callback: &Callback) -> Result<Profile> {
-        let profile = self.0.finish(callback).await?;
+        let (profile, domain) = self.0.finish_with_domain(callback).await?;
         let gmail = |email: &String| email.to_ascii_lowercase().ends_with("@gmail.com");
-        let email_verified = profile.email_verified && profile.email.as_ref().is_some_and(gmail);
+        let email_verified = profile.email_verified
+            && (domain.is_some() || profile.email.as_ref().is_some_and(gmail));
         Ok(Profile { email_verified, ..profile })
     }
 }
@@ -61,18 +62,22 @@ impl SignInProvider for Google {
 #[cfg(test)]
 pub(super) mod stand_in {
     use std::{
+        collections::BTreeMap,
         sync::atomic::{AtomicBool, Ordering},
         time::{Duration, SystemTime},
     };
 
     use openidconnect::{
-        Audience, EmptyAdditionalClaims, EndUserEmail, IssuerUrl, JsonWebKeyId, Nonce,
-        PkceCodeChallenge, PkceCodeVerifier, PrivateSigningKey, StandardClaims, SubjectIdentifier,
+        AdditionalClaims, Audience, EndUserEmail, IdToken, IdTokenClaims, IssuerUrl, JsonWebKeyId,
+        Nonce, PkceCodeChallenge, PkceCodeVerifier, PrivateSigningKey, StandardClaims,
+        SubjectIdentifier,
         core::{
-            CoreEdDsaPrivateSigningKey, CoreIdToken, CoreIdTokenClaims, CoreJwsSigningAlgorithm,
+            CoreEdDsaPrivateSigningKey, CoreGenderClaim, CoreJweContentEncryptionAlgorithm,
+            CoreJwsSigningAlgorithm,
         },
     };
     use podnest_core::Secret;
+    use serde::{Deserialize, Serialize};
     use serde_json::json;
     use url::Url;
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::*};
@@ -103,7 +108,7 @@ pub(super) mod stand_in {
 
     /// Whether a request for a token has the code, and the secret half of what `start` sent.
     pub(in crate::sign_in) fn is_for(request: &Request, start: &SignInStart) -> bool {
-        let form: std::collections::BTreeMap<_, _> =
+        let form: BTreeMap<_, _> =
             url::form_urlencoded::parse(&request.body).into_owned().collect();
         let verifier = PkceCodeVerifier::new(form["code_verifier"].clone());
         let challenge = PkceCodeChallenge::from_code_verifier_sha256(&verifier);
@@ -122,7 +127,14 @@ pub(super) mod stand_in {
         pub expired: bool,
         pub email: &'static str,
         pub email_verified: Option<bool>,
+        /// What the claim `hd` says, if the token has one.
+        pub hosted: Option<serde_json::Value>,
     }
+
+    /// Claims that not every provider has.
+    #[derive(Debug, Serialize, Deserialize)]
+    struct More(BTreeMap<String, serde_json::Value>);
+    impl AdditionalClaims for More {}
 
     pub(in crate::sign_in) struct StandIn {
         server: MockServer,
@@ -172,6 +184,7 @@ pub(super) mod stand_in {
                 expired: false,
                 email: "ada@gmail.com",
                 email_verified: Some(true),
+                hosted: None,
             }
         }
 
@@ -186,18 +199,25 @@ pub(super) mod stand_in {
                 .set_email(Some(EndUserEmail::new(token.email.into())))
                 .set_email_verified(token.email_verified);
             let nonce = token.nonce.unwrap_or(start.kept.nonce.expose()).to_owned();
-            let claims = CoreIdTokenClaims::new(
+            let more = More(token.hosted.map(|value| ("hd".into(), value)).into_iter().collect());
+            let claims = IdTokenClaims::<_, CoreGenderClaim>::new(
                 IssuerUrl::new(token.issuer).unwrap(),
                 vec![Audience::new(token.audience.into())],
                 expires.into(),
                 now.into(),
                 person,
-                EmptyAdditionalClaims {},
+                more,
             )
             .set_nonce(Some(Nonce::new(nonce)));
             let algorithm = CoreJwsSigningAlgorithm::EdDsa;
-            let signed =
-                CoreIdToken::new(claims, &signing_key(token.key), algorithm, None, None).unwrap();
+            let signed = IdToken::<_, _, CoreJweContentEncryptionAlgorithm, _>::new(
+                claims,
+                &signing_key(token.key),
+                algorithm,
+                None,
+                None,
+            )
+            .unwrap();
             let answer = json!({
                 "access_token": "at", "token_type": "Bearer", "id_token": signed.to_string(),
             });
@@ -283,6 +303,8 @@ pub(super) mod stand_in {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::{stand_in::*, *};
 
     fn open(stand_in: &StandIn) -> Box<dyn SignInProvider> {
@@ -333,6 +355,31 @@ mod tests {
             let profile = google.finish(&back(&start)).await.unwrap();
             assert_eq!(profile.email.as_deref(), Some(email));
             assert_eq!(profile.email_verified, verified, "{email} {said:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_of_google_workspace_is_verified_if_google_says_so() {
+        for (hosted, said, verified) in [
+            (json!("example.com"), Some(true), true),
+            (json!("example.com"), Some(false), false),
+            (json!("example.com"), None, false),
+            (json!(""), Some(true), false),
+            (json!(null), Some(true), false),
+            (json!(true), Some(true), false),
+        ] {
+            let stand_in = StandIn::start("").await;
+            let google = open(&stand_in);
+            let start = google.start(REDIRECT).await.unwrap();
+            let token = Token {
+                email: "ada@example.com",
+                email_verified: said,
+                hosted: Some(hosted.clone()),
+                ..stand_in.token()
+            };
+            stand_in.hand_out(&start, token).await;
+            let profile = google.finish(&back(&start)).await.unwrap();
+            assert_eq!(profile.email_verified, verified, "{hosted} {said:?}");
         }
     }
 

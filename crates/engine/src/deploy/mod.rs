@@ -111,7 +111,7 @@ async fn steps(
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     let image = image_name(&row);
-    let host = engine.host(&found.service.server_id)?;
+    let host = engine.host(&found.service.server_id).await?;
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
@@ -235,10 +235,10 @@ pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Resu
 /// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it.
 pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
     let server = &found.service.server_id;
-    let host = engine.host(server)?;
+    let host = engine.host(server).await?;
     let spec = spec(engine, found, row)?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
-    engine.caddy(server)?.join(&spec.environment_id).await?;
+    engine.caddy(server).await?.join(&spec.environment_id).await?;
     host.remove(&spec.name).await?;
     host.start(&spec).await.map_err(|error| match error {
         Error::NotFound { what } if what == "image" => {
@@ -327,12 +327,12 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id)?.remove_image(&image_name(row)).await
+    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id)?.remove(&row.id).await
+    engine.host(&service.server_id).await?.remove(&row.id).await
 }
 
 fn method(method: &BuildMethod) -> Method {
