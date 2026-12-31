@@ -3,6 +3,8 @@
 //! The changes here only save what a person wants. `engine` carries it out, because it talks to
 //! Cloudflare and Docker.
 
+#[cfg(test)]
+mod tests;
 mod token;
 
 use async_trait::async_trait;

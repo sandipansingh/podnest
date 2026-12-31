@@ -6,7 +6,7 @@ use podnest_actions::{
     undo,
 };
 use podnest_db::{
-    entities::{audit_events, jobs, settings, undo_steps},
+    entities::{audit_events, settings, undo_steps},
     sea_orm::EntityTrait,
     testing::both,
 };
@@ -56,22 +56,6 @@ async fn the_tunnel_is_switched_on_changed_and_off() {
         assert_eq!(wanted(&cx).await, None);
         let error = run(&cx, &team.owner, off()).await.unwrap_err();
         assert_eq!(error.code(), "conflict");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn engine_gets_to_know_each_switch_at_once() {
-    both(|db| async move {
-        let (cx, team) = Team::new(db).await;
-        run(&cx, &team.owner, on(account("hunter2"))).await.unwrap();
-        run(&cx, &team.owner, off()).await.unwrap();
-        let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
-        assert_eq!(jobs.len(), 2);
-        for job in jobs {
-            assert_eq!(job.payload.0, serde_json::json!({ "handler": "tunnel" }));
-            assert_eq!((&*job.server_id, job.group_key.as_deref()), (LOCAL_SERVER, Some("tunnel")));
-        }
     })
     .await;
 }
