@@ -242,6 +242,12 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
         let version = Version::open(engine, &found, row)?;
+        if version.settings.swarm && !now.swarm {
+            return Err(Error::conflict(
+                "This version ran on a Docker Swarm. It was switched off for this project since \
+                 then, and only the owner of this install can switch it on again.",
+            ));
+        }
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(

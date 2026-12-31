@@ -15,7 +15,7 @@ use podnest_db::{
 };
 use tokio::time::timeout;
 
-use super::network::{explain, node_label, status};
+use super::network::{NO_MAJORITY, explain, node_label, status};
 use crate::{Engine, host::Host};
 
 /// A server that is away must not hold up the others.
@@ -38,14 +38,51 @@ pub(super) struct Cluster {
     pub members: Vec<Member>,
     /// The project's own server in the Swarm. It may be away.
     pub own_node: String,
-    /// Why a server of the Swarm gets nothing, in words for a person.
-    pub left_out: Vec<String>,
+    /// Servers of the Swarm that must get nothing: the ID, and why, in words for a person.
+    pub left_out: Vec<(String, String)>,
+    /// The nodes of those where the containers of one app could get rights of another.
+    pub not_safe: Vec<String>,
+    /// The servers in Podnest that could be in it, also those that do not answer.
+    pub known: Vec<String>,
+}
+
+/// Which nodes keep the containers of a project although they are not ready for it.
+pub(super) enum Kept<'a> {
+    None,
+    Down,
+    /// Podnest alone may have lost a server for a moment, and then its apps must go on.
+    AllBut(&'a [&'a str]),
 }
 
 struct Seen {
     member: Member,
     /// Only of a manager.
     cluster: Option<String>,
+    runtime: Option<String>,
+}
+
+/// With it, any container could take every graphics card with an env var, and a Swarm cannot be told
+/// to use another one.
+fn is_nvidia(runtime: Option<&str>) -> bool {
+    runtime.is_some_and(|name| name.starts_with("nvidia"))
+}
+
+/// Why a server must not get containers, if so.
+fn refused(node: &Node, runtime: Option<&str>) -> Option<&'static str> {
+    let state = node.status.as_ref().and_then(|status| status.state);
+    let open = node.spec.as_ref().and_then(|spec| spec.availability);
+    if state != Some(NodeState::READY) {
+        Some("does not answer in the Swarm")
+    } else if open == Some(NodeSpecAvailabilityEnum::DRAIN) {
+        Some("is set to take nothing (drain)")
+    } else if is_nvidia(runtime) {
+        Some(
+            "uses NVIDIA's runtime for all containers. Take \"default-runtime\" out of its Docker \
+             settings",
+        )
+    } else {
+        None
+    }
 }
 
 impl Cluster {
@@ -78,6 +115,7 @@ impl Cluster {
                 Err(_) => None,
             }
         }));
+        let known_servers = rows.iter().map(|row| row.id.clone()).collect();
         let seen: Vec<Seen> = looks.await.into_iter().flatten().collect();
 
         let own_node = seen.iter().find(|seen| seen.member.server_id == server_id);
@@ -116,37 +154,40 @@ impl Cluster {
                 _ => nodes.contains_key(&own_node),
             };
             if is_it {
-                return Self::of(id, docker, own_node, nodes, seen).await;
+                return Ok(Self::of(id, docker, own_node, nodes, seen, known_servers));
             }
         }
         Err(Error::conflict(if no_majority {
-            "The Docker Swarm has lost too many of its managers, so nothing can be changed. What \
-             runs keeps running. Bring the managers back first."
+            NO_MAJORITY
+        } else if known.is_some() {
+            // Docker may take long to say anything then.
+            "No manager of this Docker Swarm answers, so nothing can be changed. What runs keeps \
+             running. If it has lost too many of its managers, bring them back first. If its \
+             managers are not in Podnest any more, add one of them as a server."
         } else {
             "None of your servers that answer is a manager of this Docker Swarm. Add one of its \
              managers as a server."
         }))
     }
 
-    async fn of(
+    fn of(
         id: String,
         manager: Docker,
         own_node: String,
         nodes: HashMap<String, Node>,
         seen: Vec<Seen>,
-    ) -> Result<Self> {
-        let mut left_out = Vec::new();
+        known: Vec<String>,
+    ) -> Self {
+        let (mut left_out, mut not_safe) = (Vec::new(), Vec::new());
         let mut members: Vec<Member> = Vec::new();
-        for Seen { member, .. } in seen {
+        for Seen { member, runtime, .. } in seen {
             let Some(node) = nodes.get(&member.node_id) else { continue };
-            let ready = node.status.as_ref().and_then(|status| status.state);
-            let open = node.spec.as_ref().and_then(|spec| spec.availability);
-            if ready != Some(NodeState::READY) {
-                left_out.push(format!("{} does not answer in the Swarm", member.name));
-            } else if open == Some(NodeSpecAvailabilityEnum::DRAIN) {
-                left_out.push(format!("{} is set to take nothing (drain)", member.name));
-            } else {
-                members.push(member);
+            if is_nvidia(runtime.as_deref()) {
+                not_safe.push(member.node_id.clone());
+            }
+            match refused(node, runtime.as_deref()) {
+                Some(why) => left_out.push((member.server_id, format!("{} {why}", member.name))),
+                None => members.push(member),
             }
         }
         // The own server first: images come from there.
@@ -156,29 +197,35 @@ impl Cluster {
                 let same = member.kind == kind;
                 if !same {
                     let (name, other) = (&member.name, &member.kind);
-                    left_out.push(format!("{name} has another kind of processor ({other})"));
+                    let why = format!("{name} has another kind of processor ({other})");
+                    left_out.push((member.server_id.clone(), why));
                 }
                 same
             });
         }
-        Ok(Self { id, manager, members, own_node, left_out })
+        Self { id, manager, members, own_node, left_out, not_safe, known }
     }
 
     pub fn member(&self, node_id: &str) -> Option<&Member> {
         self.members.iter().find(|member| member.node_id == node_id)
     }
 
-    /// Lets the containers of a project come only to these nodes. On all others, what runs there
-    /// stops and moves away. A server that is down keeps what it had, so that a database is back
-    /// the moment its server is.
-    pub async fn mark(&self, service_id: &str, ready: &[&str]) -> Result<()> {
+    /// Lets the containers of a project come to the `ready` nodes, and to no other that is not in
+    /// `kept`: what runs there stops and moves away. A server that is down keeps what it had, so
+    /// that a database is back the moment its server is.
+    pub async fn mark(&self, service_id: &str, ready: &[&str], kept: &Kept<'_>) -> Result<()> {
         let label = node_label(service_id);
         let nodes = self.manager.list_nodes(None::<ListNodesOptions>).await.map_err(explain)?;
         for node in nodes {
             let id = node.id.clone().unwrap_or_default();
             let wanted = ready.contains(&&*id);
             let state = node.status.as_ref().and_then(|status| status.state);
-            if !wanted && !ready.is_empty() && state == Some(NodeState::DOWN) {
+            let stays = match kept {
+                Kept::None => false,
+                Kept::Down => state == Some(NodeState::DOWN),
+                Kept::AllBut(wrong) => !wrong.contains(&&*id),
+            };
+            if !wanted && stays {
                 continue;
             }
             self.mark_one(node, &id, &label, wanted).await?;
@@ -236,5 +283,32 @@ async fn look(engine: &Engine, row: &servers::Model) -> Result<Option<Seen>> {
         docker,
         kind: info.architecture.unwrap_or_default(),
     };
-    Ok(Some(Seen { member, cluster }))
+    Ok(Some(Seen { member, cluster, runtime: info.default_runtime }))
+}
+
+#[cfg(test)]
+mod tests {
+    use bollard::models::NodeStatus;
+
+    use super::*;
+
+    #[test]
+    fn some_servers_get_nothing() {
+        let node = |state, availability| Node {
+            status: Some(NodeStatus { state: Some(state), ..Default::default() }),
+            spec: Some(NodeSpec { availability: Some(availability), ..Default::default() }),
+            ..Default::default()
+        };
+        let good = node(NodeState::READY, NodeSpecAvailabilityEnum::ACTIVE);
+        for runtime in [None, Some("runc"), Some("runsc")] {
+            assert_eq!(refused(&good, runtime), None);
+        }
+        for runtime in ["nvidia", "nvidia-cdi", "nvidia-legacy"] {
+            assert!(refused(&good, Some(runtime)).unwrap().contains("NVIDIA"));
+        }
+        let down = node(NodeState::DOWN, NodeSpecAvailabilityEnum::ACTIVE);
+        assert!(refused(&down, None).unwrap().contains("not answer"));
+        let drained = node(NodeState::READY, NodeSpecAvailabilityEnum::DRAIN);
+        assert!(refused(&drained, None).unwrap().contains("drain"));
+    }
 }

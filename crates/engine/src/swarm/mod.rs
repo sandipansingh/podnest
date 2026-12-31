@@ -49,9 +49,9 @@ use tokio::time::{Instant, sleep};
 
 pub(crate) use check::check;
 use check::wait_for;
-use cluster::{Cluster, Member};
+use cluster::{Cluster, Kept, Member};
 pub use look::routes;
-use network::{explain, status};
+use network::{WAY_OUT_IS_WRONG, explain, status};
 use spec::Wanted;
 
 use crate::{
@@ -110,20 +110,49 @@ pub(crate) async fn apply(
     let before = placed(engine.cx.db.read(), service_id).await?;
     let known = before.as_ref().map(|placed| (&*placed.cluster, &*placed.own_node));
     let cluster = Cluster::find(engine, &found.service.server_id, known).await?;
-    for reason in &cluster.left_out {
+    for (_, reason) in &cluster.left_out {
         say(log, format!("Not used: {reason}")).await;
     }
-    // Saved first, so that whatever is made from here on is found again after a crash.
+    let own_server = &found.service.server_id;
+    let images = images::find(&cluster, &planned).await.map_err(|error| {
+        let own = cluster.left_out.iter().find(|(server, _)| server == own_server);
+        own.map_or(error, |(_, why)| {
+            Error::conflict(format!("The project's own server cannot be used: {why}."))
+        })
+    })?;
+    // Whatever a Swarm must not run is refused here, before anything stops.
+    let mut wanted = Vec::new();
+    for plan in &planned {
+        let node = stays_put(version, plan).then_some(&*cluster.own_node);
+        let nobody = BTreeSet::new();
+        let image = images.get(&plan.name).ok_or_else(|| gone(&plan.name))?;
+        let spec = spec::service(&Wanted {
+            service_id,
+            spec: &plan.spec,
+            made_from: plan.spec.labels.get(MADE_FROM).map_or("", String::as_str),
+            image_id: &image.id,
+            image_labels: &image.labels,
+            copies: version.project.services.get(&plan.name).map_or(1, |one| one.on_swarm()),
+            is_task: plan.restart == Restart::Never,
+            node,
+            names: names.get(&plan.spec.name).unwrap_or(&nobody),
+        });
+        wanted.push(spec.map_err(|error| compose::about(&plan.name, error))?);
+    }
+
+    // Saved first, so that whatever is made from here on is found again after a crash, and so that
+    // nobody lifts the firewall meanwhile.
     let mut place = Placed {
         cluster: cluster.id.clone(),
         own_node: cluster.own_node.clone(),
+        own_server: own_server.clone(),
         servers: before.map(|before| before.servers).unwrap_or_default(),
     };
     save(engine, service_id, &place).await?;
 
-    let images = images::find(&cluster, &planned).await?;
-    let ready = prepare(engine, found, version, &cluster, &images, &volumes, mode, log).await?;
-    if ready.is_empty() {
+    let (ready, wrong) =
+        prepare(engine, found, version, &cluster, &images, &volumes, mode, log).await?;
+    if ready.is_empty() && mode == Mode::Deploy {
         return Err(Error::conflict("No server of the Docker Swarm is ready for this project."));
     }
     let stays =
@@ -136,7 +165,11 @@ pub(crate) async fn apply(
     }
     network::ensure(&cluster.manager, service_id, &found.service.environment_id).await?;
     let nodes: Vec<&str> = ready.iter().map(|member| &*member.node_id).collect();
-    cluster.mark(service_id, &nodes).await?;
+    let wrong_servers: Vec<&str> = wrong.iter().map(|member| &*member.server_id).collect();
+    let mut wrong_nodes: Vec<&str> = wrong.iter().map(|member| &*member.node_id).collect();
+    wrong_nodes.extend(cluster.not_safe.iter().map(String::as_str));
+    let kept = if mode == Mode::Repair { Kept::AllBut(&wrong_nodes) } else { Kept::Down };
+    cluster.mark(service_id, &nodes, &kept).await?;
     let mut servers = Vec::new();
     for member in &ready {
         // Without this server, the site can still be reached through the others.
@@ -144,6 +177,24 @@ pub(crate) async fn apply(
             Ok(()) => servers.push(member.server_id.clone()),
             Err(error) => tracing::error!("Caddy on {} is not in: {error}", member.name),
         }
+    }
+    if mode == Mode::Repair {
+        // Podnest may have lost it only for a moment. It goes on as it is.
+        servers.extend(
+            place
+                .servers
+                .iter()
+                .filter(|server| {
+                    !servers.contains(server)
+                        && cluster.known.contains(server)
+                        && !wrong_servers.contains(&&***server)
+                        && !cluster.left_out.iter().any(|(left_out, _)| left_out == *server)
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        servers.sort();
+        place.servers.sort();
     }
     let moved = servers != place.servers;
     place.servers = servers;
@@ -164,24 +215,9 @@ pub(crate) async fn apply(
         say(log, format!("Stopping {}", short(&name))).await;
         delete(&cluster.manager, &name).await?;
         there.remove(&name);
-        wait_until_gone(&cluster, service_id, Some(&name)).await?;
+        wait_until_gone(engine, &cluster, own_server, service_id, Some(&name)).await?;
     }
-    for plan in &planned {
-        let node = stays_put(version, plan).then_some(&*cluster.own_node);
-        let nobody = BTreeSet::new();
-        let image = images.get(&plan.name).ok_or_else(|| gone(&plan.name))?;
-        let wanted = spec::service(&Wanted {
-            service_id,
-            spec: &plan.spec,
-            made_from: plan.spec.labels.get(MADE_FROM).map_or("", String::as_str),
-            image_id: &image.id,
-            image_labels: &image.labels,
-            copies: version.project.services.get(&plan.name).map_or(1, |one| one.on_swarm()),
-            is_task: plan.restart == Restart::Never,
-            node,
-            names: names.get(&plan.spec.name).unwrap_or(&nobody),
-        })
-        .map_err(|error| compose::about(&plan.name, error))?;
+    for (plan, wanted) in planned.iter().zip(wanted) {
         let is_task = plan.restart == Restart::Never;
         let old = there.get(&plan.spec.name);
         let same = old.is_some_and(|old| made_from(old) == made_from_of(&wanted.labels));
@@ -201,7 +237,8 @@ pub(crate) async fn apply(
             old => {
                 if old.is_some() {
                     delete(&cluster.manager, &plan.spec.name).await?;
-                    wait_until_gone(&cluster, service_id, Some(&plan.spec.name)).await?;
+                    let name = Some(&*plan.spec.name);
+                    wait_until_gone(engine, &cluster, own_server, service_id, name).await?;
                 }
                 cluster.manager.create_service(wanted, None).await.map_err(explain)?;
             }
@@ -244,7 +281,8 @@ async fn save(engine: &Engine, service_id: &str, place: &Placed) -> Result<()> {
     tx.commit().await
 }
 
-/// Brings everything a container needs to each server. Returns those that have it all.
+/// Brings everything a container needs to each server. Returns those that have it all, and those
+/// that are not safe. What is in neither did not answer, or could not get something.
 #[allow(clippy::too_many_arguments)]
 async fn prepare<'a>(
     engine: &Engine,
@@ -255,18 +293,20 @@ async fn prepare<'a>(
     volumes: &BTreeMap<String, volumes::Model>,
     mode: Mode,
     log: Option<&log::Writer>,
-) -> Result<Vec<&'a Member>> {
+) -> Result<(Vec<&'a Member>, Vec<&'a Member>)> {
     let environment_id = &found.service.environment_id;
+    // `Some` says why it is not safe.
+    let is_wrong = async |member: &Member| {
+        if !network::check_way_out(&member.docker).await? {
+            return Ok(Some(WAY_OUT_IS_WRONG));
+        }
+        let guarded = firewall::ensure(engine, &member.server_id, mode == Mode::Deploy).await?;
+        Ok::<_, Error>((!guarded).then_some(
+            "Podnest's firewall could not be put on its Docker Swarm network. Check the server \
+             again, then deploy",
+        ))
+    };
     let one = async |member: &Member| {
-        network::check_way_out(&member.docker).await?;
-        let guarded = firewall::ensure(engine, &member.server_id, mode == Mode::Deploy).await;
-        guarded.map_err(|error| {
-            tracing::error!("the firewall for a Swarm on {}: {error:?}", member.name);
-            Error::conflict(
-                "Podnest's firewall could not be put on its Docker Swarm network. Check the server \
-                 again, then deploy",
-            )
-        })?;
         images::bring(cluster, member, images).await?;
         if member.node_id == cluster.own_node {
             let used = version.project.services.values().flat_map(|service| &service.mounts);
@@ -284,9 +324,17 @@ async fn prepare<'a>(
         }
         Ok::<_, Error>(())
     };
-    let mut ready = Vec::new();
+    let (mut ready, mut wrong) = (Vec::new(), Vec::new());
     for member in &cluster.members {
-        match one(member).await {
+        let result = match is_wrong(member).await {
+            Ok(Some(why)) => {
+                wrong.push(member);
+                Err(Error::conflict(why))
+            }
+            Ok(None) => one(member).await,
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(()) => ready.push(member),
             Err(error) => {
                 tracing::warn!("{} is not ready for {}: {error}", member.name, found.service.id);
@@ -295,7 +343,7 @@ async fn prepare<'a>(
             }
         }
     }
-    Ok(ready)
+    Ok((ready, wrong))
 }
 
 /// A Swarm would make a missing volume without Podnest's labels, and then no backup finds it.
@@ -351,12 +399,28 @@ async fn delete(manager: &Docker, name: &str) -> Result<()> {
 
 /// Waits until no container of the project runs on any server that answers. A Swarm forgets a
 /// service before its containers have ended, and they may still write into a volume.
-async fn wait_until_gone(cluster: &Cluster, service_id: &str, name: Option<&str>) -> Result<()> {
+///
+/// The project's own server has the volumes, so it must answer, also if the Swarm has lost it or
+/// may not use it. Its Docker can still run them then.
+async fn wait_until_gone(
+    engine: &Engine,
+    cluster: &Cluster,
+    own_server: &str,
+    service_id: &str,
+    name: Option<&str>,
+) -> Result<()> {
     let end = Instant::now() + LONGEST_STOP;
-    for member in &cluster.members {
+    let others = cluster.members.iter().filter(|member| member.server_id != own_server);
+    let mut hosts: Vec<_> = others.map(|member| member.host.clone()).collect();
+    match engine.host(own_server).await {
+        Ok(host) => hosts.insert(0, host),
+        // It is not in Podnest any more, and nothing of the project can start there.
+        Err(Error::NotFound { .. }) => {}
+        Err(error) => return Err(error),
+    }
+    for host in hosts {
         loop {
-            let all = member.host.list().await?;
-            let runs = all.iter().any(|state| {
+            let runs = host.list().await?.iter().any(|state| {
                 let label = |label: &str| state.labels.get(label).map(String::as_str);
                 (state.running || state.restarting)
                     && label(SERVICE) == Some(service_id)
@@ -383,14 +447,19 @@ async fn cluster_of(engine: &Engine, server_id: &str, placed: &Placed) -> Result
 pub(crate) async fn stop(engine: &Engine, service: &services::Model) -> Result<()> {
     let Some(placed) = placed(engine.cx.db.read(), &service.id).await? else { return Ok(()) };
     let cluster = cluster_of(engine, &service.server_id, &placed).await?;
-    stop_on(&cluster, &service.id).await
+    stop_on(engine, &cluster, &service.server_id, &service.id).await
 }
 
-async fn stop_on(cluster: &Cluster, service_id: &str) -> Result<()> {
+async fn stop_on(
+    engine: &Engine,
+    cluster: &Cluster,
+    own_server: &str,
+    service_id: &str,
+) -> Result<()> {
     for name in running(&cluster.manager, service_id).await?.into_keys() {
         delete(&cluster.manager, &name).await?;
     }
-    wait_until_gone(cluster, service_id, None).await
+    wait_until_gone(engine, cluster, own_server, service_id, None).await
 }
 
 /// Takes a project off its Swarm. Its volumes stay. Fine if it is on none.
@@ -406,10 +475,18 @@ async fn take_off(
     placed: &Placed,
 ) -> Result<()> {
     let cluster = cluster_of(engine, server_id, placed).await?;
-    stop_on(&cluster, service_id).await?;
-    cluster.mark(service_id, &[]).await?;
+    stop_on(engine, &cluster, server_id, service_id).await?;
+    cluster.mark(service_id, &[], &Kept::None).await?;
+    // Also those that the Swarm does not use now, such as a drained one.
+    let mut servers: BTreeSet<String> = placed.servers.iter().cloned().collect();
+    servers.extend(cluster.members.iter().map(|member| member.server_id.clone()));
+    servers.insert(server_id.to_owned());
+    for server in &servers {
+        if let Ok(caddy) = engine.caddy(server).await {
+            caddy.leave(service_id).await.ok();
+        }
+    }
     for member in &cluster.members {
-        engine.caddy(&member.server_id).await?.leave(service_id).await.ok();
         if member.server_id != server_id {
             for image in member.host.images(&format!("podnest-app/{service_id}")).await? {
                 member.host.remove_image(&image).await?;
@@ -433,17 +510,9 @@ async fn take_off(
     }
     let tx = engine.cx.db.begin_write().await?;
     saved::forget(&tx, service_id).await?;
-    let is_last = saved::all(&*tx).await?.is_empty();
     tx.commit().await?;
-    if is_last {
-        for member in &cluster.members {
-            // Too strict is no danger, so this is not tried again.
-            if let Err(error) = firewall::lift(engine, &member.server_id).await {
-                tracing::warn!("the firewall for a Swarm stays on {}: {error}", member.name);
-            }
-        }
-    }
-    Ok(())
+    let servers: Vec<String> = servers.into_iter().collect();
+    firewall::lift(engine, &servers).await
 }
 
 /// Makes Caddy on every server of the project send visitors to it. The project's own server is done
@@ -492,10 +561,7 @@ async fn repair_one(engine: &Engine, service_id: &str, placed: &Placed) -> Resul
             return match services::Entity::find_by_id(service_id).one(db).await? {
                 // In the bin, or its project is.
                 Some(service) => stop(engine, &service).await,
-                None => {
-                    let server = placed.servers.first().cloned().unwrap_or_default();
-                    take_off(engine, service_id, &server, placed).await
-                }
+                None => take_off(engine, service_id, &placed.own_server, placed).await,
             };
         }
         Err(error) => return Err(error),

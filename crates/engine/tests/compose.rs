@@ -692,6 +692,29 @@ fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
         assert_eq!(shop.visit("/").await, ok("two"));
         assert_eq!(shop.docker_id("still"), before);
 
+        // The owner of the install took it off a Docker Swarm. Going back must not bring it there.
+        let settings = |swarm: bool| {
+            let mut settings = first.settings.0.clone();
+            settings["swarm"] = json!(swarm);
+            deploys::ActiveModel {
+                id: Set(first.id.clone()),
+                settings: Set(Json(settings)),
+                ..Default::default()
+            }
+        };
+        let save = async |row: deploys::ActiveModel| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        save(settings(true)).await;
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_ne!(shop.live().await, Some(first.id.clone()));
+        assert!(world.log(&first.id).await.join("\n").contains("It was switched off"));
+        assert_eq!(shop.docker_id("still"), before);
+        save(settings(false)).await;
+
         // Going back does not ask the registry.
         drop(registry);
         world.act(Rollback { deploy_id: first.id.clone() }).await;

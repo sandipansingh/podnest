@@ -382,6 +382,12 @@ impl Action for ChangeCompose {
         let found = compose(tx, &self.id, false).await?;
         let settings = self.settings(&found.service)?;
         settings.check()?;
+        if settings.swarm && (settings.open_ports || !settings.server_folders.is_empty()) {
+            return Err(Error::conflict(
+                "This project is on a Docker Swarm, where it cannot open ports or use folders of a \
+                 server. Switch Docker Swarm off first.",
+            ));
+        }
         let before = self.state(tx).await?;
         let mut after = before.clone();
         after["settings"] = settings.chosen();
