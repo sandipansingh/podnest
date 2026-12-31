@@ -5,7 +5,7 @@ import { buttonLook, Load, Screen } from '../../ui'
 import { Filter } from '../teams/parts'
 import { Copies } from './Copies'
 import { useBackups, useMayCreate, usePlans, useSources, useStores } from './data'
-import { BackUpButton, BackUpNow, NextBar, Tabs } from './parts'
+import { BackUpButton, BackUpNow, NextBar, SourceOptions, Tabs } from './parts'
 import { Recovery } from './Recovery'
 
 export default function Backups() {
@@ -19,11 +19,11 @@ export default function Backups() {
   const [adding, setAdding] = useState(false)
   // Until the server can do it, there is nothing to press.
   const ready = backups.data && stores.data && sources.data && may.length > 0
-  const databases = [...(sources.data?.values() ?? [])].filter(({ kind }) => kind === 'database')
+  const services = [...(sources.data?.values() ?? [])]
   return (
     <Screen
       title="Backups"
-      about="Copies of your databases and of Podnest itself, checked by restoring them once."
+      about="Copies of databases, of files in volumes and of Podnest itself, checked by restoring them once."
       actions={ready && <BackUpButton onClick={() => setAdding(true)} />}
     >
       <Tabs />
@@ -31,13 +31,13 @@ export default function Backups() {
         <NextBar plans={plans.data} sources={sources.data}>
           {can('backups.update') && (
             <Link to="/backups/plans" className={buttonLook('plain')}>
-              {plans.data.length > 0 ? 'Edit schedules' : 'Make a plan'}
+              {plans.data.length > 0 ? 'Edit plans' : 'Make a plan'}
             </Link>
           )}
         </NextBar>
       )}
       <Recovery />
-      {databases.length > 1 && (
+      {services.length > 1 && (
         <div className="flex">
           <Filter
             label="Which backups"
@@ -45,11 +45,7 @@ export default function Backups() {
             onChange={(event) => setOnly(event.target.value)}
           >
             <option value="">All backups</option>
-            {databases.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
+            <SourceOptions sources={services} />
           </Filter>
         </div>
       )}

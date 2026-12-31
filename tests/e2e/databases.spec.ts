@@ -32,6 +32,10 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(password).toBeVisible()
   const secret = (await password.textContent()) ?? ''
   await expect(page.getByText(`postgres://app:${secret}@shop-db:5432/app`)).toBeVisible()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copy Password' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
   await page.getByRole('link', { name: 'Open the database' }).click()
   await expect(page.getByRole('heading', { name: 'Shop DB' })).toBeVisible()
   await expect(page.getByText('postgres://app:PASSWORD@shop-db:5432/app')).toBeVisible()

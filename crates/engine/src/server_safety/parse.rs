@@ -46,6 +46,11 @@ pub fn parse(text: &str, at: i64) -> Option<Report> {
             }
             ["guard", "on"] => report.guard.on = true,
             ["banned", address] => report.guard.blocked.extend(address.parse::<IpAddr>().ok()),
+            ["crowdsec", "on"] => report.crowdsec.on = true,
+            ["crowdsec", "other"] => report.crowdsec.other = true,
+            ["crowdsec_banned", address] => {
+                report.crowdsec.blocked.extend(address.parse::<IpAddr>().ok());
+            }
             ["updates_checked", at] => {
                 let at = at.parse::<i64>().ok().filter(|at| *at > 0);
                 report.updates.checked_at = at.map(|seconds| seconds * 1000);
@@ -138,7 +143,8 @@ mod tests {
         listen\ttcp\t0.0.0.0\t3306\tmysqld\n\
         docker\tcaddy\t0.0.0.0:80->80/tcp, [::]:80->80/tcp, 443/tcp\n\
         docker\tdb\t127.0.0.1:5432->5432/tcp, 0.0.0.0:7000-7001->7000-7001/udp\n\
-        firewall\ton\nallowed\ttcp\t9100\nbanned\t198.51.100.7\nupdates_checked\t1798678691\n\
+        firewall\ton\nallowed\ttcp\t9100\nbanned\t198.51.100.7\n\
+        crowdsec\ton\ncrowdsec_banned\t2001:db8::7\nupdates_checked\t1798678691\n\
         update\tlibc6\t2.39-1\t2.39-2\tsecurity\t-\nupdate\tdocker-ce\t1\t2\t-\tdocker\n\
         pending\tfirewall 1798678653 1798679253\n";
 
@@ -161,6 +167,8 @@ mod tests {
         ];
         assert_eq!(open, expected);
         assert_eq!(report.guard.blocked, ["198.51.100.7".parse::<IpAddr>().unwrap()]);
+        assert!(report.crowdsec.on && !report.crowdsec.other);
+        assert_eq!(report.crowdsec.blocked, ["2001:db8::7".parse::<IpAddr>().unwrap()]);
         assert_eq!(report.updates.checked_at, Some(1_798_678_691_000));
         let waiting = &report.updates.waiting;
         assert!(waiting[0].security && !waiting[0].docker && waiting[1].docker);

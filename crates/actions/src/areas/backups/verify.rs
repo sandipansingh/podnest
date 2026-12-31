@@ -12,7 +12,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{REMOVE, Subject, find_backup, open_jobs};
+use super::{REMOVE, RESTORE, Subject, find_backup, open_jobs};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 /// The handler of the job in `engine`. Its payload holds the `backup_id`.
@@ -27,6 +27,20 @@ pub fn verify_group(service_id: &str) -> String {
 /// Whether one of these jobs checks the backup.
 pub fn is_checked(jobs: &[Value], backup_id: &str) -> bool {
     jobs.iter().any(|job| job["handler"] == VERIFY && job["backup_id"] == *backup_id)
+}
+
+/// How a trial is named, apart from a check of the same backup, which may run at the same time.
+pub fn trial_of(backup_id: &str) -> String {
+    format!("{backup_id}-into")
+}
+
+/// Whether one of these jobs tries the backup before it goes into another service.
+pub fn is_tried(jobs: &[Value], trial: &str) -> bool {
+    jobs.iter().any(|job| {
+        job["handler"] == RESTORE
+            && job["into"].is_string()
+            && job["backup_id"].as_str().is_some_and(|id| trial_of(id) == trial)
+    })
 }
 
 /// Saves the job that checks a backup. The caller has checked the permission, or is Podnest itself.

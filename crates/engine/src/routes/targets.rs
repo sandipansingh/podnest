@@ -86,7 +86,7 @@ pub(super) async fn keep_connections(docker: &Docker, container: &str) -> Result
 
 async fn set_closing(docker: &Docker, container: &str, script: &str) -> Result<()> {
     let command = ["sh", "-c", script].map(str::to_owned).into();
-    exec(docker, container, command)
+    exec(docker, container, command, places())
         .await
         .map(drop)
         .with_context(|| format!("preparing the container {container} for new sites"))
@@ -99,7 +99,7 @@ async fn run(docker: &Docker, container: &str, how: &str, targets: &Targets) -> 
     for (name, address) in targets {
         command.extend([name.clone(), address.clone()]);
     }
-    exec(docker, container, command)
+    ask(docker, container, command)
         .await
         .map(drop)
         .with_context(|| format!("saving the targets in the container {container}"))
@@ -110,7 +110,7 @@ async fn run(docker: &Docker, container: &str, how: &str, targets: &Targets) -> 
 pub(super) async fn certificates(docker: &Docker, container: &str) -> Result<HashSet<String>> {
     // `/data/caddy/certificates/<issuer>/<name>/<name>.crt`, where `wildcard_` stands for `*`.
     let find = "cd /data/caddy/certificates 2>/dev/null || exit 0; find . -name '*.crt'";
-    let said = exec(docker, container, ["sh", "-c", find].map(str::to_owned).into())
+    let said = ask(docker, container, ["sh", "-c", find].map(str::to_owned).into())
         .await
         .with_context(|| format!("looking for certificates in the container {container}"))
         .internal()?;
@@ -121,12 +121,30 @@ pub(super) async fn certificates(docker: &Docker, container: &str) -> Result<Has
     Ok(said.lines().filter_map(name).collect())
 }
 
-/// Runs a command and gives back what it says.
-async fn exec(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
+/// What the scripts here work with.
+fn places() -> Vec<String> {
+    vec![format!("DIR={DIR}"), format!("CLOSING={CLOSING}")]
+}
+
+/// Runs a command that has to work, and gives back what it says.
+async fn ask(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
+    match exec(docker, container, command, places()).await? {
+        (0, said) => Ok(said),
+        (code, said) => bail!("exit code {code}: {said}"),
+    }
+}
+
+/// Returns the exit code and everything that was printed.
+pub(super) async fn exec(
+    docker: &Docker,
+    container: &str,
+    command: Vec<String>,
+    env: Vec<String>,
+) -> anyhow::Result<(i64, String)> {
     let config = ExecConfig {
         attach_stdout: Some(true),
         attach_stderr: Some(true),
-        env: Some(vec![format!("DIR={DIR}"), format!("CLOSING={CLOSING}")]),
+        env: Some(env),
         cmd: Some(command),
         ..Default::default()
     };
@@ -136,9 +154,6 @@ async fn exec(docker: &Docker, container: &str, command: Vec<String>) -> anyhow:
         bail!("Docker did not attach to the command");
     };
     let said: Vec<LogOutput> = output.try_collect().await?;
-    let said = said.iter().map(ToString::to_string).collect::<String>();
-    match docker.inspect_exec(&exec.id).await?.exit_code {
-        Some(0) => Ok(said),
-        code => bail!("exit code {code:?}: {said}"),
-    }
+    let code = docker.inspect_exec(&exec.id).await?.exit_code.context("no exit code")?;
+    Ok((code, said.iter().map(ToString::to_string).collect()))
 }
