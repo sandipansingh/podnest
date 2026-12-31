@@ -1,0 +1,433 @@
+//! A person's own name and email, a password that they forgot, and which email connection Podnest
+//! writes to people with.
+
+use async_trait::async_trait;
+use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{members, notification_targets, scim_users, sessions, settings, users},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter,
+    },
+    values::Json,
+};
+use podnest_integrations::notifications::Notifier;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{
+    notifications::{notifier, read_settings},
+    password::{AccountRef, account, find_user, needs_company_login},
+};
+use crate::{
+    Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
+};
+
+/// The row in `settings` that names the connection.
+const KEY: &str = "account_mail";
+/// The kinds of notification targets that can write to any address.
+const EMAIL_KINDS: [&str; 2] = ["email", "resend"];
+
+// --- Which connection writes to people ---------------------------------------------------------
+
+/// What `settings` holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Chosen {
+    target_id: String,
+    /// Of the connection's settings at that time. Whoever may only change notifications could
+    /// otherwise lead the links for new passwords to a mail server of their own.
+    mark: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum AccountMail {
+    Off,
+    /// The connection is another one than the Owner chose, or it is gone.
+    Changed {
+        target_id: String,
+    },
+    On(notification_targets::Model),
+}
+
+/// The email connections of the first team. Those of other teams never write to people, because
+/// their mail server could read everything.
+pub async fn email_connections(
+    db: &impl ConnectionTrait,
+) -> Result<Vec<notification_targets::Model>> {
+    let all = notification_targets::Entity::find()
+        .filter(notification_targets::Column::TeamId.eq(instance_team(db).await?))
+        .filter(notification_targets::Column::Provider.is_in(EMAIL_KINDS));
+    Ok(all.all(db).await?)
+}
+
+async fn chosen(db: &impl ConnectionTrait) -> Result<Option<Chosen>> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(KEY)).one(db).await?;
+    let Some(Json(value)) = row.and_then(|row| row.value) else { return Ok(None) };
+    Ok(Some(serde_json::from_value(value).internal()?))
+}
+
+pub async fn account_mail(db: &impl ConnectionTrait) -> Result<AccountMail> {
+    let Some(chosen) = chosen(db).await? else { return Ok(AccountMail::Off) };
+    let mut all = email_connections(db).await?.into_iter();
+    let found = all.find(|row| row.id == chosen.target_id);
+    Ok(match found.filter(|row| mark(&row.settings_sealed) == chosen.mark) {
+        Some(row) => AccountMail::On(row),
+        None => AccountMail::Changed { target_id: chosen.target_id },
+    })
+}
+
+/// The connection, but it writes only to this address.
+pub fn write_to(
+    secrets: &SecretBox,
+    row: &notification_targets::Model,
+    email: &str,
+) -> Result<Box<dyn Notifier>> {
+    // The field takes several addresses with commas between them.
+    if email.contains([',', '<', '>', '"', '\r', '\n']) {
+        return Err(Error::invalid("email", "This is not an email address."));
+    }
+    let mut settings = read_settings(secrets, row)?;
+    settings.insert("to".to_owned(), Some(Secret::from(email)));
+    notifier(&row.provider, settings, true)
+}
+
+pub async fn account_mail_target(db: &impl ConnectionTrait) -> Result<Target> {
+    Ok(Target {
+        team_id: instance_team(db).await?,
+        project_id: None,
+        environment_id: None,
+        kind: "setting",
+        id: Some(KEY.to_owned()),
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct AccountMailRef {
+    pub target_id: Option<String>,
+}
+
+/// Chooses the connection that writes to people about their account, or none.
+#[derive(Serialize, Deserialize)]
+pub struct SetAccountMail {
+    target_id: Option<String>,
+    /// Only for undo, so that it does not trust settings that nobody has seen.
+    mark: Option<String>,
+}
+
+impl SetAccountMail {
+    pub fn new(target_id: Option<String>) -> Self {
+        Self { target_id, mark: None }
+    }
+
+    async fn plan(&self, tx: &WriteTx) -> Result<Option<Chosen>> {
+        let Some(id) = &self.target_id else { return Ok(None) };
+        if let Some(mark) = &self.mark {
+            return Ok(Some(Chosen { target_id: id.clone(), mark: mark.clone() }));
+        }
+        let mut all = email_connections(&**tx).await?.into_iter();
+        let row = all.find(|row| row.id == *id).ok_or_else(|| {
+            Error::invalid("target_id", "Choose an email connection of the first team.")
+        })?;
+        Ok(Some(Chosen { target_id: row.id, mark: mark(&row.settings_sealed) }))
+    }
+}
+
+register_action!(SetAccountMail);
+
+#[async_trait]
+impl Action for SetAccountMail {
+    const NAME: &'static str = "account_mail.set";
+    const PERMISSION: &'static str = "settings.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = AccountMailRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        account_mail_target(&**tx).await
+    }
+
+    /// Whoever chooses the mail server can read the links for new passwords, so can be anyone.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let after = self.plan(tx).await?;
+        let warning = "Whoever can read what this connection sends can set new passwords for the \
+                       people of this install.";
+        Ok(Change {
+            before: json!(chosen(&**tx).await?),
+            warnings: after.iter().map(|_| warning.to_owned()).collect(),
+            after: json!(after),
+        })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountMailRef, Undo)> {
+        let before = chosen(&**tx).await?;
+        let after = self.plan(tx).await?;
+        settings::Entity::delete_many().filter(settings::Column::Key.eq(KEY)).exec(&**tx).await?;
+        if let Some(after) = &after {
+            settings::Entity::insert(settings::ActiveModel {
+                id: Set(new_id("set")),
+                key: Set(KEY.to_owned()),
+                value: Set(Some(Json(json!(after)))),
+                value_sealed: Set(None),
+            })
+            .exec_without_returning(&**tx)
+            .await?;
+        }
+        let (target_id, mark) = before.map(|old| (old.target_id, old.mark)).unzip();
+        let args = json!(Self { target_id, mark });
+        let undo = Undo::Run { action: Self::NAME, args, expects: json!(after) };
+        Ok((AccountMailRef { target_id: self.target_id.clone() }, undo))
+    }
+}
+
+// --- Whose account it is -----------------------------------------------------------------------
+
+/// Whether a company decides about this account. Then the person changes neither email nor password
+/// with an email.
+///
+/// SCIM may change the email of an account that it made. With a link to that address, a stolen SCIM
+/// token would lead into the account. It cannot change the one of an Owner.
+pub async fn is_run_by_company(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
+    if needs_company_login(db, user_id).await? {
+        return Ok(true);
+    }
+    let made = scim_users::Entity::find()
+        .filter(scim_users::Column::UserId.eq(user_id))
+        .filter(scim_users::Column::CreatedAccount.eq(true))
+        .all(db)
+        .await?;
+    if made.is_empty() {
+        return Ok(false);
+    }
+    let owns = members::Entity::find()
+        .filter(members::Column::UserId.eq(user_id))
+        .filter(members::Column::RoleId.eq(ROLE_OWNER))
+        .filter(members::Column::ProjectId.is_null())
+        .all(db)
+        .await?;
+    Ok(made.iter().any(|person| !owns.iter().any(|member| member.team_id == person.team_id)))
+}
+
+async fn check_is_own(tx: &WriteTx, user_id: &str) -> Result<()> {
+    if is_run_by_company(&**tx, user_id).await? {
+        return Err(Error::conflict("Your company manages this account. Ask them to change it."));
+    }
+    Ok(())
+}
+
+// --- Name --------------------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize)]
+pub struct ChangeOwnName {
+    pub user_id: String,
+    pub name: String,
+}
+
+register_action!(ChangeOwnName);
+
+#[async_trait]
+impl Action for ChangeOwnName {
+    const NAME: &'static str = "me.change_name";
+    const PERMISSION: &'static str = "me.update";
+    const RISK: Risk = Risk::Safe;
+    type Output = AccountRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        account(tx, &self.user_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = json!({ "name": find_user(tx, &self.user_id).await?.name });
+        Ok(Change { before, after: json!({ "name": clean_name(&self.name)? }), warnings: vec![] })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        let user = find_user(tx, &self.user_id).await?;
+        let (old, new) = (user.name.clone(), clean_name(&self.name)?);
+        let mut user = user.into_active_model();
+        user.name = Set(new.clone());
+        user.update(&**tx).await?;
+        let undo = Undo::Run {
+            action: Self::NAME,
+            args: json!({ "user_id": self.user_id, "name": old }),
+            expects: json!({ "name": new }),
+        };
+        Ok((AccountRef { id: self.user_id.clone() }, undo))
+    }
+}
+
+// --- Email -------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+pub struct NewEmailAsked {
+    /// The person's ID.
+    pub id: String,
+    /// Goes back with the code from the email.
+    pub ticket: String,
+}
+
+/// The first step of a new email: only writes down that somebody asked. The caller sends the code.
+#[derive(Serialize, Deserialize)]
+pub struct AskForNewEmail {
+    user_id: String,
+    email: String,
+    /// The caller made it. It can be opened only by the server.
+    #[serde(with = "podnest_core::secret::for_sealing")]
+    ticket: Secret,
+}
+
+impl AskForNewEmail {
+    pub fn new(user_id: String, email: String, ticket: String) -> Self {
+        Self { user_id, email, ticket: ticket.into() }
+    }
+}
+
+register_action!(AskForNewEmail);
+
+#[async_trait]
+impl Action for AskForNewEmail {
+    const NAME: &'static str = "me.ask_new_email";
+    const PERMISSION: &'static str = "me.update";
+    // It writes to an address that may belong to somebody else.
+    const RISK: Risk = Risk::Risky;
+    type Output = NewEmailAsked;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        account(tx, &self.user_id).await
+    }
+
+    /// Says nothing about whether another account has the address. Only its mailbox learns that.
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_is_own(tx, &self.user_id).await?;
+        let user = find_user(tx, &self.user_id).await?;
+        if user.email == self.email {
+            return Err(Error::invalid("email", "This is your email already."));
+        }
+        Ok(Change { after: json!({ "code_sent_to": self.email }), ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, _tx: &WriteTx) -> Result<(NewEmailAsked, Undo)> {
+        let asked =
+            NewEmailAsked { id: self.user_id.clone(), ticket: self.ticket.expose().to_owned() };
+        let reason = "Nothing has changed yet, and a sent email cannot be taken back.".to_owned();
+        Ok((asked, Undo::Impossible { reason }))
+    }
+}
+
+/// The caller has checked that the person can read what is sent to the new address.
+#[derive(Serialize, Deserialize)]
+pub struct ChangeOwnEmail {
+    pub user_id: String,
+    /// The one from when the person asked.
+    pub old: String,
+    pub new: String,
+}
+
+register_action!(ChangeOwnEmail);
+
+#[async_trait]
+impl Action for ChangeOwnEmail {
+    const NAME: &'static str = "me.change_email";
+    const PERMISSION: &'static str = "me.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = AccountRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        account(tx, &self.user_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_is_own(tx, &self.user_id).await?;
+        if find_user(tx, &self.user_id).await?.email != self.old {
+            return Err(Error::conflict("Your email was changed in the meantime."));
+        }
+        let taken = users::Entity::find().filter(users::Column::Email.eq(&self.new));
+        if taken.one(&**tx).await?.is_some() {
+            return Err(Error::conflict("Another account has this email already."));
+        }
+        Ok(Change {
+            before: json!({ "email": self.old }),
+            after: json!({ "email": self.new }),
+            warnings: vec!["From now on you sign in with the new email.".to_owned()],
+        })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        let mut user = find_user(tx, &self.user_id).await?.into_active_model();
+        user.email = Set(self.new.clone());
+        user.update(&**tx).await?;
+        // Undo is open to Owners, and the address could belong to somebody else by then.
+        let reason = "Change it again instead, so that the address is checked.".to_owned();
+        Ok((AccountRef { id: self.user_id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+// --- A forgotten password ----------------------------------------------------------------------
+
+/// Sets a new password for whoever has the link from the email. It signs nobody in: a two-factor
+/// code and every other rule of signing in still count.
+#[derive(Serialize, Deserialize)]
+pub struct ResetForgottenPassword {
+    user_id: String,
+    /// Where the link went.
+    email: String,
+    #[serde(with = "podnest_core::secret::for_sealing")]
+    new_hash: Secret,
+    /// The one from when the link was made, so that it works only once.
+    #[serde(with = "podnest_core::secret::for_sealing")]
+    old_hash: Secret,
+}
+
+impl ResetForgottenPassword {
+    pub fn new(user: users::Model, old_hash: String, new_hash: String) -> Self {
+        Self {
+            user_id: user.id,
+            email: user.email,
+            new_hash: new_hash.into(),
+            old_hash: old_hash.into(),
+        }
+    }
+}
+
+register_action!(ResetForgottenPassword);
+
+#[async_trait]
+impl Action for ResetForgottenPassword {
+    const NAME: &'static str = "me.reset_forgotten_password";
+    const PERMISSION: &'static str = "me.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = AccountRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        account(tx, &self.user_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_is_own(tx, &self.user_id).await?;
+        let user = find_user(tx, &self.user_id).await?;
+        let hash = user.password_hash.as_ref().map(|hash| hash.as_str());
+        if user.email != self.email || hash != Some(self.old_hash.expose()) {
+            return Err(Error::conflict("This link was used already. Ask for a new one."));
+        }
+        Ok(Change {
+            after: json!({ "password": "changed", "with": "a link in an email" }),
+            warnings: vec!["You are signed out everywhere.".to_owned()],
+            ..Default::default()
+        })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        let mut user = find_user(tx, &self.user_id).await?.into_active_model();
+        user.password_hash = Set(Some(self.new_hash.expose().to_owned().into()));
+        user.update(&**tx).await?;
+        sessions::Entity::delete_many()
+            .filter(sessions::Column::UserId.eq(&*self.user_id))
+            .exec(&**tx)
+            .await?;
+        let reason = "The old password is not kept. Change it again instead.".to_owned();
+        Ok((AccountRef { id: self.user_id.clone() }, Undo::Impossible { reason }))
+    }
+}

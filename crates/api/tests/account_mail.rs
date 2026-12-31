@@ -1,0 +1,595 @@
+//! Changing one's own name and email, and "Forgot password", with a mail server of our own.
+
+mod common;
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use common::{Reply, Web};
+use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
+use podnest_core::new_id;
+use podnest_db::{
+    Db,
+    entities::{audit_events, jobs, roles, scim_users, undo_steps, users},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    testing::both,
+    values::Json,
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    time::{sleep, timeout},
+};
+
+const OWNER: &str = "role_owner@team.example";
+const MEMBER: &str = "role_member@team.example";
+const PASSWORD: &str = "correct horse battery";
+const NEW: &str = "a new long password";
+
+#[derive(Clone, Debug)]
+struct Mail {
+    to: String,
+    text: String,
+}
+
+/// Takes every email, and keeps it.
+#[derive(Clone)]
+struct MailServer {
+    port: u16,
+    all: Arc<Mutex<Vec<Mail>>>,
+}
+
+impl MailServer {
+    async fn start() -> Self {
+        podnest_integrations::network::allow_this_machine();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = Self { port: listener.local_addr().unwrap().port(), all: Arc::default() };
+        let all = server.all.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let all = all.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = socket.split();
+                    let mut read = BufReader::new(read).lines();
+                    write.write_all(b"220 stand-in\r\n").await.unwrap();
+                    let (mut to, mut text) = (Vec::new(), None::<String>);
+                    while let Ok(Some(line)) = read.next_line().await {
+                        let answer = if let Some(whole) = &mut text {
+                            if line != "." {
+                                whole.push_str(&line);
+                                whole.push('\n');
+                                continue;
+                            }
+                            let text = readable(&text.take().unwrap());
+                            all.lock().unwrap().push(Mail { to: to.join(","), text });
+                            "250 kept"
+                        } else if let Some(one) = line.strip_prefix("RCPT TO:") {
+                            to.push(one.trim_matches(['<', '>']).to_owned());
+                            "250 ok"
+                        } else {
+                            match line.split(' ').next().unwrap_or_default() {
+                                "DATA" => {
+                                    text = Some(String::new());
+                                    "354 go on"
+                                }
+                                "QUIT" => "221 bye",
+                                _ => "250 ok",
+                            }
+                        };
+                        write.write_all(format!("{answer}\r\n").as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        server
+    }
+
+    fn count(&self) -> usize {
+        self.all.lock().unwrap().len()
+    }
+
+    /// Waits for the email with this number, from 0.
+    async fn get(&self, number: usize) -> Mail {
+        let wait = async {
+            loop {
+                if let Some(mail) = self.all.lock().unwrap().get(number).cloned() {
+                    return mail;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), wait).await.expect("an email")
+    }
+
+    /// Nothing more comes, however long one waits.
+    async fn stays_at(&self, count: usize) {
+        sleep(Duration::from_millis(300)).await;
+        assert_eq!(self.count(), count, "{:?}", self.all.lock().unwrap());
+    }
+}
+
+/// Long lines are broken with `=` at the end, and `=` itself is written `=3D`.
+fn readable(text: &str) -> String {
+    text.replace("=\n", "").replace("=3D", "=")
+}
+
+fn after<'a>(text: &'a str, start: &str) -> &'a str {
+    let rest = text.split_once(start).unwrap_or_else(|| panic!("no {start} in {text}")).1;
+    rest.split_whitespace().next().unwrap()
+}
+
+struct Install {
+    web: Web,
+    team: Team,
+    mail: MailServer,
+    target: String,
+}
+
+impl Install {
+    /// The Owner has chosen an email connection, and all people have a password.
+    async fn new(db: Db) -> Self {
+        let install = Self::without_mail(db).await;
+        install.choose(&install.team.owner, json!(install.target)).await.is(200);
+        install
+    }
+
+    async fn without_mail(db: Db) -> Self {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let mail = MailServer::start().await;
+        let hash = podnest_api::routes::auth::password::hash_password(PASSWORD.into());
+        let hash = hash.await.unwrap();
+        let tx = db.begin_write().await.unwrap();
+        for user in users::Entity::find().all(&*tx).await.unwrap() {
+            let mut user = user.into_active_model();
+            user.password_hash = Set(Some(hash.clone().into()));
+            user.update(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let target = Self::connection(&web, &team, &mail).await;
+        Self { web, team, mail, target }
+    }
+
+    async fn connection(web: &Web, team: &Team, mail: &MailServer) -> String {
+        let owner = web.session(&team.owner).await;
+        let new = json!({
+            "team_id": team.id, "provider": "email", "name": "Mail", "events": ["deploy.failed"],
+            "settings": {
+                "host": "127.0.0.1", "port": mail.port.to_string(), "security": "none",
+                "from": "Podnest <podnest@example.com>", "to": "ops@example.com",
+            },
+        });
+        let done = web.call(&owner, "POST /notification-targets", new).await.is(200);
+        done["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn choose(&self, person: &Actor, target: Value) -> Reply {
+        let session = self.web.session(person).await;
+        self.web.call(&session, "PUT /account-mail", json!({ "target_id": target })).await
+    }
+
+    async fn post(&self, cookie: &str, path: &str, body: Value) -> Reply {
+        self.web.call(cookie, &format!("POST {path}"), body).await
+    }
+
+    async fn forgot(&self, email: &str) -> Reply {
+        self.post("", "/sign-in/forgot-password", json!({ "email": email })).await
+    }
+
+    /// Asks for a link and takes the ticket out of the email with this number.
+    async fn ticket(&self, email: &str, number: usize) -> String {
+        self.forgot(email).await.is(202);
+        let mail = self.mail.get(number).await;
+        assert_eq!(mail.to, email);
+        after(&mail.text, "https://deploy.example.com/new-password#ticket=").to_owned()
+    }
+
+    async fn new_password(&self, ticket: &str, password: &str) -> Reply {
+        let body = json!({ "ticket": ticket, "password": password });
+        self.post("", "/sign-in/new-password", body).await
+    }
+
+    async fn sign_in(&self, email: &str, password: &str) -> Reply {
+        self.post("", "/sign-in", json!({ "email": email, "password": password })).await
+    }
+
+    async fn available(&self) -> bool {
+        let answer = self.web.call("", "GET /sign-in/forgot-password", Value::Null).await;
+        answer.is(200)["available"].as_bool().unwrap()
+    }
+
+    async fn change_user(&self, id: &str, change: impl FnOnce(&mut users::ActiveModel)) {
+        let tx = self.web.cx.db.begin_write().await.unwrap();
+        let user = users::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+        let mut user = user.into_active_model();
+        change(&mut user);
+        user.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn made_by_scim(&self, user_id: &str) {
+        let tx = self.web.cx.db.begin_write().await.unwrap();
+        scim_users::Entity::insert(scim_users::ActiveModel {
+            id: Set(new_id("scu")),
+            team_id: Set(self.team.id.clone()),
+            user_id: Set(user_id.to_owned()),
+            user_name: Set(user_id.to_owned()),
+            email: Set("somebody@example.com".to_owned()),
+            created_account: Set(true),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_forgotten_password_is_replaced_once() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        assert!(install.available().await);
+        let session = install.web.session(&install.team.member).await;
+        let ticket = install.ticket(MEMBER, 0).await;
+        // Two links at once: the second one ends with the first.
+        let other = install.ticket(MEMBER, 1).await;
+
+        let short = install.new_password(&ticket, "short").await.is(400);
+        assert_eq!(short["error"]["field"], "password");
+        let done = install.new_password(&ticket, NEW).await;
+        assert_eq!((done.status, done.cookie), (204, None), "{}", done.text);
+        for old in [&ticket, &other] {
+            install.new_password(old, "yet another password").await.fails(403, "forbidden");
+        }
+        install.web.call(&session, "GET /me", Value::Null).await.fails(401, "signed_out");
+        install.sign_in(MEMBER, PASSWORD).await.fails(401, "signed_out");
+        install.sign_in(MEMBER, NEW).await.is(200);
+
+        let told = install.mail.get(2).await;
+        assert!(told.text.contains("Subject: Your password was changed"), "{}", told.text);
+        // Neither the link nor the password is kept anywhere.
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let steps = undo_steps::Entity::find().all(db.read()).await.unwrap();
+        let jobs = jobs::Entity::find().all(db.read()).await.unwrap();
+        let kept = format!("{events:?}{steps:?}{jobs:?}");
+        for secret in [ticket.as_str(), NEW, "$argon2"] {
+            assert!(!kept.contains(secret), "{kept}");
+        }
+        for name in ["sign_in.forgot_password", "me.reset_forgotten_password"] {
+            assert!(events.iter().any(|event| event.action == name), "{name}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_learns_whether_an_account_exists() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.change_user(&install.team.admin.id, |user| user.disabled_at = Set(Some(1))).await;
+        let known = install.forgot(MEMBER).await;
+        let unknown = install.forgot("nobody@example.com").await;
+        let disabled = install.forgot("role_admin@team.example").await;
+        for other in [&unknown, &disabled] {
+            assert_eq!((known.status, &known.text), (other.status, &other.text));
+        }
+        install.mail.get(0).await;
+        install.mail.stays_at(1).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_link_ends_after_half_an_hour_and_with_a_new_email() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let ticket = install.ticket(MEMBER, 0).await;
+        let member = &install.team.member.id;
+        install.change_user(member, |user| user.email = Set("new@example.com".into())).await;
+        install.new_password(&ticket, NEW).await.fails(403, "forbidden");
+        install.change_user(member, |user| user.email = Set(MEMBER.into())).await;
+        install.team.clock.advance(Duration::from_secs(30 * 60));
+        install.new_password(&ticket, NEW).await.fails(403, "forbidden");
+        install.sign_in(MEMBER, PASSWORD).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_password_does_not_get_around_a_code() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let session = install.web.fresh_session(&install.team.member).await;
+        let new = install.post(&session, "/me/two-factor", Value::Null).await.is(200);
+        let secret = totp_rs::Secret::try_from_base32(new["secret"].as_str().unwrap()).unwrap();
+        let totp = totp_rs::Builder::new().with_secret(secret).build_noncompliant();
+        let now = install.web.cx.clock.now_ms() as u64 / 1000;
+        let confirm = json!({ "id": new["id"], "code": totp.generate(now).to_string() });
+        install.post(&session, "/me/two-factor/confirm", confirm).await.is(200);
+
+        let ticket = install.ticket(MEMBER, 0).await;
+        assert_eq!(install.new_password(&ticket, NEW).await.status, 204);
+        let first = install.sign_in(MEMBER, NEW).await;
+        assert!(first.cookie.is_none());
+        assert!(first.is(202)["ticket"].is_string());
+    })
+    .await;
+}
+
+/// People of a strict team, and accounts that SCIM made, whose email a stolen SCIM token can change.
+#[tokio::test]
+async fn an_account_of_a_company_gets_no_link() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        // A link from before the person joined.
+        let ticket = install.ticket(MEMBER, 0).await;
+        let session = install.web.fresh_session(&install.team.member).await;
+        install.web.join_strict_team(&install.team.member.id, ROLE_MEMBER).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        install.made_by_scim(&install.team.admin.id).await;
+        for (number, email) in [(1, MEMBER), (2, "role_admin@team.example")] {
+            install.forgot(email).await.is(202);
+            let mail = install.mail.get(number).await;
+            assert!(mail.text.contains("Your company manages"), "{}", mail.text);
+            assert!(!mail.text.contains("ticket"), "{}", mail.text);
+        }
+        let new = json!({ "email": "new@example.com" });
+        install.post(&session, "/me/email", new).await.fails(409, "conflict");
+
+        // SCIM cannot change the email of an Owner.
+        install.made_by_scim(&install.team.owner.id).await;
+        install.ticket(OWNER, 3).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_account_without_a_password_gets_none() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.change_user(&install.team.member.id, |user| user.password_hash = Set(None)).await;
+        install.forgot(MEMBER).await.is(202);
+        let mail = install.mail.get(0).await;
+        assert!(mail.text.contains("It has no password"), "{}", mail.text);
+        assert!(!mail.text.contains("ticket"), "{}", mail.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_mailbox_cannot_be_filled() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        for _ in 0..3 {
+            install.forgot(MEMBER).await.is(202);
+        }
+        install.forgot(MEMBER).await.fails(429, "too_many");
+        // Also for an address without an account, or it would say that there is none.
+        for _ in 0..3 {
+            install.forgot("nobody@example.com").await.is(202);
+        }
+        install.forgot("nobody@example.com").await.fails(429, "too_many");
+        // It does not keep the person from signing in.
+        install.sign_in(MEMBER, PASSWORD).await.is(200);
+        install.mail.get(2).await;
+        install.mail.stays_at(3).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_address_gets_only_so_many_tries() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let from = |path: &str, body: Value| {
+            let mut request = common::request("", &format!("POST {path}"), body);
+            request.headers_mut().insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+            request
+        };
+        for number in 0..10 {
+            let body = json!({ "email": format!("{number}@example.com") });
+            install.web.send(from("/sign-in/forgot-password", body)).await.is(202);
+        }
+        let more = from("/sign-in/forgot-password", json!({ "email": MEMBER }));
+        install.web.send(more).await.fails(429, "too_many");
+        let guess = || json!({ "ticket": "made-up", "password": NEW });
+        for _ in 0..10 {
+            let guess = from("/sign-in/new-password", guess());
+            install.web.send(guess).await.fails(403, "forbidden");
+        }
+        install.web.send(from("/sign-in/new-password", guess())).await.fails(429, "too_many");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_email_changes_with_a_code_from_the_new_address() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let session = install.web.fresh_session(&install.team.member).await;
+        let new = json!({ "email": " New@Example.com" });
+        let plan = install.post(&session, "/me/email?plan=true", new.clone()).await.is(200);
+        assert_eq!(plan["change"]["after"]["code_sent_to"], "new@example.com");
+        assert_eq!(install.mail.count(), 0);
+        let asked = install.post(&session, "/me/email", new).await.is(200);
+        let mail = install.mail.get(0).await;
+        assert_eq!(mail.to, "new@example.com");
+        let code = after(&mail.text, "Code: ").to_owned();
+        assert!(!asked.to_string().contains(&code.replace('-', "")));
+
+        let confirm = |code: &str| json!({ "ticket": asked["ticket"], "code": code });
+        let wrong = install.post(&session, "/me/email/confirm", confirm("AAAA-AAAA")).await;
+        assert_eq!(wrong.is(400)["error"]["field"], "code");
+        // The ticket is of no use to anybody else.
+        let other = install.web.fresh_session(&install.team.admin).await;
+        install.post(&other, "/me/email/confirm", confirm(&code)).await.fails(400, "invalid");
+        let me = install.web.call(&session, "GET /me", Value::Null).await.is(200);
+        assert_eq!(me["email"], MEMBER);
+
+        let typed = code.to_lowercase().replace('-', " ");
+        let done = install.post(&session, "/me/email/confirm", confirm(&typed)).await.is(200);
+        install.sign_in("new@example.com", PASSWORD).await.is(200);
+        install.sign_in(MEMBER, PASSWORD).await.fails(401, "signed_out");
+        let told = install.mail.get(1).await;
+        assert_eq!(told.to, MEMBER);
+        assert!(told.text.contains("Your email was changed"), "{}", told.text);
+
+        // Neither a second time nor back without a new check.
+        install.post(&session, "/me/email/confirm", confirm(&code)).await.fails(409, "conflict");
+        let undo = format!("/audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        let owner = install.web.session(&install.team.owner).await;
+        install.post(&owner, &undo, Value::Null).await.fails(409, "conflict");
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let ticket = asked["ticket"].as_str().unwrap();
+        assert!(!format!("{events:?}").contains(ticket));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_address_of_another_account_is_refused_without_saying_so() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let session = install.web.fresh_session(&install.team.member).await;
+        let taken = json!({ "email": OWNER });
+        install.post(&session, "/me/email", taken).await.is(200);
+        let mail = install.mail.get(0).await;
+        assert_eq!(mail.to, OWNER);
+        assert!(mail.text.contains("has it already"), "{}", mail.text);
+        assert!(!mail.text.contains("Code"), "{}", mail.text);
+
+        // Somebody else was faster.
+        let asked = json!({ "email": "new@example.com" });
+        let asked = install.post(&session, "/me/email", asked).await.is(200);
+        let code = after(&install.mail.get(1).await.text, "Code: ").to_owned();
+        let admin = &install.team.admin.id;
+        install.change_user(admin, |user| user.email = Set("new@example.com".into())).await;
+        let confirm = json!({ "ticket": asked["ticket"], "code": code });
+        install.post(&session, "/me/email/confirm", confirm).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_email_needs_a_fresh_sign_in_and_the_code_cannot_be_guessed() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let new = json!({ "email": "new@example.com" });
+        let old = install.web.session(&install.team.member).await;
+        install.post(&old, "/me/email", new.clone()).await.fails(403, "sign_in_again");
+        let session = install.web.fresh_session(&install.team.member).await;
+        for wrong in ["a@b.c, d@e.f", "nothing", "\"a\"@b.c"] {
+            let body = json!({ "email": wrong });
+            install.post(&session, "/me/email", body).await;
+        }
+        install.mail.stays_at(0).await;
+
+        let asked = install.post(&session, "/me/email", new).await.is(200);
+        let code = after(&install.mail.get(0).await.text, "Code: ").to_owned();
+        let confirm = |code: &str| json!({ "ticket": asked["ticket"], "code": code });
+        for _ in 0..10 {
+            let wrong = install.post(&session, "/me/email/confirm", confirm("AAAA-AAAA")).await;
+            wrong.fails(400, "invalid");
+        }
+        install.post(&session, "/me/email/confirm", confirm(&code)).await.fails(429, "too_many");
+        install.team.clock.advance(Duration::from_secs(16 * 60));
+        let late = install.post(&session, "/me/email/confirm", confirm(&code)).await;
+        assert!(late.fails(400, "invalid").contains("too long"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_name_changes_and_comes_back() {
+    both(|db| async move {
+        let install = Install::without_mail(db).await;
+        let session = install.web.session(&install.team.member).await;
+        let name = |name: &str| json!({ "name": name });
+        install.web.call(&session, "PATCH /me", name("  ")).await.fails(400, "invalid");
+        let done = install.web.call(&session, "PATCH /me", name(" Grace ")).await.is(200);
+        let me = install.web.call(&session, "GET /me", Value::Null).await.is(200);
+        assert_eq!(me["name"], "Grace");
+        let undo = format!("/audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        install.post(&session, &undo, Value::Null).await.is(200);
+        let me = install.web.call(&session, "GET /me", Value::Null).await.is(200);
+        assert_ne!(me["name"], "Grace");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_an_owner_of_the_first_team_chooses_who_writes() {
+    both(|db| async move {
+        let install = Install::without_mail(db).await;
+        assert!(!install.available().await);
+        install.forgot(MEMBER).await.fails(409, "conflict");
+        let session = install.web.fresh_session(&install.team.member).await;
+        let new = json!({ "email": "new@example.com" });
+        install.post(&session, "/me/email", new).await.fails(409, "conflict");
+
+        // An Admin may change notifications, but not this.
+        install.choose(&install.team.admin, json!(install.target)).await.fails(403, "forbidden");
+        let other = Team::add(&install.web.cx, "other").await;
+        assert!(install.choose(&other.owner, json!(install.target)).await.status >= 400);
+        let theirs = Install::connection(&install.web, &other, &install.mail).await;
+        install.choose(&install.team.owner, json!(theirs)).await.fails(400, "invalid");
+
+        install.choose(&install.team.owner, json!(install.target)).await.is(200);
+        assert!(install.available().await);
+        install.choose(&install.team.owner, Value::Null).await.is(200);
+        assert!(!install.available().await);
+    })
+    .await;
+}
+
+/// Otherwise whoever may change notifications could lead the Owner's link to a mail server of their own.
+#[tokio::test]
+async fn a_changed_connection_writes_to_nobody_until_the_owner_agrees() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        // A role of the team's own can include notifications.
+        let tx = install.web.cx.db.begin_write().await.unwrap();
+        let role = roles::Entity::find_by_id(ROLE_ADMIN).one(&*tx).await.unwrap().unwrap();
+        let mut role = role.into_active_model();
+        role.permissions = Set(Json(json!(["notifications.*"])));
+        role.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let admin = install.web.session(&install.team.admin).await;
+        let one = format!("PATCH /notification-targets/{}", install.target);
+        install.web.call(&admin, &one, json!({ "name": "Post" })).await.is(200);
+        assert!(install.available().await, "another name changes nothing");
+        let own = MailServer::start().await;
+        let edit = json!({ "settings": { "port": own.port.to_string() } });
+        install.web.call(&admin, &one, edit).await.is(200);
+        assert!(!install.available().await);
+        install.forgot(OWNER).await.fails(409, "conflict");
+
+        let owner = install.web.session(&install.team.owner).await;
+        let read = install.web.call(&owner, "GET /account-mail", Value::Null).await.is(200);
+        assert_eq!(read["state"], "changed");
+        assert_eq!(read["choices"][0]["name"], "Post");
+        let off = install.choose(&install.team.owner, Value::Null).await.is(200);
+        // Undo does not trust what nobody has looked at.
+        let undo = format!("/audit-events/{}/undo", off["audit_event_id"].as_str().unwrap());
+        install.post(&owner, &undo, Value::Null).await.is(200);
+        assert!(!install.available().await);
+        install.choose(&install.team.owner, json!(install.target)).await.is(200);
+        assert!(install.available().await);
+        assert_eq!((install.mail.count(), own.count()), (0, 0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn without_a_domain_there_is_no_link() {
+    both(|db| async move {
+        let mut install = Install::new(db).await;
+        install.web = Web::with_config(&install.web.cx, |config| config.dashboard_domain = None);
+        assert!(!install.available().await);
+        install.forgot(MEMBER).await.fails(409, "conflict");
+    })
+    .await;
+}
