@@ -5,8 +5,10 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, ProjectMap as Data } from '../../api/schema'
 import { buttonLook, Empty, Load, Screen } from '../../ui'
+import { Status } from '../../ui/Status'
 import { Tabs } from '../../ui/Tabs'
-import { places } from '../map/facts'
+import { Tile } from '../../ui/Tile'
+import { type Item, places } from '../map/facts'
 import { projectTabs, Trail } from './tabs'
 
 const ProjectMap = lazy(() => import('../map/ProjectMap'))
@@ -42,10 +44,13 @@ function Page({ project, data }: { project: Project; data: Data }) {
       <Trail steps={[{ to: '/projects', title: 'Projects' }]} />
       <Screen
         title={project.name}
+        icon={<Tile size="large" name={project.name} />}
+        status={<ProjectStatus all={all.flatMap(({ items }) => items)} />}
         about={countOf(data)}
         actions={
           mayAdd && (
             <Link to={`${base}/new-app`} className={buttonLook()}>
+              <Plus size={16} />
               New app
             </Link>
           )
@@ -71,7 +76,7 @@ function Page({ project, data }: { project: Project; data: Data }) {
           {mayAddEnvironment && (
             <Link
               to={`${base}/settings`}
-              className="flex shrink-0 items-center gap-2 px-3 py-2 whitespace-nowrap text-muted hover:text-text"
+              className="flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap text-muted transition-colors hover:bg-raised hover:text-text"
             >
               <Plus size={16} />
               New environment
@@ -88,6 +93,16 @@ function Page({ project, data }: { project: Project; data: Data }) {
       </Screen>
     </div>
   )
+}
+
+/** The one that needs a look comes first. */
+function ProjectStatus({ all }: { all: Item[] }) {
+  const looks = all.flatMap(({ status }) => status?.look ?? [])
+  const failed = looks.filter((look) => look === 'failed').length
+  if (failed > 0) return <Status look="failed">{`${failed} failed`}</Status>
+  if (looks.includes('building')) return <Status look="building">Building</Status>
+  if (looks.includes('live')) return <Status look="live">Live</Status>
+  return null
 }
 
 /** Such as `3 apps and services, 2 databases`. */

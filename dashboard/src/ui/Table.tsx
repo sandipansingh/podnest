@@ -28,17 +28,17 @@ type TableProps<Row> = {
 export function Table<Row>({ label, rows, id, columns, actions, empty }: TableProps<Row>) {
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const look = ({ right, wideOnly }: Column<Row>) =>
-    `px-4 ${right ? 'text-right tabular-nums' : 'text-left'} ${wideOnly ? 'max-md:hidden' : ''}`
+    `px-5 ${right ? 'text-right tabular-nums' : 'text-left'} ${wideOnly ? 'max-md:hidden' : ''}`
   return (
-    <div className="contain-inline-size overflow-x-auto rounded-md border border-line bg-panel">
+    <div className="contain-inline-size overflow-x-auto rounded-lg border border-line bg-panel">
       <table aria-label={label} className="w-full">
         <thead>
-          <tr className="border-b border-line text-muted">
+          <tr className="border-b border-line bg-raised text-muted">
             {columns.map((column) => (
               <th
                 key={column.title}
                 scope="col"
-                className={`py-2 font-normal whitespace-nowrap ${look(column)}`}
+                className={`h-10 font-medium whitespace-nowrap ${look(column)}`}
               >
                 {column.title}
               </th>
@@ -52,7 +52,7 @@ export function Table<Row>({ label, rows, id, columns, actions, empty }: TablePr
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((row) => (
-            <tr key={id(row)} className="group hover:bg-selected">
+            <tr key={id(row)} className="group transition-colors hover:bg-raised">
               {columns.map((column, at) =>
                 at === 0 ? (
                   <th

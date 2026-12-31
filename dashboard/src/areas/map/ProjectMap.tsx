@@ -2,14 +2,18 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { Project } from '../../api/schema'
 import { Empty } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Status } from '../../ui/Status'
 import { type Column, Table, Tools } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
+import { Activity } from './Activity'
 import { Drawing } from './Drawing'
 import { filter, type Item, type Place } from './facts'
 import { ItemPanel } from './ItemPanel'
+import { markOf, type More, stateOf, useMore } from './more'
 
 /** From here on, people search instead of look. */
-const MANY = 6
+const MANY = 12
 
 /** One environment: its map, the same as a table, and what is opened in a panel over both. */
 export default function ProjectMap({ project, place }: { project: Project; place: Place }) {
@@ -17,6 +21,7 @@ export default function ProjectMap({ project, place }: { project: Project; place
   const navigate = useNavigate()
   const [text, setText] = useState('')
   const shown = useMemo(() => filter(place.items, text), [place, text])
+  const { of, deploys } = useMore(project.id)
   const opened = place.items.find((item) => item.id === open)
   if (place.items.length === 0) return <Empty>Nothing runs here yet.</Empty>
   return (
@@ -27,14 +32,21 @@ export default function ProjectMap({ project, place }: { project: Project; place
         <Empty>Nothing matches “{text.trim()}”.</Empty>
       ) : (
         <>
-          <Drawing name={place.name} items={shown} {...(open && { open })} />
-          <Table
-            label={`Services in ${place.name}`}
-            rows={shown}
-            id={(item) => item.id}
-            columns={columns}
-            empty=""
-          />
+          <div className="relative -mx-6 -mt-6 max-md:hidden">
+            <Drawing name={place.name} items={shown} more={of} {...(open && { open })} />
+            <div className="absolute inset-y-4 right-4 w-60 max-xl:hidden">
+              <Activity deploys={deploys} items={place.items} />
+            </div>
+          </div>
+          <Section title="Services">
+            <Table
+              label={`Services in ${place.name}`}
+              rows={shown}
+              id={(item) => item.id}
+              columns={columns(of)}
+              empty=""
+            />
+          </Section>
         </>
       )}
       {opened && (
@@ -54,17 +66,21 @@ export default function ProjectMap({ project, place }: { project: Project; place
   )
 }
 
-const columns: Column<Item>[] = [
+const columns = (more: (id: string) => More): Column<Item>[] => [
   {
     title: 'Service',
-    cell: (item) =>
-      item.to ? (
-        <Link to={item.to} className="hover:underline">
-          {item.name}
-        </Link>
-      ) : (
-        item.name
-      ),
+    cell: (item) => (
+      <span className="flex items-center gap-3">
+        <Tile size="small" of={markOf(item, more(item.id))} />
+        {item.to ? (
+          <Link to={item.to} className="font-semibold hover:underline">
+            {item.name}
+          </Link>
+        ) : (
+          item.name
+        )}
+      </span>
+    ),
   },
   { title: 'Kind', wideOnly: true, cell: (item) => item.what },
   {
@@ -93,12 +109,10 @@ const columns: Column<Item>[] = [
   },
   {
     title: 'Status',
-    cell: ({ status }) =>
-      status && (
-        <Status quiet look={status.look}>
-          {status.word}
-        </Status>
-      ),
+    cell: (item) => {
+      const state = stateOf(item, more(item.id))
+      return state && <Status look={state.look}>{state.word}</Status>
+    },
   },
 ]
 

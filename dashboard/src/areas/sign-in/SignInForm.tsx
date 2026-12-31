@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { Building2, ChevronRight, Fingerprint } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, codeOf } from '../../api/client'
 import { Button, Field, Load, Problem } from '../../ui'
@@ -60,6 +61,7 @@ function FirstStep({
         name="email"
         type="email"
         autoComplete="username"
+        placeholder="you@example.com"
         required
         defaultValue={email}
         readOnly={email !== undefined}
@@ -72,25 +74,40 @@ function FirstStep({
         required
       />
       <Problem error={signIn.error ?? passkey.error} />
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" disabled={pending} className="h-10">
         Sign in
+        <ChevronRight size={16} />
       </Button>
-      {hasPasskeys() && (
-        <Button look="plain" disabled={pending} onClick={() => passkey.mutate()}>
-          Use a passkey
-        </Button>
-      )}
+      <div className="flex items-center gap-4 text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+        or
+      </div>
       {company === undefined ? (
-        <Button
-          look="plain"
-          disabled={pending}
-          onClick={(event) => {
-            const field = event.currentTarget.form?.elements.namedItem('email')
-            if (field instanceof HTMLInputElement && field.reportValidity()) setCompany(field.value)
-          }}
-        >
-          Use company login
-        </Button>
+        <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
+          {hasPasskeys() && (
+            <Button
+              look="plain"
+              className="h-10"
+              disabled={pending}
+              onClick={() => passkey.mutate()}
+            >
+              <Fingerprint size={16} />
+              Use a passkey
+            </Button>
+          )}
+          <Button
+            look="plain"
+            className="h-10 whitespace-nowrap"
+            disabled={pending}
+            onClick={(event) => {
+              const field = event.currentTarget.form?.elements.namedItem('email')
+              if (field instanceof HTMLInputElement && field.reportValidity())
+                setCompany(field.value)
+            }}
+          >
+            <Building2 size={16} />
+            Use company login
+          </Button>
+        </div>
       ) : (
         <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}

@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { GitBranch, Globe } from 'lucide-react'
 import { Suspense, useState } from 'react'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
@@ -6,9 +7,13 @@ import { buttonLook, Load } from '../../ui'
 import { Facts } from '../../ui/Card'
 import { Status } from '../../ui/Status'
 import { Choices } from '../../ui/Tabs'
+import { Tile } from '../../ui/Tile'
 import { SidePanel } from '../../ui/Window'
+import { sourceName } from '../projects/source'
 import { appTabs } from '../projects/tabs'
 import type { Item } from './facts'
+import { markOf, shortOf, stateOf } from './more'
+import { PanelDeploys } from './PanelDeploys'
 
 /** Lines of a log need the whole page. */
 const inPanel = appTabs.filter((tab) => tab.path !== 'logs')
@@ -17,10 +22,13 @@ const inPanel = appTabs.filter((tab) => tab.path !== 'logs')
 export function ItemPanel(props: { item: Item; project: Project; close: () => void }) {
   const { item, project } = props
   const service = api.useQuery('get', '/services/{id}', { params: { path: { id: item.id } } })
+  const more = { ...(service.data && { service: service.data }) }
+  const state = stateOf(item, more)
   return (
     <SidePanel
       title={item.name}
-      status={item.status && <Status look={item.status.look}>{item.status.word}</Status>}
+      icon={<Tile size="large" of={markOf(item, more)} />}
+      status={state && <Status look={state.look}>{state.word}</Status>}
       actions={
         <Link to={item.to ?? '.'} className={buttonLook('plain')}>
           Open page
@@ -52,24 +60,37 @@ function App({ app, project }: { app: Service; project: Project }) {
   const tab = inPanel.find((one) => one.path === chosen) ?? inPanel[0]!
   return (
     <>
-      {app.url && (
-        <a
-          href={app.url}
-          target="_blank"
-          rel="noreferrer"
-          className="self-start text-muted wrap-anywhere underline hover:text-text"
-        >
-          {app.url}
-        </a>
-      )}
       <Choices
         label="Parts of the app"
         chosen={chosen}
         choose={choose}
         choices={inPanel.map(({ path, title }) => ({ id: path, title }))}
       />
+      {chosen === inPanel[0]?.path && (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          {app.url && (
+            <a
+              href={app.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 font-medium wrap-anywhere hover:underline"
+            >
+              <Globe size={16} className="text-muted" />
+              {app.url.replace(/^https?:\/\//, '')}
+            </a>
+          )}
+          <span className="flex items-center gap-2 text-muted">
+            <GitBranch size={16} />
+            {shortOf(sourceName(app.source))}
+          </span>
+        </div>
+      )}
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
-        <tab.Component app={app} project={project} />
+        {tab.path === 'deploys' ? (
+          <PanelDeploys app={app} />
+        ) : (
+          <tab.Component app={app} project={project} />
+        )}
       </Suspense>
     </>
   )

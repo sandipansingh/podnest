@@ -17,6 +17,8 @@ export type Item = {
   id: string
   name: string
   kind: MapService['kind']
+  /** Only of a database, such as `postgres`. */
+  engine: string | undefined
   /** What it is, such as `PostgreSQL database`. */
   what: string
   status: Status | undefined
@@ -92,6 +94,7 @@ export function places(projectId: string, map: ProjectMap): Place[] {
     id: service.id,
     name: service.name,
     kind: service.kind,
+    engine: service.engine ?? undefined,
     what: whatOf(service),
     status: statusOf(service),
     to: screenOf(projectId, service),

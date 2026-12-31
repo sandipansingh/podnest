@@ -31,7 +31,7 @@ export function Cards({ label, children }: { label?: string; children: ReactNode
   return (
     <ul
       aria-label={label}
-      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4"
+      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4"
     >
       {children}
     </ul>
@@ -42,16 +42,26 @@ export function Cards({ label, children }: { label?: string; children: ReactNode
 export function Card(props: {
   to: string
   title: string
+  /** Before the title. See `Tile`. */
+  icon?: ReactNode
   about?: ReactNode
   /** The last line, such as `3 apps` and a status. */
   children?: ReactNode
 }) {
   return (
-    <li className="relative flex min-h-32 flex-col rounded-md border border-line bg-panel p-4 hover:border-line-strong">
-      <Link to={props.to} className="font-medium wrap-anywhere after:absolute after:inset-0">
-        {props.title}
-      </Link>
-      {props.about && <p className="text-muted wrap-anywhere">{props.about}</p>}
+    <li className="relative flex min-h-40 flex-col rounded-lg border border-line bg-raised p-5 shadow-card transition-colors hover:border-line-strong hover:bg-selected">
+      <div className="flex items-center gap-3">
+        {props.icon}
+        <div className="min-w-0">
+          <Link
+            to={props.to}
+            className="text-base font-semibold wrap-anywhere after:absolute after:inset-0"
+          >
+            {props.title}
+          </Link>
+          {props.about && <p className="text-muted wrap-anywhere">{props.about}</p>}
+        </div>
+      </div>
       {props.children && (
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4 text-muted">
           {props.children}

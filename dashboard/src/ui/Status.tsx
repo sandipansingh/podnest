@@ -30,7 +30,7 @@ export function Status({ look, children, quiet, announce }: StatusProps) {
     <span
       role={announce ? 'status' : undefined}
       aria-label={announce}
-      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${quiet ? words[look] : `rounded-sm px-2 py-0.5 ${looks[look]}`}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${quiet ? words[look] : `rounded-full border border-current/20 px-2.5 py-0.5 text-[13px] font-medium ${looks[look]}`}`}
     >
       <span
         aria-hidden="true"

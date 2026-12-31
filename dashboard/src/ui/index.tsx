@@ -1,20 +1,21 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { type ComponentProps, type ReactNode, useId } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useId, useState } from 'react'
 import { ApiError, codeOf } from '../api/client'
 import { useTitle } from './branding'
-import { BarTitle } from './Trail'
+import { BarActions, BarTitle } from './Trail'
 
 type Look = 'main' | 'plain' | 'quiet'
 
 const looks: Record<Look, string> = {
-  main: 'border border-transparent bg-button text-button-text',
-  plain: 'border border-line-strong hover:bg-selected',
+  main: 'border border-transparent bg-button text-button-text shadow-[inset_0_-1px_0_rgb(0_0_0/0.15)] hover:opacity-90',
+  plain: 'border border-line-strong/70 bg-raised hover:border-line-strong hover:bg-selected',
   quiet: 'border border-transparent text-muted hover:bg-selected hover:text-text',
 }
 
 /** The look of a button, for a link that stands where a button would. */
 export const buttonLook = (look: Look = 'main') =>
-  `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm px-3 py-1.5 font-medium disabled:cursor-default disabled:opacity-50 ${looks[look]}`
+  `inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 font-medium transition-colors disabled:cursor-default disabled:opacity-50 ${looks[look]}`
 
 /** `main` once on a page, for the main thing to do there. */
 export function Button({
@@ -32,17 +33,40 @@ export function Field({ label, hint, error, name, ...props }: FieldProps) {
   const id = useId()
   const problem = error instanceof ApiError && error.field === name ? error.message : undefined
   const note = problem ?? hint
+  const [shown, setShown] = useState(false)
+  const secret = props.type === 'password'
+  const input = (
+    <input
+      id={id}
+      name={name}
+      aria-invalid={problem !== undefined}
+      aria-describedby={note ? `${id}-note` : undefined}
+      className={`h-10 w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong focus:border-muted focus:outline-2 focus:outline-offset-0 focus:outline-text/15 ${secret ? 'pr-11' : ''}`}
+      {...props}
+      {...(secret && shown && { type: 'text' })}
+    />
+  )
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        name={name}
-        aria-invalid={problem !== undefined}
-        aria-describedby={note ? `${id}-note` : undefined}
-        className="h-9 rounded-sm border border-line-strong bg-page px-3 py-1.5"
-        {...props}
-      />
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-medium">
+        {label}
+      </label>
+      {secret ? (
+        <div className="relative">
+          {input}
+          <button
+            type="button"
+            aria-label="Show the characters"
+            aria-pressed={shown}
+            className="absolute inset-y-0 right-0 grid w-10 cursor-pointer place-items-center text-muted hover:text-text"
+            onClick={() => setShown(!shown)}
+          >
+            {shown ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        </div>
+      ) : (
+        input
+      )}
       {note && (
         <p id={`${id}-note`} className={problem ? 'text-failed' : 'text-muted'}>
           {note}
@@ -96,7 +120,9 @@ export function Load<T>(props: { query: UseQueryResult<T>; children: (data: T) =
 
 type ScreenProps = {
   title: string
-  /** Beside the title, for a page of one thing. */
+  /** Before the title, for a page of one thing. See `Tile`. */
+  icon?: ReactNode
+  /** Beside the title. */
   status?: ReactNode
   /** The grey line below the title: what it is, or its address. */
   about?: ReactNode
@@ -111,15 +137,16 @@ export function Screen(props: ScreenProps) {
   return (
     <div className="flex flex-col gap-6">
       <BarTitle>{props.title}</BarTitle>
-      <div className="flex min-h-9 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <BarActions>{props.actions}</BarActions>
+      <div className="flex items-center gap-4">
+        {props.icon}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-xl font-medium wrap-anywhere">{props.title}</h1>
+            <h1 className="text-xl leading-7 font-semibold wrap-anywhere">{props.title}</h1>
             {props.status}
           </div>
           {props.about && <div className="text-muted wrap-anywhere">{props.about}</div>}
         </div>
-        {props.actions}
       </div>
       {props.children}
     </div>

@@ -1,51 +1,54 @@
-import { Box as BoxIcon, Database, Globe, Layers, Minus, Plus } from 'lucide-react'
-import { useCallback, useId, useMemo, useState } from 'react'
-import { Button } from '../../ui'
-import { Status } from '../../ui/Status'
+import { Maximize, Minus, Plus } from 'lucide-react'
+import { type PointerEvent, useCallback, useId, useMemo, useRef, useState } from 'react'
+import { useNow } from '../../ui/now'
+import { Tile } from '../../ui/Tile'
+import { ago } from '../deploys/words'
 import type { Item } from './facts'
-import { type Box, layout } from './layout'
+import { layout } from './layout'
 import { ItemLink } from './links'
+import { StateLine } from './look'
+import { lineOf, markOf, type More, stateOf } from './more'
 
-const ICONS = { app: BoxIcon, database: Database, compose: Layers, template: Layers }
-const PADDING = 24
+const PADDING = 40
+/** The buttons on the left and the activity on the right stand over the ground. */
+const LEFT = 72
+const RIGHT = 280
 const clamp = (zoom: number) => Math.min(1.5, Math.max(0.3, zoom))
 
-/** The items of one environment as boxes, with lines from left to right. */
-export function Drawing({ name, items, open }: { name: string; items: Item[]; open?: string }) {
+type DrawingProps = {
+  name: string
+  items: Item[]
+  /** The one whose panel is open. */
+  open?: string
+  more: (id: string) => More
+}
+
+/** The items of one environment as cards on a wide ground, with lines from left to right. */
+export function Drawing({ name, items, open, more }: DrawingProps) {
   const { boxes, lines, size, width, height } = useMemo(() => layout(items), [items])
   // Fits the width until somebody zooms. A tall map scrolls, or its words would become too small.
   const [chosen, setChosen] = useState<number>()
   const [room, setRoom] = useState(0)
+  const [pointed, setPointed] = useState<string>()
   const measure = useCallback((element: HTMLDivElement) => {
-    const watch = new ResizeObserver(() => setRoom(element.clientWidth - 2 * PADDING))
+    const wide = matchMedia('(min-width: 80rem)')
+    const watch = new ResizeObserver(() =>
+      setRoom(element.clientWidth - LEFT - (wide.matches ? RIGHT : PADDING)),
+    )
     watch.observe(element)
     return () => watch.disconnect()
   }, [])
-  const zoom = chosen ?? (room > 0 ? clamp(Math.min(1, room / width)) : 1)
+  const zoom = chosen ?? (room > 0 ? clamp(Math.min(1.1, room / width)) : 1)
   const mark = useId()
+  const near = pointed ?? open
   return (
-    <div className="overflow-hidden rounded-md border border-line max-md:hidden">
-      <div className="flex h-12 items-center justify-between border-b border-line bg-panel px-4">
-        <p>
-          <span className="font-medium">Map</span>{' '}
-          <span className="ml-1 text-muted">
-            {items.length} {items.length === 1 ? 'service' : 'services'}
-          </span>
-        </p>
-        <div className="flex gap-1">
-          <Button look="quiet" aria-label="Smaller" onClick={() => setChosen(clamp(zoom - 0.15))}>
-            <Minus size={16} />
-          </Button>
-          <Button look="quiet" aria-label="Larger" onClick={() => setChosen(clamp(zoom + 0.15))}>
-            <Plus size={16} />
-          </Button>
-          <Button look="quiet" onClick={() => setChosen(undefined)}>
-            Fit
-          </Button>
-        </div>
-      </div>
-      <div ref={measure} className="flex max-h-[65vh] min-h-96 overflow-auto bg-dots p-6">
-        <div className="m-auto" style={{ width: width * zoom, height: height * zoom }}>
+    <div className="relative h-[max(32rem,calc(100dvh-12.25rem))] overflow-hidden border-b border-line bg-panel max-md:hidden">
+      <div
+        ref={measure}
+        {...useDrag()}
+        className="flex size-full cursor-grab py-10 pr-10 pl-18 xl:pr-70 overflow-auto bg-dots [scrollbar-width:thin] active:cursor-grabbing"
+      >
+        <div className="m-auto shrink-0" style={{ width: width * zoom, height: height * zoom }}>
           <div
             className="relative origin-top-left"
             style={{ width, height, transform: `scale(${zoom})` }}
@@ -54,80 +57,142 @@ export function Drawing({ name, items, open }: { name: string; items: Item[]; op
               aria-hidden="true"
               width={width}
               height={height}
-              className="absolute inset-0 overflow-visible fill-none stroke-line-strong"
+              className="absolute inset-0 overflow-visible fill-none"
             >
               <marker
                 id={mark}
-                viewBox="0 0 6 6"
-                refX="3"
-                refY="3"
-                markerWidth="6"
-                markerHeight="6"
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="8"
+                markerHeight="8"
+                orient="auto"
               >
-                <circle cx="3" cy="3" r="2" className="fill-muted stroke-none" />
+                <path d="M0 .5 8 4 0 7.500Z" className="fill-asleep" />
               </marker>
-              {lines.map((line) => (
-                <path
-                  key={line.key}
-                  d={line.path}
-                  markerStart={`url(#${mark})`}
-                  markerEnd={`url(#${mark})`}
-                />
-              ))}
+              {lines.map((line) => {
+                const mine = line.from === near || line.to === near
+                return (
+                  <path
+                    key={line.key}
+                    d={line.path}
+                    markerEnd={`url(#${mark})`}
+                    strokeWidth="1.5"
+                    strokeDasharray="4 4"
+                    className={`transition-[stroke,opacity] ${mine ? 'stroke-text motion-safe:animate-flow' : near ? 'stroke-line-strong opacity-50' : 'stroke-asleep/45'}`}
+                  />
+                )
+              })}
             </svg>
             <ul aria-label={`Map of ${name}`}>
-              {boxes.map((box) => (
+              {boxes.map(({ key, item, x, y }) => (
                 <li
-                  key={box.key}
-                  className={`absolute flex items-center gap-3 rounded-md border bg-panel px-3 ${box.item.id === open && !box.domain ? 'border-text' : 'border-line-strong'} ${box.item.to ? 'hover:border-muted' : ''}`}
-                  style={{ left: box.x, top: box.y, ...size }}
+                  key={key}
+                  onPointerEnter={() => setPointed(item.id)}
+                  onPointerLeave={() => setPointed(undefined)}
+                  className={`absolute flex flex-col justify-between rounded-lg border bg-raised p-4 shadow-card transition-colors ${item.id === open ? 'border-text' : 'border-line-strong/70'} ${item.to ? 'hover:border-muted hover:bg-selected' : ''}`}
+                  style={{ left: x, top: y, ...size }}
                 >
-                  <Words box={box} />
+                  <Words item={item} more={more(item.id)} />
                 </li>
               ))}
             </ul>
             {/* The table below says the same in words. */}
             <div aria-hidden="true">
-              {lines
-                .filter((line) => line.envVars.length > 0)
-                .map(({ key, envVars, middle: [left, top] }) => (
-                  <span
-                    key={key}
-                    title={envVars.join(', ')}
-                    className="absolute flex max-w-32 -translate-1/2 gap-1 rounded-sm border border-line bg-page px-1.5 py-0.5 font-mono text-[11px] text-muted"
-                    style={{ left, top }}
-                  >
-                    <span className="truncate">{envVars[0]}</span>
-                    {envVars.length > 1 && <span>+{envVars.length - 1}</span>}
-                  </span>
-                ))}
+              {lines.map(({ key, from, to, envVars, middle: [left, top] }) => (
+                <span
+                  key={key}
+                  title={envVars.join(', ')}
+                  className={`absolute flex max-w-28 -translate-1/2 gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors ${from === near || to === near ? 'border-line-strong bg-selected text-text' : 'border-line bg-panel text-muted'}`}
+                  style={{ left, top }}
+                >
+                  <span className="truncate">{envVars[0]}</span>
+                  {envVars.length > 1 && <span>+{envVars.length - 1}</span>}
+                </span>
+              ))}
             </div>
           </div>
         </div>
+      </div>
+      <div className="absolute top-4 left-4 flex flex-col divide-y divide-line overflow-hidden rounded-md border border-line-strong/70 bg-raised shadow-card">
+        <Tool label="Larger" icon={Plus} use={() => setChosen(clamp(zoom + 0.15))} />
+        <Tool label="Smaller" icon={Minus} use={() => setChosen(clamp(zoom - 0.15))} />
+        <Tool label="Fit" icon={Maximize} use={() => setChosen(undefined)} />
       </div>
     </div>
   )
 }
 
-function Words({ box: { item, domain } }: { box: Box }) {
-  const Icon = domain ? Globe : ICONS[item.kind]
+function Tool({ label, icon: Icon, use }: { label: string; icon: typeof Plus; use: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      className="grid size-9 cursor-pointer place-items-center text-muted -outline-offset-2 transition-colors hover:bg-selected hover:text-text"
+      onClick={use}
+    >
+      <Icon size={16} />
+    </button>
+  )
+}
+
+function Words({ item, more }: { item: Item; more: More }) {
+  const state = stateOf(item, more)
+  const { deploy } = more
+  const now = useNow()
   return (
     <>
-      <Icon size={18} className="shrink-0 text-muted" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <ItemLink item={item} className="truncate font-medium after:absolute after:inset-0">
-          {domain ? domain.name : item.name}
-        </ItemLink>
-        {domain ? (
-          <span className="truncate text-muted">Domain ({domain.status})</span>
-        ) : item.status ? (
-          <Status quiet look={item.status.look}>
-            {item.status.word}
-          </Status>
-        ) : (
-          <span className="truncate text-muted">{item.what}</span>
-        )}
+      <span className="flex items-center gap-3">
+        <Tile of={markOf(item, more)} />
+        <span className="min-w-0 flex-1 leading-snug">
+          <ItemLink
+            item={item}
+            className="block truncate text-base font-semibold after:absolute after:inset-0 after:rounded-lg"
+          >
+            {item.name}
+          </ItemLink>
+          <span className="block truncate text-muted">{lineOf(item, more)}</span>
+        </span>
       </span>
+      {state && (
+        <StateLine look={state.look} word={state.word}>
+          {deploy && ago(deploy.live_at ?? deploy.created_at, now)}
+        </StateLine>
+      )}
     </>
   )
+}
+
+/** The ground moves with the mouse, as on other maps. Fingers and the keyboard scroll as always. */
+function useDrag() {
+  const from = useRef<{ x: number; y: number; left: number; top: number }>(undefined)
+  return {
+    onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      const element = event.currentTarget
+      if (event.pointerType !== 'mouse' || event.button !== 0) return
+      if ((event.target as Element).closest('li')) return
+      from.current = {
+        x: event.clientX,
+        y: event.clientY,
+        left: element.scrollLeft,
+        top: element.scrollTop,
+      }
+      element.setPointerCapture(event.pointerId)
+    },
+    onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      const start = from.current
+      if (!start) return
+      event.currentTarget.scrollTo(
+        start.left - event.clientX + start.x,
+        start.top - event.clientY + start.y,
+      )
+    },
+    onPointerUp: () => {
+      from.current = undefined
+    },
+    onPointerCancel: () => {
+      from.current = undefined
+    },
+  }
 }

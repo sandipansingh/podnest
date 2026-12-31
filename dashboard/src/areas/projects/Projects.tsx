@@ -7,6 +7,7 @@ import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
+import { Tile } from '../../ui/Tile'
 import { useProjects, useRefresh, useServices } from './data'
 
 export default function Projects() {
@@ -53,7 +54,7 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
   const apps = services?.filter((one) => one.kind === 'app') ?? []
   const live = apps.filter((one) => one.live_deploy_id).length
   return (
-    <Card to={`/projects/${project.id}`} title={project.name}>
+    <Card to={`/projects/${project.id}`} title={project.name} icon={<Tile name={project.name} />}>
       <span>
         {services && `${services.length} ${services.length === 1 ? 'service' : 'services'}`}
       </span>

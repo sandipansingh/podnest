@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, type LucideIcon, Menu, Settings, X } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { ArrowLeft, LogOut, type LucideIcon, Menu, Search, Settings, X } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { type Area, areas } from '../areas'
 import { Load, Problem } from '.'
@@ -9,6 +9,8 @@ import { Logo } from './branding'
 import { UndoNotice } from './changes'
 import { Bar } from './Trail'
 import { closeUndo } from './undo'
+
+const Jump = lazy(() => import('./Jump').then((all) => ({ default: all.Jump })))
 
 const linked = (nav: Area['nav']) => areas.filter((area) => area.nav === nav)
 const settings = linked('settings')
@@ -24,13 +26,25 @@ export function Frame({ children }: { children: ReactNode }) {
   const open = openOn === path
   const [trail, setTrail] = useState<HTMLElement | null>(null)
   const [title, setTitle] = useState<HTMLElement | null>(null)
-  const bar = useMemo(() => ({ trail, title }), [trail, title])
+  const [actions, setActions] = useState<HTMLElement | null>(null)
+  const bar = useMemo(() => ({ trail, title, actions }), [trail, title, actions])
+  const [searching, setSearching] = useState(false)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setSearching(true)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
       <aside
-        className={`flex shrink-0 flex-col border-line bg-panel max-md:border-b md:sticky md:top-0 md:h-dvh md:w-56 md:border-r ${open ? 'max-md:min-h-dvh' : ''}`}
+        className={`flex shrink-0 flex-col border-line bg-panel max-md:border-b md:sticky md:top-0 md:h-dvh md:w-60 md:border-r ${open ? 'max-md:min-h-dvh' : ''}`}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between px-4">
+        <div className="flex h-14 shrink-0 items-center justify-between px-5">
           <Link to="/projects">
             <Logo className="h-6" />
           </Link>
@@ -47,22 +61,42 @@ export function Frame({ children }: { children: ReactNode }) {
         <div
           className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 ${open ? '' : 'max-md:hidden'}`}
         >
+          <button
+            type="button"
+            className="flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-md border border-line-strong/60 bg-page px-3 text-muted transition-colors hover:border-line-strong hover:text-text"
+            onClick={() => setSearching(true)}
+          >
+            <Search size={16} />
+            Search
+            <kbd
+              aria-hidden="true"
+              className="ml-auto rounded-sm border border-line-strong/60 bg-raised px-1.5 font-sans text-[11px]"
+            >
+              {/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}
+            </kbd>
+          </button>
           {inSettings ? <SettingsMenu /> : <MainMenu />}
           {me.data && <Account name={me.data.name} link={!inSettings} />}
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="z-10 flex h-12 shrink-0 items-center border-b border-line bg-page px-6 whitespace-nowrap md:sticky md:top-0">
+        <div className="z-10 flex h-14 shrink-0 items-center border-b border-line bg-page/85 px-6 whitespace-nowrap backdrop-blur-md max-md:px-4 md:sticky md:top-0">
           <div ref={setTrail} className="contents" />
-          <div ref={setTitle} className="truncate" />
+          <div ref={setTitle} className="truncate font-medium" />
+          <div ref={setActions} className="ml-auto flex shrink-0 items-center gap-2 pl-4" />
         </div>
-        <main className="mx-auto w-full max-w-7xl p-6">
+        <main className="mx-auto w-full max-w-[100rem] p-6 max-md:p-4">
           <Bar value={bar}>
             <Load query={me}>{() => children}</Load>
           </Bar>
         </main>
       </div>
       {me.data && <UndoNotice />}
+      {searching && me.data && (
+        <Suspense>
+          <Jump close={() => setSearching(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -95,7 +129,7 @@ function SettingsMenu() {
       <nav aria-label="Settings" className="flex flex-1 flex-col gap-4">
         {groups.map((group) => (
           <div key={group} className="flex flex-col gap-0.5">
-            <p className="px-3 py-1 text-muted">{group}</p>
+            <p className="px-3 py-1.5 text-[13px] text-asleep/70">{group}</p>
             {settings
               .filter((area) => area.group === group)
               .map((area) => (
@@ -115,11 +149,11 @@ function Item(props: { to: string; icon?: LucideIcon | undefined; children: stri
   return (
     <Link
       to={props.to}
-      className="flex items-center gap-3 rounded-sm px-3 py-1.5 -outline-offset-2"
+      className="flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
       activeProps={{ className: 'bg-selected text-text' }}
-      inactiveProps={{ className: 'text-muted hover:text-text' }}
+      inactiveProps={{ className: 'text-muted hover:bg-raised hover:text-text' }}
     >
-      {Icon && <Icon size={16} className="shrink-0" />}
+      {Icon && <Icon size={17} className="shrink-0" />}
       {props.children}
     </Link>
   )
@@ -138,22 +172,30 @@ function Account({ name, link }: { name: string; link: boolean }) {
   })
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3">
-      <div className="flex items-center justify-between gap-2 px-3">
-        <div className="min-w-0">
-          <p className="truncate">{name}</p>
+      <div className="flex items-center gap-3 px-1">
+        <span
+          aria-hidden="true"
+          className="grid size-8 shrink-0 place-items-center rounded-full border border-line-strong bg-selected font-semibold"
+        >
+          {name.slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="truncate font-medium">{name}</p>
           {link && (
-            <Link to="/account" className="text-muted hover:text-text">
+            <Link to="/account" className="text-[13px] text-muted hover:text-text">
               Your account
             </Link>
           )}
         </div>
         <button
           type="button"
-          className="shrink-0 cursor-pointer text-muted hover:text-text disabled:opacity-50"
+          aria-label="Sign out"
+          title="Sign out"
+          className="shrink-0 cursor-pointer rounded-md p-2 text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-50"
           disabled={signOut.isPending}
           onClick={() => signOut.mutate({})}
         >
-          Sign out
+          <LogOut size={16} />
         </button>
       </div>
       <Problem error={signOut.error} />

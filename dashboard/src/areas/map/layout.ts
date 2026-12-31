@@ -1,24 +1,23 @@
 import type { Item } from './facts'
 
-type Domain = Item['domains'][number]
-
-export type Box = { key: string; x: number; y: number } & (
-  { item: Item; domain?: undefined } | { item: Item; domain: Domain }
-)
+export type Box = { key: string; item: Item; x: number; y: number }
 
 export type Line = {
   key: string
+  /** The IDs of both ends. */
+  from: string
+  to: string
   path: string
   /** The env vars that make the connection, and where their names stand. */
   envVars: string[]
   middle: Point
 }
 
-const size = { width: 208, height: 64 }
+const size = { width: 244, height: 120 }
 // Between two columns stands the name of an env var.
-const gap = { x: 128, y: 24 }
-const PER_ROW = 5
-const ROW_GAP = 24
+const gap = { x: 104, y: 32 }
+const PER_ROW = 4
+const ROW_GAP = 28
 const NAME_HEIGHT = 26
 
 /** A place in a column that keeps a long line away from the boxes there. */
@@ -26,8 +25,7 @@ type Bend = { key: string; x: number; y: number; bend: true }
 type Slot = Box | Bend
 
 /**
- * Says where everything stands. From left to right: domains, the services they lead to, and what
- * those use. What has no connection stands in rows below.
+ * Says where everything stands. From left to right: who uses something, and what is used. What has no connection stands in rows below.
  */
 export function layout(items: Item[]) {
   const shown = new Set(items.map((item) => item.id))
@@ -35,8 +33,7 @@ export function layout(items: Item[]) {
     items.map((item) => [item.id, item.uses.map(({ id }) => id).filter((id) => shown.has(id))]),
   )
   const used = new Set([...uses.values()].flat())
-  const joined = (item: Item) =>
-    item.domains.length > 0 || used.has(item.id) || uses.get(item.id)!.length > 0
+  const joined = (item: Item) => used.has(item.id) || uses.get(item.id)!.length > 0
   const connected = items.filter(joined)
 
   const depth = depths(connected, uses, used)
@@ -47,23 +44,18 @@ export function layout(items: Item[]) {
   }
   const columnOf = new Map<string, number>()
   for (const item of connected) {
-    columnOf.set(item.id, depth.get(item.id)! + 1)
+    columnOf.set(item.id, depth.get(item.id)!)
     add({ key: item.id, item, x: 0, y: 0 }, columnOf.get(item.id)!)
-    for (const domain of item.domains) {
-      columnOf.set(domain.id, 0)
-      add({ key: domain.id, item, domain, x: 0, y: 0 }, 0)
-    }
   }
 
   // Each line as the keys it passes, and for each key the ones to its left.
   const left = new Map<string, string[]>()
   const routes = connected
-    .flatMap((item) => [
-      ...item.domains.map((domain) => [domain.id, item.id, []] as const),
-      ...item.uses
+    .flatMap((item) =>
+      item.uses
         .filter(({ id }) => shown.has(id))
         .map(({ id, envVars }) => [item.id, id, envVars] as const),
-    ])
+    )
     .map(([from, to, envVars]) => {
       const key = `${from} ${to}`
       // In a circle, a line can also lead back to the left.
@@ -79,10 +71,9 @@ export function layout(items: Item[]) {
       for (const [i, stop] of stops.entries()) {
         if (i > 0) left.set(stop, [...(left.get(stop) ?? []), stops[i - 1]!])
       }
-      return { key, back, stops, envVars: [...envVars] }
+      return { key, from, to, back, stops, envVars: [...envVars] }
     })
 
-  // An empty column, as without domains, takes no space.
   const filled = columns.filter((column) => column.length > 0)
   const at = new Map<string, Slot>()
   let height = 0
@@ -114,9 +105,9 @@ export function layout(items: Item[]) {
     }))
   const boxes: Box[] = [...filled.flatMap((column) => column.filter(isBox)), ...rest]
   boxes.sort((a, b) => a.x - b.x || a.y - b.y)
-  const lines = routes.map(({ key, back, stops, envVars }): Line => {
+  const lines = routes.map(({ key, from, to, back, stops, envVars }): Line => {
     const slots = stops.map((stop) => at.get(stop)!)
-    return { key, envVars, ...draw(slots, back) }
+    return { key, from, to, envVars, ...draw(slots, back) }
   })
   spread(lines)
   return {

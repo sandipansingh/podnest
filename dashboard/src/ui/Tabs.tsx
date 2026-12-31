@@ -3,10 +3,12 @@ import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 const row = 'flex gap-1 overflow-x-auto border-b border-line'
+// The filled part and the line below it are apart, as the line belongs to the row.
 const tab =
-  'flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 -outline-offset-2 whitespace-nowrap'
-const chosen = 'border-text text-text'
-const other = 'cursor-pointer border-transparent text-muted hover:text-text'
+  'relative mb-1.5 flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap -outline-offset-2 transition-colors'
+const chosen =
+  'bg-selected text-text after:absolute after:inset-x-0 after:-bottom-1.5 after:h-0.5 after:bg-text'
+const other = 'cursor-pointer text-muted hover:bg-raised hover:text-text'
 
 /** Tabs that are pages with their own address. */
 export function Tabs(props: {
@@ -24,7 +26,7 @@ export function Tabs(props: {
   children?: ReactNode
 }) {
   return (
-    <nav aria-label={props.label} className={row}>
+    <nav aria-label={props.label} className={`-mx-6 px-6 max-md:-mx-4 max-md:px-4 ${row}`}>
       {props.tabs.map(({ to, title, icon: Icon, search, active }) => (
         <Link
           key={`${to} ${title}`}
@@ -37,7 +39,7 @@ export function Tabs(props: {
           inactiveProps={{ className: other }}
         >
           {Icon && <Icon size={16} />}
-          {title}
+          <span className="first-letter:uppercase inline-block">{title}</span>
         </Link>
       ))}
       {props.children}
@@ -66,7 +68,7 @@ export function Choices<Id extends string>(props: {
           onClick={() => props.choose(id)}
         >
           {Icon && <Icon size={16} />}
-          {title}
+          <span className="first-letter:uppercase inline-block">{title}</span>
         </button>
       ))}
       {props.children}
