@@ -335,11 +335,6 @@ impl World {
         info.peer_certificate().map(<[u8]>::to_vec)
     }
 
-    /// The name of Caddy's container.
-    pub fn caddy(&self) -> String {
-        format!("{}-caddy", self.id)
-    }
-
     async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
         let (browser, site) = self.browser(host)?;
         browser.get(format!("{site}{path}")).send().await
