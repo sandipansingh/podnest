@@ -1,6 +1,7 @@
 //! Stops, starts and restarts the live version of an app, after a person asked for it.
 
 use podnest_actions::areas::{
+    app_sleep,
     backups::refuse_while_going_back,
     deploys::{POWER, is_stopped},
     services::Found,
@@ -31,6 +32,11 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
         found => found?,
     };
     let Some(live) = found.service.live_deploy_id.clone() else { return Ok(()) };
+    // Whatever a person asked for, it is not to sleep. Its time without visitors starts again.
+    let tx = engine.cx.db.begin_write().await?;
+    app_sleep::set_asleep(&tx, service_id, false).await?;
+    app_sleep::count_again(&tx, service_id, engine.cx.clock.now_ms()).await?;
+    tx.commit().await?;
     let server = &found.service.server_id;
     let stopped = is_stopped(db, service_id).await?;
     if stopped {

@@ -38,6 +38,7 @@ use crate::{
 pub struct PreviewsState {
     pub on: bool,
     pub branches: Branches,
+    pub comments: bool,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -48,20 +49,24 @@ pub struct SetPreviews {
     /// For each pull request.
     pub on: Option<bool>,
     pub branches: Option<Branches>,
+    /// Whether a comment on each pull request says where its preview is.
+    #[serde(default)]
+    pub comments: Option<bool>,
 }
 
 impl SetPreviews {
     pub fn of_pulls(service_id: impl Into<String>, on: bool) -> Self {
-        Self { service_id: service_id.into(), on: Some(on), branches: None }
+        Self { service_id: service_id.into(), on: Some(on), branches: None, comments: None }
     }
 
     pub fn of_branches(service_id: impl Into<String>, branches: Branches) -> Self {
-        Self { service_id: service_id.into(), on: None, branches: Some(branches) }
+        Self { service_id: service_id.into(), on: None, branches: Some(branches), comments: None }
     }
 
     fn after(&self, before: &Wanted) -> Result<Wanted> {
         let mut after = before.clone();
         after.pulls = self.on.unwrap_or(before.pulls);
+        after.comments = self.comments.unwrap_or(before.comments);
         if let Some(new) = &self.branches {
             after.branches = new.clone();
             for name in &mut after.branches.names {
@@ -142,9 +147,11 @@ impl Action for SetPreviews {
             service_id: self.service_id.clone(),
             on: Some(before.pulls),
             branches: Some(before.branches),
+            comments: Some(before.comments),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
-        Ok((PreviewsState { on: after.pulls, branches: after.branches }, undo))
+        let Wanted { pulls: on, branches, comments } = after;
+        Ok((PreviewsState { on, branches, comments }, undo))
     }
 }
 
@@ -438,7 +445,7 @@ impl UpdatePreview {
             kind: Set(service.kind),
             name: Set(service.name.clone()),
             slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
-            settings: Set(one_copy(&service.settings)),
+            settings: Set(for_preview(&service.settings)),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -709,9 +716,13 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     Ok(())
 }
 
-/// A preview has few visitors, and strangers can open many of them.
-fn one_copy(settings: &Json) -> Json {
+/// A preview has few visitors, and strangers can open many of them. It shows a branch, so it never
+/// uses a pasted Dockerfile, which is sealed for its app alone.
+fn for_preview(settings: &Json) -> Json {
     let mut settings = settings.clone();
+    if let Some(all) = settings.0.as_object_mut() {
+        all.remove("dockerfile");
+    }
     if settings.0.get("copies").is_some() {
         settings.0["copies"] = json!(1);
     }
@@ -729,7 +740,7 @@ async fn follow(
 ) -> Result<bool> {
     let from = &original.service;
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
-    let settings = one_copy(&from.settings);
+    let settings = for_preview(&from.settings);
     let grows = limits::grows(&copy.service.settings.0, &settings.0);
     let mut service = copy.service.clone().into_active_model();
     service.settings = Set(settings);
@@ -787,13 +798,25 @@ pub(super) async fn copy_vars(
     all.extend(own);
     // Nobody can see here where such a value leads, and it is read again at each deploy.
     all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
-    let swap = Swap::find(cx, tx, &details.copy_id).await?;
+    let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
     // The original's databases stay in its environment, where a preview cannot reach them. Only the
     // one that the preview has a copy of has another place to lead to.
+    let mut hidden = Vec::new();
+    for (scope, id) in [
+        (ScopeType::Project, &original.place.project.id),
+        (ScopeType::Team, &original.place.project.team_id),
+    ] {
+        hidden.extend(vars_of(tx, scope, id).await?.into_iter().map(|var| var.name));
+    }
     all.retain_mut(|var| {
         let Some(id) = &var.database_id else { return true };
         var.database_id = swap.as_ref().and_then(|swap| swap.own_instead_of(id));
-        var.database_id.is_some()
+        if var.database_id.is_none() {
+            var.database_part = None;
+        }
+        // Without this one, the preview would see one of the project or team that the app never
+        // sees. So it stays, with no value.
+        var.database_id.is_some() || hidden.contains(&var.name)
     });
     if let Some(swap) = &swap {
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;

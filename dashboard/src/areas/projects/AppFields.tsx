@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select, TextArea } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { PastedBuild } from './PastedDockerfile'
+import { PrivateSubmodules } from './PrivateSubmodules'
 import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
@@ -11,6 +13,10 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'stage',
+  'install_command',
+  'build_command',
+  'output_dir',
   'patch',
   'reach',
   'start_command',
@@ -30,32 +36,41 @@ type Props = {
   settings?: Partial<AppSettings>
   error: unknown
   builds: boolean
+  /** From a pasted Dockerfile, so there is no other way to build it. */
+  pasted?: boolean
   teamId: string
   /** Only once it is saved. */
   app?: SavedApp
 }
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
+export function AppFields({ settings = {}, error, builds, pasted, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
   const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
-          <Build build={settings.build ?? { method: 'auto' }} error={error} />
+          {pasted ? (
+            <PastedBuild settings={settings} error={error} />
+          ) : (
+            <Build settings={settings} error={error} />
+          )}
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
+            {!pasted && <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />}
           </div>
-          <div className="@xl:col-span-2">
-            <TextArea
-              label="Patch"
-              name="patch"
-              defaultValue={settings.patch ?? ''}
-              hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
-              error={error}
-            />
-          </div>
+          {!pasted && (
+            <div className="@xl:col-span-2">
+              <TextArea
+                label="Patch"
+                name="patch"
+                defaultValue={settings.patch ?? ''}
+                hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+                error={error}
+              />
+            </div>
+          )}
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
@@ -192,7 +207,8 @@ function Copies({ saved, reach, error }: { saved: number; reach: Reach; error: u
   )
 }
 
-function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+function Build({ settings, error }: { settings: Partial<AppSettings>; error: unknown }) {
+  const build = settings.build ?? { method: 'auto' }
   const [method, setMethod] = useState<string>(build.method)
   const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
   return (
@@ -212,24 +228,70 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
-        <Field
-          key="dockerfile"
-          label="Path of the Dockerfile"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'Dockerfile'}
-          error={error}
-        />
+        <>
+          <Field
+            key="dockerfile"
+            label="Path of the Dockerfile"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'Dockerfile'}
+            error={error}
+          />
+          <Field
+            label="Stage"
+            name="stage"
+            autoCapitalize="none"
+            defaultValue={(build.method === 'dockerfile' && build.stage) || ''}
+            hint="Stops at this stage of the Dockerfile, the name after AS. Empty means the last one."
+            error={error}
+          />
+        </>
       )}
       {method === 'static' && (
-        <Field
-          key="static"
-          label="Folder with the files"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'dist'}
-          error={error}
-        />
+        <>
+          <Field
+            key="static"
+            label="Folder with the files"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'dist'}
+            error={error}
+          />
+          <Check
+            name="single_page"
+            defaultChecked={build.method === 'static' && (build.single_page ?? false)}
+            label="Single-page app"
+            hint="Pages without a file of their own, such as /about, open index.html instead of an error."
+          />
+        </>
+      )}
+      {['auto', 'railpack', 'nixpacks'].includes(method) && (
+        <>
+          <Field
+            label="Install command"
+            name="install_command"
+            autoCapitalize="none"
+            defaultValue={settings.install_command ?? ''}
+            hint="Such as npm ci. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Build command"
+            name="build_command"
+            autoCapitalize="none"
+            defaultValue={settings.build_command ?? ''}
+            hint="Such as npm run build. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Output folder"
+            name="output_dir"
+            autoCapitalize="none"
+            defaultValue={settings.output_dir ?? ''}
+            hint="Only for a website, such as dist. Podnest then serves the files in it, and no program runs."
+            error={error}
+          />
+        </>
       )}
     </>
   )
@@ -248,19 +310,12 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
       <Field
         label="Branch"
         name="branch"
-        list="branches"
+        suggestions={branches}
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
-      <datalist id="branches">
-        {branches.map((branch) => (
-          <option key={branch} value={branch}>
-            {branch}
-          </option>
-        ))}
-      </datalist>
       <Field
         label={`Folder of the ${noun}`}
         name="root_dir"

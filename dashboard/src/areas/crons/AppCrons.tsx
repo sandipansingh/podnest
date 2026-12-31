@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { useCan } from '../../api/access'
 import type { Project, Service } from '../../api/schema'
+import { Commands } from '../commands/Commands'
 import { Crons } from './Crons'
 
 /** The scheduled jobs of an app or a Compose project, inside its page. */
@@ -19,6 +20,7 @@ export default function AppCrons({ app, project }: { app: Service; project: Proj
         mayChange={can('services.update', place)}
         maySeeRuns={can('logs.read', place)}
       />
+      {app.kind === 'app' && can('services.terminal', place) && <Commands app={app} />}
       {can('servers.run') && (
         <section className="flex flex-col gap-3">
           <h2 className="font-medium">Commands on the server itself</h2>

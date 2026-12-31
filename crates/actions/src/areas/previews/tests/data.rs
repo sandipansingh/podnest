@@ -484,7 +484,8 @@ async fn an_app_that_is_connected_leads_its_previews_to_the_copy() {
             let row = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
             open_env(&shop.cx, &row.unwrap()).unwrap()
         };
-        let env = of(&shop.deploys().await[0].id).await;
+        let mut env = of(&shop.deploys().await[0].id).await;
+        env.remove(NUMBER);
         assert_eq!(env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "PGHOST"]);
         let to = |id: &str, part| Some(FromDatabase { database_id: id.into(), part });
         assert_eq!(env["DATABASE_URL"].database, to(&own, DatabasePart::Url));
@@ -492,8 +493,9 @@ async fn an_app_that_is_connected_leads_its_previews_to_the_copy() {
         assert!(env["DATABASE_URL"].secret && env["DATABASE_URL"].value.expose().is_empty());
         // The deploy of the preview may read it, and gets the login of its own one.
         let slug = shop.service(&own).await.slug;
-        for value in env.values() {
-            let read = read_part(&shop.cx, &copy, value.database.as_ref().unwrap()).await;
+        for name in ["DATABASE_URL", "PGHOST"] {
+            let from = env[name].database.as_ref().unwrap();
+            let read = read_part(&shop.cx, &copy, from).await;
             let read = read.unwrap();
             assert!(read.expose().contains(&slug), "{}", read.expose());
             assert!(!read.expose().contains("p%2541"), "{}", read.expose());

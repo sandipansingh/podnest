@@ -63,6 +63,8 @@ pub struct Rules {
     pub headers: BTreeMap<String, String>,
     /// Where visitors of a path go instead. The first that fits wins.
     pub redirects: Vec<Redirect>,
+    /// Texts get smaller on their way to visitors.
+    pub compress: bool,
     pub login: Option<Login>,
 }
 
@@ -109,6 +111,8 @@ pub struct Shown {
     /// Rows from before it existed do not have it.
     #[serde(default)]
     pub redirects: Vec<Redirect>,
+    #[serde(default)]
+    pub compress: bool,
     pub login: Option<ShownLogin>,
 }
 
@@ -133,16 +137,28 @@ impl Shown {
             "headers": self.headers,
             "login": self.login,
         });
-        // An undo from before redirects existed compares with a record without them.
+        // An undo from before these existed compares with a record without them.
         if !self.redirects.is_empty() {
             all["redirects"] = json!(self.redirects);
+        }
+        if self.compress {
+            all["compress"] = json!(true);
         }
         all
     }
 
     fn with(self, login: Option<Login>) -> Rules {
-        let Self { maintenance, pages, allow_ips, block_ips, headers, redirects, login: _ } = self;
-        Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, login }
+        let Self {
+            maintenance,
+            pages,
+            allow_ips,
+            block_ips,
+            headers,
+            redirects,
+            compress,
+            login: _,
+        } = self;
+        Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login }
     }
 }
 
@@ -253,10 +269,11 @@ async fn save(cx: &Cx, tx: &WriteTx, service_id: &str, rules: Rules) -> Result<(
 }
 
 fn show(rules: Rules) -> Shown {
-    let Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, login } = rules;
+    let Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login } =
+        rules;
     let login =
         login.map(|login| ShownLogin { version: login.version(), username: login.username });
-    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, login }
+    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login }
 }
 
 /// Changes the rules of a service. What is `None` stays, and a list replaces the whole list.
@@ -270,6 +287,8 @@ pub struct ChangeSiteRules {
     pub headers: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub redirects: Option<Vec<Redirect>>,
+    #[serde(default)]
+    pub compress: Option<bool>,
     /// `Some(None)` lets people in without a password.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub login: Option<Option<Login>>,
@@ -292,6 +311,7 @@ impl ChangeSiteRules {
             block_ips: None,
             headers: None,
             redirects: None,
+            compress: None,
             login: None,
         }
     }
@@ -325,6 +345,7 @@ impl ChangeSiteRules {
                 Some(new) => redirects::check(new, hosts)?,
                 None => now.redirects,
             },
+            compress: self.compress.unwrap_or(now.compress),
             login: self.login.clone().unwrap_or(now.login),
         })
     }
@@ -384,6 +405,12 @@ impl Action for ChangeSiteRules {
         if before.block_ips.iter().any(|ip| !after.block_ips.contains(ip)) {
             warnings.push("Some IP addresses are no longer blocked.");
         }
+        if after.compress && !before.compress {
+            warnings.push(
+                "Where a page shows a secret next to text that somebody else wrote, its size can \
+                 help to guess the secret.",
+            );
+        }
         let mut warnings: Vec<_> = warnings.into_iter().map(str::to_owned).collect();
         let new = after.redirects.iter().filter(|new| !before.redirects.contains(new));
         let away: BTreeSet<_> = new.filter_map(Redirect::other_host).collect();
@@ -427,6 +454,7 @@ impl Action for ChangeSiteRules {
             block_ips: self.block_ips.as_ref().map(|_| before.block_ips),
             headers: self.headers.as_ref().map(|_| before.headers),
             redirects: self.redirects.as_ref().map(|_| before.redirects),
+            compress: self.compress.map(|_| before.compress),
             login: self.login.as_ref().map(|_| before.login),
         };
         let undo = if lost {

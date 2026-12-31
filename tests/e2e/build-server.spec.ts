@@ -1,0 +1,47 @@
+import { expect, setUp, test } from './podnest.ts'
+
+test('a server only builds, and an app chooses to be built there', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/servers`)
+  await page.getByRole('link', { name: 'Add server' }).click()
+  const window = page.getByRole('dialog', { name: 'Add server' })
+  await window.getByLabel('Name', { exact: true }).fill('Berlin')
+  await window.getByLabel('Address', { exact: true }).fill('203.0.113.7')
+  await window.getByRole('button', { name: 'Continue' }).click()
+  await window.getByRole('link', { name: 'Open the server' }).click()
+
+  const summary = page.getByRole('region', { name: 'Summary' })
+  await expect(summary.getByText('Runs and builds apps')).toBeVisible()
+  const tabs = page.getByRole('navigation', { name: 'Parts of the server' })
+  await tabs.getByRole('link', { name: 'Settings' }).click()
+  await page.getByLabel('Builds apps').uncheck()
+  await page.getByLabel('Runs apps, databases and other services').uncheck()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText(/Choose .run., .build. or both/)).toBeVisible()
+  await page.getByLabel('Builds apps').check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('The server was changed.')).toBeVisible()
+  await tabs.getByRole('link', { name: 'Overview' }).click()
+  await expect(summary.getByText('Builds apps', { exact: true })).toBeVisible()
+
+  await page.goto(`${podnest.url}/projects`)
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Shop')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('link', { name: 'New app' }).first().click()
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('https://git.example.com/web.git')
+  const place = page.getByLabel('Where to build')
+  await expect(place).toHaveValue('server')
+  await expect(place.getByRole('option')).toHaveText([
+    'On Podnest’s own server',
+    'On a build server',
+  ])
+  await place.selectOption('build_server')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+  const parts = page.getByRole('navigation', { name: 'Parts' })
+  await parts.getByRole('link', { name: 'Settings' }).click()
+  await expect(place).toHaveValue('build_server')
+  await expect(page.getByText('needs the same kind of processor')).toBeVisible()
+})

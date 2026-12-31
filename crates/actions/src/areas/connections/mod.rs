@@ -346,7 +346,7 @@ impl Action for DeleteConnection {
             .count(&**tx)
             .await?
             + projects_with_registry(tx, &self.id).await?
-            + used_as_base(tx, &self.id).await?;
+            + used_in_settings(tx, &self.id).await?;
         let values = env_vars::Entity::find()
             .filter(env_vars::Column::ConnectionId.eq(&self.id))
             .count(&**tx)
@@ -404,15 +404,15 @@ impl Action for DeleteConnection {
     }
 }
 
-/// How many apps build on private images through this connection.
-async fn used_as_base(tx: &WriteTx, id: &str) -> Result<u64> {
+/// How many apps get private base images or submodules through this connection.
+async fn used_in_settings(tx: &WriteTx, id: &str) -> Result<u64> {
     let apps = services::Entity::find()
         .filter(services::Column::Kind.eq(ServiceKind::App))
         .all(&**tx)
         .await?;
     let uses = |app: &&services::Model| {
-        let images = app.settings.0["base_images"].as_array();
-        images.into_iter().flatten().any(|image| image["connection_id"] == id)
+        let named = ["base_images", "submodules"].map(|name| app.settings.0[name].as_array());
+        named.into_iter().flatten().flatten().any(|one| one["connection_id"] == id)
     };
     Ok(apps.iter().filter(uses).count() as u64)
 }

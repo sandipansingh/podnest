@@ -70,9 +70,21 @@ test('an alert says what is wrong, also when the name is not known', () => {
     'The Cloudflare Tunnel is away',
   )
   expect(describeAlert({ ...alert, rule: 'app.crashing' }, 'Shop')).toBe('Shop keeps crashing')
+  expect(describeAlert({ ...alert, rule: 'app.disk_almost' }, 'Shop')).toBe(
+    'Shop almost reached its disk space',
+  )
+  expect(describeAlert({ ...alert, rule: 'app.disk_reached' }, 'Shop')).toBe(
+    'Shop uses too much disk space',
+  )
+  expect(describeAlert({ ...alert, rule: 'app.disk_reached', state: 'closed' }, undefined)).toBe(
+    'An app used too much disk space',
+  )
   const backup = { ...alert, rule: 'backup.failed' }
   expect(describeAlert({ ...backup, service_id: 'svc_1' }, 'Shop')).toBe('The backup of Shop fails')
   expect(describeAlert(backup, undefined)).toBe('The backup of Podnest itself fails')
+  expect(describeAlert({ ...backup, rule: 'backup.failed:db' }, 'Shop')).toBe(
+    'The backup of db in Shop fails',
+  )
   expect(describeAlert({ ...alert, rule: 'new.rule' }, 'Berlin')).toBe('new.rule: Berlin')
 })
 

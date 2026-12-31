@@ -2,6 +2,7 @@ import { Link, useParams } from '@tanstack/react-router'
 import {
   Calendar,
   Eye,
+  FileText,
   GitCommitHorizontal,
   type LucideIcon,
   Timer,
@@ -20,6 +21,7 @@ import { BarActions, Trail } from '../../ui/Trail'
 import { clean } from '../logs/clean'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
+import { VersionDockerfile } from '../projects/PastedDockerfile'
 import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
 import { GoBack } from './GoBack'
@@ -159,14 +161,16 @@ function Strip(props: {
         </Fact>
       ),
     },
-    {
-      title: 'Commit',
-      value: (
-        <Fact icon={GitCommitHorizontal}>
-          {deploy.commit_sha || deploy.branch ? <Commit deploy={deploy} /> : 'Not known'}
-        </Fact>
-      ),
-    },
+    deploy.pasted
+      ? { title: 'Made from', value: <Fact icon={FileText}>A pasted Dockerfile</Fact> }
+      : {
+          title: 'Commit',
+          value: (
+            <Fact icon={GitCommitHorizontal}>
+              {deploy.commit_sha || deploy.branch ? <Commit deploy={deploy} /> : 'Not known'}
+            </Fact>
+          ),
+        },
   ]
   return <Facts facts={facts} />
 }
@@ -202,6 +206,13 @@ function Actions(props: {
   const [asking, setAsking] = useState(false)
   const path = { params: { path: { id: deploy.id } } }
   const again = useStartDeploy()
+  const pasted = service.source?.kind === 'inline'
+  const start = (no_cache: boolean) =>
+    again.mutate({
+      params: { path: { id: service.id } },
+      // A pasted Dockerfile has no commits, also if an older version came from Git.
+      body: { commit_sha: (!pasted && deploy.commit_sha) || null, ...(no_cache && { no_cache }) },
+    })
   const stop = api.useMutation('post', '/deploys/{id}/cancel', {
     // Also if it was refused, because then the deploy is already over.
     onSettled: refresh,
@@ -223,15 +234,26 @@ function Actions(props: {
           <Button
             look={deploy.state === 'ready' ? 'go-soft' : 'go'}
             disabled={again.isPending}
-            onClick={() =>
-              again.mutate({
-                params: { path: { id: service.id } },
-                body: { commit_sha: deploy.commit_sha ?? null },
-              })
-            }
+            onClick={() => start(false)}
           >
             Deploy again
           </Button>
+        )}
+        {service.source &&
+          service.source.kind !== 'image' &&
+          !isRunning(deploy) &&
+          can('deploys.create', place) && (
+            <Button
+              aria-label="Build again without cache"
+              title="Makes everything again, instead of using what earlier builds left"
+              disabled={again.isPending}
+              onClick={() => start(true)}
+            >
+              Without cache
+            </Button>
+          )}
+        {deploy.pasted && can('services.update', place) && (
+          <VersionDockerfile app={service} deployId={deploy.id} number={deploy.number} />
         )}
         {mayGoBack && (
           <Button

@@ -16,7 +16,7 @@ inventory::submit! {
                 "token",
                 "Access token",
                 "Create one in Forgejo under Settings, Applications. It needs to read your user \
-                 and to read and write repositories.",
+                 and to read and write repositories. For comments about previews, also to write issues.",
             ),
             Field::secret(
                 "hook_secret",
