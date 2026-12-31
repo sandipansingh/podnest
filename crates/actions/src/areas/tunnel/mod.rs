@@ -102,18 +102,19 @@ pub async fn wanted(cx: &Cx) -> Result<Option<Login>> {
     if is_on(row.as_ref()) { login(cx, row.as_ref()) } else { Ok(None) }
 }
 
-/// Whether it should be on, and how: `{"on": true, "through": "account"}`. It holds no secret.
+/// Whether it should be on, and how: `{"on": true, "through": "account", "mark": "tun_…"}`. It
+/// holds no secret. The mark is random, and tells two tokens apart.
 pub async fn describe(db: &impl ConnectionTrait) -> Result<Value> {
     let row = row(db, SETTING).await?;
     Ok(shown(row.and_then(|row| row.value).as_ref()))
 }
 
 fn shown(value: Option<&Json>) -> Value {
-    value.map_or_else(|| described(None), |value| value.0.clone())
+    value.map_or_else(|| described(None, None), |value| value.0.clone())
 }
 
-fn described(login: Option<&Login>) -> Value {
-    json!({ "on": login.is_some(), "through": login.map(Login::kind) })
+fn described(login: Option<&Login>, mark: Option<&str>) -> Value {
+    json!({ "on": login.is_some(), "through": login.map(Login::kind), "mark": mark })
 }
 
 async fn row(db: &impl ConnectionTrait, key: &str) -> Result<Option<settings::Model>> {
@@ -134,7 +135,7 @@ fn place() -> String {
     format!("settings.value_sealed:{SETTING}")
 }
 
-async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>) -> Result<()> {
+async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>, new: Value) -> Result<()> {
     let sealed = match login {
         Some(login) => {
             let login = serde_json::to_vec(login).internal()?;
@@ -145,7 +146,7 @@ async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>) -> Result<()> {
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
         key: Set(SETTING.to_owned()),
-        value: Set(Some(Json(described(login)))),
+        value: Set(Some(Json(new))),
         value_sealed: Set(sealed),
     })
     .on_conflict(
@@ -184,14 +185,18 @@ pub fn check_server(server_id: &str) -> Result<()> {
 }
 
 /// How to get back to what is saved now. `new` is what the change leaves behind.
-async fn undo_to_now(cx: &Cx, tx: &WriteTx, server_id: &str, new: Option<&Login>) -> Result<Undo> {
+async fn undo_to_now(cx: &Cx, tx: &WriteTx, server_id: &str, new: Value) -> Result<Undo> {
     let row = row(&**tx, SETTING).await?;
     let old = if is_on(row.as_ref()) { login(cx, row.as_ref())? } else { None };
     let (action, args) = match old {
-        Some(login) => (SwitchTunnelOn::NAME, json!({ "server_id": server_id, "login": login })),
+        Some(login) => {
+            let mark = shown(row.and_then(|row| row.value).as_ref())["mark"].take();
+            let args = json!({ "server_id": server_id, "login": login, "mark": mark });
+            (SwitchTunnelOn::NAME, args)
+        }
         None => (SwitchTunnelOff::NAME, json!({ "server_id": server_id })),
     };
-    Ok(Undo::Run { action, args, expects: described(new) })
+    Ok(Undo::Run { action, args, expects: new })
 }
 
 /// Switches the tunnel on, or changes what it uses.
@@ -199,9 +204,19 @@ async fn undo_to_now(cx: &Cx, tx: &WriteTx, server_id: &str, new: Option<&Login>
 pub struct SwitchTunnelOn {
     pub server_id: String,
     pub login: Login,
+    /// Only for undo: the mark that this token had before. So an older change can be undone after
+    /// a newer one, but never puts its token over a newer one.
+    #[serde(default)]
+    mark: Option<String>,
 }
 
 register_action!(SwitchTunnelOn);
+
+impl SwitchTunnelOn {
+    pub fn new(server_id: impl Into<String>, login: Login) -> Self {
+        Self { server_id: server_id.into(), login, mark: None }
+    }
+}
 
 #[async_trait]
 impl Action for SwitchTunnelOn {
@@ -216,7 +231,7 @@ impl Action for SwitchTunnelOn {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         check_server(&self.server_id)?;
-        let after = described(Some(&self.login.checked()?));
+        let after = described(Some(&self.login.checked()?), self.mark.as_deref());
         let warning = "Visitors then reach every site and this dashboard only through Cloudflare. \
                        Addresses that do not lead there stop working.";
         Ok(Change { before: describe(&**tx).await?, after, warnings: vec![warning.to_owned()] })
@@ -224,8 +239,10 @@ impl Action for SwitchTunnelOn {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
         let login = self.login.checked()?;
-        let undo = undo_to_now(cx, tx, &self.server_id, Some(&login)).await?;
-        save(cx, tx, Some(&login)).await?;
+        let mark = self.mark.clone().unwrap_or_else(|| new_id("tun"));
+        let new = described(Some(&login), Some(&mark));
+        let undo = undo_to_now(cx, tx, &self.server_id, new.clone()).await?;
+        save(cx, tx, Some(&login), new).await?;
         Ok(((), undo))
     }
 }
@@ -257,12 +274,13 @@ impl Action for SwitchTunnelOff {
         }
         let warning = "Sites and this dashboard can no longer be reached through Cloudflare. If \
                        this server has no public address, they go offline.";
-        Ok(Change { before, after: described(None), warnings: vec![warning.to_owned()] })
+        Ok(Change { before, after: described(None, None), warnings: vec![warning.to_owned()] })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
-        let undo = undo_to_now(cx, tx, &self.server_id, None).await?;
-        save(cx, tx, None).await?;
+        let new = described(None, None);
+        let undo = undo_to_now(cx, tx, &self.server_id, new.clone()).await?;
+        save(cx, tx, None, new).await?;
         Ok(((), undo))
     }
 }

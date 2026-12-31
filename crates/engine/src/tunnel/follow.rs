@@ -4,13 +4,14 @@
 use podnest_actions::{
     Cx,
     areas::tunnel::{Login, Problem, STATUS, Status, TunnelState, status, wanted},
+    instance_team,
 };
 use podnest_core::{Config, Error, OrInternal, Result, Secret, new_id};
 use podnest_db::{
-    entities::{domains, services, settings},
+    entities::{domains, environments, projects, services, settings},
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-        QuerySelect, QueryTrait, sea_query::OnConflict,
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, QueryFilter,
+        QueryOrder, QuerySelect, sea_query::OnConflict,
     },
     values::{Json, Sealed},
 };
@@ -22,6 +23,13 @@ use super::{Cloudflare, NewTunnel, Tunnel};
 /// What Podnest made at Cloudflare, sealed, so that it can be removed again.
 const MADE: &str = "tunnel.made";
 
+/// How often everything at Cloudflare is compared again, in case somebody changed it there.
+const CHECK_EVERY_MS: i64 = 60 * 60 * 1000;
+
+/// Of the domains of other teams, only so many are looked up and shown. Other teams can add as many
+/// as they want, and Cloudflare limits how often it may be asked.
+const MOST_FOREIGN: usize = 20;
+
 fn problem(host: Option<&str>, error: &Error) -> Problem {
     if let Error::Internal(cause) = error {
         tracing::error!("the tunnel: {cause:#}");
@@ -29,25 +37,41 @@ fn problem(host: Option<&str>, error: &Error) -> Problem {
     Problem { host: host.map(str::to_owned), message: error.public_message() }
 }
 
+/// Each thing is saved here before Cloudflare is asked to make it. So it can be removed even if
+/// engine was stopped before it saw the answer.
 #[derive(Clone, Serialize, Deserialize)]
 struct Made {
     #[serde(with = "podnest_core::secret::for_sealing")]
     api_token: Secret,
-    tunnel: NewTunnel,
+    account_id: String,
+    /// The tunnel's name at Cloudflare.
+    name: String,
+    tunnel: Option<NewTunnel>,
     hosts: Vec<Host>,
+    checked_at: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Host {
     name: String,
-    has_certificate: bool,
+    /// Empty until its DNS record is there.
+    has_certificate: Option<bool>,
+}
+
+struct Hosts {
+    /// These get a DNS record.
+    ours: Vec<String>,
+    /// Domains that other teams added. Anybody could write the name of somebody else's site there,
+    /// so only the Owner decides about them.
+    foreign: Vec<String>,
 }
 
 pub struct Follower {
     tunnel: Tunnel,
     api: Option<String>,
-    /// The name of the tunnel at Cloudflare, where a person may have several installs.
-    name: String,
+    /// The name of the tunnel at Cloudflare, where a person may have several installs. Without a
+    /// dashboard domain, each tunnel gets a random name.
+    name: Option<String>,
     /// The addresses that every install has.
     fixed: Vec<String>,
     one_at_a_time: Mutex<()>,
@@ -60,7 +84,7 @@ impl Follower {
         Self {
             tunnel,
             api: None,
-            name: format!("podnest {}", dashboard.as_deref().unwrap_or("without a domain")),
+            name: dashboard.as_ref().map(|domain| format!("podnest {domain}")),
             fixed: dashboard.into_iter().chain(apps).collect(),
             one_at_a_time: Mutex::new(()),
         }
@@ -122,78 +146,171 @@ impl Follower {
     ) -> Result<()> {
         let cloudflare = self.cloudflare(api_token)?;
         let hosts = self.hosts(cx).await?;
-        let mut made = match made {
-            Some(made) if made.api_token.expose() == api_token.expose() => made,
-            old => {
-                let first = hosts.first().ok_or_else(|| {
-                    Error::conflict("The tunnel needs a domain, and this install has none yet.")
-                })?;
-                let tunnel = cloudflare.create(&self.name, first, &self.tunnel.origin()).await?;
-                let kept = match old {
-                    Some(old) if old.tunnel.id == tunnel.id => old.hosts,
-                    old => {
-                        self.clean_up(cx, old).await?;
-                        Vec::new()
+        let now = cx.clock.now_ms();
+        let known = made.clone().filter(|made| made.api_token.expose() == api_token.expose());
+        let known = known.and_then(|made| made.tunnel.clone().map(|tunnel| (made, tunnel)));
+        let is_due = known.as_ref().is_none_or(|(made, _)| now - made.checked_at >= CHECK_EVERY_MS);
+        let (mut made, tunnel) = match known {
+            Some(known) if !is_due => known,
+            known => {
+                match (self.prepare(cx, &cloudflare, api_token, made, &hosts.ours).await, known) {
+                    (Ok(prepared), _) => prepared,
+                    // It worked before, so a short trouble at Cloudflare must not stop the rest.
+                    (Err(error), Some(known)) => {
+                        problems.push(problem(None, &error));
+                        known
                     }
-                };
-                let made = Made { api_token: api_token.clone(), tunnel, hosts: kept };
-                save_made(cx, Some(&made)).await?;
-                made
+                    (Err(error), None) => return Err(error),
+                }
             }
         };
-        self.tunnel.switch_on(&made.tunnel.token).await?;
+        self.tunnel.switch_on(&tunnel.token).await?;
 
-        for host in &hosts {
-            if made.hosts.iter().any(|known| known.name == *host) {
+        let new = hosts.ours.iter().filter(|host| !made.hosts.iter().any(|old| old.name == **host));
+        let new: Vec<_> =
+            new.map(|host| Host { name: host.clone(), has_certificate: None }).collect();
+        if !new.is_empty() {
+            made.hosts.extend(new);
+            save_made(cx, Some(&made)).await?;
+        }
+        let mut has_changed = is_due;
+        for host in made.hosts.iter_mut().filter(|host| hosts.ours.contains(&host.name)) {
+            if host.has_certificate.is_some() && !is_due {
                 continue;
             }
-            match cloudflare.point(&made.tunnel, host).await {
-                Ok(pointed) => {
-                    let has_certificate = pointed.has_certificate;
-                    made.hosts.push(Host { name: host.clone(), has_certificate });
-                    save_made(cx, Some(&made)).await?;
+            let before = host.has_certificate;
+            host.has_certificate = match cloudflare.point(&tunnel, &host.name).await {
+                Ok(pointed) => Some(pointed.has_certificate),
+                Err(error) => {
+                    problems.push(problem(Some(&host.name), &error));
+                    None
                 }
-                Err(error) => problems.push(problem(Some(host), &error)),
+            };
+            has_changed |= host.has_certificate != before;
+        }
+        let mut kept = Vec::new();
+        for host in made.hosts {
+            if !hosts.ours.contains(&host.name) {
+                match cloudflare.unpoint(&tunnel, &host.name).await {
+                    Ok(()) => {
+                        has_changed = true;
+                        continue;
+                    }
+                    Err(error) => problems.push(problem(Some(&host.name), &error)),
+                }
+            }
+            kept.push(host);
+        }
+        made.hosts = kept;
+        if has_changed {
+            made.checked_at = if is_due { now } else { made.checked_at };
+            save_made(cx, Some(&made)).await?;
+        }
+
+        for host in hosts.foreign.iter().take(MOST_FOREIGN) {
+            if !cloudflare.leads_into(&tunnel, host).await.unwrap_or(false) {
+                let message = format!(
+                    "This domain belongs to an app of another team, so Podnest does not touch its \
+                     DNS record. If you agree with it, add a proxied CNAME record at Cloudflare \
+                     that leads to {}.",
+                    tunnel.address()
+                );
+                problems.push(Problem { host: Some(host.clone()), message });
             }
         }
-        for gone in made.hosts.clone().iter().filter(|known| !hosts.contains(&known.name)) {
-            match cloudflare.unpoint(&made.tunnel, &gone.name).await {
-                Ok(()) => {
-                    made.hosts.retain(|known| known.name != gone.name);
-                    save_made(cx, Some(&made)).await?;
-                }
-                Err(error) => problems.push(problem(Some(&gone.name), &error)),
-            }
-        }
-        for host in made.hosts.iter().filter(|host| !host.has_certificate) {
+        for host in made.hosts.iter().filter(|host| host.has_certificate == Some(false)) {
             problems.push(Problem {
                 host: Some(host.name.clone()),
                 message: "Cloudflare's free certificate covers only one level below your domain. \
                           Order an advanced certificate for this address at Cloudflare, or \
-                          browsers show an error."
+                          browsers show an error. Podnest notices the new certificate within an \
+                          hour if its token may read SSL and Certificates."
                     .into(),
             });
         }
         Ok(())
     }
 
+    /// Makes the tunnel at Cloudflare, or repairs it.
+    async fn prepare(
+        &self,
+        cx: &Cx,
+        cloudflare: &Cloudflare,
+        api_token: &Secret,
+        old: Option<Made>,
+        hosts: &[String],
+    ) -> Result<(Made, NewTunnel)> {
+        let account_id = match &old {
+            // Not looked up again, or a new domain could move the tunnel to another account.
+            Some(old) if old.api_token.expose() == api_token.expose() => old.account_id.clone(),
+            _ => cloudflare.account_of(hosts).await?,
+        };
+        let mut made = match old {
+            Some(old) if old.account_id == account_id => old,
+            old => {
+                self.clean_up(cx, old).await?;
+                let name = self.name.clone();
+                let made = Made {
+                    api_token: api_token.clone(),
+                    account_id,
+                    name: name.unwrap_or_else(|| format!("podnest {}", new_id("tun"))),
+                    tunnel: None,
+                    hosts: Vec::new(),
+                    checked_at: 0,
+                };
+                save_made(cx, Some(&made)).await?;
+                made
+            }
+        };
+        let origin = self.tunnel.origin();
+        let tunnel = cloudflare.create(&made.name, &made.account_id, &origin).await?;
+        // Somebody deleted the old tunnel at Cloudflare. Its records lead nowhere now.
+        if let Some(gone) = made.tunnel.take().filter(|old| old.id != tunnel.id) {
+            for host in &made.hosts {
+                cloudflare.unpoint(&gone, &host.name).await?;
+            }
+        }
+        made.api_token = api_token.clone();
+        made.tunnel = Some(tunnel.clone());
+        save_made(cx, Some(&made)).await?;
+        Ok((made, tunnel))
+    }
+
     /// Removes what Podnest made at Cloudflare.
     async fn clean_up(&self, cx: &Cx, made: Option<Made>) -> Result<()> {
         let Some(made) = made else { return Ok(()) };
         let cloudflare = self.cloudflare(&made.api_token)?;
-        let removed = async {
-            for host in &made.hosts {
-                cloudflare.unpoint(&made.tunnel, &host.name).await?;
+        let mut refused = None;
+        // If Cloudflare refuses the token, trying again later would not change that.
+        let mut give_up = |result: Result<()>| match result {
+            Err(Error::Invalid { message, .. }) => {
+                refused = Some(message);
+                Ok(())
             }
-            cloudflare.remove(&made.tunnel).await
+            result => result,
         };
-        match removed.await {
-            // The token does not work any more, and trying again would not change that.
-            Err(Error::Invalid { message, .. }) => tracing::warn!(
-                "the tunnel {} and its DNS records stay at Cloudflare: {message}",
-                made.tunnel.id
-            ),
-            result => result?,
+        let tunnel = match made.tunnel {
+            Some(tunnel) => Some(tunnel),
+            None => match cloudflare.find(&made.name, &made.account_id).await {
+                Ok(id) => id.map(|id| NewTunnel {
+                    account_id: made.account_id,
+                    id,
+                    token: String::new().into(),
+                }),
+                Err(error) => {
+                    give_up(Err(error))?;
+                    None
+                }
+            },
+        };
+        if let Some(tunnel) = tunnel {
+            for host in &made.hosts {
+                give_up(cloudflare.unpoint(&tunnel, &host.name).await)?;
+            }
+            give_up(cloudflare.remove(&tunnel).await)?;
+        }
+        if let Some(message) = refused {
+            tracing::warn!("some of {} stays at Cloudflare: {message}", made.name);
         }
         save_made(cx, None).await
     }
@@ -205,29 +322,52 @@ impl Follower {
         }
     }
 
-    /// Every address that visitors use. The domain of the first one decides the account.
-    async fn hosts(&self, cx: &Cx) -> Result<Vec<String>> {
-        let active = services::Entity::find()
-            .select_only()
-            .column(services::Column::Id)
-            .filter(services::Column::DeletedAt.is_null())
-            .into_query();
-        let own: Vec<String> = domains::Entity::find()
+    /// Every address that visitors use.
+    async fn hosts(&self, cx: &Cx) -> Result<Hosts> {
+        let db = cx.db.read();
+        let service = domains::Entity::belongs_to(services::Entity)
+            .from(domains::Column::ServiceId)
+            .to(services::Column::Id)
+            .into();
+        let environment = services::Entity::belongs_to(environments::Entity)
+            .from(services::Column::EnvironmentId)
+            .to(environments::Column::Id)
+            .into();
+        let project = environments::Entity::belongs_to(projects::Entity)
+            .from(environments::Column::ProjectId)
+            .to(projects::Column::Id)
+            .into();
+        let rows: Vec<(String, String)> = domains::Entity::find()
             .select_only()
             .column(domains::Column::Host)
-            .filter(domains::Column::ServiceId.in_subquery(active))
+            .column(projects::Column::TeamId)
+            .join(JoinType::InnerJoin, service)
+            .join(JoinType::InnerJoin, environment)
+            .join(JoinType::InnerJoin, project)
+            .filter(services::Column::DeletedAt.is_null())
             .distinct()
             .order_by_asc(domains::Column::Host)
             .into_tuple()
-            .all(cx.db.read())
+            .all(db)
             .await?;
         // `*.apps.example.com` already leads there for all names one level below it.
         let covered = |host: &String| {
             let parent = host.split_once('.').map(|(_, parent)| format!("*.{parent}"));
             self.fixed.contains(host) || parent.is_some_and(|parent| self.fixed.contains(&parent))
         };
-        let own = own.into_iter().filter(|host| !covered(host));
-        Ok(self.fixed.iter().cloned().chain(own).collect())
+        let mut hosts = Hosts { ours: self.fixed.clone(), foreign: Vec::new() };
+        if rows.is_empty() {
+            return Ok(hosts);
+        }
+        let owner = instance_team(db).await?;
+        let (ours, foreign): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .filter(|(host, _)| !covered(host))
+            .partition(|(_, team)| *team == owner);
+        hosts.ours.extend(ours.into_iter().map(|(host, _)| host));
+        hosts.foreign.extend(foreign.into_iter().map(|(host, _)| host));
+        hosts.foreign.retain(|host| !hosts.ours.contains(host));
+        Ok(hosts)
     }
 }
 
