@@ -1,0 +1,3 @@
+{
+  "compose": { "services": { "chrome": { "image": "zenika/alpine-chrome:124" } } }
+}

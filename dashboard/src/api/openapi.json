@@ -2613,6 +2613,21 @@
         ],
         "type": "object"
       },
+      "NewOwnPassword": {
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "new"
+        ],
+        "type": "object"
+      },
       "NewPasskey": {
         "properties": {
           "challenge_id": {
@@ -10021,7 +10036,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewPassword"
+                "$ref": "#/components/schemas/NewOwnPassword"
               }
             }
           },
