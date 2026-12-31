@@ -17,8 +17,8 @@ use podnest_db::{
     kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QueryOrder,
     },
     values::Json,
 };
@@ -52,11 +52,34 @@ pub const APPLY: &str = "compose.apply";
 const MOUNT: &str = "servers.mount";
 
 /// Folders of the server give control over it, so the owner of the install must agree.
-async fn mount_needed(tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-    let team_id = instance_team(&**tx).await?;
+async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
+    let team_id = instance_team(db).await?;
     let target =
         Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
     Ok(vec![(MOUNT.to_owned(), target)])
+}
+
+/// What else somebody needs to run a command in a container of this service. Whoever has a shell
+/// beside folders of the server has these folders too.
+pub async fn needs_inside(
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+) -> Result<Option<(String, Target)>> {
+    if !is_stack(service.kind) {
+        return Ok(None);
+    }
+    // What runs now may be older than what was saved last.
+    let live = match &service.live_deploy_id {
+        Some(id) => deploys::Entity::find_by_id(id).one(db).await?,
+        None => None,
+    };
+    let live = live.map(|deploy| deploy.settings.0);
+    for settings in [Some(service.settings.0.clone()), live].into_iter().flatten() {
+        if !StackSettings::read(&settings)?.server_folders.is_empty() {
+            return mount_needed(db).await.map(|all| all.into_iter().next());
+        }
+    }
+    Ok(None)
 }
 
 fn is_stack(kind: ServiceKind) -> bool {
@@ -127,7 +150,7 @@ impl Action for CreateCompose {
         let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
         let mut needs: Vec<_> = source.collect();
         if !self.stack.server_folders.is_empty() {
-            needs.extend(mount_needed(tx).await?);
+            needs.extend(mount_needed(&**tx).await?);
         }
         Ok(needs)
     }
@@ -324,7 +347,7 @@ impl Action for ChangeCompose {
         }
         // Whoever changes what runs with the server's folders has these folders too.
         if !self.only_name() && !self.settings(&found.service)?.server_folders.is_empty() {
-            needs.extend(mount_needed(tx).await?);
+            needs.extend(mount_needed(&**tx).await?);
         }
         Ok(needs)
     }
