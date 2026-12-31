@@ -10,7 +10,7 @@ use podnest_api::{EngineClient, app, guard};
 use podnest_core::{Config, new_id};
 use podnest_db::{
     Db,
-    entities::sessions,
+    entities::{members, sessions, teams},
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use serde_json::{Value, json};
@@ -85,8 +85,18 @@ impl Web {
         (web, "right-token")
     }
 
-    /// Signs this person in without a password and returns the cookie.
+    /// Signs this person in without a password and returns the cookie. The session is an old one
+    /// that ends in a minute.
     pub async fn session(&self, person: &Actor) -> String {
+        self.session_for(person, 60_000).await
+    }
+
+    /// One that has just begun, which changes to a person's own sign-in need.
+    pub async fn fresh_session(&self, person: &Actor) -> String {
+        self.session_for(person, 30 * 24 * 60 * 60 * 1000).await
+    }
+
+    async fn session_for(&self, person: &Actor, lasts_ms: i64) -> String {
         let token = guard::new_token("").unwrap();
         let tx = self.cx.db.begin_write().await.unwrap();
         sessions::Entity::insert(sessions::ActiveModel {
@@ -94,7 +104,7 @@ impl Web {
             user_id: Set(person.id.clone()),
             token_hash: Set(guard::hash_token(&token)),
             last_seen_at: Set(self.cx.clock.now_ms()),
-            expires_at: Set(self.cx.clock.now_ms() + 60_000),
+            expires_at: Set(self.cx.clock.now_ms() + lasts_ms),
             ..Default::default()
         })
         .exec_without_returning(&*tx)
@@ -116,6 +126,33 @@ impl Web {
     /// `line` is like `GET /projects`. Null sends no body.
     pub async fn call(&self, cookie: &str, line: &str, body: Value) -> Reply {
         self.send(request(cookie, line, body)).await
+    }
+
+    /// Puts a person into a new team that allows only company login.
+    pub async fn join_strict_team(&self, user_id: &str, role: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let team = new_id("team");
+        teams::Entity::insert(teams::ActiveModel {
+            id: Set(team.clone()),
+            name: Set("Strict".to_owned()),
+            slug: Set(team.clone()),
+            require_sso: Set(true),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mbr")),
+            team_id: Set(team),
+            user_id: Set(user_id.to_owned()),
+            role_id: Set(role.to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     pub async fn new_project(&self, cookie: &str, team: &Team, name: &str) -> String {
