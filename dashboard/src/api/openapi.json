@@ -1817,6 +1817,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_OldLogsState": {
+        "allOf": [
+          {
+            "properties": {
+              "days": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "days"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Option_CopiedDatabase": {
         "allOf": [
           {
@@ -4139,6 +4172,23 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EditOldLogs": {
+        "properties": {
+          "days": {
+            "description": "From 1 to 30",
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days"
+        ],
         "type": "object"
       },
       "EditProject": {
@@ -8067,6 +8117,136 @@
           "events",
           "only",
           "settings"
+        ],
+        "type": "object"
+      },
+      "OldLogLine": {
+        "description": "One line that a service wrote to its log",
+        "properties": {
+          "at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploy_id": {
+            "description": "The deploy that wrote it. A database has none",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy_number": {
+            "description": "The number of that deploy",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The name of the app, or of the service in the Compose file",
+            "type": "string"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Stream"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at_ms",
+          "source",
+          "stream",
+          "text"
+        ],
+        "type": "object"
+      },
+      "OldLogPage": {
+        "properties": {
+          "items": {
+            "description": "The newest first",
+            "items": {
+              "$ref": "#/components/schemas/OldLogLine"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to go on. It can be there with few items or none, because one search\nlooks at a limited number of lines. Empty when everything was searched",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "searched_to": {
+            "description": "How far back this search looked",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OldLogs": {
+        "description": "Whether the log of a service is kept, and what is saved",
+        "properties": {
+          "bytes": {
+            "description": "What is saved now",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "days": {
+            "description": "How many days lines stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "disk_full": {
+            "description": "Too little is free on the server's disk, so nothing more is saved until there is room",
+            "type": "boolean"
+          },
+          "most_bytes": {
+            "description": "What it can be at most. The oldest lines go first",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "most_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days",
+          "most_days",
+          "bytes",
+          "most_bytes",
+          "disk_full"
+        ],
+        "type": "object"
+      },
+      "OldLogsState": {
+        "properties": {
+          "days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days"
         ],
         "type": "object"
       },
@@ -33793,6 +33973,308 @@
         "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/old-logs": {
+      "delete": {
+        "description": "This cannot be undone. New lines are still saved if it is on.",
+        "operationId": "clear_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_OldLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete all saved lines of a service",
+        "x-podnest-action": "old_logs.clear",
+        "x-podnest-permission": "services.update"
+      },
+      "get": {
+        "operationId": "read_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldLogs"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the log of a service is kept"
+      },
+      "put": {
+        "description": "Lines are saved on Podnest's own server, without the values of secrets. After switching it off,\nsaved lines stay until they are too old.",
+        "operationId": "set_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditOldLogs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_OldLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Keep the log of a service for some days, or stop it",
+        "x-podnest-action": "old_logs.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/old-logs/lines": {
+      "get": {
+        "description": "A database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
+        "operationId": "list_old_log_lines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A text in the line. Capital letters do not matter",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`err` for the error output only, `out` for the rest",
+            "in": "query",
+            "name": "stream",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Stream"
+            }
+          },
+          {
+            "description": "The name of one service in the Compose file",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what this version wrote",
+            "in": "query",
+            "name": "deploy_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Lines from this time on, in milliseconds",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Lines up to this time, in milliseconds",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many at most, up to 200, which is also the default",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldLogPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Search the older logs of a service, the newest lines first"
       }
     },
     "/services/{id}/pending-changes": {
