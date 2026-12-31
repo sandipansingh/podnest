@@ -69,8 +69,13 @@ struct Answer {
 
 impl AzureKeyVault {
     fn new(settings: Settings) -> Result<Self> {
+        let url = settings.url("url")?;
+        // Over http, the token and the secret would travel where anyone on the way can read them.
+        if url.scheme() != "https" {
+            return Err(Error::invalid("url", "The vault address must start with https://."));
+        }
         Ok(Self {
-            url: settings.url("url")?,
+            url,
             login: Url::parse("https://login.microsoftonline.com").expect("a valid address"),
             tenant: settings.need("tenant_id")?,
             client: settings.need("client_id")?,
@@ -84,7 +89,7 @@ impl AzureKeyVault {
         let url = join(&self.login, [self.tenant.expose().trim(), "oauth2", "v2.0", "token"])?;
         let form = form_urlencoded::Serializer::new(String::new())
             .append_pair("grant_type", "client_credentials")
-            .append_pair("client_id", self.client.expose())
+            .append_pair("client_id", self.client.expose().trim())
             .append_pair("client_secret", self.client_secret.expose())
             .append_pair("scope", "https://vault.azure.net/.default")
             .finish();
@@ -166,7 +171,8 @@ mod tests {
     }
 
     fn vault(server: &MockServer) -> AzureKeyVault {
-        let mut vault = AzureKeyVault::new(settings(&server.uri())).unwrap();
+        let mut vault = AzureKeyVault::new(settings("https://a.vault.azure.net")).unwrap();
+        vault.url = Url::parse(&server.uri()).unwrap();
         vault.login = Url::parse(&server.uri()).unwrap();
         vault
     }
@@ -287,6 +293,24 @@ mod tests {
         let server = MockServer::start().await;
         let error = vault(&server).read("shop").await.unwrap_err();
         assert!(matches!(&error, Error::Invalid { field, .. } if field == "tenant_id"), "{error}");
+    }
+
+    #[test]
+    fn a_vault_address_without_https_is_refused() {
+        let error = AzureKeyVault::new(settings("http://a.vault.azure.net")).err().unwrap();
+        assert!(matches!(&error, Error::Invalid { field, .. } if field == "url"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn pasted_spaces_around_the_ids_do_not_matter() {
+        let server = holding("postgres://db").await;
+        let mut settings = settings("https://a.vault.azure.net");
+        settings.insert("tenant_id".into(), Secret::from(" my-tenant "));
+        settings.insert("client_id".into(), Secret::from(" my-app "));
+        let mut vault = AzureKeyVault::new(settings).unwrap();
+        vault.url = Url::parse(&server.uri()).unwrap();
+        vault.login = vault.url.clone();
+        assert_eq!(vault.read("shop").await.unwrap().expose(), "postgres://db");
     }
 
     #[test]
