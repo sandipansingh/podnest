@@ -107,6 +107,7 @@ firewall_rules() { # SSH's ports
   printf '%s\n' "$NAMED" | while read -r protocol port; do
     [ -z "$port" ] || echo "    $protocol dport $port accept comment \"named\""
   done
+  echo "    $READ_SWARM"
   echo "    drop"
   echo "  }"
   echo "}"

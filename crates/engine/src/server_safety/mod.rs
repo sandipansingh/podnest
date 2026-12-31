@@ -10,6 +10,7 @@ mod images;
 mod parse;
 mod script;
 mod shell;
+mod swarm;
 
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ use tokio::time::{Instant, sleep};
 
 pub use images::{SCANNER, Scanner, allow, allow_with, scan_with};
 pub use shell::Shell;
+pub use swarm::let_swarm_in;
 
 use crate::{Engine, servers::SshHost, work::Handler};
 use script::Way;

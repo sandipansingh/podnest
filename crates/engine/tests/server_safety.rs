@@ -34,7 +34,7 @@ use podnest_engine::{
     build::{Builder, IDLE},
     host::{Host, LocalHost, Task},
     routes::Caddy,
-    server_safety::{Safety, Shell, sign_in_again},
+    server_safety::{Safety, Shell, let_swarm_in, sign_in_again},
     servers::{Login, SshHost, first_contact},
     work::Work,
 };
@@ -263,6 +263,108 @@ async fn server_restarts_without_web(server: &Server) {
         assert!(since.elapsed() < Duration::from_secs(60), "it does not take itself back");
         sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// Writes down who gets through with ESP and on the ports of a Docker Swarm.
+const LISTEN: &str = r#"
+import socket, threading
+def hear(name, s):
+    while True:
+        if s.type == socket.SOCK_STREAM: s.accept()[0].close(); who = "tcp"
+        else: who = s.recvfrom(100)[1][0]
+        print(name, who, flush=True)
+kinds = [("esp", socket.SOCK_RAW, 50, 0), ("udp7946", socket.SOCK_DGRAM, 0, 7946), ("udp4789", socket.SOCK_DGRAM, 0, 4789),
+         ("tcp2377", socket.SOCK_STREAM, 0, 2377), ("tcp7946", socket.SOCK_STREAM, 0, 7946)]
+for name, kind, protocol, port in kinds:
+    s = socket.socket(socket.AF_INET, kind, protocol)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", port))
+    if kind == socket.SOCK_STREAM: s.listen()
+    threading.Thread(target=hear, args=(name, s)).start()
+"#;
+const SPEAK: &str = r#"
+import socket, sys
+to = sys.argv[1]
+socket.socket(socket.AF_INET, socket.SOCK_RAW, 50).sendto(b"0123456789abcdef", (to, 0))
+for port in (7946, 4789): socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"hi", (to, port))
+for port in (2377, 7946):
+    try: socket.create_connection((to, port), 1).close()
+    except OSError: pass
+"#;
+
+impl Server {
+    /// What `self` hears when `other` tries everything that a Docker Swarm uses.
+    fn hears(&self, other: &Self) -> Vec<String> {
+        // /run is empty after a restart, so an old number never ends another program.
+        let stop = "[ ! -f /run/ear ] || { kill $(cat /run/ear); while kill -0 $(cat /run/ear) 2>/dev/null; \
+                    do sleep 0.1; done; }";
+        docker(&["exec", &self.0, "sh", "-c", stop]);
+        let listen = "echo $$ >/run/ear; exec python3 -c \"$0\" >/heard 2>&1";
+        docker(&["exec", "-d", &self.0, "sh", "-c", listen, LISTEN]);
+        let ready =
+            "until ss -Hltn | grep -q :7946 && ss -Hltn | grep -q :2377; do sleep 0.1; done";
+        docker(&["exec", &self.0, "timeout", "10", "sh", "-c", ready]);
+        docker(&["exec", &other.0, "python3", "-c", SPEAK, &self.address()]);
+        let heard =
+            docker(&["exec", &self.0, "sh", "-c", "sleep 0.5; cut -d' ' -f1 /heard | sort"]);
+        heard.lines().map(str::to_owned).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
+async fn the_firewall_lets_in_only_servers_of_the_same_swarm() {
+    let (server, friend) = (Server::start().await, Server::start().await);
+    let stranger = Server::start().await;
+    let all = ["esp", "tcp2377", "tcp7946", "udp4789", "udp7946"];
+    assert_eq!(server.hears(&stranger), all, "so this test can find a hole");
+    let swarm = [friend.address().parse().unwrap(), "2001:db8::7".parse().unwrap()];
+    let nobody: [String; 0] = [];
+
+    // It counts for a firewall that is switched on later, also while that waits to be kept.
+    let shell = shell_of(&server);
+    let_swarm_in(&shell, &swarm).await.unwrap();
+    let safety = server.over_ssh().await;
+    change(&safety, firewall(&[])).await.unwrap();
+    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&stranger), nobody);
+    assert!(!server.answers(WEB).await && server.answers(22).await);
+
+    // Somebody else's turn, while it waits.
+    let_swarm_in(&shell, &[stranger.address().parse().unwrap()]).await.unwrap();
+    assert_eq!(server.hears(&friend), nobody);
+    assert_eq!(server.hears(&stranger), all);
+    let there = Shell::There(server.host("/podnest").await.into());
+    let_swarm_in(&there, &swarm).await.unwrap();
+    server.owner_signs_in().await;
+    change(&safety, Step::Keep).await.unwrap();
+    assert_eq!(server.hears(&stranger), nobody);
+
+    server_restarts_without_web(&server).await;
+    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&stranger), nobody);
+
+    // Without the Swarm, the firewall is as it was.
+    let_swarm_in(&shell_of(&server), &[]).await.unwrap();
+    assert_eq!(server.hears(&friend), nobody);
+    assert!(!server.answers(WEB).await && server.answers(22).await);
+
+    // One that was kept before Podnest knew about Swarms.
+    // Beside it lies a new one that was never switched on, and must not be now.
+    let old = "sed -i /swarm/d /etc/podnest-safety/firewall.nft; \
+               echo 'delete table inet podnest_safety' >/var/lib/podnest-safety/firewall.new";
+    docker(&["exec", &server.0, "sh", "-c", old]);
+    let_swarm_in(&shell_of(&server), &swarm).await.unwrap();
+    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&stranger), nobody);
+    assert!(!server.answers(WEB).await);
+    change(&safety, Step::Firewall { on: false, ports: vec![] }).await.unwrap();
+    assert!(server.answers(WEB).await);
+}
+
+/// After a restart the server has another first process.
+fn shell_of(server: &Server) -> Shell {
+    Shell::Here(Arc::new(server.own_host()))
 }
 
 #[tokio::test(flavor = "multi_thread")]
