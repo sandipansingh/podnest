@@ -10,7 +10,6 @@ services:
       - jotty-data:/data
       - jotty-config:/config
       - jotty-cache:/cache
-    restart: unless-stopped
   jotty:
     image: ghcr.io/fccview/jotty:1.31.0
     restart: unless-stopped
