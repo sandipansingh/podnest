@@ -52,6 +52,10 @@ pub(super) struct Cluster {
     pub not_safe: Vec<String>,
     /// What its servers use between them, also those that are not in Podnest.
     pub addresses: BTreeSet<IpAddr>,
+    /// A server of it that answers, but has no address that the others could let in.
+    pub no_address: Option<String>,
+    /// Every server of Podnest in it that answers, with its node, also those that get nothing.
+    pub seen: Vec<(String, String)>,
     /// The servers in Podnest that could be in it, also those that do not answer.
     pub known: Vec<String>,
 }
@@ -75,13 +79,16 @@ struct Seen {
 
 /// The addresses of the servers. The one that a manager has for another server is where its requests
 /// come from. The one that a server has for itself can be another one, and Docker uses both.
+///
+/// Also the name of a ready one without an address. One that is just joining has none yet, and must
+/// not hold up the others.
 fn addresses<'a>(
     nodes: impl Iterator<Item = &'a Node>,
     own: impl Iterator<Item = (&'a str, &'a str)>,
-) -> Result<BTreeSet<IpAddr>> {
+) -> (BTreeSet<IpAddr>, Option<String>) {
     let own: HashMap<&str, &str> = own.collect();
     let is_real = |ip: &IpAddr| !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast();
-    let mut all = BTreeSet::new();
+    let (mut all, mut without) = (BTreeSet::new(), None);
     for node in nodes {
         let id = node.id.as_deref().unwrap_or_default();
         let seen = node.status.as_ref().and_then(|status| status.addr.as_deref());
@@ -91,17 +98,14 @@ fn addresses<'a>(
         let found = texts.filter_map(|text| text.parse::<IpAddr>().ok());
         let found = found.chain(as_manager.map(|addr| addr.ip()));
         let found: Vec<IpAddr> = found.map(|ip| ip.to_canonical()).filter(is_real).collect();
-        if found.is_empty() {
+        let state = node.status.as_ref().and_then(|status| status.state);
+        if found.is_empty() && state == Some(NodeState::READY) {
             let name = node.description.as_ref().and_then(|about| about.hostname.as_deref());
-            return Err(Error::conflict(format!(
-                "The Docker Swarm does not know the address of {}. Let it join again with \
-                 \"--advertise-addr\".",
-                name.unwrap_or(id)
-            )));
+            without = Some(name.unwrap_or(id).to_owned());
         }
         all.extend(found);
     }
-    Ok(all)
+    (all, without)
 }
 
 /// With it, any container could take every graphics card with an env var, and a Swarm cannot be told
@@ -197,7 +201,7 @@ impl Cluster {
                 _ => nodes.contains_key(&own_node),
             };
             if is_it {
-                return Self::of(id, docker, own_node, nodes, seen, known_servers);
+                return Ok(Self::of(id, docker, own_node, nodes, seen, known_servers));
             }
         }
         Err(Error::conflict(if no_majority {
@@ -220,15 +224,17 @@ impl Cluster {
         nodes: HashMap<String, Node>,
         seen: Vec<Seen>,
         known: Vec<String>,
-    ) -> Result<Self> {
+    ) -> Self {
         let own = seen
             .iter()
             .filter_map(|seen| Some((seen.member.node_id.as_str(), seen.address.as_deref()?)));
-        let addresses = addresses(nodes.values(), own)?;
+        let (addresses, no_address) = addresses(nodes.values(), own);
+        let mut in_it = Vec::new();
         let (mut left_out, mut not_safe) = (Vec::new(), Vec::new());
         let mut members: Vec<Member> = Vec::new();
         for Seen { member, runtime, .. } in seen {
             let Some(node) = nodes.get(&member.node_id) else { continue };
+            in_it.push((member.server_id.clone(), member.node_id.clone()));
             if is_nvidia(runtime.as_deref()) {
                 not_safe.push(member.node_id.clone());
             }
@@ -250,7 +256,18 @@ impl Cluster {
                 same
             });
         }
-        Ok(Self { id, manager, members, own_node, left_out, not_safe, addresses, known })
+        Self {
+            id,
+            manager,
+            members,
+            own_node,
+            left_out,
+            not_safe,
+            addresses,
+            no_address,
+            seen: in_it,
+            known,
+        }
     }
 
     pub fn member(&self, node_id: &str) -> Option<&Member> {
@@ -364,7 +381,11 @@ mod tests {
     fn the_real_addresses_are_found() {
         let node = |id: &str, seen: &str, manager: Option<&str>| Node {
             id: Some(id.into()),
-            status: Some(NodeStatus { addr: Some(seen.into()), ..Default::default() }),
+            status: Some(NodeStatus {
+                addr: Some(seen.into()),
+                state: Some(NodeState::READY),
+                ..Default::default()
+            }),
             manager_status: manager
                 .map(|addr| ManagerStatus { addr: Some(addr.into()), ..Default::default() }),
             ..Default::default()
@@ -377,11 +398,17 @@ mod tests {
             node("c", "10.0.0.3", Some("[2001:db8::3]:2377")),
         ];
         let own = [("b", "203.0.113.2"), ("x", "203.0.113.9")];
-        let found = addresses(nodes.iter(), own.into_iter()).unwrap();
+        let (found, without) = addresses(nodes.iter(), own.into_iter());
+        assert_eq!(without, None);
         let found: Vec<String> = found.iter().map(ToString::to_string).collect();
         assert_eq!(found, ["10.0.0.1", "10.0.0.2", "10.0.0.3", "203.0.113.2", "2001:db8::3"]);
 
         let nowhere = [node("a", "0.0.0.0", Some("0.0.0.0:2377"))];
-        assert!(addresses(nowhere.iter(), [("a", "127.0.0.1")].into_iter()).is_err());
+        let (found, without) = addresses(nowhere.iter(), [("a", "127.0.0.1")].into_iter());
+        assert_eq!((found.len(), without.as_deref()), (0, Some("a")));
+        // One that is just joining holds up nobody.
+        let [mut joining] = nowhere;
+        joining.status = None;
+        assert_eq!(addresses([joining].iter(), [].into_iter()), (BTreeSet::new(), None));
     }
 }

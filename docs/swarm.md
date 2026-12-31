@@ -13,8 +13,9 @@ until it has worked on real servers.
 - Between the servers: ports 2377 (TCP), 7946 (TCP and UDP) and 4789 (UDP), and the protocol ESP
   (number 50).
   Podnest's own server firewall lets them in by itself, from the servers of the Swarm only. It learns
-  their addresses with a deploy. So make the Swarm and deploy first, then switch the firewall on, and
-  switch it off for the moment in which another server joins. Encrypted networks only: a stack of your
+  their addresses with a deploy. So make the Swarm and deploy first, then switch the firewall on. Before
+  another server joins, open port 2377 (TCP) there, and close it again a minute after. A server that
+  left stays on the list until you run `docker node rm`. Encrypted networks only: a stack of your
   own with a plain overlay network does not work through this firewall.
 - A server behind an address that is not its own needs the right `--advertise-addr`.
 - **Three managers.** With one or two, a lost manager stops every change. What runs keeps running.

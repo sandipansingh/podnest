@@ -246,6 +246,8 @@ fn a_project_runs_on_a_swarm() {
 
         // The Swarm may not use its own server any more, and is still stopping what writes there.
         lab.sh(1, "docker node update --availability drain s1");
+        // Server 2 cannot change its firewall now, and must do it later.
+        lab.sh(2, "mv /usr/local/bin/flock /away");
         // A container of another project that the Swarm could not end on this server.
         lab.sh(
             3,
@@ -269,8 +271,10 @@ fn a_project_runs_on_a_swarm() {
             assert_eq!(rules.contains("gwbridge"), number == 3, "server {number}: {rules}");
             assert!(rules.contains("-i podnest-+ -j PODNEST-OUT"));
             let known = lab.sh(number, "ls /etc/podnest-safety/swarm.rules 2>/dev/null || true");
-            assert_eq!(known.is_empty(), number != 3, "server {number}");
+            assert_eq!(known.is_empty(), number != 2, "server {number}");
         }
+        lab.sh(2, "mv /away /usr/local/bin/flock");
+        closes(&world, &lab, 2).await;
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         // Two never used the data at once.
         assert_eq!(lab.sh(1, &kept), "start\nend\nstart\nend\nstart");
@@ -284,6 +288,18 @@ impl Hosts for Servers {
     async fn host(&self, server_id: &str) -> podnest_core::Result<Arc<dyn Host>> {
         self.0.host(server_id).await
     }
+}
+
+/// The server lets nobody in any more. After a failure, that is not tried again at once.
+async fn closes(world: &World, lab: &Lab, number: usize) {
+    for _ in 0..100 {
+        swarm::repair(&world.engine).await.unwrap();
+        if lab.sh(number, "ls /etc/podnest-safety").is_empty() {
+            return;
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+    panic!("server {number} still lets the others in");
 }
 
 async fn web_sees_all_copies(shop: &Shop<'_>) {
@@ -536,6 +552,12 @@ fn a_lost_server_is_replaced() {
         assert_eq!(shop.inside("store", "grep -c start /data/starts").unwrap().trim(), "2");
         swarm::repair(&world.engine).await.unwrap();
         shop.shows(1, "one", 30).await;
+
+        // A server that leaves the Swarm lets the others in no longer, although the project goes on.
+        assert!(!lab.sh(3, "cat /etc/podnest-safety/swarm.rules").is_empty());
+        lab.sh(3, "docker swarm leave --force");
+        closes(&world, &lab, 3).await;
+        assert!(!lab.sh(1, "cat /etc/podnest-safety/swarm.rules").is_empty());
 
         // With one of three managers, nobody can decide. What runs keeps running.
         lab.kill(2);
