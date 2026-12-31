@@ -144,10 +144,10 @@ pub(super) async fn problems(
 /// More than this many hashes, of 32 bytes each, are not kept.
 const MOST_KNOWN: usize = 10_000;
 
-/// The hashes of saved Compose files that were read and use no folder of the server. A large one
+/// The hashes of versions whose Compose files were read and use no folder of the server. A large one
 /// takes long to read. So a look at the list reads them, and the move, which keeps everybody else
 /// from changing anything, does not have to do it again. The files are sealed, so a hash says nothing
-/// about them. Only the file says which folders there are, never an env var.
+/// about them.
 fn free_of_folders() -> MutexGuard<'static, HashSet<[u8; 32]>> {
     static KNOWN: LazyLock<Mutex<HashSet<[u8; 32]>>> = LazyLock::new(Mutex::default);
     KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
@@ -164,11 +164,10 @@ async fn folders(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<Ve
             let page = pages(db, &service.id, last.as_ref()).await?;
             for version in &page {
                 let can_run = version.state == DeployState::Ready;
-                let mut same = Sha256::new_with_prefix(version.settings.0.to_string());
-                if !can_run {
-                    // Its file may only be unreadable with its own env vars.
-                    same.update(&version.id);
-                }
+                // An env var can decide whether something is a folder of the server, and each
+                // version has its own.
+                let same = Sha256::new_with_prefix(version.settings.0.to_string());
+                let same = same.chain_update(&version.id).chain_update([u8::from(can_run)]);
                 let same = same.finalize().into();
                 if free_of_folders().contains(&same) {
                     continue;

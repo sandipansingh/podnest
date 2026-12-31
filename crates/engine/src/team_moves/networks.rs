@@ -108,12 +108,19 @@ async fn change(
         let subnet = free_range(engine, &environment.id, &there).await?;
         Ok((there, joined, subnet))
     };
-    let (there, joined, subnet) = within(LOOK, look).await?;
+    let (there, mut joined, subnet) = within(LOOK, look).await?;
     save(engine, &environment.id, &joined).await?;
 
     let change = async {
         for server in &there {
-            again(engine, server, &environment.id, &subnet, &joined[&server.0]).await?;
+            again(
+                engine,
+                server,
+                &environment.id,
+                &subnet,
+                joined.entry(server.0.clone()).or_default(),
+            )
+            .await?;
         }
         Ok(())
     };
@@ -131,7 +138,13 @@ async fn change(
     let old = environment.network_subnet.as_deref().unwrap_or(&subnet);
     let mut all_back = true;
     for server in &there {
-        let back = back(engine, server, &environment.id, [old, &*subnet], &joined[&server.0]);
+        let back = back(
+            engine,
+            server,
+            &environment.id,
+            [old, &*subnet],
+            joined.entry(server.0.clone()).or_default(),
+        );
         if let Err(error) = within(BACK, back).await {
             all_back = false;
             tracing::error!(?error, server = server.0, "an environment has lost its network");
@@ -210,32 +223,31 @@ async fn is_on(engine: &Engine, server_id: &str, services: &[String]) -> Result<
     Ok(own.one(db).await?.is_some() || copy.one(db).await?.is_some())
 }
 
-/// Takes everything out of the old network, makes it again, and puts everything back.
+/// Takes everything out of the old network, makes it again, and puts everything back. `ends` also
+/// gets what joined meanwhile, so that it is known if this is cut off.
 async fn again(
     engine: &Engine,
     (server_id, docker): &(String, Docker),
     environment_id: &str,
     subnet: &str,
-    ends: &BTreeMap<String, End>,
+    ends: &mut BTreeMap<String, End>,
 ) -> Result<()> {
     let name = network_name(environment_id);
     if ends.is_empty() && !has(docker, &name).await? {
         return Ok(());
     }
-    let mut ends = ends.clone();
     let mut tries = 0;
     // Something that does not know of the locks can join in between, or make the old network again.
-    while let Err(error) =
-        replace(engine, (server_id, docker), environment_id, subnet, &mut ends).await
+    while let Err(error) = replace(engine, (server_id, docker), environment_id, subnet, ends).await
     {
         tries += 1;
         if tries == TRIES {
-            join(docker, &name, &ends).await.ok();
+            join(docker, &name, ends).await.ok();
             return Err(error);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    join(docker, &name, &ends).await
+    join(docker, &name, ends).await
 }
 
 async fn replace(
@@ -296,7 +308,7 @@ async fn back(
     server: &(String, Docker),
     environment_id: &str,
     ranges: [&str; 2],
-    ends: &BTreeMap<String, End>,
+    ends: &mut BTreeMap<String, End>,
 ) -> Result<()> {
     let [old, new] = ranges;
     let Err(error) = again(engine, server, environment_id, old, ends).await else { return Ok(()) };
