@@ -18,6 +18,7 @@ mod check;
 mod cluster;
 mod firewall;
 mod images;
+mod look;
 mod network;
 mod spec;
 
@@ -49,6 +50,7 @@ use tokio::time::{Instant, sleep};
 pub(crate) use check::check;
 use check::wait_for;
 use cluster::{Cluster, Member};
+pub use look::routes;
 use network::{explain, status};
 use spec::Wanted;
 

@@ -56,6 +56,7 @@ pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains};
 pub use state::routes;
+pub(crate) use state::state as part_state;
 pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.

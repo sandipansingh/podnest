@@ -85,10 +85,7 @@ impl Lab {
         }
         for number in 1..=count {
             lab.wait_for_docker(number).await;
-            lab.sh(
-                number,
-                "docker load -qi /images.tar && sh /podnest-firewall",
-            );
+            lab.sh(number, "docker load -qi /images.tar && sh /podnest-firewall");
         }
         lab.key = Secret::from(lab.sh(1, "cat /client") + "\n");
         let first = lab.address(1);

@@ -37,7 +37,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts};
+use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts, swarm};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -75,6 +75,7 @@ pub async fn run(
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
+    let swarm = swarm::routes(servers.clone(), stop.clone());
     let inspect = inspect::routes(servers.clone(), stop.clone());
     let engine = Arc::new(Engine {
         host,
@@ -90,6 +91,7 @@ pub async fn run(
         .with_state(engine.clone())
         .merge(tunnels)
         .merge(compose)
+        .merge(swarm)
         .merge(inspect);
 
     tracing::info!("engine listens on {}", socket.display());
@@ -233,14 +235,14 @@ async fn logs(
     ([(header::CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(body)).into_response()
 }
 
-fn to_json(line: Result<LogLine>) -> anyhow::Result<Bytes> {
+pub(crate) fn to_json(line: Result<LogLine>) -> anyhow::Result<Bytes> {
     let mut json = serde_json::to_vec(&line?)?;
     json.push(b'\n');
     Ok(json.into())
 }
 
 /// The same shape as the errors of the public API.
-fn refusal(error: &Error) -> Response {
+pub(crate) fn refusal(error: &Error) -> Response {
     if let Error::Internal(cause) = error {
         tracing::error!("{cause:#}");
     }

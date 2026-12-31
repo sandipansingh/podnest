@@ -13,13 +13,18 @@ use std::{
     time::Duration,
 };
 
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use futures_util::StreamExt;
 use lab::Lab;
 use podnest_actions::areas::{
-    compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
+    compose::{ChangeCompose, CreateCompose, PartState, Stack, StartCompose, StopCompose},
     deploys::CreateDeploy,
     servers::{AddServer, CheckServer, ONLINE},
     site_rules::ChangeSiteRules,
-    swarm::placed,
+    swarm::{OnServer, placed},
 };
 use podnest_db::{
     entities::{deploys, servers, services},
@@ -27,9 +32,11 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
-use podnest_engine::swarm;
+use podnest_engine::{Engine, host::Host, monitoring::Hosts, swarm};
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
+use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 use world::{World, run};
 
 /// A website with three copies, and a program that keeps data.
@@ -211,6 +218,7 @@ fn a_project_runs_on_a_swarm() {
         for number in 1..=3 {
             shop.shows(number, "one", 15).await;
         }
+        web_sees_all_copies(&shop).await;
         nothing_gets_around(&shop).await;
         rules_count_on_every_server(&shop).await;
         apart(&world, &lab, &shop).await;
@@ -245,6 +253,59 @@ fn a_project_runs_on_a_swarm() {
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         assert_eq!(lab.sh(1, &kept), "start\nstart\nstart");
     });
+}
+
+struct Servers(Arc<Engine>);
+
+#[async_trait::async_trait]
+impl Hosts for Servers {
+    async fn host(&self, server_id: &str) -> podnest_core::Result<Arc<dyn Host>> {
+        self.0.host(server_id).await
+    }
+}
+
+async fn web_sees_all_copies(shop: &Shop<'_>) {
+    let hosts = Arc::new(Servers(shop.world.engine.clone()));
+    let router = swarm::routes(hosts, CancellationToken::new());
+    let ask = async |path: String| {
+        let path = format!("/swarm/{},srv_unknown{path}", shop.servers.join(","));
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let answer = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), 200);
+        answer.into_body()
+    };
+    let body = ask(format!("/{}", shop.id)).await;
+    let all: Vec<OnServer> =
+        serde_json::from_slice(&to_bytes(body, 100_000).await.unwrap()).unwrap();
+    assert_eq!(all[3].parts, None, "a server that does not answer");
+    let count = |name: &str, state| {
+        let parts = all.iter().filter_map(|server| server.parts.as_ref()).flatten();
+        parts.filter(|part| part.name == name && part.state == state).count()
+    };
+    assert_eq!(count("web", PartState::Running), 3);
+    assert_eq!(count("store", PartState::Running), 1);
+    assert_eq!(count("setup", PartState::Finished), 1);
+
+    // Each copy writes a line, and a person reads them in one log.
+    for number in 1..=3 {
+        for id in shop.lab.containers(number, &shop.name("web")) {
+            let line = format!("docker exec {id} sh -c 'echo from {number} > /proc/1/fd/1'");
+            shop.lab.sh(number, &line);
+        }
+    }
+    let body = ask(format!("/containers/{}/logs?last=100", shop.name("web"))).await;
+    let text = String::from_utf8(to_bytes(body, 100_000).await.unwrap().to_vec()).unwrap();
+    for (number, copies) in shop.spread("web").into_iter().enumerate() {
+        let line = format!("from {}", number + 1);
+        assert_eq!(text.matches(&line).count(), copies, "{text}");
+    }
+    let mut lines =
+        ask(format!("/containers/{}/logs?since_ms=0", shop.name("web"))).await.into_data_stream();
+    let mut seen = String::new();
+    while seen.matches("from ").count() < 3 {
+        let more = timeout(Duration::from_secs(10), lines.next()).await;
+        seen += std::str::from_utf8(&more.unwrap().unwrap().unwrap()).unwrap();
+    }
 }
 
 async fn nothing_gets_around(shop: &Shop<'_>) {

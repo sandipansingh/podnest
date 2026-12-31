@@ -108,3 +108,18 @@ async fn a_place_is_remembered_until_it_is_forgotten() {
     })
     .await;
 }
+
+#[test]
+fn a_service_works_as_soon_as_one_copy_works() {
+    let part =
+        |name: &str, state| PartNow { name: name.into(), state, exit_code: None, restarts: 0 };
+    let on = |parts| OnServer { server_id: "srv_1".into(), parts };
+    let (web, job) = (part("web", PartState::Running), part("job", PartState::Finished));
+    let all = [
+        on(Some(vec![part("web", PartState::Failed), job.clone()])),
+        on(None),
+        on(Some(vec![web.clone(), part("web", PartState::Starting)])),
+    ];
+    assert_eq!(together(&all), [job, web]);
+    assert_eq!(together(&[on(None)]), []);
+}

@@ -7,6 +7,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
@@ -24,7 +26,10 @@ use serde_json::json;
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{compose::StackSettings, services::Found},
+    areas::{
+        compose::{PartNow, PartState, StackSettings},
+        services::Found,
+    },
     register_action,
 };
 
@@ -59,6 +64,34 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, Placed)>> {
         Ok((row.key.strip_prefix(KEY).unwrap_or_default().to_owned(), read(row)?))
     };
     rows.iter().map(one).collect()
+}
+
+/// What `engine` tells `web` about one server of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnServer {
+    pub server_id: String,
+    /// One for each copy. `None` if the server does not answer.
+    pub parts: Option<Vec<PartNow>>,
+}
+
+/// Each service of a project once, as a person sees it: it works as soon as one copy works.
+pub fn together(servers: &[OnServer]) -> Vec<PartNow> {
+    let good = |state: PartState| match state {
+        PartState::Running => 0,
+        PartState::Starting => 1,
+        PartState::Unhealthy => 2,
+        PartState::Restarting => 3,
+        PartState::Failed => 4,
+        _ => 5,
+    };
+    let mut all: BTreeMap<&str, &PartNow> = BTreeMap::new();
+    for part in servers.iter().flat_map(|server| server.parts.iter().flatten()) {
+        let best = all.entry(&part.name).or_insert(part);
+        if good(part.state) < good(best.state) {
+            *best = part;
+        }
+    }
+    all.into_values().cloned().collect()
 }
 
 /// Remembers where a project is.
