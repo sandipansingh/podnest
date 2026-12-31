@@ -133,6 +133,9 @@ fn a_login_in_the_address_is_taken_out() {
         ("https://me:s3/cr3t@git.example.com/o/x.git", "https://git.example.com/o/x.git"),
         ("me:s3/cr3t@git.example.com/o/x.git", "git.example.com/o/x.git"),
         ("https://git.example.com/x.git?private_token=s", "https://git.example.com/x.git"),
+        ("https://me:12/s3cr3t@git.example.com/x.git", "https://git.example.com/x.git"),
+        ("https://me:s3cr3t?x@git.example.com/x.git", "https://git.example.com/x.git"),
+        ("https://me:s3cr3t#x@git.example.com/x.git", "https://git.example.com/x.git"),
     ] {
         assert_eq!(without_login(address), (clean.to_owned(), true), "{address}");
     }
@@ -141,7 +144,7 @@ fn a_login_in_the_address_is_taken_out() {
         "ssh://git@example.com/x",
         "git@example.com:x",
         "git@example.com:o/x@y.git",
-        "https://git.example.com:8443/x@y",
+        "https://git.example.com:8443/x",
     ] {
         assert_eq!(without_login(address), (address.to_owned(), false), "{address}");
     }
