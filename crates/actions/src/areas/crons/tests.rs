@@ -1,0 +1,270 @@
+//! Making, changing, running and deleting scheduled jobs.
+
+use podnest_core::{Error, Result};
+use podnest_db::{
+    Db,
+    entities::{cron_runs, crons, environments, jobs, services},
+    kinds::{CronReason, CronState, JobKind, JobState, ServiceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    testing::both,
+};
+use serde_json::json;
+
+use super::{ChangeCron, CreateCron, CronSpec, DeleteCron, RUN, RunCron};
+use crate::{
+    Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome, Risk,
+    areas::{
+        projects::CreateProject,
+        services::{CreateService, DeleteService},
+    },
+    run,
+    testing::Team,
+    undo,
+};
+
+const MINUTE: i64 = 60_000;
+
+fn done<T>(result: Result<Outcome<T>>) -> (T, String) {
+    match result.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn field<T>(result: Result<Outcome<T>>) -> String {
+    match result {
+        Err(Error::Invalid { field, .. }) => field.to_string(),
+        Err(error) => panic!("another error: {error}"),
+        Ok(_) => panic!("it was allowed"),
+    }
+}
+
+async fn shop(db: Db) -> (Cx, Team, String) {
+    let (cx, team) = Team::new(db).await;
+    let (project, _) =
+        done(run(&cx, &team.owner, CreateProject::new(&team.id, "My Shop")).await);
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(project.id))
+        .one(cx.db.read())
+        .await
+        .unwrap()
+        .unwrap();
+    let new = CreateService::new(&environment.id, ServiceKind::App, "shop");
+    let (service, _) = done(run(&cx, &team.owner, new).await);
+    (cx, team, service.id)
+}
+
+fn hourly() -> CronSpec {
+    CronSpec::new("Send mails", "0 * * * *", "npm run mails")
+}
+
+async fn find(cx: &Cx, id: &str) -> Option<crons::Model> {
+    crons::Entity::find_by_id(id).one(cx.db.read()).await.unwrap()
+}
+
+async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
+    cron_runs::Entity::find().all(cx.db.read()).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_new_job_knows_when_it_is_due() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, event) =
+            done(run(&cx, &team.admin, CreateCron::in_service(&service, hourly())).await);
+        let cron = find(&cx, &made.id).await.unwrap();
+        let hour = 60 * MINUTE;
+        assert_eq!(cron.next_at, Some((cx.clock.now_ms() / hour + 1) * hour));
+        assert_eq!((cron.run_if_missed, cron.overlap, cron.enabled), (false, false, true));
+        assert_eq!((cron.limit_minutes, cron.time_zone.as_str()), (60, "UTC"));
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert_eq!(find(&cx, &made.id).await, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_input_is_refused() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db.clone()).await;
+        let base = hourly();
+        for (spec, wrong) in [
+            (CronSpec { name: " ".into(), ..base.clone() }, "name"),
+            (CronSpec { schedule: "every day".into(), ..base.clone() }, "schedule"),
+            (CronSpec { time_zone: "Mars".into(), ..base.clone() }, "time_zone"),
+            (CronSpec { command: " \n".into(), ..base.clone() }, "command"),
+            (CronSpec { command: "a\0b".into(), ..base.clone() }, "command"),
+            (CronSpec { command: "x".repeat(20_000), ..base.clone() }, "command"),
+            (CronSpec { limit_minutes: 0, ..base.clone() }, "limit_minutes"),
+            (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
+            (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
+        ] {
+            let result = run(&cx, &team.owner, CreateCron::in_service(&service, spec)).await;
+            assert_eq!(field(result), wrong);
+        }
+
+        // In a Compose project, somebody has to say where it runs.
+        let tx = db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let result = run(&cx, &team.owner, CreateCron::in_service(&service, base.clone())).await;
+        assert_eq!(field(result), "part");
+        let spec = CronSpec { part: Some("web".into()), ..base };
+        done(run(&cx, &team.owner, CreateCron::in_service(&service, spec)).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_can_be_undone_and_moves_the_next_run() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) =
+            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let before = find(&cx, &made.id).await.unwrap();
+
+        let mut change = ChangeCron::new(&made.id);
+        change.name = Some("Mails".into());
+        done(run(&cx, &team.owner, change).await);
+        let renamed = find(&cx, &made.id).await.unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.next_at), ("Mails", before.next_at));
+
+        let mut change = ChangeCron::new(&made.id);
+        change.enabled = Some(false);
+        change.command = Some("true".into());
+        let (_, event) = done(run(&cx, &team.owner, change).await);
+        let off = find(&cx, &made.id).await.unwrap();
+        assert_eq!((off.enabled, off.next_at, off.command.as_str()), (false, None, "true"));
+
+        // What was due while it was off was not missed.
+        team.clock.advance(std::time::Duration::from_secs(5 * 3600));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        let on = find(&cx, &made.id).await.unwrap();
+        assert_eq!((on.enabled, on.command.as_str()), (true, "npm run mails"));
+        assert!(on.next_at.unwrap() > cx.clock.now_ms());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_can_start_it_but_not_twice_at_once() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) =
+            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let (started, _) = done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
+        let all = runs(&cx).await;
+        let [first] = &*all else { panic!("{all:?}") };
+        assert_eq!(first.id, started.id);
+        assert_eq!((first.reason, first.state), (CronReason::Manual, CronState::Waiting));
+        let job = jobs::Entity::find_by_id(first.job_id.clone().unwrap()).one(cx.db.read()).await;
+        let job = job.unwrap().unwrap();
+        assert_eq!((job.kind, job.server_id.as_str()), (JobKind::Cron, LOCAL_SERVER));
+        assert_eq!(job.payload.0, json!({ "handler": RUN, "run_id": first.id }));
+
+        let again = run(&cx, &team.admin, RunCron::new(&made.id)).await;
+        assert!(matches!(again, Err(Error::Conflict { .. })), "{again:?}");
+
+        let mut change = ChangeCron::new(&made.id);
+        change.overlap = Some(true);
+        done(run(&cx, &team.owner, change).await);
+        done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
+        assert_eq!(runs(&cx).await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_it_stops_its_runs_and_can_be_undone() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) =
+            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
+        let before = find(&cx, &made.id).await;
+        let (_, event) = done(run(&cx, &team.owner, DeleteCron { id: made.id.clone() }).await);
+        assert_eq!(find(&cx, &made.id).await, None);
+        assert!(runs(&cx).await.is_empty());
+        let all = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        assert!(all.iter().all(|job| job.state == JobState::Canceled), "{all:?}");
+
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(find(&cx, &made.id).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let new = || CreateCron::on_server(LOCAL_SERVER, hourly());
+        for who in [&team.admin, &team.member] {
+            let refused = run(&cx, who, new()).await;
+            assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        }
+        let refused = run(&cx, &other.owner, new()).await;
+        assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
+
+        let (made, _) = done(run(&cx, &team.owner, new()).await);
+        assert!(run(&cx, &team.admin, RunCron::new(&made.id)).await.is_err());
+        assert!(run(&cx, &team.admin, ChangeCron::new(&made.id)).await.is_err());
+        assert!(run(&cx, &team.admin, DeleteCron { id: made.id.clone() }).await.is_err());
+        done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
+        let part = CronSpec { part: Some("web".into()), ..hourly() };
+        let result = run(&cx, &team.owner, CreateCron::on_server(LOCAL_SERVER, part)).await;
+        assert_eq!(field(result), "part");
+        let result = run(&cx, &team.owner, CreateCron::on_server("srv_none", hourly())).await;
+        assert!(matches!(result, Err(Error::NotFound { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn members_and_other_teams_cannot_change_a_job() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let other = Team::add(&cx, "other").await;
+        let refused =
+            run(&cx, &team.member, CreateCron::in_service(&service, hourly())).await;
+        assert!(matches!(refused, Err(Error::Forbidden { .. })));
+        let (made, _) =
+            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        assert!(matches!(
+            run(&cx, &team.member, RunCron::new(&made.id)).await,
+            Err(Error::Forbidden { .. })
+        ));
+        assert!(matches!(
+            run(&cx, &other.owner, RunCron::new(&made.id)).await,
+            Err(Error::NotFound { .. })
+        ));
+        // Nor does it live on beside a service in the bin.
+        done(run(&cx, &team.owner, DeleteService { id: service }).await);
+        let gone = run(&cx, &team.owner, RunCron::new(&made.id)).await;
+        assert!(matches!(gone, Err(Error::NotFound { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_needs_approval_for_everything_here() {
+    assert_eq!(
+        [CreateCron::RISK, ChangeCron::RISK, RunCron::RISK, DeleteCron::RISK],
+        [Risk::Risky; 4]
+    );
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let asked = run(&cx, &ai, CreateCron::in_service(&service, hourly())).await.unwrap();
+        let Outcome::Waiting { change, .. } = asked else { panic!("it ran") };
+        assert_eq!(change.after["command"], "npm run mails");
+    })
+    .await;
+}
