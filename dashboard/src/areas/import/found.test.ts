@@ -106,6 +106,7 @@ it('tells what a site had for its visitors', () => {
     ...none,
     redirects,
     compress: true,
+    bots: { ai: true, probes: true, names: ['SomeBot'], paths: ['/admin'] },
     allow_ips: ['10.0.0.0/8'],
     headers: { 'X-A': '1' },
     pages: { 404: 9 },
@@ -115,6 +116,10 @@ it('tells what a site had for its visitors', () => {
     'Each answer has the header X-A: 1',
     'Visitors of /old are sent on to /new',
     'Its answers get smaller on their way',
+    'Bots that collect pages for AI are kept out',
+    'Known break-in tries are kept out',
+    'Bots with these names are kept out: SomeBot',
+    'Nobody gets to these paths: /admin',
     'It has own pages for: 404',
   ])
 })

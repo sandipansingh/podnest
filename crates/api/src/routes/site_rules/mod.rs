@@ -14,7 +14,7 @@ use podnest_actions::{
     areas::{
         services::Found,
         site_rules::{
-            self, ChangeSiteRules, Login, Redirect,
+            self, Bots, ChangeSiteRules, Login, Redirect,
             certificates::{CreateCertificate, DeleteCertificate, ReplaceCertificate},
         },
     },
@@ -59,6 +59,8 @@ pub struct SiteRules {
     /// where a page shows a secret next to text that somebody else wrote, its size can help to guess
     /// the secret
     pub compress: bool,
+    /// Which programs do not get in
+    pub bots: SiteBots,
     /// Empty if visitors need no password
     pub login: Option<SiteLogin>,
 }
@@ -88,6 +90,35 @@ impl From<SiteRedirect> for Redirect {
     }
 }
 
+/// A simple filter by names and paths. A bot that lies about its name gets through
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
+pub struct SiteBots {
+    /// Those that collect pages to train AI, such as GPTBot
+    #[serde(default)]
+    pub ai: bool,
+    /// Known break-in tries, such as requests for `/.env`
+    #[serde(default)]
+    pub probes: bool,
+    /// Parts of the names of other programs, as they stand in `User-Agent`
+    #[serde(default)]
+    pub names: Vec<String>,
+    /// Such as `/admin`, with all below it. Nobody gets there, not even people
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+impl From<Bots> for SiteBots {
+    fn from(Bots { ai, probes, names, paths }: Bots) -> Self {
+        Self { ai, probes, names, paths }
+    }
+}
+
+impl From<SiteBots> for Bots {
+    fn from(SiteBots { ai, probes, names, paths }: SiteBots) -> Self {
+        Self { ai, probes, names, paths }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SiteLogin {
     pub username: String,
@@ -103,6 +134,8 @@ pub struct EditSiteRules {
     pub headers: Option<BTreeMap<String, String>>,
     pub redirects: Option<Vec<SiteRedirect>>,
     pub compress: Option<bool>,
+    /// Replaces all of it. What is left out is off or empty
+    pub bots: Option<SiteBots>,
     /// `null` lets people in without a password
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<NewSiteLogin>)]
@@ -140,6 +173,7 @@ async fn read(
         headers: rules.headers,
         redirects: rules.redirects.into_iter().map(Into::into).collect(),
         compress: rules.compress,
+        bots: rules.bots.into(),
         login: rules.login.map(|login| SiteLogin { username: login.username }),
     }))
 }
@@ -163,6 +197,7 @@ async fn change(
     action.headers = edit.headers;
     action.redirects = edit.redirects.map(|all| all.into_iter().map(Into::into).collect());
     action.compress = edit.compress;
+    action.bots = edit.bots.map(Into::into);
     action.login = match edit.login {
         None => None,
         Some(None) => Some(None),

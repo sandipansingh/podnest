@@ -28,7 +28,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{AppState, Caller, guard::new_token, routes::site_rules::SiteRedirect};
+use crate::{
+    AppState, Caller,
+    guard::new_token,
+    routes::site_rules::{SiteBots, SiteRedirect},
+};
 
 /// Goes up when an older Podnest could no longer read the file.
 const VERSION: u32 = 1;
@@ -145,6 +149,8 @@ pub struct FileRules {
     pub redirects: Vec<SiteRedirect>,
     #[serde(default)]
     pub compress: bool,
+    #[serde(default)]
+    pub bots: SiteBots,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -244,8 +250,9 @@ async fn write_service(
         limit_minutes: row.limit_minutes,
     };
     let rules = site_rules::read(db, id).await?;
-    let site_rules::Shown { pages, allow_ips, block_ips, headers, redirects, compress, .. } =
-        rules.clone();
+    let site_rules::Shown {
+        pages, allow_ips, block_ips, headers, redirects, compress, bots, ..
+    } = rules.clone();
     let redirects = redirects.into_iter().map(Into::into).collect();
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
     let any = without != site_rules::Shown::default();
@@ -258,6 +265,7 @@ async fn write_service(
             headers,
             redirects,
             compress,
+            bots: bots.into(),
         }),
         what: write_kind(db, &service).await?,
         login_gate: gate::is_on(db, id).await?,
@@ -439,9 +447,18 @@ fn read_service(service: FileService) -> Result<FoundService> {
         crons: service.cron_jobs.into_iter().map(cron).collect(),
         protected: service.login_gate || service.password,
         rules: service.site_rules.map_or_else(FoundRules::default, |rules| {
-            let FileRules { pages, allow_ips, block_ips, headers, redirects, compress } = rules;
+            let FileRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
+                rules;
             let redirects = redirects.into_iter().map(Into::into).collect();
-            FoundRules { pages, allow_ips, block_ips, headers, redirects, compress }
+            FoundRules {
+                pages,
+                allow_ips,
+                block_ips,
+                headers,
+                redirects,
+                compress,
+                bots: bots.into(),
+            }
         }),
         notes,
         ..FoundService::new(service.name, what)
