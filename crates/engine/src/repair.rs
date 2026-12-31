@@ -3,7 +3,7 @@
 
 mod crashes;
 mod start;
-mod tell;
+pub(crate) mod tell;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

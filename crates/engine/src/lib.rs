@@ -14,6 +14,7 @@ pub mod deploy;
 pub mod doctor;
 pub mod domains;
 mod engine;
+pub mod front_watch;
 pub mod git;
 mod github_builds;
 pub mod gpu;
