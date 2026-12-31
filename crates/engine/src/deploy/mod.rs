@@ -40,6 +40,7 @@ use crate::{
 };
 
 pub use before::BeforeCommand;
+pub(crate) use before::end_forgotten;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -131,7 +132,7 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
-    until(stop, before::run(engine, &*host, found, &row, log, stop)).await?;
+    before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;

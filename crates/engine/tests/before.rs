@@ -4,10 +4,10 @@ mod world;
 
 use std::{collections::HashSet, sync::Mutex, time::Duration};
 
-use podnest_actions::areas::deploys::{CancelDeploy, Rollback};
+use podnest_actions::areas::deploys::{CancelDeploy, ResumeDeploys, Rollback};
 use podnest_core::Error;
 use podnest_db::{kinds::DeployState, testing::both};
-use podnest_engine::deploy::BeforeCommand;
+use podnest_engine::{deploy::BeforeCommand, repair::repair};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{World, run, runs};
@@ -15,13 +15,20 @@ use world::{World, run, runs};
 const COMMAND: &str = "before_live_command";
 
 static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Services whose copy fails.
 static BROKEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Deploys whose copy takes a while.
+static SLOW: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 inventory::submit! {
     BeforeCommand {
         name: "test",
         run: |_, deploy, _| Box::pin(async move {
             CALLS.lock().unwrap().push(deploy.id.clone());
+            let slow = SLOW.lock().unwrap().as_mut().is_some_and(|slow| slow.remove(&deploy.id));
+            if slow {
+                sleep(Duration::from_secs(6)).await;
+            }
             let broken = BROKEN.lock().unwrap();
             if broken.as_ref().is_some_and(|broken| broken.contains(&deploy.service_id)) {
                 return Err(Error::conflict("The copy failed."));
@@ -35,8 +42,9 @@ fn calls(deploy_id: &str) -> usize {
     CALLS.lock().unwrap().iter().filter(|id| *id == deploy_id).count()
 }
 
-fn container(deploy_id: &str) -> Option<bool> {
-    runs(&format!("{deploy_id}-before"))
+/// Whether the command of a service runs. `None` if there is no container for it.
+fn container(service_id: &str) -> Option<bool> {
+    runs(&format!("{service_id}-before"))
 }
 
 #[test]
@@ -62,7 +70,7 @@ fn it_runs_once_before_visitors_move() {
         assert!(at("A copy was saved.") < at("16 letters, port 8080, "), "{all}");
         assert!(at("version one") < at("This version is live"), "{all}");
         assert!(!all.contains("very-secret-blue"), "{all}");
-        assert_eq!((calls(&two.id), container(&two.id)), (1, None));
+        assert_eq!((calls(&two.id), container(&app.id)), (1, None));
 
         // Going back does not run it.
         app.push_text("version three");
@@ -89,7 +97,7 @@ fn the_old_version_stays_when_it_fails() {
         assert_eq!(two.state, DeployState::Failed);
         assert!(reason.contains("exit code 3") && reason.contains("no such table"), "{reason}");
         assert!(world.log(&two.id).await.contains(&"looking".to_owned()));
-        assert_eq!((runs(&two.id), container(&two.id)), (None, None));
+        assert_eq!((runs(&two.id), container(&app.id)), (None, None));
         assert_eq!(app.live().await, Some(one.id.clone()));
         assert_eq!(app.visit("/").await.1, "version one");
 
@@ -121,13 +129,14 @@ fn a_crash_of_engine_does_not_run_it_twice() {
         // It ends while engine is away, or only after engine is back.
         for seconds in [2, 12] {
             let mut world = World::new().await;
-            let id;
+            let (id, app_id);
             {
                 let app = world.app("shop").await;
                 app.push_text("version one");
                 let command = format!("echo run by $(hostname); sleep {seconds}; echo all moved");
                 app.set(COMMAND, json!(command)).await;
                 id = app.queue().await;
+                app_id = app.id.clone();
                 world.work.look().await.unwrap();
                 wait_for(&world, &id, "run by").await;
                 world.work.kill();
@@ -151,7 +160,7 @@ fn a_crash_of_engine_does_not_run_it_twice() {
             assert_eq!(by.len(), 1, "{log:?}");
             assert!(log.iter().any(|line| line.contains("not started again")), "{log:?}");
             assert!(log.iter().any(|line| line == "all moved"), "{log:?}");
-            assert_eq!((calls(&id), container(&id)), (1, None));
+            assert_eq!((calls(&id), container(&app_id)), (1, None));
         }
     });
 }
@@ -167,14 +176,96 @@ fn it_ends_when_the_deploy_is_stopped() {
         let id = app.queue().await;
         world.work.look().await.unwrap();
         wait_for(&world, &id, "begun").await;
-        assert_eq!(container(&id), Some(true));
+        assert_eq!(container(&app.id), Some(true));
 
         // Another deploy starts before engine has noticed.
         world.act(CancelDeploy { id: id.clone() }).await;
         app.set(COMMAND, json!("echo quick")).await;
         let next = app.deploy().await;
         assert_eq!(next.state, DeployState::Ready, "{:?}", next.reason);
-        assert_eq!(container(&id), None, "two commands could run at once");
+        assert_eq!(container(&app.id), None, "two commands could run at once");
         assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+    });
+}
+
+/// After going back, the old version is live for a while. A push must not change its database.
+#[test]
+fn it_does_not_run_while_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        app.push_text("version two");
+        app.deploy().await;
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+
+        app.set(COMMAND, json!("echo looking")).await;
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Failed);
+        assert!(three.reason.unwrap().contains("Resume automatic deploys"));
+        assert_eq!(calls(&three.id), 0);
+        assert!(!world.log(&three.id).await.contains(&"looking".to_owned()));
+
+        world.act(ResumeDeploys { service_id: app.id.clone(), publish_newest: false }).await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+    });
+}
+
+#[test]
+fn a_stopped_deploy_does_not_start_it_later() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        app.set(COMMAND, json!("echo begun; sleep 8")).await;
+        let old = app.queue().await;
+        SLOW.lock().unwrap().get_or_insert_default().insert(old.clone());
+        world.work.look().await.unwrap();
+        while calls(&old) == 0 {
+            sleep(Duration::from_millis(50)).await;
+        }
+        world.act(CancelDeploy { id: old.clone() }).await;
+        let new = app.deploy().await;
+        assert_eq!(new.state, DeployState::Ready, "{:?}", new.reason);
+        let log = world.log(&old).await.join("\n");
+        assert!(log.contains("A copy was saved.") && !log.contains("Running the command"), "{log}");
+        assert_eq!(container(&app.id), None);
+    });
+}
+
+#[test]
+fn a_forgotten_one_is_ended() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        app.set(COMMAND, json!("echo begun; sleep 100")).await;
+        let id = app.queue().await;
+        world.work.look().await.unwrap();
+        wait_for(&world, &id, "begun").await;
+        repair(&world.engine).await.unwrap();
+        assert_eq!(container(&app.id), Some(true), "it is still needed");
+
+        // Engine is gone when the deploy ends.
+        world.work.kill();
+        world.act(CancelDeploy { id }).await;
+        repair(&world.engine).await.unwrap();
+        assert_eq!(container(&app.id), None);
+    });
+}
+
+#[test]
+fn a_secret_at_the_end_of_a_long_line_is_hidden() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        app.env("KEY", "hunter2-and-much-more").await;
+        app.set(COMMAND, json!("printf '%0490d%s\\n' 0 $KEY; exit 1")).await;
+        let deploy = app.deploy().await;
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("0000") && !reason.contains("hunter"), "{reason}");
     });
 }

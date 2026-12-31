@@ -3,11 +3,17 @@
 //! It runs in a container of its own, made from the new image. That container stays until the
 //! deploy ends, and it goes on when engine crashes. So the next try can see that the command has
 //! started already, and waits for it instead of running it twice.
+//!
+//! The container is named after the service, so Docker itself allows only one at a time. Two at once
+//! could break the database.
 
 use std::{collections::VecDeque, time::Duration};
 
 use futures_util::{TryStreamExt, future::BoxFuture};
-use podnest_actions::areas::services::{AppSettings, Found};
+use podnest_actions::areas::{
+    deploys::RUNNING,
+    services::{AppSettings, Found},
+};
 use podnest_core::{ContainerSpec, Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep};
@@ -21,10 +27,11 @@ use crate::{
     network,
 };
 
-/// The label with a service's ID on the container of its command.
+/// The label with a deploy's ID on the container of its command.
 const BEFORE: &str = "dev.podnest.before";
 const LOOK_EVERY: Duration = Duration::from_millis(250);
-/// A command that waits for an answer nobody gives must not block all later deploys.
+/// A command that waits for an answer nobody gives must not block all later deploys. The time starts
+/// again when engine does.
 const LONGEST: Duration = Duration::from_secs(60 * 60);
 /// Time to end well after it was asked to stop.
 const GRACE: Duration = Duration::from_secs(20);
@@ -38,6 +45,8 @@ const LAST_LINES: usize = 10;
 /// It is only called for an app that has a command. The old version is still live. The text it
 /// returns goes into the deploy's log. After an error, the command does not run and the deploy
 /// fails. If engine crashes before the command has started, it is called again.
+///
+/// When the deploy is stopped, the token is canceled and the deploy waits for you, so end soon.
 pub struct BeforeCommand {
     pub name: &'static str,
     pub run: for<'a> fn(&'a Engine, &'a deploys::Model, &'a CancellationToken) -> Answer<'a>,
@@ -59,60 +68,99 @@ pub(super) async fn run(
     let Some(command) = AppSettings::read(&row.settings.0)?.before_live_command else {
         return Ok(());
     };
-    let name = name(row);
-    let service = &found.service.id;
-    // One of a deploy that was stopped a moment ago. Two at once could break the database.
-    for other in host.list().await? {
-        if other.labels.get(BEFORE) == Some(service) && other.name != name {
-            end(host, &other.name).await?;
-        }
+    let name = name(&found.service.id);
+    let mut old = host.state(&name).await?;
+    // Of a deploy that was stopped a moment ago, or made but never started.
+    if let Some(other) = old.take_if(|old| !belongs(old, &row.id) || !has_started(old)) {
+        end(host, &other).await?;
     }
-
-    match host.state(&name).await? {
-        Some(state) if has_started(&state) => {
-            log.say(
-                "Podnest was interrupted after the command before going live had started. It was \
-                 not started again. This is all it has written:",
-            )
-            .await;
-        }
-        _ => {
-            for first in inventory::iter::<BeforeCommand> {
-                if let Some(text) = (first.run)(engine, row, stop).await? {
-                    log.say(&text).await;
-                }
+    if old.is_some() {
+        log.say(
+            "Podnest was interrupted after the command before going live had started. It was not \
+             started again. This is all it has written:",
+        )
+        .await;
+    } else {
+        may_start(engine, row).await?;
+        for first in inventory::iter::<BeforeCommand> {
+            // Not cut off in the middle when the deploy is stopped.
+            if let Some(text) = (first.run)(engine, row, stop).await? {
+                log.say(&text).await;
             }
-            network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
-            // Made, but never started.
-            host.remove(&name).await?;
-            log.say("Running the command before going live").await;
-            host.start(&spec(engine, found, row, command)?).await?;
         }
+        network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
+        // Much can have happened during a long copy.
+        may_start(engine, row).await?;
+        log.say("Running the command before going live").await;
+        host.start(&spec(engine, found, row, command)?).await?;
     }
     let lines = BuildLog::new(log.sender(), &super::values(&super::open_env(&engine.cx, row)?));
-    follow(host, &name, &lines).await?;
+    super::until(stop, follow(host, &name, &lines)).await?;
     log.say("The command before going live is done").await;
+    Ok(())
+}
+
+/// The old version can be live for days after going back. Its database must not change with every
+/// push, so the command only runs for a version that can go live right after it.
+async fn may_start(engine: &Engine, row: &deploys::Model) -> Result<()> {
+    let db = engine.cx.db.read();
+    if !RUNNING.contains(&super::find(engine, &row.id).await?.state) {
+        return Err(super::stopped());
+    }
+    if Found::find_active(db, &row.service_id).await?.service.auto_deploy_paused_at.is_some() {
+        return Err(Error::conflict(
+            "Automatic deploys are paused, so the command before going live did not run. Resume \
+             automatic deploys, then deploy again.",
+        ));
+    }
     Ok(())
 }
 
 /// Ends the command of a deploy if it still runs, and forgets that it ran.
 pub(super) async fn remove(host: &dyn Host, row: &deploys::Model) -> Result<()> {
-    end(host, &name(row)).await
+    match host.state(&name(&row.service_id)).await? {
+        Some(state) if belongs(&state, &row.id) => end(host, &state).await,
+        _ => Ok(()),
+    }
 }
 
-fn name(row: &deploys::Model) -> String {
-    format!("{}-before", row.id)
+/// Ends the commands of deploys that nobody works on any more.
+pub(crate) async fn end_forgotten(
+    engine: &Engine,
+    host: &dyn Host,
+    containers: &[ContainerState],
+) -> Result<()> {
+    for state in containers {
+        let Some(deploy) = state.labels.get(BEFORE) else { continue };
+        match super::find(engine, deploy).await {
+            Ok(row) if RUNNING.contains(&row.state) => {}
+            Ok(_) => end(host, state).await?,
+            // It may belong to another install that uses the same Docker.
+            Err(Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn name(service_id: &str) -> String {
+    format!("{service_id}-before")
+}
+
+fn belongs(state: &ContainerState, deploy_id: &str) -> bool {
+    state.labels.get(BEFORE).is_some_and(|id| id == deploy_id)
 }
 
 fn has_started(state: &ContainerState) -> bool {
     state.running || state.exit_code.is_some()
 }
 
-async fn end(host: &dyn Host, name: &str) -> Result<()> {
-    if host.state(name).await?.is_some_and(|state| state.running) {
-        host.stop(name, GRACE).await?;
+/// By its ID, because another deploy may use the name by now.
+async fn end(host: &dyn Host, state: &ContainerState) -> Result<()> {
+    if state.running {
+        host.stop(&state.id, GRACE).await?;
     }
-    host.remove(name).await
+    host.remove(&state.id).await
 }
 
 /// Like the app itself, but it runs once, and nobody can visit it.
@@ -124,11 +172,11 @@ fn spec(
 ) -> Result<ContainerSpec> {
     let app = super::spec(engine, found, row)?;
     Ok(ContainerSpec {
-        name: name(row),
+        name: name(&found.service.id),
         entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),
         command: Some(vec![command]),
         aliases: vec![],
-        labels: [(BEFORE.to_owned(), found.service.id.clone())].into(),
+        labels: [(BEFORE.to_owned(), row.id.clone())].into(),
         restart: false,
         ..app
     })
@@ -154,7 +202,8 @@ async fn follow(host: &dyn Host, name: &str, log: &BuildLog) -> Result<()> {
             while let Some(line) = lines.try_next().await? {
                 since = line.at_ms + 1;
                 log.line("before", line.stream, &line.text).await;
-                last.push_back(line.text);
+                // Hidden before it is cut, or a part of a secret could be left.
+                last.push_back(log.hide(&line.text));
                 if last.len() > LAST_LINES {
                     last.pop_front();
                 }
