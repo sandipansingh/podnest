@@ -3068,6 +3068,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "totp-rs",
+ "url",
  "utoipa",
 ]
 
@@ -3277,6 +3278,7 @@ dependencies = [
  "podnest-db",
  "podnest-engine",
  "reqwest",
+ "rpassword",
  "rust-embed",
  "serde_json",
  "tempfile",

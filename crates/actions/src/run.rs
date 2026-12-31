@@ -38,6 +38,11 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Such as `projects.update`.
     const PERMISSION: &'static str;
     const RISK: Risk;
+    /// Whether an Owner may let an AI do this without approval, with the setting
+    /// `mcp.allowed_actions`. Only for a risky action that a person can take back. Never for one
+    /// that shows or changes a secret, decides what code runs, gives anyone access or changes what
+    /// an AI may do.
+    const AI_MAY_BE_ALLOWED: bool = false;
     type Output: Serialize + Send;
 
     /// Only for an action whose risk depends on what it was given. It may be higher than `RISK`,
@@ -199,6 +204,10 @@ pub(crate) async fn needs_approval(
     let entry = action.entry();
     if actor.kind != ActorKind::Mcp || action.actual_risk() == Risk::Safe {
         return Ok(false);
+    }
+    // Checked here too, because the setting may come from an older version or be written by hand.
+    if !entry.ai_may_be_allowed {
+        return Ok(true);
     }
     let setting = settings::Entity::find()
         .filter(settings::Column::Key.eq("mcp.allowed_actions"))
