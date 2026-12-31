@@ -15,6 +15,9 @@ paste the text of a `.env` file. The next deploy uses what you change.
 
 Live logs hide the values of secrets.
 
+For a database that Podnest runs, you do not have to copy anything:
+[connect it](/docs/databases/connect/#connect-a-database-to-an-app) with **Connect a database**.
+
 ## What Podnest gives by itself
 
 The app gets these when it runs, and so does its build:
