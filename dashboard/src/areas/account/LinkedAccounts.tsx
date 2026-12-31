@@ -9,7 +9,7 @@ import { Tile } from '../../ui/Tile'
 import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
 import { openLoginPage } from '../sign-in/leave'
-import { List, Section } from '../teams/parts'
+import { List, Named, Section } from '../teams/parts'
 import { useAgain } from './again'
 
 /** Google, GitHub and others, and the company login. */
@@ -59,12 +59,13 @@ function One({ account }: { account: LinkedAccount }) {
   return (
     <Row
       title={
-        <span className="flex items-center gap-3">
-          <Tile of={[name.toLowerCase()]} name={name} size="small" />
+        <Named
+          icon={<Tile of={[name.toLowerCase()]} name={name} size="small" />}
+          about={!works && 'It does not work any more: switched off or replaced.'}
+        >
           {name}
-        </span>
+        </Named>
       }
-      about={!works && 'It does not work any more, because it was switched off or replaced.'}
     >
       <Button look="plain" aria-label={`Disconnect ${name}`} onClick={() => setAsking(true)}>
         Disconnect

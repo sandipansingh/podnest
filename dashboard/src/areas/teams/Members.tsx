@@ -17,6 +17,7 @@ import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } 
 import { byPerson, type Person } from './people'
 import { mayGive } from './permissions'
 
+const WHOLE_TEAM = 'The whole team'
 const FIELDS = ['email', 'project_id', 'environment_id', 'role_id']
 
 /** One role of a person. Those with several have a row for each. */
@@ -89,12 +90,12 @@ export default function Members({ team }: { team: Team }) {
   )
 }
 
-/** On a phone the place stands below the role, as there is no room for its column. */
+/** On a phone a narrower place stands below the role, as there is no room for its column. */
 function RoleCell({ role, where }: { role: string; where: string }) {
   return (
     <>
       {role}
-      <span className="block text-muted md:hidden">{where}</span>
+      {where !== WHOLE_TEAM && <span className="block text-muted md:hidden">{where}</span>}
     </>
   )
 }
@@ -109,7 +110,7 @@ function useNames(team_id: string) {
   const role = (id: string): Role | undefined => roles.data?.find((one) => one.id === id)
   const roleOf = ({ role_id }: Given) => role(role_id)?.name ?? 'Unknown role'
   const whereOf = ({ project_id, environment_id }: Given) => {
-    if (!project_id) return 'The whole team'
+    if (!project_id) return WHOLE_TEAM
     // Someone may see a member without seeing the project, or it is in the bin.
     const project = projects.data?.find((one) => one.id === project_id)?.name ?? project_id
     if (!environment_id) return project

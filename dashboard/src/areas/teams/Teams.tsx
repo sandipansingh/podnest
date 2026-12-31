@@ -66,6 +66,7 @@ export default function Teams() {
                 },
                 {
                   title: 'Projects',
+                  wideOnly: true,
                   right: true,
                   cell: (team) =>
                     projects.data?.filter((project) => project.team_id === team.id).length,

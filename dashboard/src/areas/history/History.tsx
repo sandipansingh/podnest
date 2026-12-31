@@ -72,7 +72,13 @@ export default function History() {
                 cell: (event) => {
                   const name = nameOf(event)
                   return (
-                    <Named>
+                    <Named
+                      about={
+                        <span className="md:hidden">
+                          <Exact text={whoOf(event)} />
+                        </span>
+                      }
+                    >
                       <button
                         type="button"
                         className="cursor-pointer text-left font-medium wrap-anywhere hover:underline"
@@ -90,7 +96,7 @@ export default function History() {
                   )
                 },
               },
-              { title: 'Who', cell: (event) => <Who event={event} /> },
+              { title: 'Who', wideOnly: true, cell: (event) => <Who event={event} /> },
               {
                 title: 'When',
                 cell: (event) => (
@@ -144,7 +150,7 @@ function Filters({ onSearch }: { onSearch: (search: Search) => void }) {
     const timer = setTimeout(() => onSearch(readSearch(form)), 300)
     return () => clearTimeout(timer)
   }, [fields, onSearch])
-  const day = 'h-9 rounded-sm border border-line bg-panel px-2.5 text-text'
+  const day = 'h-9 w-full min-w-0 rounded-sm border border-line bg-panel px-2 text-text'
   return (
     <search>
       <Tools
@@ -169,12 +175,14 @@ function Filters({ onSearch }: { onSearch: (search: Search) => void }) {
             ))}
           </Filter>
         )}
-        <label className="flex items-center gap-2 text-muted">
-          From <input type="date" className={day} value={fields.from} onChange={set('from')} />
-        </label>
-        <label className="flex items-center gap-2 text-muted">
-          until <input type="date" className={day} value={fields.to} onChange={set('to')} />
-        </label>
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:flex-nowrap">
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-muted">
+            From <input type="date" className={day} value={fields.from} onChange={set('from')} />
+          </label>
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-muted">
+            until <input type="date" className={day} value={fields.to} onChange={set('to')} />
+          </label>
+        </div>
         {Object.values(fields).some(Boolean) && (
           <Button look="quiet" onClick={() => setFields(NOTHING)}>
             Clear
@@ -201,9 +209,12 @@ const KINDS = {
   system: { icon: Server, word: 'By itself' },
 }
 
+const whoOf = (event: AuditEvent) =>
+  event.actor_name ?? (event.actor_id ? 'Someone who is gone' : 'Podnest')
+
 function Who({ event }: { event: AuditEvent }) {
   const kind = KINDS[event.actor_type as keyof typeof KINDS]
-  const name = event.actor_name ?? (event.actor_id ? 'Someone who is gone' : 'Podnest')
+  const name = whoOf(event)
   // Two people can have the same name, and one who is gone has none here.
   const id = event.actor_name ? undefined : event.actor_id
   return (
@@ -235,12 +246,15 @@ function Details({ event, close }: { event: AuditEvent; close: () => void }) {
             {event.ip && `, ${event.ip}`}
           </span>
         </Row>
-        <Row title={<span className="font-mono font-normal text-muted">{ids}</span>} />
       </List>
       {(event.before ?? event.after ?? null) !== null && (
         <Changes before={event.before} after={event.after} />
       )}
       <Undo event={event} name={name} />
+      <section className="mt-auto border-t border-line pt-4 text-[13px] text-muted">
+        <h3>For scripts</h3>
+        <p className="font-mono wrap-anywhere">{ids}</p>
+      </section>
     </SidePanel>
   )
 }
