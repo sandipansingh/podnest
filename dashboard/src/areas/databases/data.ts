@@ -22,7 +22,7 @@ export const isFile = (engine: string) => engine === 'sqlite'
 
 /** While something starts, a person waits for it. */
 const pace = (states: State[]) =>
-  states.includes('starting') || states.includes('downloading') ? 2_000 : 15_000
+  states.some((state) => ['starting', 'downloading', 'updating'].includes(state)) ? 2_000 : 15_000
 
 export const useDatabases = () =>
   useQuery({
@@ -66,6 +66,18 @@ export const useDatabase = (id: string) =>
 
 export const useConnection = (id: string, enabled = true) =>
   api.useQuery('get', '/databases/{id}/connection', { params: { path: { id } } }, { enabled })
+
+/** Asked again when an update has just ended. */
+export const useVersions = ({ id, database }: Database) =>
+  api.useQuery(
+    'get',
+    '/databases/{id}/versions',
+    { params: { path: { id } } },
+    {
+      refetchInterval: ({ state }) =>
+        state.data && state.data.version !== database.version ? 1_000 : false,
+    },
+  )
 
 export type Place = { project: Project; environment: Environment }
 
@@ -115,8 +127,8 @@ export function useChanged() {
   return async (message: string, answer: object) => {
     offerUndo(message, answer)
     await Promise.all(
-      ['/services', '/services/{id}', '/databases/{id}/connection'].map((path) =>
-        queries.invalidateQueries({ queryKey: ['get', path] }),
+      ['/services', '/services/{id}', '/databases/{id}/connection', '/databases/{id}/versions'].map(
+        (path) => queries.invalidateQueries({ queryKey: ['get', path] }),
       ),
     )
   }
