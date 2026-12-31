@@ -249,6 +249,79 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   expect(problems).toEqual([])
 })
 
+test('leaving a terminal in which somebody typed asks first', async ({ page, podnest }) => {
+  await page.route(/\/services\/[^/]+\/containers$/, (route) =>
+    route.fulfill({ json: { items: [container('live', 1)], next: null } }),
+  )
+  let closed = 0
+  await page.routeWebSocket(/\/terminal\?/, (socket) => {
+    socket.send(Buffer.from('$ '))
+    socket.onClose(() => closed++)
+  })
+  await openApp(page, podnest, 'terminal')
+  const parts = page.getByRole('navigation', { name: 'Parts', exact: true })
+  const go = (name: string) => parts.getByRole('link', { name, exact: true }).click()
+  const question = page.getByRole('dialog', { name: 'Leave the terminal?' })
+  const rows = page.locator('.xterm-rows')
+
+  // Nothing can run in it yet, so nothing is lost.
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(rows).toContainText('$')
+  await go('Settings')
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(question).toHaveCount(0)
+  await expect.poll(() => closed).toBe(1)
+
+  await go('Terminal')
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(rows).toContainText('$')
+  await page.keyboard.type('sleep 60')
+  await go('Settings')
+  await expect(question).toContainText('everything that runs in it ends')
+  await question.getByRole('button', { name: 'Stay' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page).toHaveURL(/\/terminal$/)
+
+  await go('Settings')
+  const other = page.waitForEvent('popup')
+  await question.getByRole('link', { name: 'Open in new tab' }).click()
+  await expect(await other).toHaveURL(/\/settings$/)
+  await expect(question).toHaveCount(0)
+  await expect(rows).toBeVisible()
+  expect(closed).toBe(1)
+
+  await page.evaluate(() => history.back())
+  await expect(question).toBeVisible()
+  await question.getByRole('button', { name: 'Leave' }).click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect.poll(() => closed).toBe(2)
+
+  await go('Terminal')
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(rows).toContainText('$')
+  await page.keyboard.type('ls')
+  // The browser asks by itself when its own tab closes.
+  const asked = page.waitForEvent('dialog')
+  const reload = page.reload().catch(() => {})
+  const dialog = await asked
+  expect(dialog.type()).toBe('beforeunload')
+  await dialog.accept()
+  await reload
+})
+
+test('signing out leaves a terminal without a question', async ({ page, podnest }) => {
+  await page.route(/\/services\/[^/]+\/containers$/, (route) =>
+    route.fulfill({ json: { items: [container('live', 1)], next: null } }),
+  )
+  await page.routeWebSocket(/\/terminal\?/, (socket) => socket.send(Buffer.from('$ ')))
+  await openApp(page, podnest, 'terminal')
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(page.locator('.xterm-rows')).toContainText('$')
+  await page.keyboard.type('ls')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/sign-in/)
+})
+
 test('a server shows its containers and images', async ({ page, podnest }) => {
   await page.route(/\/servers\/[^/]+\/containers$/, (route) => {
     const items = [{ ...container('web-1', 1), service_name: 'Shop', compose_name: 'db' }]
@@ -266,7 +339,10 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
   })
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/servers`)
-  await page.getByRole('row', { name: /Podnest runs here/ }).getByRole('link').click()
+  await page
+    .getByRole('row', { name: /Podnest runs here/ })
+    .getByRole('link')
+    .click()
   await page
     .getByRole('navigation', { name: 'Parts of the server' })
     .getByRole('link', { name: 'Containers' })
@@ -279,7 +355,10 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
 test('the owner switches on the terminal of a server and opens it', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/servers`)
-  await page.getByRole('row', { name: /Podnest runs here/ }).getByRole('link').click()
+  await page
+    .getByRole('row', { name: /Podnest runs here/ })
+    .getByRole('link')
+    .click()
   await page
     .getByRole('navigation', { name: 'Parts of the server' })
     .getByRole('link', { name: 'Terminal' })
