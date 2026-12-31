@@ -47,7 +47,7 @@ saved and deleted with `?path=`.
 | Area | Routes |
 |---|---|
 | Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `PATCH /me` · `POST /me/email` and `/me/email/confirm` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET` and `POST /sign-in/forgot-password` · `POST /sign-in/new-password` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
-| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
+| Teams | CRUD `/teams` · `GET` and `PUT /teams/{id}/two-factor` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/{id}/export`, which adds Compose projects and, if a person asks, secret values · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
@@ -94,7 +94,15 @@ back together with its database, and after that until automatic deploys are resu
   the answer to `POST /sign-in/passkey` within 5 minutes. No two-factor code is asked for, because
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
-  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes and ends
+  the person's other sessions.
+- **A team that requires codes:** `PUT /teams/{id}/two-factor` with `required`. It needs `teams.update`
+  and `sso.update`, and an Owner who has codes. Whoever has none still signs in, but reaches nothing
+  of the team until they set them up: its things answer 404, its apps behind the login page stay
+  closed, and their API keys for it answer 401. `GET /me` says so with `needs_two_factor`. The company
+  login then asks for a code too, at `/sign-in#ticket=…`. A passkey still needs none. Tokens that
+  belong to no person, such as those for SCIM and deploy hooks, go on. Switching it on ends the
+  sessions of everyone who has codes.
 - **Forgotten password:** `GET /sign-in/forgot-password` says whether Podnest can send a link.
   `POST /sign-in/forgot-password` with an `email` always answers 202, whether or not there is an
   account. The link leads to `/sign-in/new-password#ticket=…`, and the ticket goes with the new `password` to

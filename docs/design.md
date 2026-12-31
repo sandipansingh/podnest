@@ -503,6 +503,9 @@ their code as trusted. Pull requests from forks never build.
 - Sign-in: email and password, optional two-factor codes. Members join by invite link, so
   no email server is needed. A command on the server resets a forgotten password. If an Owner of the
   first team chooses an email connection for it, "Forgot password" sends a link too.
+- A team can require two-factor codes. The rule is a row in `settings`, and `Access` leaves the team
+  out for people without codes. So it holds wherever a permission is asked, and nobody is locked out:
+  everyone can still sign in and set codes up.
 - Roles: Owner, Admin, Member. Roles are lists of permissions stored as data, so stage 2's
   custom roles need a screen, not a rewrite. **(foundation)**
   - Member: view, deploy, roll back, read logs.
