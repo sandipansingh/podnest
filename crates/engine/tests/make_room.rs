@@ -67,6 +67,7 @@ fn left(app: &str, versions: &[deploys::Model]) -> Vec<bool> {
 }
 
 async fn versions(app: &App<'_>, count: usize) -> Vec<deploys::Model> {
+    ends_quickly(app).await;
     let mut all = Vec::new();
     for number in 1..=count {
         app.push_text(&format!("version {number}"));
@@ -75,6 +76,11 @@ async fn versions(app: &App<'_>, count: usize) -> Vec<deploys::Model> {
         all.push(row);
     }
     all
+}
+
+/// The web server of the tests does not listen to a stop, which would cost 10 seconds each time.
+async fn ends_quickly(app: &App<'_>) {
+    app.set("docker", json!({ "init": true })).await;
 }
 
 /// The versions that are not live any more have finished their last requests. Until then they stay.
@@ -103,6 +109,7 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         let shop = world.app("shop").await;
         let old = versions(&shop, 4).await;
         let folder = world.upload_app("folder").await;
+        ends_quickly(&folder).await;
         let mut uploads = Vec::new();
         for text in ["one", "two", "three"] {
             uploads.push(folder.upload(&packed(text)).await);
@@ -402,23 +409,101 @@ fn it_looks_by_itself_and_not_again_at_once() {
     }));
 }
 
-/// `PODNEST_TEST_SECOND_DOCKER` must be a Docker of its own with a small disk, such as one of 4 GB.
-/// See `scripts/small-disk.sh`.
+/// A second Docker with its data on a disk of about 5 GB, made by hand on an own machine:
+/// ```sh
+/// truncate -s 5G /tmp/small.img && mkfs.ext4 -q /tmp/small.img
+/// mkdir /tmp/small && mount -o loop /tmp/small.img /tmp/small
+/// unshare -n sh -c 'ip link set lo up; exec dockerd --data-root /tmp/small/docker \
+///   --exec-root /tmp/small-run -p /tmp/small.pid -H unix:///tmp/small.sock' &
+/// docker save busybox:1.37 caddy:2.11.9-alpine | docker -H unix:///tmp/small.sock load
+/// export PODNEST_TEST_SECOND_DOCKER=/tmp/small.sock
+/// ```
 #[test]
 #[ignore = "needs PODNEST_TEST_SECOND_DOCKER with a small disk"]
 fn a_small_disk_of_another_server_gets_room_and_stops_there() {
     run(async {
+        assert_ne!(second_docker(), "/var/run/docker.sock");
+        let root = there(&["info", "-f", "{{.DockerRootDir}}"]).unwrap();
         let mut world = World::new().await;
+        world.wants_messages().await;
         let folder = tempfile::tempdir().unwrap();
-        let (machine, places) = Machine::with_places(folder.path()).await;
+        let disk = format!("{root}:{root}:ro");
+        let (machine, places) = Machine::with_places_and(folder.path(), &[disk]).await;
+        let (caddy, network) = (places.caddy.clone(), places.network.clone());
         world.restart_with(places);
         let key: Secret = machine.login("root").await.private_key;
         let port = machine.port.into();
         let add = AddServer::new(None, "Second", "127.0.0.1", port, "root", Some(key)).unwrap();
-        let id = world.act(add).await.id;
-        world.act(CheckServer { id: id.clone() }).await;
+        let server = world.act(add).await.id;
+        world.act(CheckServer { id: server.clone() }).await;
         world.finish().await;
-        assert_ne!(second_docker(), "/var/run/docker.sock");
-        let _ = (there, machine);
+
+        let host = world.engine.host(&server).await.unwrap();
+        let free_mb = async || host.disk().await.unwrap().free_bytes / 1024 / 1024;
+        let start = free_mb().await;
+        assert!((2_500..8_000).contains(&start), "this is no small disk: {start} MB are free");
+
+        there(&["volume", "create", "important"]).unwrap();
+        there(&["tag", "busybox:1.37", "somebody/else:1"]).unwrap();
+        let app = world.app_on(&server, "big").await;
+        ends_quickly(&app).await;
+        // Podnest's own server has as many versions, and its disk is none of this.
+        let here = world.app("here").await;
+        let others = versions(&here, 3).await;
+        let mut all = Vec::new();
+        while free_mb().await >= 2048 {
+            assert!(all.len() < 20, "the disk never fills up");
+            order_due(&world.engine).await.unwrap();
+            assert!(!is_busy(world.cx.db.read(), &server).await.unwrap(), "too early");
+            // 150 MB that nobody can make smaller, which other versions do not have.
+            let dockerfile = format!(
+                "FROM busybox:1.37\nCOPY . /app\nRUN head -c 150000000 /dev/urandom > /{}\n\
+                 CMD exec httpd -f -p $PORT -h /app/www\n",
+                all.len()
+            );
+            app.push(&[("Dockerfile", &dockerfile), ("www/index.html", "big")]);
+            let row = app.deploy().await;
+            let log = world.log(&row.id).await.join("\n");
+            assert_eq!(row.state, DeployState::Ready, "{:?} {log}", row.reason);
+            all.push(row);
+            settle(&world).await;
+        }
+        assert!(all.len() >= 4, "only {} versions fit", all.len());
+        let full = free_mb().await;
+
+        order_due(&world.engine).await.unwrap();
+        world.finish().await;
+
+        let done = last(world.cx.db.read(), &server).await.unwrap().unwrap();
+        let now = free_mb().await;
+        eprintln!(
+            "free: {start} MB, {full} MB with {} versions, {now} MB after {done:?}",
+            all.len()
+        );
+        assert_eq!(done.problem, None);
+        assert!(now >= 2048 && done.freed_bytes > 100_000_000);
+        let images = there(&["images", "--format", "{{.Repository}}:{{.Tag}}"]).unwrap();
+        let left: Vec<bool> =
+            all.iter().map(|row| images.contains(&image(&app.id, &row.id))).collect();
+        let gone = left.iter().filter(|there| !**there).count();
+        // Only as many as it needed, and the oldest ones.
+        assert_eq!(gone, done.versions as usize);
+        assert!(gone >= 1 && gone <= all.len() - 2, "{left:?}");
+        assert!(left.iter().skip(gone).all(|there| *there), "{left:?}");
+        assert!(images.contains("somebody/else:1"));
+        there(&["volume", "inspect", "important"]).unwrap();
+        let running = there(&["ps", "--format", "{{.Names}}"]).unwrap();
+        assert!(running.contains(&all.last().unwrap().id));
+        assert!(others.iter().all(|row| has(&image(&here.id, &row.id))));
+        assert_eq!(world.told_of("disk.cleaned").await.len(), 1);
+
+        there(&["volume", "rm", "important"]).ok();
+        there(&["rmi", "somebody/else:1"]).ok();
+        there(&["rm", "-fv", &caddy, &all.last().unwrap().id]).ok();
+        for row in &all {
+            there(&["rm", "-f", &row.id]).ok();
+            there(&["rmi", "-f", &image(&app.id, &row.id)]).ok();
+        }
+        there(&["network", "rm", &format!("podnest-{}", world.environment), &network]).ok();
     });
 }

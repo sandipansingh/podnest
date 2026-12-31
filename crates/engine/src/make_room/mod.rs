@@ -33,10 +33,12 @@ use crate::{
 
 /// It ends this far below the limit, or it would start again after the next deploy.
 const BELOW: u64 = 5;
+/// And with this much free. Builds stop below 2 GB, and the next one needs some of it.
+const FREE_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 /// If a disk stays full of data, the build cache does not go again before this.
 const AGAIN_MS: i64 = 24 * 60 * 60 * 1000;
 /// Unless the disk fills up further.
-const SOONER_MS: i64 = 60 * 60 * 1000;
+const SOONER_MS: i64 = 15 * 60 * 1000;
 const FULLER: u64 = 3;
 /// A server that needs longer for one answer is left alone.
 const ANSWER: Duration = Duration::from_secs(20);
@@ -113,7 +115,7 @@ fn is_full(disk: &DiskSpace, percent: u8) -> bool {
 }
 
 fn has_room(disk: &DiskSpace, percent: u8) -> bool {
-    used_percent(disk) <= u64::from(percent).saturating_sub(BELOW) && !disk.is_full()
+    used_percent(disk) <= u64::from(percent).saturating_sub(BELOW) && disk.free_bytes >= FREE_BYTES
 }
 
 fn is_due(last: Option<&LastCleaning>, disk: &DiskSpace, now_ms: i64) -> bool {
@@ -261,14 +263,15 @@ mod tests {
         assert!(!is_full(&disk(100, 16), 85));
         assert!(is_full(&disk(100, 15), 85));
         assert!(!has_room(&disk(100, 19), 85));
+        assert!(!has_room(&disk(10, 2), 85) && has_room(&disk(10, 3), 85));
         assert!(has_room(&disk(100, 20), 85));
         // Builds stop on such a small disk before it is 85% full.
         assert!(is_full(&disk(10, 1), 95) && !has_room(&disk(10, 1), 95));
     }
 
     #[test]
-    fn a_disk_full_of_data_does_not_lose_the_build_cache_every_hour() {
-        const HOUR: i64 = SOONER_MS;
+    fn a_disk_full_of_data_does_not_lose_the_build_cache_all_the_time() {
+        const HOUR: i64 = 60 * 60 * 1000;
         let last = LastCleaning { at: 0, used_percent: Some(88), ..Default::default() };
         let due = |free, hours| is_due(Some(&last), &disk(100, free), hours * HOUR);
         assert!(is_due(None, &disk(100, 12), 0));
