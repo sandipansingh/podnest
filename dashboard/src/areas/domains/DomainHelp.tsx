@@ -89,7 +89,7 @@ export function ProofRecord({ host, text }: { host: string; text: string }) {
     <div className="flex flex-col gap-4 border-t border-line pt-4">
       <p>
         Prove that {host} is yours. Add this record where you manage its DNS, besides any other
-        record it needs:
+        record it needs. Without it, Podnest removes the domain after 7 days.
       </p>
       {record ? <RecordParts record={record} /> : <Copy text={text} label="the record" />}
     </div>

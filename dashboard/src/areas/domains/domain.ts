@@ -1,11 +1,6 @@
 import type { components } from '../../api/schema'
 
-export type Domain = components['schemas']['Domain'] & {
-  /** What is wrong now, in a sentence. Also for a live one, if its DNS changed later. */
-  problem?: string | null
-  /** Shows that the name belongs to this team, while Podnest has not found it yet. */
-  proof_record?: string | null
-}
+export type Domain = components['schemas']['Domain']
 export type EditDomain = components['schemas']['EditDomain']
 
 /** Where a new domain is on its way to being live. */
