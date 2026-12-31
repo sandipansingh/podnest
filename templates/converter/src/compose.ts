@@ -56,6 +56,15 @@ const target = (port: any): number =>
 const REMOVED: [RegExp, string][] = [[/^(docker\.io\/)?minio\/minio([:@].*)?$/, "pgsty/minio:RELEASE.2026-06-18T00-00-00Z"]];
 
 export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()): string[] {
+  // Compose waits until these have ended, so they must not be started again and again.
+  const once = new Set(oneTime);
+  for (const { depends_on } of Object.values<any>(doc.services)) {
+    for (const [name, wait] of Object.entries<any>(depends_on ?? {})) {
+      if (wait?.condition !== "service_completed_successfully") continue;
+      once.add(name);
+      if (["always", "unless-stopped"].includes(doc.services[name]?.restart)) delete doc.services[name].restart;
+    }
+  }
   const needs = new Set<string>();
   delete doc.version;
   delete doc.name;
@@ -106,7 +115,7 @@ export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()):
     if (service.cap_add) needs.add("cap_add");
     if (service.gpus || service.deploy?.resources?.reservations?.devices || service.runtime === "nvidia") needs.add("gpu");
 
-    if (!service.restart && !oneTime.has(name)) service.restart = "unless-stopped";
+    if (!service.restart && !once.has(name)) service.restart = "unless-stopped";
   }
 
   // The proxy's network belongs to the other platform. Compose gives each project its own.

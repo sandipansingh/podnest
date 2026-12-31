@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v1.10.3",
+  "checked_at": "2026-12-31T05:22:59.256Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for AWS_ACCESS_KEY, AWS_SECRET_KEY, AWS_DEFAULT_REGION, GITHUB_ID, GITHUB_SECRET"
+}
