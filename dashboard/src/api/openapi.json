@@ -309,29 +309,6 @@
       },
       "Backup": {
         "properties": {
-          "check": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BackupTask",
-                "description": "The newest check, also one that waits or runs"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "created_at": {
-            "description": "When it was started. It holds the data of this moment",
-            "format": "int64",
-            "type": "integer"
-          },
-          "error": {
-            "description": "Why it failed",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "expires_at": {
             "format": "int64",
             "type": [
@@ -351,19 +328,7 @@
           "reason": {
             "$ref": "#/components/schemas/BackupReason"
           },
-          "restore": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BackupTask",
-                "description": "The newest restore, also one that waits or runs"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "service_id": {
-            "description": "Empty means Podnest's own data",
             "type": [
               "string",
               "null"
@@ -383,7 +348,6 @@
             "type": "string"
           },
           "verified_at": {
-            "description": "When a copy of it was last restored to check it",
             "format": "int64",
             "type": [
               "integer",
@@ -391,7 +355,6 @@
             ]
           },
           "verify_result": {
-            "description": "What was wrong with it. Empty if the check passed",
             "type": [
               "string",
               "null"
@@ -400,7 +363,6 @@
         },
         "required": [
           "id",
-          "created_at",
           "store_id",
           "state",
           "reason"
@@ -416,7 +378,6 @@
             "type": "string"
           },
           "keep_count": {
-            "description": "Empty means that the number of backups has no limit",
             "format": "int64",
             "type": [
               "integer",
@@ -424,15 +385,6 @@
             ]
           },
           "keep_days": {
-            "description": "Empty means that their age has no limit",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "next_run_at": {
-            "description": "Empty while it is switched off",
             "format": "int64",
             "type": [
               "integer",
@@ -440,7 +392,6 @@
             ]
           },
           "schedule": {
-            "description": "Five cron fields: minute, hour, day of the month, month, day of the week",
             "type": "string"
           },
           "service_id": {
@@ -454,7 +405,6 @@
             "type": "string"
           },
           "time_zone": {
-            "description": "Such as `Asia/Kolkata`",
             "type": "string"
           }
         },
@@ -497,13 +447,6 @@
           "name": {
             "type": "string"
           },
-          "settings": {
-            "description": "The fields that are filled in",
-            "items": {
-              "$ref": "#/components/schemas/BackupStoreField"
-            },
-            "type": "array"
-          },
           "team_id": {
             "type": "string"
           }
@@ -512,56 +455,7 @@
           "id",
           "team_id",
           "kind",
-          "name",
-          "settings"
-        ],
-        "type": "object"
-      },
-      "BackupStoreField": {
-        "properties": {
-          "name": {
-            "description": "The `id` of the field in `GET /providers`, where the kind is `backup_stores`",
-            "type": "string"
-          },
-          "secret": {
-            "type": "boolean"
-          },
-          "value": {
-            "description": "Empty for a secret one, which is never shown again",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "secret"
-        ],
-        "type": "object"
-      },
-      "BackupTask": {
-        "properties": {
-          "error": {
-            "description": "Why it could not finish",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "finished_at": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/JobState"
-          }
-        },
-        "required": [
-          "state"
+          "name"
         ],
         "type": "object"
       },
@@ -1277,7 +1171,6 @@
             ]
           },
           "keep_count": {
-            "description": "`0` takes the limit away",
             "format": "int64",
             "type": [
               "integer",
@@ -1285,7 +1178,6 @@
             ]
           },
           "keep_days": {
-            "description": "`0` takes the limit away",
             "format": "int64",
             "type": [
               "integer",
@@ -1321,9 +1213,7 @@
               "null"
             ]
           },
-          "settings": {
-            "description": "Only the fields that change. The others keep their values, and `null` empties one. If a\nfield that is not secret changes, the secret ones must be filled in again"
-          }
+          "settings": {}
         },
         "type": "object"
       },
@@ -2111,16 +2001,6 @@
           "token"
         ],
         "type": "object"
-      },
-      "JobState": {
-        "enum": [
-          "waiting",
-          "running",
-          "done",
-          "failed",
-          "canceled"
-        ],
-        "type": "string"
       },
       "Limit": {
         "description": "Empty means no limit.",
