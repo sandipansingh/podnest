@@ -81,7 +81,8 @@
       },
       {
         "name": "Full-disk protection",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Recovery after a restart or crash",
@@ -125,11 +126,13 @@
       },
       {
         "name": "Resource limits that members cannot raise",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Your own name, logo and colors",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "API keys and generated API docs",
@@ -166,11 +169,13 @@
       },
       {
         "name": "Encrypted database connections and password change",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "File storage that works like S3",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "The one-click service MinIO passes its start test (templates/checks/minio.json)"
       },
       {
         "name": "Volumes, mounts, ports and private networks",
@@ -183,7 +188,8 @@
       },
       {
         "name": "Database saved before a deploy changes it, with rollback that can include it",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Scheduled, encrypted backups to S3-type storage, SFTP and WebDAV",
@@ -192,7 +198,8 @@
       },
       {
         "name": "Every backup restored and checked automatically",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Docker Compose from Git or pasted in",
@@ -201,7 +208,8 @@
       },
       {
         "name": "One-click services that update safely",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Environments such as production and staging, with access per environment",
@@ -220,7 +228,8 @@
       },
       {
         "name": "Export a project as plain Docker Compose files",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; through the API only, no button yet"
       }
     ]
   },
@@ -229,11 +238,13 @@
     "features": [
       {
         "name": "GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps and any Git address",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Deploy a Docker image, an uploaded file or a Git tag",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Private image registries",
@@ -283,11 +294,13 @@
       },
       {
         "name": "Container and file browser, and a web terminal",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "One page with every deploy, and a map of each project",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Own certificates, password protection, header, path and IP rules",
@@ -301,7 +314,8 @@
       },
       {
         "name": "Email, Slack, Discord, Telegram and webhook notifications",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -334,7 +348,8 @@
       },
       {
         "name": "Log and metric export, such as OpenTelemetry, Loki and Prometheus",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Server safety: firewall, Fail2ban, updates, CrowdSec and image scans",
@@ -346,7 +361,8 @@
       },
       {
         "name": "Teams, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "TypeScript SDK and API-only mode",
@@ -381,7 +397,8 @@
       },
       {
         "name": "GitHub Actions jobs on your own servers",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   }
