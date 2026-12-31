@@ -206,7 +206,8 @@
         "enum": [
           "up",
           "down",
-          "not_measured"
+          "not_measured",
+          "stopped"
         ],
         "type": "string"
       },

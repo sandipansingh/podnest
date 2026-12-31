@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 const MINUTE: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MINUTE;
+const NOT_MEASURED: &str = "not_measured";
 
 struct Shop {
     web: Web,
@@ -249,6 +250,76 @@ async fn visitors_get_a_few_notes_and_what_goes_on_comes_first() {
         let notes = page["notes"].as_array().unwrap();
         assert_eq!(notes.len(), 30);
         assert_eq!((&notes[0]["title"], &notes[1]["title"]), (&json!("Note 0"), &json!("Note 35")));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_that_is_never_measured_does_not_hide_the_others() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let second = app(&shop.web, &shop.owner, &shop.team, "Second").await;
+        shop.edit(json!({ "apps": [
+            { "service_id": shop.app, "name": "Website" },
+            { "service_id": second, "name": "Worker" },
+        ] }))
+        .await;
+        shop.checked(&shop.app, shop.now(), true).await;
+        let page = shop.visit().await.is(200);
+        assert_eq!(
+            (&page["state"], &page["apps"][1]["state"]),
+            (&json!("up"), &json!(NOT_MEASURED))
+        );
+
+        // One whose checks ended may be offline with its server, so nobody says that all works.
+        shop.checked(&second, shop.now(), true).await;
+        shop.team.clock.advance(Duration::from_secs(4 * 60));
+        shop.checked(&shop.app, shop.now(), true).await;
+        assert_eq!(shop.visit().await.is(200)["state"], NOT_MEASURED);
+        // Unless that is so because the team closed it to visitors.
+        let private = json!({ "settings": { "reach": "private" } });
+        let line = format!("PATCH /services/{second}");
+        let owner = shop.web.session(&shop.team.owner).await;
+        shop.web.call(&owner, &line, private).await.is(200);
+        shop.team.clock.advance(Duration::from_secs(40));
+        let page = shop.visit().await.is(200);
+        assert_eq!(
+            (&page["state"], &page["apps"][1]["state"]),
+            (&json!("up"), &json!(NOT_MEASURED))
+        );
+        // Without any that is measured, nobody knows.
+        shop.team.clock.advance(Duration::from_secs(5 * 60));
+        assert_eq!(shop.visit().await.is(200)["state"], NOT_MEASURED);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_that_was_stopped_on_purpose_is_no_outage() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let second = app(&shop.web, &shop.owner, &shop.team, "Second").await;
+        shop.edit(json!({ "apps": [
+            { "service_id": shop.app, "name": "Website" },
+            { "service_id": second, "name": "Admin" },
+        ] }))
+        .await;
+        shop.checked(&shop.app, shop.now(), true).await;
+        // The last check came while it stopped.
+        shop.checked(&second, shop.now(), false).await;
+        assert_eq!(shop.visit().await.is(200)["state"], "partly_down");
+        let set_stopped = async |id: &str| {
+            let tx = shop.web.cx.db.begin_write().await.unwrap();
+            podnest_actions::areas::deploys::set_stopped(&tx, id, true).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.team.clock.advance(Duration::from_secs(40));
+        };
+        set_stopped(&second).await;
+        let page = shop.visit().await.is(200);
+        assert_eq!((&page["state"], &page["apps"][1]["state"]), (&json!("up"), &json!("stopped")));
+        // With all of them stopped, nothing works.
+        set_stopped(&shop.app).await;
+        assert_eq!(shop.visit().await.is(200)["state"], NOT_MEASURED);
     })
     .await;
 }
