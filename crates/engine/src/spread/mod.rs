@@ -272,7 +272,7 @@ async fn copy(
             found.service.server_id.clone_from(&server.id);
             deploy::start_copy(engine, &found, row, &missing).await?;
         }
-        deploy::check::check_all(&*host, row, &names).await
+        engine.checking.during(&row.id, deploy::check::check_all(&*host, row, &names)).await
     }
     .await;
     match result {

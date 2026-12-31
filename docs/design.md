@@ -249,7 +249,12 @@ are styled.
    the dashboard. Why a deploy failed is not sent.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
-   can also stop a running build.
+   can also stop a running build. A deploy that only waits for its app to answer gives its place
+   to the next one, so an app that hangs does not stop the others. The deploys of one app still
+   run one after the other. If 3 deploys of one team wait for their apps on a server, its next
+   ones wait too, so one team cannot take all places **(call)**. A waiting deploy says what it
+   waits for, and names only what its reader may see. After a crash a deploy starts over and
+   needs a place again.
 3. **Build.** On this server or on GitHub (see Where builds run). On this server, builds run
    in a BuildKit container with its own memory limit, so a build that runs out of memory
    fails alone and cannot take down a live site. It starts for a build and stops when the

@@ -12,7 +12,7 @@ import { Status } from '../../ui/Status'
 import { type Column, Table } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { useStartDeploy } from '../deploys/parts'
-import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
+import { ago, isRunning, lasted, statusOf, summaryOf, waitOf } from '../deploys/words'
 import { PartLogs } from '../logs/PartLogs'
 import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useRefresh } from '../projects/data'
@@ -289,6 +289,7 @@ function Overview(props: Props) {
 /** The newest one, with the way to its log. A failed one says why. */
 function Newest({ deploy }: { deploy: Deploy }) {
   const { word, look } = statusOf(deploy)
+  const says = waitOf(deploy) ?? deploy.reason
   const now = useNow(isRunning(deploy) ? 1_000 : 30_000)
   const took = lasted(deploy, now)
   const facts = [ago(deploy.created_at, now), took, deploy.commit_sha?.slice(0, 7)].filter(Boolean)
@@ -310,9 +311,9 @@ function Newest({ deploy }: { deploy: Deploy }) {
           View log
         </Link>
       </div>
-      {deploy.reason && (
+      {says && (
         <p className="border-t border-line px-5 py-3 wrap-anywhere whitespace-pre-wrap text-muted">
-          {deploy.reason}
+          {says}
         </p>
       )}
     </div>

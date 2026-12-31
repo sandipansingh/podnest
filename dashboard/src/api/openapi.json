@@ -3542,6 +3542,13 @@
               "string",
               "null"
             ]
+          },
+          "waits_for": {
+            "description": "What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -10163,6 +10170,13 @@
                 },
                 "url": {
                   "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "waits_for": {
+                  "description": "What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`",
                   "type": [
                     "string",
                     "null"
