@@ -1,27 +1,82 @@
 //! What a connection to a Git host can see. The connections themselves are in `routes/connections`.
 
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use podnest_actions::areas::connections::{open, target_of};
+use podnest_core::{Error, Result};
+use podnest_db::{entities::connections, sea_orm::EntityTrait};
+use podnest_integrations::git::GitHost;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::routes;
 
-use crate::{Routes, later};
+use crate::{Answer, AppState, Caller, Page, Query, Routes};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Repo {
+    /// The host's full name for it, such as `acme/shop`. A service's `source.repo` takes this
     pub name: String,
-    pub url: String,
+    /// Empty if the repository has no commit yet
     pub default_branch: Option<String>,
-    pub private: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Branch {
     pub name: String,
-    pub commit_sha: Option<String>,
+    /// Its newest commit
+    pub commit_sha: String,
 }
 
 pub fn routes() -> Routes {
-    Routes::new().planned([
-        later::list::<Repo>("/connections/{id}/repos", "Repositories it can see"),
-        later::list::<Branch>("/connections/{id}/branches", "Branches of a repository"),
-    ])
+    Routes::new().read(routes!(list_repos)).read(routes!(list_branches))
+}
+
+async fn host(state: &AppState, caller: &Caller, id: &str) -> Result<Box<dyn GitHost>> {
+    let row = connections::Entity::find_by_id(id).one(state.cx.db.read()).await?;
+    let row = row.ok_or_else(|| Error::not_found("connection"))?;
+    caller.require("connections.read", &target_of(&row.team_id, &row.id))?;
+    open::<dyn GitHost>(&state.cx, &row).await
+}
+
+/// Repositories that a connection to a Git host can read, asked from the host itself
+#[utoipa::path(get, path = "/connections/{id}/repos", operation_id = "list_repos",
+    params(("id" = String, Path)), responses((status = 200, body = Page<Repo>)))]
+async fn list_repos(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<Repo>> {
+    let repos = host(&state, &caller, &id).await?.repos().await?;
+    let mut items: Vec<_> = repos
+        .into_iter()
+        .map(|repo| Repo { name: repo.name, default_branch: repo.default_branch })
+        .collect();
+    items.sort_by_key(|repo| repo.name.to_lowercase());
+    Ok(Json(Page { items, next: None }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct OfRepo {
+    /// The name that `GET /connections/{id}/repos` gives, such as `acme/shop`.
+    repo: String,
+}
+
+/// Branches of a repository, asked from the host itself
+#[utoipa::path(get, path = "/connections/{id}/branches", operation_id = "list_branches",
+    params(("id" = String, Path), OfRepo), responses((status = 200, body = Page<Branch>)))]
+async fn list_branches(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(of): Query<OfRepo>,
+) -> Answer<Page<Branch>> {
+    let branches = host(&state, &caller, &id).await?.branches(&of.repo).await?;
+    let branch = |branch: podnest_integrations::git::Branch| Branch {
+        name: branch.name,
+        commit_sha: branch.commit,
+    };
+    Ok(Json(Page { items: branches.into_iter().map(branch).collect(), next: None }))
 }

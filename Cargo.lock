@@ -3049,11 +3049,14 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.4",
+ "hex",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3078,6 +3081,7 @@ dependencies = [
  "utoipa-axum",
  "webauthn-authenticator-rs",
  "webauthn-rs",
+ "wiremock",
 ]
 
 [[package]]
@@ -3142,6 +3146,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "bollard",
@@ -3149,6 +3154,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "h2",
+ "hex",
+ "hmac",
  "http",
  "http-body-util",
  "hyper",
@@ -3172,6 +3179,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "tower",
  "tracing",
  "url",
  "wiremock",
