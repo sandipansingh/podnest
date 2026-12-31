@@ -1,6 +1,6 @@
 //! Scans of the images that apps run from. Needs Docker and mirror.gcr.io.
 
-use std::{fs, path::PathBuf, process::Command, sync::Arc};
+use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
     Cx, LOCAL_SERVER, Outcome,
@@ -170,6 +170,49 @@ async fn a_program_apart_only_reads_an_app_and_has_no_network() {
     host.remove_volume("podnest-test-apart").await.unwrap();
 }
 
+/// The right to read by handle would reach all files of the server, also those that are not mounted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_apart_gets_no_right_that_reaches_the_server() {
+    let host = local();
+    host.pull_image("busybox:1.37").await.unwrap();
+    let running = Container::start("busybox:1.37", "none");
+    for (files, rights) in [(Some(running.0.as_str()), "[CAP_DAC_OVERRIDE]"), (None, "[]")] {
+        let apart = Apart { volume: "podnest-test-rights".into(), ..apart("sleep 60", files) };
+        let look = async {
+            loop {
+                let found = Command::new("docker")
+                    .args(["inspect", "-f", "{{.HostConfig.CapAdd}} {{.HostConfig.CapDrop}}"])
+                    .arg(&apart.name)
+                    .output();
+                let found = found.unwrap();
+                if found.status.success() {
+                    break String::from_utf8(found.stdout).unwrap().trim().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let found = tokio::select! {
+            ended = host.run_apart(&apart) => panic!("{ended:?}"),
+            found = look => found,
+        };
+        assert_eq!(found, format!("{rights} [ALL]"));
+        docker(&["rm", "-f", &apart.name]);
+    }
+    docker(&["volume", "rm", "-f", "podnest-test-rights"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_crash_left_of_a_program_apart_can_be_removed() {
+    let host = local();
+    host.pull_image("busybox:1.37").await.unwrap();
+    let name = new_id("podnest-test-left");
+    let label = "dev.podnest.part=apart";
+    docker(&["create", "--name", &name, "--label", label, "-v", "podnest-test-left:/kept", "busybox:1.37"]);
+    host.remove(&name).await.unwrap();
+    assert_eq!(docker(&["ps", "-aq", "--filter", &format!("name={name}")]), "");
+    docker(&["volume", "rm", "podnest-test-left"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn known_holes_in_running_apps_are_found_and_nothing_stays_behind() {
     let _one = ONE.lock().await;
@@ -224,7 +267,7 @@ async fn a_server_without_apps_needs_no_scanner() {
                 assert_eq!(job.error, None);
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let report = read_images(cx.db.read(), LOCAL_SERVER).await.unwrap().unwrap();
         assert_eq!(report.apps, []);

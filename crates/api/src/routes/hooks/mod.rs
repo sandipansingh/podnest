@@ -2,6 +2,7 @@
 //!
 //! Anyone on the internet can send one, so a message is only read as far as needed to refuse it.
 
+mod deploy;
 mod reading;
 
 use axum::{
@@ -38,10 +39,12 @@ pub struct Received {
 }
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(from_github)).read(routes!(from_git_host)).planned([
-        later::act::<Received>(Method::POST, "/hooks/deploy/{token}", "Start a deploy"),
-        later::act::<Received>(Method::POST, "/hooks/build/{deploy}", "An image built on GitHub"),
-    ])
+    let routes = Routes::new().read(routes!(from_github)).read(routes!(from_git_host));
+    deploy::routes(routes).planned([later::act::<Received>(
+        Method::POST,
+        "/hooks/build/{deploy}",
+        "An image built on GitHub",
+    )])
 }
 
 /// A message from GitHub, sent by the app that was made for this install
@@ -155,8 +158,8 @@ fn pull_of(pull: PullRequest) -> Pull {
         into: pull.into,
         from_fork: pull.from_fork,
         open: pull.open,
-        author: None,
-        from_repo: None,
-        changed_at: None,
+        author: pull.author,
+        from_repo: pull.from_repo,
+        changed_at: pull.changed_at,
     }
 }
