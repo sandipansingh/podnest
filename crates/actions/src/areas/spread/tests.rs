@@ -113,8 +113,7 @@ async fn an_app_gets_copies_and_goes_back_to_one_server() {
         done(shop.to(&["srv_c"]).await);
         assert_eq!(shop.copies().await, ["srv_c"]);
         let jobs = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap();
-        let mine: Vec<_> =
-            jobs.iter().filter(|job| job.payload.0["handler"] == HANDLER).collect();
+        let mine: Vec<_> = jobs.iter().filter(|job| job.payload.0["handler"] == HANDLER).collect();
         assert_eq!(mine.len(), 2);
         assert!(mine.iter().any(|job| job.payload.0["left"] == json!(["srv_b"])));
         assert!(mine.iter().all(|job| job.group_key == Some(switch_group(&shop.app))));

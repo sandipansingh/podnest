@@ -34,7 +34,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    network, patches, repo_settings,
+    network, patches, repo_settings, spread,
     work::Handler,
 };
 
@@ -140,6 +140,7 @@ async fn steps(
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     until(stop, check::check(&*host, &row)).await?;
+    spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
     if let Err(error) = before::remove(&*host, &row).await {
@@ -357,7 +358,8 @@ async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
     let host = engine.host(&service.server_id).await?;
     before::remove(&*host, row).await?;
-    host.remove_image(&image_name(row)).await
+    host.remove_image(&image_name(row)).await?;
+    spread::remove(engine, &row.service_id, std::slice::from_ref(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {

@@ -1,0 +1,268 @@
+//! How Caddy shares the visitors of an app between its copies.
+//!
+//! The Caddy of the app's own server has one listener on its loopback for each server with a copy,
+//! itself included. The site sends each request to one of these. The listener of another server
+//! passes it on over HTTPS to that server's Caddy, on its normal port 443. So no app opens a port
+//! to the internet, and one site can lead to copies here and elsewhere in the same way.
+//!
+//! Each request names the container it is for, in `TO`. So a switch to another version changes one
+//! file here and nothing on the other servers, and a server that missed a deploy has no such
+//! container, which counts as away. Nobody gets an old version.
+
+use std::collections::BTreeMap;
+
+use podnest_actions::areas::spread::{Key, NAME};
+use serde_json::{Value, json};
+
+/// The container that a request is for, such as `dep_1.podnest-env_1:8080`. `keep_apart` in
+/// `routes/config.rs` takes everything that starts with `X-Podnest-` out of what visitors send.
+pub(super) const TO: &str = "X-Podnest-To";
+/// Asks only whether the copy works.
+pub(super) const CHECK: &str = "X-Podnest-Check";
+/// In an answer: the copy is not there, so another one should take the request.
+const AWAY: &str = "X-Podnest-Copy";
+/// Holds the word of the other server. Caddy keeps this header out of its logs and does not pass it
+/// on to an app.
+const WORD: &str = "Proxy-Authorization";
+
+/// The listener for the app's own server. Those of the others follow, by their number.
+const FIRST_PORT: u16 = 20_000;
+/// A connection to another continent takes less.
+const CONNECT: &str = "2s";
+const CHECK_EVERY: &str = "2s";
+/// A copy that is only slow stays. `least_conn` sends it less.
+const SLOW: &str = "2s";
+/// Longer than `CONNECT` and `SLOW`.
+const CHECK_LIMIT: &str = "3s";
+
+/// What the Caddy of one server has to know about copies.
+#[derive(Clone, Debug, Default)]
+pub struct Shares {
+    /// The apps of this server that have copies elsewhere, by the container of the live version.
+    pub shared: BTreeMap<String, Shared>,
+    /// The servers with these copies.
+    pub ways: Vec<Way>,
+    /// Set if this server has copies of apps of other servers.
+    pub own: Option<Key>,
+}
+
+/// An app with copies.
+#[derive(Clone, Debug)]
+pub struct Shared {
+    /// The servers, by the numbers of their keys.
+    pub numbers: Vec<u16>,
+    pub health_path: String,
+}
+
+/// The way to a server with copies.
+#[derive(Clone, Debug)]
+pub struct Way {
+    /// Such as `203.0.113.7:443`.
+    pub address: String,
+    pub key: Key,
+}
+
+pub(super) fn port(number: u16) -> u16 {
+    FIRST_PORT + number
+}
+
+impl Shares {
+    /// Adds the listeners, and the way in for the Caddys of other servers.
+    pub(crate) fn add_to(&self, config: &mut Value) {
+        let servers = &mut config["apps"]["http"]["servers"];
+        if !self.shared.is_empty() {
+            servers["copies-0"] = listener(0, receive(&hang_up()));
+            for way in &self.ways {
+                let number = way.key.number;
+                servers[format!("copies-{number}")] = listener(number, send(way));
+            }
+        }
+        if let Some(key) = &self.own {
+            // Before the sites, because the request has the name of the site at the other server.
+            let route = json!({
+                "match": [{ "header": { WORD: [word(key)] } }],
+                "handle": [receive(&json!({
+                    "handler": "static_response", "status_code": 502, "headers": { AWAY: ["yes"] }
+                }))],
+                "terminal": true
+            });
+            if let Some(routes) = servers["main"]["routes"].as_array_mut() {
+                routes.insert(0, route);
+            }
+            config["apps"]["tls"]["certificates"] = json!({ "load_pem": [{
+                "certificate": key.certificate, "key": key.private_key.expose()
+            }] });
+        }
+    }
+
+    /// Changes the step that leads a site to its container, if the app has copies.
+    pub(crate) fn share(&self, container: &str, own: Value) -> Value {
+        let Some(shared) = self.shared.get(container) else { return own };
+        let to = own["upstreams"][0]["dial"].clone();
+        let mut proxy = own.clone();
+        proxy["upstreams"] = std::iter::once(&0)
+            .chain(&shared.numbers)
+            .map(|number| json!({ "dial": format!("127.0.0.1:{}", port(*number)) }))
+            .collect();
+        proxy["headers"]["request"]["set"][TO] = json!([to]);
+        proxy["load_balancing"] = json!({
+            "selection_policy": { "policy": "least_conn" },
+            // Another copy takes a request that found nobody, unless the request may have changed
+            // something already.
+            "try_duration": "3s",
+            "try_interval": "100ms"
+        });
+        proxy["health_checks"] = json!({
+            "active": {
+                "uri": plain(&shared.health_path),
+                "interval": CHECK_EVERY,
+                "timeout": CHECK_LIMIT,
+                "headers": { TO: [to], CHECK: ["1"] },
+                "expect_status": 204
+            },
+            // The first visitor who finds nobody is enough.
+            "passive": { "fail_duration": "5s", "max_fails": 1 }
+        });
+        json!({
+            "handler": "subroute",
+            "routes": [{ "handle": [proxy] }],
+            // If all of them fail their check, visitors see what the app itself says, as they would
+            // without copies.
+            "errors": { "routes": [{
+                "match": [{ "expression": "{http.error.message} == 'no upstreams available'" }],
+                "handle": [own]
+            }]}
+        })
+    }
+}
+
+fn listener(number: u16, handler: Value) -> Value {
+    json!({
+        // Nothing outside of Caddy's own container reaches this.
+        "listen": [format!("127.0.0.1:{}", port(number))],
+        "automatic_https": { "disable": true },
+        "protocols": ["h1"],
+        "routes": [{ "handle": [handler] }]
+    })
+}
+
+fn word(key: &Key) -> String {
+    format!("Podnest {}", key.word.expose())
+}
+
+/// The next Caddy sees this one as the visitor, so what this one found out is passed on.
+fn about_the_visitor() -> Value {
+    let same = |name: &str| json!([format!("{{http.request.header.{name}}}")]);
+    json!({
+        "X-Forwarded-For": same("X-Forwarded-For"),
+        "X-Forwarded-Host": same("X-Forwarded-Host"),
+        "X-Forwarded-Proto": same("X-Forwarded-Proto")
+    })
+}
+
+/// Ends without an answer. For the site, that is a copy that is not there.
+fn hang_up() -> Value {
+    json!({ "handler": "static_response", "abort": true })
+}
+
+/// Nobody took the connection, so the request did not arrive anywhere.
+fn nobody() -> Value {
+    json!([{ "expression": "{http.error.message}.startsWith('dial ')" }])
+}
+
+/// Passes a request on to the Caddy of another server.
+fn send(way: &Way) -> Value {
+    // What is between the first and the last line of a PEM file is what Caddy wants here.
+    let certificate: String =
+        way.key.certificate.lines().filter(|line| !line.starts_with('-')).collect();
+    let mut set = about_the_visitor();
+    set[WORD] = json!([word(&way.key)]);
+    set["Host"] = json!(["{http.request.host}"]);
+    let proxy = json!({
+        "handler": "reverse_proxy",
+        "upstreams": [{ "dial": way.address }],
+        "headers": { "request": { "set": set } },
+        "stream_close_delay": "1h",
+        "handle_response": [{
+            "match": { "status_code": [502], "headers": { AWAY: ["yes"] } },
+            "routes": [{ "handle": [hang_up()] }]
+        }],
+        "transport": {
+            "protocol": "http",
+            // A WebSocket needs it.
+            "versions": ["1.1"],
+            "dial_timeout": CONNECT,
+            "tls": {
+                "server_name": NAME,
+                "ca": { "provider": "inline", "trusted_ca_certs": [certificate] }
+            }
+        }
+    });
+    json!({
+        "handler": "subroute",
+        "routes": [{ "handle": [proxy] }],
+        "errors": { "routes": [{ "match": nobody(), "handle": [hang_up()] }] }
+    })
+}
+
+/// Passes a request on to the container that it names. `away` is the answer if it is not there.
+fn receive(away: &Value) -> Value {
+    let proxy = |request: Value, transport: Value| {
+        json!({
+            "handler": "reverse_proxy",
+            "upstreams": [{ "dial": format!("{{http.request.header.{TO}}}") }],
+            "headers": { "request": request, "response": { "delete": [AWAY] } },
+            "stream_close_delay": "1h",
+            "transport": transport
+        })
+    };
+    let mut check = proxy(
+        json!({ "delete": ["X-Podnest-*"] }),
+        json!({ "protocol": "http", "dial_timeout": CONNECT, "response_header_timeout": SLOW }),
+    );
+    let answer = |status: u16| json!([{ "handle": [status_only(status)] }]);
+    // The same rule as for a new version: everything below 500 is a working app.
+    check["handle_response"] = json!([
+        { "match": { "status_code": [5] }, "routes": answer(503) },
+        { "routes": answer(204) }
+    ]);
+    let is_check = json!([{ "header": { CHECK: ["1"] } }]);
+    json!({
+        "handler": "subroute",
+        "routes": [
+            {
+                // Only containers in the network of an environment, and not Podnest's own parts.
+                "match": [{ "not": [{ "header_regexp": { TO: {
+                    "pattern": r"^[a-zA-Z0-9_-]+\.podnest-env_[a-zA-Z0-9]+:[0-9]+$"
+                }}}]}],
+                "handle": [status_only(404)],
+                "terminal": true
+            },
+            { "match": is_check, "handle": [check], "terminal": true },
+            { "handle": [proxy(
+                json!({ "delete": ["X-Podnest-*"], "set": about_the_visitor() }),
+                json!({ "protocol": "http", "dial_timeout": CONNECT }),
+            )] }
+        ],
+        "errors": { "routes": [
+            { "match": nobody(), "handle": [away] },
+            // It took the connection, but is slow.
+            {
+                "match": [{
+                    "header": { CHECK: ["1"] },
+                    "expression": "{http.error.status_code} == 504"
+                }],
+                "handle": [status_only(204)]
+            }
+        ]}
+    })
+}
+
+fn status_only(status: u16) -> Value {
+    json!({ "handler": "static_response", "status_code": status })
+}
+
+/// Caddy would fill in what stands in braces.
+fn plain(path: &str) -> String {
+    path.replace('{', "%7B").replace('}', "%7D")
+}

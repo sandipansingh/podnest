@@ -1,7 +1,11 @@
 //! Which deploy visitors see. The database is changed first, then Caddy. If something stops in
 //! between, `repair` brings Caddy to what the database says.
 
-use podnest_actions::areas::{deploys::RUNNING, services::Found};
+use podnest_actions::areas::{
+    deploys::RUNNING,
+    services::Found,
+    spread::{ask, copies_of},
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
@@ -99,6 +103,10 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
     }
     if ends || live {
         change.update(&**tx).await?;
+    }
+    if live && !copies_of(&**tx, &service.id).await?.is_empty() {
+        // The other servers may still miss this version.
+        ask(&engine.cx, tx, &service, &[]).await?;
     }
     if !live {
         sleep_later(engine, tx, &service, id, 0).await?;

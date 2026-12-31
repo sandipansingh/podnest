@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine, deploy,
     host::{ContainerState, Host},
+    spread,
     work::{Every, Handler},
 };
 
@@ -282,6 +283,8 @@ pub(crate) async fn remove_lost(
     let service = services::Entity::find_by_id(&row.service_id).one(db).await?;
     let here = service.is_none_or(|service| service.server_id == server_id);
     let in_bin = Found::find_active(db, &row.service_id).await.is_err();
+    // The same for a copy on one more server. Its old versions sleep like any other.
+    let here = here || spread::is_on(engine, &row.service_id, server_id).await?;
     if here || is_moving(db, &row.service_id).await? {
         return Ok(false);
     }

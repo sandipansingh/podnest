@@ -73,7 +73,10 @@ pub struct Spread {
 register_action!(Spread);
 
 impl Spread {
-    pub fn new<T: Into<String>>(id: impl Into<String>, servers: impl IntoIterator<Item = T>) -> Self {
+    pub fn new<T: Into<String>>(
+        id: impl Into<String>,
+        servers: impl IntoIterator<Item = T>,
+    ) -> Self {
         Self { id: id.into(), server_ids: servers.into_iter().map(Into::into).collect() }
     }
 }
@@ -215,7 +218,9 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
         ));
     }
     if is_moving(&**tx, &service.id).await? {
-        return Err(Error::conflict("This app is moving to another server. Wait until it is there."));
+        return Err(Error::conflict(
+            "This app is moving to another server. Wait until it is there.",
+        ));
     }
     Ok(())
 }

@@ -61,6 +61,7 @@ impl SshHost {
 
     #[doc(hidden)]
     pub fn with_places(login: Login, config: &Config, places: Places) -> Result<Self> {
+        let places = places.on(&login.host);
         let link = Arc::new(Link::new(login)?);
         let (calls, streams) =
             (Door::new(link.clone(), DOCKER, false)?, Door::new(link.clone(), DOCKER, true)?);

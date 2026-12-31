@@ -1,6 +1,6 @@
 //! Makes a server ready for apps.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use podnest_core::{Error, Result};
 use serde_json::json;
@@ -33,6 +33,8 @@ pub struct Places {
     pub ports: String,
     /// The ports that must be free before.
     pub check_ports: String,
+    /// Where Caddy answers, by the address of the server, if that is not its port 443.
+    pub fronts: BTreeMap<String, String>,
 }
 
 impl Default for Places {
@@ -46,11 +48,27 @@ impl Default for Places {
             web: "podnest-web.podnest-system_database:3000".into(),
             ports: "-p 80:80 -p 443:443 -p 443:443/udp".into(),
             check_ports: "80 443".into(),
+            fronts: BTreeMap::new(),
         }
     }
 }
 
 impl Places {
+    /// Those of one server. A test with several puts `{host}` into the folders, because all are on
+    /// the same computer.
+    pub(super) fn on(self, host: &str) -> Self {
+        let own = |text: &str| text.replace("{host}", host);
+        Self { run: own(&self.run), data: own(&self.data), gate: own(&self.gate), ..self }
+    }
+
+    pub(super) fn front(&self, host: &str) -> String {
+        match self.fronts.get(host) {
+            Some(front) => front.clone(),
+            None if host.contains(':') => format!("[{host}]:443"),
+            None => format!("{host}:443"),
+        }
+    }
+
     pub fn caddy_socket(&self) -> String {
         format!("{}/admin.sock", self.run)
     }

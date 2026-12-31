@@ -14,7 +14,7 @@ use super::{
     switch::{Who, switch_to},
     values,
 };
-use crate::{Engine, work::Handler};
+use crate::{Engine, spread, work::Handler};
 
 inventory::submit! {
     Handler {
@@ -57,7 +57,8 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Mo
         if !awake {
             start(engine, &found, &row).await?;
         }
-        check::check(&*host, &row).await
+        check::check(&*host, &row).await?;
+        spread::wake(engine, &found, &row).await
     }
     .await;
     let Err(error) = result else { return Ok(row) };

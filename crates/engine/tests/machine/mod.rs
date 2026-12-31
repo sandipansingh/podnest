@@ -98,6 +98,7 @@ impl Machine {
             web: "127.0.0.1:1".into(),
             ports: "-p 127.0.0.1::80".into(),
             check_ports: String::new(),
+            fronts: Default::default(),
         };
         if there(&["image", "inspect", CADDY]).is_err() {
             there(&["pull", "-q", CADDY]).unwrap();

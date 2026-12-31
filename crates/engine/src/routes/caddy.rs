@@ -17,7 +17,7 @@ use super::{
     config::{self, WEB, config},
     targets,
 };
-use crate::network::network_name;
+use crate::{network::network_name, spread::Shares};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -71,8 +71,13 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) =
-            (config(sites, tls, self.web.as_deref().unwrap_or(WEB))?, config::targets(sites));
+        self.apply_shared(sites, tls, &Shares::default()).await
+    }
+
+    /// The same, for a server with apps that run on several servers.
+    pub async fn apply_shared(&self, sites: &[Site], tls: &Tls, shares: &Shares) -> Result<()> {
+        let web = self.web.as_deref().unwrap_or(WEB);
+        let (config, targets) = (config(sites, tls, web, shares)?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
@@ -155,6 +160,14 @@ impl Caddy {
                 Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
             }
         }
+    }
+
+    /// Runs a command in Caddy's container. Returns its exit code and what it said.
+    pub(crate) async fn run(&self, command: Vec<String>) -> Result<(i64, String)> {
+        targets::exec(&self.docker()?, &self.container, command, Vec::new())
+            .await
+            .with_context(|| format!("a command in the container {}", self.container))
+            .internal()
     }
 
     fn docker(&self) -> Result<Docker> {

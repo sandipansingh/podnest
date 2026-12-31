@@ -20,7 +20,7 @@ use podnest_db::{
 use serde_json::json;
 
 use super::{deploy_id, find, start};
-use crate::{Engine, work::Handler};
+use crate::{Engine, spread, work::Handler};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
@@ -75,6 +75,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
             return start(engine, &found, &row).await;
         }
     }
+    spread::sleep(engine, &row).await?;
     remove_old(engine, &service).await
 }
 
@@ -96,6 +97,7 @@ async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
         .skip(IMAGES_KEPT)
         .collect();
     let host = engine.host(&service.server_id).await?;
+    spread::remove(engine, &service.id, &old).await?;
     for row in old {
         host.remove(&row.id).await?;
         host.remove_image(row.image.as_deref().unwrap_or_default()).await?;

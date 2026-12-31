@@ -71,28 +71,36 @@ async fn run(docker: &Docker, container: &str, how: &str, targets: &Targets) -> 
         command.extend([name.clone(), address.clone()]);
     }
     let done = async {
-        let config = ExecConfig {
-            attach_stdout: Some(true),
-            attach_stderr: Some(true),
-            env: Some(vec![format!("DIR={DIR}")]),
-            cmd: Some(command),
-            ..Default::default()
-        };
-        let exec = docker.create_exec(container, config).await?;
-        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await?;
-        let StartExecResults::Attached { output, .. } = started else {
-            bail!("Docker did not attach to the command");
-        };
-        let said: Vec<LogOutput> = output.try_collect().await?;
-        match docker.inspect_exec(&exec.id).await?.exit_code {
-            Some(0) => Ok(()),
-            code => bail!(
-                "exit code {code:?}: {}",
-                said.iter().map(ToString::to_string).collect::<String>()
-            ),
+        match exec(docker, container, command, vec![format!("DIR={DIR}")]).await? {
+            (0, _) => Ok(()),
+            (code, said) => bail!("exit code {code}: {said}"),
         }
     };
     done.await
         .with_context(|| format!("saving the targets in the container {container}"))
         .internal()
+}
+
+/// Returns the exit code and everything that was printed.
+pub(super) async fn exec(
+    docker: &Docker,
+    container: &str,
+    command: Vec<String>,
+    env: Vec<String>,
+) -> anyhow::Result<(i64, String)> {
+    let config = ExecConfig {
+        attach_stdout: Some(true),
+        attach_stderr: Some(true),
+        env: Some(env),
+        cmd: Some(command),
+        ..Default::default()
+    };
+    let exec = docker.create_exec(container, config).await?;
+    let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await?;
+    let StartExecResults::Attached { output, .. } = started else {
+        bail!("Docker did not attach to the command");
+    };
+    let said: Vec<LogOutput> = output.try_collect().await?;
+    let code = docker.inspect_exec(&exec.id).await?.exit_code.context("no exit code")?;
+    Ok((code, said.iter().map(ToString::to_string).collect()))
 }

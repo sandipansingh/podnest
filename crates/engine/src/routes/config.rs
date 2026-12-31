@@ -13,7 +13,7 @@ use super::{
     Site, SiteTarget, StaticPage, Tls,
     targets::{Targets, file_name, placeholder},
 };
-use crate::network::network_name;
+use crate::{network::network_name, spread::Shares};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -22,12 +22,12 @@ pub(super) const WEB: &str = "podnest-web.podnest:3000";
 /// Cloudflare always writes the visitor's address here, whatever the visitor sent.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
-pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
+pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, shares: &Shares) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let mut routes =
-        sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
+        sites.into_iter().map(|site| route(site, tls, web, shares)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -75,6 +75,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
         }
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
+    shares.add_to(&mut config);
     Ok(config)
 }
 
@@ -120,7 +121,7 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
+fn route(site: &Site, tls: &Tls, web: &str, shares: &Shares) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Before everything else, so that nothing about the site shows without a sign-in.
@@ -145,7 +146,7 @@ fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            proxy(&placeholder(&site.host), tls)
+            shares.share(container, proxy(&placeholder(&site.host), tls))
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
@@ -349,7 +350,7 @@ mod tests {
     use super::*;
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(sites, tls, WEB)
+        super::config(sites, tls, WEB, &Shares::default())
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {

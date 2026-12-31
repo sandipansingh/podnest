@@ -28,7 +28,11 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyState {
     pub state: State,
+    /// For a person.
     pub problem: Option<String>,
+    /// The version that this is about.
+    pub deploy_id: String,
+    pub seen_at: i64,
 }
 
 /// By the ID of the server. One that `engine` has not looked at yet is not there.

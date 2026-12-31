@@ -62,10 +62,7 @@ impl Key {
 }
 
 /// By the ID of the server.
-pub async fn keys(
-    cx: &Cx,
-    db: &impl ConnectionTrait,
-) -> Result<HashMap<String, Key>> {
+pub async fn keys(cx: &Cx, db: &impl ConnectionTrait) -> Result<HashMap<String, Key>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
     let mut keys = HashMap::new();
     for row in rows.all(db).await? {
