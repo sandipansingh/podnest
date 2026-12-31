@@ -120,3 +120,41 @@ input:is(
     font-size: 16px;
   }
 }
+
+/*
+ * A field in use gets no line around it, only a lighter ground. Not in a layer, so that no class can
+ * bring the line back. Buttons, links and tabs keep the line of `:focus-visible`.
+ */
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+select,
+textarea {
+  &:focus {
+    outline: none;
+    background-color: var(--raised);
+  }
+  &[aria-invalid='true'] {
+    border-color: var(--failed);
+  }
+}
+.dropdown-menu {
+  outline: none;
+}
+/* Chrome's clock looks like nothing else here. The time can be typed, and phones show their own. */
+input[type='time']::-webkit-calendar-picker-indicator {
+  display: none;
+}
+/* The field stays lighter while its menu is open. */
+div:has(> .dropdown-menu) > :is(select, input) {
+  background-color: var(--raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dropdown-menu {
+    animation: dropdown 140ms ease-out;
+  }
+  @keyframes dropdown {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+}

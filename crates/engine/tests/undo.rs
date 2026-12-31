@@ -37,6 +37,7 @@ fn an_app_goes_back_when_its_visitors_get_errors() {
         let world = World::new().await;
         world.wants_messages().await;
         let app = world.app("shop").await;
+        world.hears_only_about(&app.id).await;
         app.set("undo_on_errors", json!(true)).await;
         let good = push(&app, "200 OK").await;
         let log = world.log(&good.id).await.join("\n");

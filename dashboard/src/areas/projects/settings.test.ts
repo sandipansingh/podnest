@@ -100,8 +100,46 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
 })
 
+test('the commands of a build can be changed and taken away', () => {
+  const commands = { build_command: 'npm run site', output_dir: 'out' }
+  expect(editOf(app, { ...form, ...commands })).toEqual({ settings: commands })
+  const saved = { ...app, settings: { ...(app.settings as object), ...commands } }
+  expect(editOf(saved, { ...form, ...commands })).toBeUndefined()
+  // Another way to build does not show the fields.
+  expect(editOf(saved, { ...form, method: 'heroku' })).toEqual({
+    settings: { build: { method: 'heroku' }, build_command: null, output_dir: null },
+  })
+})
+
+test('a folder of files can be a single-page app', () => {
+  const files = { ...form, method: 'static', build: 'dist' }
+  const build = { method: 'static', dir: 'dist' }
+  expect(editOf(app, files)).toEqual({ settings: { build } })
+  const single = { build: { ...build, single_page: true } }
+  expect(editOf(app, { ...files, single_page: 'on' })).toEqual({ settings: single })
+  const saved = { ...app, settings: { ...(app.settings as object), ...single } }
+  expect(editOf(saved, { ...files, single_page: 'on' })).toBeUndefined()
+  expect(editOf(saved, files)).toEqual({ settings: { build } })
+})
+
+test('a Dockerfile can have a stage', () => {
+  const file = { ...form, method: 'dockerfile', build: 'Dockerfile' }
+  const build = { method: 'dockerfile', path: 'Dockerfile' }
+  expect(editOf(app, { ...file, stage: '' })).toEqual({ settings: { build } })
+  const web = { ...build, stage: 'web' }
+  expect(editOf(app, { ...file, stage: 'web' })).toEqual({ settings: { build: web } })
+  const saved = { ...app, settings: { ...(app.settings as object), build: web } }
+  expect(editOf(saved, { ...file, stage: 'web' })).toBeUndefined()
+  expect(editOf(saved, { ...file, stage: '' })).toEqual({ settings: { build } })
+})
+
 test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
+})
+
+test('a build server can build it', () => {
+  const edit = editOf(app, { ...form, build_on: 'build_server' })
+  expect(edit).toEqual({ settings: { build_on: 'build_server' } })
 })
 
 test('a patch keeps its spaces and lines, because they have a meaning', () => {
@@ -166,6 +204,25 @@ test('a connection is not kept for a repo of another host', () => {
       repo: 'https://gitlab.com/acme/web',
       connection_id: null,
     },
+  })
+})
+
+test('private submodules are named for each connection, one on each line', () => {
+  // Without the fields, such as while the connections load, what is saved stays.
+  const submodules = [
+    { repo: 'acme/a', connection_id: 'con_2' },
+    { repo: 'acme/b', connection_id: 'con_3' },
+  ]
+  const saved = {
+    ...app,
+    settings: { ...(app.settings as object), submodules: [...submodules].reverse() },
+  }
+  expect(editOf(saved, form)).toBeUndefined()
+  const written = { ...form, 'submodules:con_2': ' acme/a\n\n', 'submodules:con_3': 'acme/b' }
+  expect(editOf(app, written)).toEqual({ settings: { submodules } })
+  expect(editOf(saved, written)).toBeUndefined()
+  expect(editOf(saved, { ...written, 'submodules:con_3': '' })).toEqual({
+    settings: { submodules: [submodules[0]] },
   })
 })
 

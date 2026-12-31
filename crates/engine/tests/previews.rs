@@ -4,7 +4,7 @@
 mod git_host;
 mod world;
 
-use std::fs;
+use std::{fs, sync::atomic::Ordering};
 
 use git_host::{HOOK_SECRET, Pull, Shop, TOKEN, deleted_message, pull_message};
 use podnest_actions::{
@@ -19,17 +19,17 @@ use podnest_actions::{
 use podnest_core::Secret;
 use podnest_db::{
     entities::{deploys, environments, jobs, previews},
-    kinds::{DeployState, ScopeType},
+    kinds::{DeployState, JobState, ScopeType},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use world::{SITE, World, docker, git, run};
 
 const ADDRESS: &str = "shop-pr-7.apps.test";
 
 /// Shows what a build can see.
-const SPY: &str = "FROM busybox:1.37\nARG OF_TEAM\nARG OF_APP\nCOPY . /app\n\
+const SPY: &str = "FROM busybox:1.37\nARG OF_TEAM\nARG OF_APP\nARG PODNEST_PULL_REQUEST\nCOPY . /app\n\
                    RUN env > /app/www/build.txt\nCMD env > /app/www/run.txt; \
                    exec httpd -f -p $PORT -h /app/www\n";
 
@@ -120,6 +120,20 @@ async fn left(shop: &Shop<'_>) -> [String; 3] {
     ]
 }
 
+/// All that was written on pull requests: the method with the path, and the text.
+fn comments(shop: &Shop<'_>) -> Vec<(String, String)> {
+    let text = |body: &Value| {
+        let places = ["/body", "/content/raw", "/content", "/comments/0/content"];
+        places.iter().find_map(|place| body.pointer(place)?.as_str()).unwrap().to_owned()
+    };
+    let all = shop.host.comments.lock().unwrap();
+    all.iter().map(|(place, body)| (place.clone(), text(body))).collect()
+}
+
+fn last_comment(shop: &Shop<'_>) -> String {
+    comments(shop).pop().unwrap().1
+}
+
 async fn follows_its_pull_request(provider: &'static str) {
     let world = World::new().await;
     let shop = shop(&world, provider).await;
@@ -133,9 +147,24 @@ async fn follows_its_pull_request(provider: &'static str) {
     let env = visit(&shop, "/run.txt").await.1;
     assert!(env.contains("OF_APP=app-hunter2") && env.contains("OF_TEAM=team-hunter2"), "{env}");
 
+    // The build and the container know the number, and the app itself has none.
+    for file in ["/build.txt", "/run.txt"] {
+        let env = visit(&shop, file).await.1;
+        assert!(env.contains("PODNEST_PULL_REQUEST=7\n"), "{file}: {env}");
+        let (_, env) = shop.app.visit(file).await;
+        assert!(env.contains("PATH=") && !env.contains("PULL_REQUEST"), "{file}: {env}");
+    }
+
+    let ready = |commit: &str| {
+        let commit = &commit[..7];
+        format!("**Preview of `shop`**\n\nReady: https://{ADDRESS}\n\nIt shows commit `{commit}`.")
+    };
+    assert_eq!(last_comment(&shop), ready(&one));
+
     let two = change(&shop, "blue two");
     tell(&shop, &two, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue two").await;
+    assert_eq!(last_comment(&shop), ready(&two));
     // Twice, as hosts do when an answer got lost.
     tell(&shop, &two, &own, true).await;
     let copy = preview(&shop).await.1.copy_id;
@@ -151,10 +180,65 @@ async fn follows_its_pull_request(provider: &'static str) {
     let environment = preview(&shop).await.0.environment_id;
     let environment = environments::Entity::find_by_id(environment).one(world.cx.db.read()).await;
     assert_eq!(environment.unwrap().unwrap().network_subnet, None);
+    assert_eq!(last_comment(&shop), "The preview of `shop` was removed.");
 
     // Opened again, it is back at the same address.
     tell(&shop, &two, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue two").await;
+    assert_eq!(last_comment(&shop), ready(&two));
+    // It was always the same comment.
+    let all = comments(&shop);
+    assert_eq!(all.iter().filter(|(place, _)| place.starts_with("POST ")).count(), 1, "{all:?}");
+    assert!(all[0].0.starts_with("POST ") && all[0].0.contains("/7/"), "{all:?}");
+}
+
+#[test]
+fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        shop.host.refuses.store(true, Ordering::Relaxed);
+        let one = change(&shop, "blue one");
+        tell(&shop, &one, &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/", "blue one").await;
+        // It is tried a few times and then left alone.
+        for _ in 0..6 {
+            shop.wait().await;
+        }
+        let waits = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
+        let waits = waits.all(world.cx.db.read()).await.unwrap();
+        assert!(
+            waits.iter().all(|job| job.payload.0["handler"] != "previews.comment"),
+            "{waits:?}"
+        );
+        assert!(comments(&shop).is_empty());
+
+        // With the next push it may.
+        shop.host.refuses.store(false, Ordering::Relaxed);
+        let two = change(&shop, "blue two");
+        tell(&shop, &two, &shop.repo, true).await;
+        assert!(last_comment(&shop).contains(ADDRESS));
+
+        // The reason of a failure stays in Podnest, because anyone can read a public repository.
+        let bad = shop.app.push(&[("Dockerfile", "FROM scratch\nCOPY nothing /\n")]);
+        tell(&shop, &bad, &shop.repo, true).await;
+        let text = last_comment(&shop);
+        assert!(text.contains("The version before it is still at") && text.contains(&bad[..7]));
+        assert!(!text.contains("nothing"), "{text}");
+
+        let quiet = SetPreviews {
+            service_id: shop.app.id.clone(),
+            on: None,
+            branches: None,
+            comments: Some(false),
+        };
+        world.act(quiet).await;
+        let before = comments(&shop).len();
+        let three = change(&shop, "blue three");
+        tell(&shop, &three, &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/", "blue three").await;
+        assert_eq!(comments(&shop).len(), before);
+    });
 }
 
 async fn approve(shop: &Shop<'_>, commit: &str) {
@@ -172,6 +256,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
     shop.wait().await;
     let copy = preview(&shop).await.1.copy_id;
     assert!(deploys_of(&shop, &copy).await.is_empty());
+    assert!(comments(&shop).is_empty());
     assert_eq!(left(&shop).await, ["", "", ""]);
 
     approve(&shop, &one).await;
@@ -337,6 +422,9 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         git(&private, &["add", "."]);
         git(&private, &["commit", "-q", "-m", "private"]);
         let secret = git(&private, &["rev-parse", "HEAD"]);
+        // Not even if the app itself may.
+        let named = json!([{ "repo": "acme/private", "connection_id": shop.connection }]);
+        shop.app.set("submodules", named).await;
 
         let folder = &shop.app.folder;
         change(&shop, "thief");

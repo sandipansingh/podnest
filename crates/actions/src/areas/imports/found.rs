@@ -93,6 +93,8 @@ pub struct FoundRules {
     /// Plans from before it existed do not have it.
     #[serde(default)]
     pub redirects: Vec<Redirect>,
+    #[serde(default)]
+    pub compress: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

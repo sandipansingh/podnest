@@ -25,8 +25,11 @@ pub const FILE: &str = "podnest.toml";
 const LARGEST: u64 = 64 * 1024;
 
 /// A new setting is not allowed by itself. Before you add one, think of a stranger's pull request.
-const ALLOWED: [&str; 8] = [
+const ALLOWED: [&str; 11] = [
     "build",
+    "install_command",
+    "build_command",
+    "output_dir",
     "start_command",
     "before_live_command",
     "port",
@@ -144,7 +147,7 @@ mod tests {
             memory_mb: 256,
             cpu_milli: Some(500),
             before_live_command: Some("npm run migrate".into()),
-            build: BuildMethod::Dockerfile { path: "Dockerfile.web".into() },
+            build: BuildMethod::Dockerfile { path: "Dockerfile.web".into(), stage: None },
             ..saved
         };
         assert_eq!(new, expected);
@@ -193,6 +196,7 @@ mod tests {
             ("login_gate = false", "\"login_gate\" cannot be set here"),
             ("server_folders = [\"/\"]", "\"server_folders\" cannot be set here"),
             ("base_images = []", "\"base_images\" cannot be set here"),
+            ("submodules = []", "\"submodules\" cannot be set here"),
         ] {
             let error = refused(text);
             assert!(error.starts_with(FILE) && error.contains(words), "{text}: {error}");

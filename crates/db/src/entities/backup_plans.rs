@@ -7,6 +7,8 @@ pub struct Model {
     pub id: String,
     /// Empty means Podnest's own data.
     pub service_id: Option<String>,
+    /// The one database inside a Compose project that it is for, by its name in the Compose file.
+    pub part: Option<String>,
     pub store_id: String,
     pub schedule: String,
     pub time_zone: String,

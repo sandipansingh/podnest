@@ -59,6 +59,12 @@ impl Action for DownloadBackup {
                  a new server with podnest-admin restore-server.",
             ));
         }
+        if backup.part.is_some() {
+            return Err(Error::conflict(
+                "A backup of a database inside a project cannot be downloaded, because no other \
+                 program can read it.",
+            ));
+        }
         if backup.state != BackupState::Done {
             return Err(Error::conflict(
                 "This backup is not complete, so it cannot be downloaded.",

@@ -30,7 +30,7 @@ use crate::{
         deploys::switch_group,
         moves::is_moving,
         ports,
-        servers::ONLINE,
+        servers::{ONLINE, check_place},
         services::{Found, Reach},
         teams::limits,
     },
@@ -142,9 +142,12 @@ impl Action for Spread {
         let (mut names, mut addresses) = (Vec::new(), Vec::new());
         for id in &self.server_ids {
             let server = servers::Entity::find_by_id(id).one(&**tx).await?;
-            let server = server
-                .filter(|it| it.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
-                .ok_or_else(|| Error::not_found("server"))?;
+            // One that already has a copy may keep it.
+            let server = if before.contains(id) {
+                server.ok_or_else(|| Error::not_found("server"))?
+            } else {
+                check_place(server, &place.project.team_id)?
+            };
             if server.id == service.server_id {
                 return Err(Error::conflict(format!(
                     "{} is the app's own server, so it runs there anyway.",
