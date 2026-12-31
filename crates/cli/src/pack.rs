@@ -84,6 +84,10 @@ fn add(tar: &mut tar::Builder<GzEncoder<File>>, from: &Path, path: &Path) -> Res
     let mut header = Header::new_gnu();
     // Without the times and the owner on this computer.
     header.set_metadata_in_mode(&about, HeaderMode::Deterministic);
+    if cfg!(windows) {
+        // Windows does not know which files are programs, and a build may start one, such as ./mvnw.
+        header.set_mode(0o755);
+    }
     let mut content = file.take(about.len());
     tar.append_data(&mut header, path, &mut content)?;
     if content.limit() > 0 {

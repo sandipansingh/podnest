@@ -15,5 +15,7 @@ paste the text of a `.env` file. The next deploy uses what you change.
 
 Live logs hide the values of secrets.
 
+A value can also come from a [secret store](/docs/apps/secret-stores/), such as Vault or Infisical.
+
 Secrets are encrypted in Podnest's database. The key is `secret.key` on your server, so
 [keep a copy of it](/docs/get-started/install/#keep-the-key-safe).

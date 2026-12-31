@@ -23,9 +23,9 @@ const PYTHON: &str = "python:3.14-alpine";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{"http":{"grace_period":"30s","servers":{"start":{"listen":[":80"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","status_code":503,"headers":{"Retry-After":["5"]},"body":"Podnest is starting."}]}]}}}}}"#;
 
 /// Answers with its name. /headers repeats the request's headers, /slow takes 5 seconds, /stream sends two parts 2 seconds apart, /echo
-/// switches to a raw connection that repeats what it gets, as a WebSocket would.
+/// switches to a raw connection that repeats what it gets, as a WebSocket would. /assets/ and /api/ have a long text.
 const APP: &str = r#"
-import sys, time
+import sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class App(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -42,6 +42,7 @@ class App(BaseHTTPRequestHandler):
         if self.path == "/stream":
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             self.wfile.write(b"5\r\nfirst\r\n"); self.wfile.flush()
             time.sleep(2)
@@ -49,13 +50,18 @@ class App(BaseHTTPRequestHandler):
             return
         if self.path == "/slow": time.sleep(5)
         body = sys.argv[1].encode() if self.path != "/headers" else str(self.headers).encode()
+        long = self.path.startswith(("/assets/", "/api/"))
+        if long: body = b"const one = 1;\n" * 20000
         self.send_response(200)
+        if long: self.send_header("Content-Type", "text/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Robots-Tag", "all")
         self.end_headers()
         self.wfile.write(body)
 class Server(ThreadingHTTPServer):
     request_queue_size = 128
+# Where `web` listens, for a stand-in.
+threading.Thread(target=Server(("0.0.0.0", 3000), App).serve_forever, daemon=True).start()
 Server(("0.0.0.0", 8080), App).serve_forever()
 "#;
 
@@ -928,4 +934,88 @@ async fn joining_works_with_an_older_docker() {
     let caddy = Caddy::new("/nowhere/admin.sock".into()).with_docker(socket);
     caddy.join("env").await.unwrap();
     assert_eq!(docker.await.unwrap(), "POST /networks/podnest-env/connect HTTP/1.1");
+}
+
+/// The dashboard, with an app in the place of `web`.
+async fn world_with_dashboard() -> World {
+    let world = world_with("one").await;
+    world.start_app("prod", "web", &["--network-alias", "podnest-web.podnest"]).await;
+    let sites = [site("deploy.test", SiteTarget::Dashboard), world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    world
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
+    let world = world_with_dashboard().await;
+    let url = |path: &str| format!("http://127.0.0.1:{}{path}", world.port(80));
+    let ask = async |host: &str, path: &str| {
+        let ask = client().get(url(path)).header("Host", host);
+        let answer = ask.header("Accept-Encoding", "gzip, deflate, br, zstd").send().await.unwrap();
+        let encoding = answer.headers().get("content-encoding").cloned();
+        (encoding, answer.bytes().await.unwrap().len())
+    };
+    let (encoding, size) = ask("deploy.test", "/assets/app.js").await;
+    assert_eq!(encoding.unwrap(), "gzip");
+    assert!(size < 10_000, "{size}");
+    // An answer can hold a secret next to what somebody else wrote, and its size would tell.
+    assert_eq!(ask("deploy.test", "/api/v1/me").await, (None, 300_000));
+    assert_eq!(ask("site.test", "/assets/app.js").await, (None, 300_000), "apps decide themselves");
+    let plain = world.answer("deploy.test", "/assets/app.js").await.unwrap();
+    assert!(plain.headers().get("content-encoding").is_none(), "nobody asked for it");
+
+    // Live logs and terminals arrive at once.
+    let ask = client().get(url("/stream")).header("Host", "deploy.test");
+    let mut live = ask.header("Accept-Encoding", "gzip").send().await.unwrap();
+    let start = Instant::now();
+    assert_eq!(live.chunk().await.unwrap().unwrap(), "first");
+    assert!(start.elapsed() < Duration::from_secs(1), "the first part was held back");
+    let mut socket = TcpStream::connect(("127.0.0.1", world.port(80))).await.unwrap();
+    let hello = "GET /echo HTTP/1.1\r\nHost: deploy.test\r\nAccept-Encoding: gzip\r\n\
+        Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+    socket.write_all(hello.as_bytes()).await.unwrap();
+    let mut buffer = [0; 1024];
+    let size = socket.read(&mut buffer).await.unwrap();
+    assert!(buffer[..size].starts_with(b"HTTP/1.1 101"));
+    socket.write_all(b"ls").await.unwrap();
+    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
+    assert_eq!(&buffer[..size], b"ls");
+}
+
+/// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
+/// it there for 30 days, and wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn http3_is_only_announced_when_it_is_switched_on() {
+    let world = world_with_dashboard().await;
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let sites = [site("deploy.test", SiteTarget::Dashboard), world.app("site.test", "prod", "one")];
+    let told = async |host: &str, header: &str| {
+        // A new connection each time, which the config of this moment answers.
+        let client = Client::builder()
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .resolve(host, address)
+            .build()
+            .unwrap();
+        for _ in 0..50 {
+            let ask = client.get(format!("https://{host}:{}/", address.port()));
+            if let Ok(answer) = ask.header(header, "203.0.113.7").send().await {
+                let all = answer.headers().get_all("alt-svc").iter();
+                return all.map(|one| one.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{host} has no certificate");
+    };
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    for host in ["deploy.test", "site.test"] {
+        assert_eq!(told(host, "X-Other").await, ["clear"], "{host}: browsers forget it");
+        assert!(told(host, "Cf-Connecting-Ip").await.is_empty(), "Cloudflare has its own HTTP/3");
+    }
+    let caddy = world.caddy.clone().with_http3(true);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    for host in ["deploy.test", "site.test"] {
+        let told = told(host, "X-Other").await;
+        assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
+    }
 }

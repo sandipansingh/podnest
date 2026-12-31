@@ -18,8 +18,13 @@ ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
 RUN grep -qx "channel = \"$RUSTUP_TOOLCHAIN\"" rust-toolchain.toml || { echo "The Rust version here and in rust-toolchain.toml differ." >&2; exit 1; }
 COPY --from=dashboard /src/dist dashboard/dist
+# Small rather than fast: the program's own code is a large part of the memory that Podnest uses. This saves
+# 16 to 20 MB. Checking passwords is the one slow thing that web does, so that stays fast.
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
-  cargo build --release --locked -p podnest-server && cp target/release/podnest-server /podnest-server
+  cargo build --release --locked -p podnest-server \
+    --config 'profile.release.opt-level="s"' --config 'profile.release.codegen-units=1' \
+    --config 'profile.release.package.argon2.opt-level=3' --config 'profile.release.package.blake2.opt-level=3' \
+  && cp target/release/podnest-server /podnest-server
 
 FROM debian:13-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client \

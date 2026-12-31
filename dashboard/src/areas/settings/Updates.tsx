@@ -206,7 +206,7 @@ function Automatic({ on }: { on: boolean }) {
         >
           {can('settings.update') && (
             <Button
-              look="plain"
+              look={on ? 'warn-soft' : 'go-soft'}
               aria-label={`Switch automatic updates ${on ? 'off' : 'on'}`}
               disabled={save.isPending}
               onClick={() => save.change({ 'updates.automatic': !on })}

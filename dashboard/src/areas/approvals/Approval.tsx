@@ -231,10 +231,10 @@ function Decide({ plan }: { plan: Plan }) {
   return (
     <>
       <BarActions>
-        <Button look="plain" disabled={busy} onClick={() => reject.mutate({ params })}>
+        <Button look="danger-soft" disabled={busy} onClick={() => reject.mutate({ params })}>
           Turn down
         </Button>
-        <Button disabled={busy} onClick={() => approve.mutate({ params })}>
+        <Button look="go" disabled={busy} onClick={() => approve.mutate({ params })}>
           Approve
         </Button>
       </BarActions>

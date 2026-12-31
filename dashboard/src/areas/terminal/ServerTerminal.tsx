@@ -77,7 +77,11 @@ function Access({ server }: { server: ServerDetails }) {
             title={server.name}
             actions={
               on && (
-                <Button look="plain" disabled={change.isPending} onClick={() => void set(false)}>
+                <Button
+                  look="warn-soft"
+                  disabled={change.isPending}
+                  onClick={() => void set(false)}
+                >
                   Switch off
                 </Button>
               )
@@ -111,7 +115,7 @@ function Access({ server }: { server: ServerDetails }) {
                 <p className="text-muted">
                   Only an owner of this Podnest can switch it on and use it.
                 </p>
-                <Button look="plain" disabled={change.isPending} onClick={() => setAsking(true)}>
+                <Button look="go-soft" disabled={change.isPending} onClick={() => setAsking(true)}>
                   Switch on
                 </Button>
               </Middle>
@@ -119,6 +123,7 @@ function Access({ server }: { server: ServerDetails }) {
           </Frame>
           {asking && (
             <Confirm
+              look="go"
               title={`Switch on the terminal of ${server.name}?`}
               action="Switch on"
               onConfirm={() => void set(true)}

@@ -48,7 +48,7 @@ function Paused({ app, may }: { app: Service; may: boolean }) {
         </div>
         {may && (
           <div className="flex flex-wrap gap-2">
-            <Button look="plain" disabled={resume.isPending} onClick={() => go(true)}>
+            <Button look="go-soft" disabled={resume.isPending} onClick={() => go(true)}>
               Resume and publish the newest
             </Button>
             <Button look="quiet" disabled={resume.isPending} onClick={() => go(false)}>

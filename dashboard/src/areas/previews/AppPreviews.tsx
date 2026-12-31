@@ -101,13 +101,14 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                 </p>
               )}
               {may('services.update') && (on || hears) && (
-                <Button look="plain" onClick={() => setAsking(true)}>
+                <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                   {on ? 'Switch previews off' : 'Switch previews on'}
                 </Button>
               )}
             </div>
             {asking && (
               <Confirm
+                look={on ? 'warn' : 'go'}
                 title={
                   on
                     ? `Switch previews of ${app.name} off?`
@@ -235,13 +236,17 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <span className={`rounded-sm px-2 py-0.5 ${LOOKS[state.look]}`}>{state.word}</span>
           {preview.needs_approval && mayApprove && (
-            <Button aria-label={`Approve ${name}`} onClick={() => setApproving(preview)}>
+            <Button
+              look="go-soft"
+              aria-label={`Approve ${name}`}
+              onClick={() => setApproving(preview)}
+            >
               Approve
             </Button>
           )}
           {mayRemove && (
             <Button
-              look="plain"
+              look="danger-soft"
               aria-label={`Remove the preview of ${name}`}
               onClick={() => setRemoving(true)}
             >
@@ -280,6 +285,7 @@ function Approve({ preview, close }: { preview: Preview; close: () => void }) {
   })
   return (
     <Confirm
+      look="warn"
       title={`Run the code of pull request ${preview.pull_request} on your server?`}
       action="Approve and build"
       pending={approve.isPending}
@@ -324,6 +330,7 @@ function Remove({ preview, close }: { preview: Preview; close: () => void }) {
   })
   return (
     <Confirm
+      look="danger"
       title={`Remove the preview of pull request ${preview.pull_request}?`}
       action="Remove preview"
       pending={remove.isPending}

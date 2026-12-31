@@ -61,7 +61,7 @@ function Off({ show }: Show) {
   return (
     <>
       <Problem error={start.error} />
-      <Button look="plain" disabled={start.isPending} onClick={() => start.mutate()}>
+      <Button look="go-soft" disabled={start.isPending} onClick={() => start.mutate()}>
         Switch on
       </Button>
       {start.data && <FirstCode setup={start.data} show={show} close={() => start.reset()} />}
@@ -164,14 +164,15 @@ function On({ show }: Show) {
   }
   return (
     <>
-      <Button look="plain" onClick={() => setAsking('codes')}>
+      <Button look="warn-soft" onClick={() => setAsking('codes')}>
         Make new recovery codes
       </Button>
-      <Button look="plain" onClick={() => setAsking('off')}>
+      <Button look="warn-soft" onClick={() => setAsking('off')}>
         Switch off
       </Button>
       {asking === 'codes' && (
         <Confirm
+          look="warn"
           title="Make new recovery codes?"
           action="Make new codes"
           pending={renew.isPending}
@@ -184,6 +185,7 @@ function On({ show }: Show) {
       )}
       {asking === 'off' && (
         <Confirm
+          look="warn"
           title="Switch two-factor codes off?"
           action="Switch off codes"
           pending={stop.isPending}

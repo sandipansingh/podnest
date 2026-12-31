@@ -36,4 +36,8 @@ test('an app gets a volume, which is changed, deleted and brought back', async (
   await expect(page.getByText('This app has no volumes yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByText('/app/pictures', { exact: true })).toBeVisible()
+
+  await page.getByRole('main').getByRole('link', { name: 'set up backups' }).click()
+  await expect(parts.getByRole('link', { name: 'Backups' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByText('There is no backup of its volumes yet.')).toBeVisible()
 })

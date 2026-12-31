@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { api } from '../api/client'
-import { Button, Problem } from '.'
+import { Button, Problem, type Strong } from '.'
 import { closeUndo, type Undoable, useUndo } from './undo'
 import { Window } from './Window'
 
@@ -12,6 +12,8 @@ type ConfirmProps = {
   title: string
   /** The button that does it, such as `Delete project` */
   action: string
+  /** What that button does: `danger` for a delete, `warn` for a stop. See `Button`. */
+  look?: Strong
   /** What will happen. */
   children?: ReactNode
   pending?: boolean
@@ -30,7 +32,7 @@ export function Confirm(props: ConfirmProps) {
         <Button look="plain" onClick={props.close}>
           Cancel
         </Button>
-        <Button disabled={props.pending} onClick={props.onConfirm}>
+        <Button look={props.look} disabled={props.pending} onClick={props.onConfirm}>
           {props.action}
         </Button>
       </div>

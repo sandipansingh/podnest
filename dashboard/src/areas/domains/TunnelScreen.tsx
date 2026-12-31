@@ -48,7 +48,7 @@ export default function TunnelScreen() {
             <Button look="plain" onClick={() => setOpen('token')}>
               Change token
             </Button>
-            <Button look="plain" onClick={() => setOpen('off')}>
+            <Button look="warn-soft" onClick={() => setOpen('off')}>
               Switch off
             </Button>
           </>
@@ -121,6 +121,7 @@ function Now({ tunnel, mayChange, open, setOpen }: NowProps) {
       </Section>
       {open === 'away' && (
         <Confirm
+          look="warn"
           title="Let visitors reach the server directly if the tunnel is lost?"
           action="Allow it"
           pending={setAway.isPending}
@@ -139,6 +140,7 @@ function Now({ tunnel, mayChange, open, setOpen }: NowProps) {
       )}
       {open === 'off' && (
         <Confirm
+          look="warn"
           title="Switch the Cloudflare Tunnel off?"
           action="Switch off"
           pending={switchOff.isPending}

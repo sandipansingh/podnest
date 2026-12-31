@@ -40,6 +40,8 @@ pub(super) struct Places<'a> {
     pub shares: &'a Shares,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
+    /// Offers HTTP/3 next to the others.
+    pub http3: bool,
 }
 
 /// The answer holds the keys of the certificates, so it must never be logged.
@@ -59,6 +61,10 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut first = vec![close_if_asked(), leads_here(places.here)];
     if let (Some(cloudflare), Tls::Public { .. } | Tls::Internal) = (places.cloudflare, tls) {
         first.push(believe(cloudflare));
+    }
+    let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
+    if has_https && !places.http3 {
+        first.push(forget_http3());
     }
     routes.insert(0, for_all(first));
 
@@ -87,6 +93,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["plain"] = json!({ "listen": [":80"], "routes": plain });
         }
+    }
+    if has_https && !places.http3 {
+        servers["main"]["protocols"] = json!(["h1", "h2"]);
     }
     match tls {
         Tls::Off | Tls::Public { email: None } => {}
@@ -202,6 +211,29 @@ fn close_if_asked() -> Value {
     })
 }
 
+/// Caddy offers HTTP/3 by itself, and browsers remember that for 30 days. Where only TCP gets
+/// through, they would go on trying, so this tells them to forget it.
+fn forget_http3() -> Value {
+    json!({
+        // Cloudflare speaks HTTP/3 with visitors itself.
+        "match": [{ "not": [{ "header": { VISITOR_ADDRESS: ["*"] } }] }],
+        "handle": [{
+            "handler": "headers",
+            "response": { "deferred": true, "set": { "Alt-Svc": ["clear"] } }
+        }]
+    })
+}
+
+/// Makes the dashboard's fixed files smaller on their way, which are the same for everybody. The
+/// answers of the API stay as they are: with a secret next to a text that somebody else wrote, the
+/// compressed size would tell something about the secret.
+fn compress_files() -> Value {
+    json!({ "handler": "subroute", "routes": [{
+        "match": [{ "path": ["/assets/*"] }],
+        "handle": [{ "handler": "encode", "encodings": { "gzip": {} } }]
+    }]})
+}
+
 fn leads_here(here: &str) -> Value {
     json!({
         "match": [{ "path": [HERE] }],
@@ -247,6 +279,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     }
     if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
         handle.push(keep_apart());
+    }
+    if let SiteTarget::Dashboard = site.to {
+        handle.push(compress_files());
     }
     let maintenance = site_rules::maintenance(&site.rules);
     handle.push(match &site.to {
@@ -524,6 +559,7 @@ mod tests {
             cloudflare: None,
             certificates: &[],
             shares: &shares,
+            http3: false,
         };
         super::config(sites, tls, &places)
     }
@@ -545,8 +581,8 @@ mod tests {
         let sites = [site("deploy.test", SiteTarget::Dashboard)];
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
         let route = &config["apps"]["http"]["servers"]["main"]["routes"][1];
-        assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
-        assert_eq!(route["handle"][0]["headers"]["request"]["delete"][0], SERVICE);
+        assert_eq!(route["handle"][1]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
+        assert_eq!(route["handle"][1]["headers"]["request"]["delete"][0], SERVICE);
     }
 
     #[test]
@@ -587,7 +623,7 @@ mod tests {
         let made = config(&sites, &Tls::Tunnel { from: Ipv4Addr::LOCALHOST }).unwrap();
         let handle = |site: usize| made["apps"]["http"]["servers"]["main"]["routes"][site].clone();
         // The first routes are the check whether a name leads here, and the way to HTTPS.
-        let dashboard = handle(2)["handle"][0]["headers"]["request"].clone();
+        let dashboard = handle(2)["handle"][1]["headers"]["request"].clone();
         let check = handle(3)["handle"][1]["headers"]["request"].clone();
         for request in [&dashboard, &check] {
             assert_eq!(request["set"][VISITOR_ADDRESS][0], "{http.vars.client_ip}");

@@ -21,9 +21,12 @@ tokio = { version = "1", features = ["time"] }
 [dev-dependencies]
 axum = "0.8"
 futures-util = "0.3"
-podnest-actions = { path = "../actions" }
-podnest-api = { path = "../api" }
-podnest-db = { path = "../db" }
 rmcp = { version = "3.17", default-features = false, features = ["client"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }
+
+# A whole Podnest, which only runs on Linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+podnest-actions = { path = "../actions" }
+podnest-api = { path = "../api" }
+podnest-db = { path = "../db" }
