@@ -27,8 +27,9 @@ export const useStoreKinds = () =>
   useQuery<Provider[]>({
     queryKey: ['get', '/providers', 'backup_stores'],
     queryFn: async () => {
-      const all = await readAll(async (at) => sure(await client.GET('/providers', pageOf(at))))
-      return all
+      // It gives everything at once.
+      const { items } = sure(await client.GET('/providers'))
+      return items
         .filter((provider) => provider.kind === 'backup_stores')
         .toSorted((a, b) => a.name.localeCompare(b.name))
     },
