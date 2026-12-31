@@ -242,8 +242,7 @@ impl DatabaseEngine for MongoDb {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
         time::Duration,
     };
@@ -313,21 +312,7 @@ mod tests {
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i"])
-                .args(command.env.iter().flat_map(|(name, value)| {
-                    ["-e".to_owned(), format!("{name}={}", value.expose())]
-                }))
-                .arg(&self.id)
-                .args(&command.args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+            crate::databases::exec(&self.id, command, input)
         }
 
         fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
