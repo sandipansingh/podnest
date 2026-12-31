@@ -252,6 +252,7 @@ async fn a_service_that_follows_tags_or_is_in_the_bin_is_left_alone() {
 
 #[tokio::test]
 async fn a_connection_shows_its_repositories_and_branches() {
+    podnest_integrations::network::allow_this_machine();
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let host = MockServer::start().await;
