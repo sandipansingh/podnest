@@ -308,7 +308,8 @@ impl Project {
     /// without a limit gets `memory_mb`. Without a processor limit it may take everything, so then
     /// there is no sum. `swarm` counts every copy.
     pub fn totals(&self, memory_mb: u64, swarm: bool) -> (u64, Option<u64>) {
-        let all = || self.services.values().map(|one| (one, if swarm { one.on_swarm() } else { 1 }));
+        let all =
+            || self.services.values().map(|one| (one, if swarm { one.on_swarm() } else { 1 }));
         let memory = all().map(|(service, copies)| {
             service.memory_mb.unwrap_or(memory_mb).saturating_mul(copies.into())
         });

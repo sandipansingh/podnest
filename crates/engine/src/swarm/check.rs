@@ -15,11 +15,7 @@ use podnest_core::{Error, Result};
 use tokio::time::{Instant, sleep};
 
 use super::{
-    LOOK_EVERY,
-    cluster::Cluster,
-    cluster_of, made_from_of,
-    network::explain,
-    running, short,
+    LOOK_EVERY, cluster::Cluster, cluster_of, made_from_of, network::explain, running, short,
 };
 use crate::{
     Engine,
@@ -230,7 +226,8 @@ async fn page(
         let now = look(cluster, &full, made_from.as_ref()).await?;
         let place = now.works.iter().find_map(|task| {
             let member = cluster.member(task.node_id.as_deref()?)?;
-            let container = task.status.as_ref()?.container_status.as_ref()?.container_id.clone()?;
+            let container =
+                task.status.as_ref()?.container_status.as_ref()?.container_id.clone()?;
             Some((member, container))
         });
         let mut seen = Err(Error::conflict(format!("{} is not running.", web.service)));

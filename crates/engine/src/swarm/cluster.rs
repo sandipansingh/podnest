@@ -20,14 +20,6 @@ use crate::{Engine, host::Host};
 
 /// A server that is away must not hold up the others.
 const LONGEST_LOOK: Duration = Duration::from_secs(15);
-/// Both ways out of a container: to other machines, and to the server itself.
-const FIREWALL: &str = "PATH=$PATH:/usr/sbin:/sbin
-iptables -w 10 -t mangle -S FORWARD | grep -qF -- '-i podnest-+ -j PODNEST-OUT' || exit 1
-iptables -w 10 -t mangle -S INPUT | grep -qF -- '-i podnest-+ -j PODNEST-HOST' || exit 1
-iptables -w 10 -t mangle -S PODNEST-OUT | grep -qF -- '-d 169.254.0.0/16 -j DROP' || exit 1
-iptables -w 10 -t mangle -S PODNEST-HOST | grep -q -- 'PODNEST-HOST -j DROP$'
-";
-
 /// A server that is in the Swarm and answers.
 pub(super) struct Member {
     pub server_id: String,
@@ -109,7 +101,10 @@ impl Cluster {
             let nodes = match docker.list_nodes(None::<ListNodesOptions>).await {
                 Ok(nodes) => nodes,
                 Err(error) => {
-                    tracing::warn!("{} gives no list of the Swarm: {error}", seen_manager.member.name);
+                    tracing::warn!(
+                        "{} gives no list of the Swarm: {error}",
+                        seen_manager.member.name
+                    );
                     no_majority = true;
                     continue;
                 }
@@ -230,8 +225,9 @@ async fn look(engine: &Engine, row: &servers::Model) -> Result<Option<Seen>> {
         return Ok(None);
     }
     let Some(node_id) = swarm.node_id.filter(|id| !id.is_empty()) else { return Ok(None) };
-    let cluster = swarm.cluster.and_then(|cluster| cluster.id);
-    let cluster = cluster.filter(|_| swarm.control_available == Some(true));
+    // Without a majority of its managers, a Swarm does not even tell its ID.
+    let cluster = swarm.cluster.and_then(|cluster| cluster.id).unwrap_or_default();
+    let cluster = (swarm.control_available == Some(true)).then_some(cluster);
     let member = Member {
         server_id: row.id.clone(),
         name: row.name.clone(),
@@ -241,12 +237,4 @@ async fn look(engine: &Engine, row: &servers::Model) -> Result<Option<Seen>> {
         kind: info.architecture.unwrap_or_default(),
     };
     Ok(Some(Seen { member, cluster }))
-}
-
-/// Whether the firewall for apps is on a server. On Podnest's own server the installer puts it
-/// there, and `engine` has no right to look.
-pub(super) async fn has_firewall(engine: &Engine, server_id: &str) -> Result<bool> {
-    let Some(host) = engine.servers.ssh(server_id).await? else { return Ok(true) };
-    let output = host.run_as_admin("exec sh -s", FIREWALL.as_bytes(), LONGEST_LOOK).await?;
-    Ok(output.exit_code == 0)
 }

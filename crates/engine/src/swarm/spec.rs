@@ -81,11 +81,6 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
 
     let mut constraints = vec![format!("node.labels.{}==1", network::node_label(service_id))];
     constraints.extend(wanted.node.map(|node| format!("node.id=={node}")));
-    let attached = |name: String, names: Vec<String>| NetworkAttachmentConfig {
-        target: Some(name),
-        aliases: Some(names),
-        ..Default::default()
-    };
     let task = TaskSpec {
         container_spec: Some(container(wanted, container_labels)),
         resources: Some(TaskSpecResources {
@@ -97,19 +92,22 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
             ..Default::default()
         }),
         restart_policy: Some(TaskSpecRestartPolicy {
-            condition: Some(match (spec.restart && !wanted.is_task, spec.extras.only_after_failure) {
-                (false, _) => TaskSpecRestartPolicyConditionEnum::NONE,
-                (true, true) => TaskSpecRestartPolicyConditionEnum::ON_FAILURE,
-                (true, false) => TaskSpecRestartPolicyConditionEnum::ANY,
-            }),
+            condition: Some(
+                match (spec.restart && !wanted.is_task, spec.extras.only_after_failure) {
+                    (false, _) => TaskSpecRestartPolicyConditionEnum::NONE,
+                    (true, true) => TaskSpecRestartPolicyConditionEnum::ON_FAILURE,
+                    (true, false) => TaskSpecRestartPolicyConditionEnum::ANY,
+                },
+            ),
             delay: Some(2 * SECOND),
             ..Default::default()
         }),
         placement: Some(TaskSpecPlacement { constraints: Some(constraints), ..Default::default() }),
-        networks: Some(vec![
-            attached(network::between(service_id), wanted.names.iter().cloned().collect()),
-            attached(network::out(service_id), Vec::new()),
-        ]),
+        networks: Some(vec![NetworkAttachmentConfig {
+            target: Some(network::between(service_id)),
+            aliases: Some(wanted.names.iter().cloned().collect()),
+            ..Default::default()
+        }]),
         log_driver: Some(TaskSpecLogDriver {
             name: Some("json-file".into()),
             options: Some(HashMap::from([
@@ -120,10 +118,8 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
         ..Default::default()
     };
     let mode = if wanted.is_task {
-        let once = ServiceSpecModeReplicatedJob {
-            max_concurrent: Some(1),
-            total_completions: Some(1),
-        };
+        let once =
+            ServiceSpecModeReplicatedJob { max_concurrent: Some(1), total_completions: Some(1) };
         ServiceSpecMode { replicated_job: Some(once), ..Default::default() }
     } else {
         let replicas = Some(wanted.copies.into());
@@ -153,10 +149,7 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
         }),
         // Without an address of its own, Docker cannot open a port for it on any server. Visitors
         // only come through Caddy, with the login gate and the rules of the site.
-        endpoint_spec: Some(EndpointSpec {
-            mode: Some(EndpointSpecModeEnum::DNSRR),
-            ports: None,
-        }),
+        endpoint_spec: Some(EndpointSpec { mode: Some(EndpointSpecModeEnum::DNSRR), ports: None }),
         ..Default::default()
     })
 }

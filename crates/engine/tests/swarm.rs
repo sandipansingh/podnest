@@ -238,6 +238,9 @@ fn a_project_runs_on_a_swarm() {
         for number in 1..=3 {
             let labels = lab.sh(number, "docker node inspect self -f '{{.Spec.Labels}}'");
             assert!(!labels.contains(&shop.id), "{labels}");
+            // Other stacks on the Swarm are left alone again. Apps on a server never are.
+            let rules = lab.sh(number, "iptables -t mangle -S");
+            assert!(!rules.contains("gwbridge") && rules.contains("-i podnest-+ -j PODNEST-OUT"));
         }
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         assert_eq!(lab.sh(1, &kept), "start\nstart\nstart");
@@ -256,17 +259,15 @@ async fn nothing_gets_around(shop: &Shop<'_>) {
     // The test itself is right: without the firewall it is open.
     let away = |on: &str| {
         for number in 1..=3 {
-            lab.sh(number, &format!("sh /podnest-firewall {on}"));
+            lab.sh(number, &format!("/usr/local/lib/podnest/podnest-firewall {on}"));
         }
     };
     away("remove");
     let open = format!("nc -w 2 -z {} 22", lab.address(2));
     let was_open = shop.inside("web", &open);
-    away("set");
+    away("swarm");
     was_open.unwrap();
-    // It goes out through a bridge that the firewall knows, and through no other.
-    let route = shop.inside("web", "ip route show default").unwrap();
-    assert!(route.starts_with("default via 10.210."), "{route}");
+    // It goes out through the bridge that the firewall covers, and through no other.
     let ways = shop.inside("web", "ip -4 -o addr | wc -l").unwrap();
     assert_eq!(ways.trim(), "3", "itself, the project, and the way out");
     // The internet is open.
@@ -274,7 +275,10 @@ async fn nothing_gets_around(shop: &Shop<'_>) {
 
     for number in 1..=3 {
         // Nothing listens but SSH, Caddy and the Swarm itself.
-        let ports = lab.sh(number, "docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | cut -d' ' -f1");
+        let ports = lab.sh(
+            number,
+            "docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | cut -d' ' -f1",
+        );
         assert_eq!(ports, "podnest-caddy");
         // No server but the first downloaded anything, and none by itself.
         let log = lab::try_docker(&["logs", &lab.name(number)]).unwrap();
@@ -325,8 +329,11 @@ async fn apart(world: &World, lab: &Lab, shop: &Shop<'_>) {
     // nslookup ends well with an empty answer, so this tries the name for real.
     let name = format!("nc -w 2 -z {} 7000", shop.name("store"));
     assert!(other.inside("web", &name).is_err());
-    world.act(StopCompose { id: other.id.clone() }).await;
-    world.finish().await;
+    // It leaves the Swarm, and the firewall stays for the ones that are still there.
+    other.set_swarm(false).await;
+    other.works().await;
+    assert_eq!(placed(world.cx.db.read(), &other.id).await.unwrap(), None);
+    assert!(lab.sh(2, "iptables -t mangle -S").contains("-i docker_gwbridge -j PODNEST-OUT"));
 }
 
 async fn visitors_see_no_update(shop: &Shop<'_>) {
@@ -427,7 +434,8 @@ fn a_lost_server_is_replaced() {
         lab.kill(3);
         let deploy = shop.deploy().await;
         assert_eq!(deploy.state, DeployState::Failed);
-        assert!(deploy.reason.unwrap().contains("keeps running"));
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("too many of its managers"), "{reason}");
         assert_eq!(lab.containers(1, &store).len(), 1);
     });
 }

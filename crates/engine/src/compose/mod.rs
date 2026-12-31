@@ -55,8 +55,8 @@ pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains};
-pub(crate) use version::Version;
 pub use state::routes;
+pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";

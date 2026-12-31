@@ -71,7 +71,8 @@ pub(super) async fn seen_at(
         if !placed.servers.iter().any(|server| server == server_id) {
             continue;
         }
-        let Some(service) = services::Entity::find_by_id(&id).one(engine.cx.db.read()).await? else {
+        let Some(service) = services::Entity::find_by_id(&id).one(engine.cx.db.read()).await?
+        else {
             continue;
         };
         if service.server_id != server_id {

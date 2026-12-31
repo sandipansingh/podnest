@@ -35,8 +35,6 @@ pub const READY: bool = false;
 /// What `engine` knows about a project on a Swarm is in `settings`, with this and the ID of the
 /// service. The row is there as long as anything of the project may be on the Swarm.
 const KEY: &str = "swarm:";
-/// How many projects can be on a Swarm in one install.
-const MOST: u32 = 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placed {
@@ -44,8 +42,6 @@ pub struct Placed {
     pub cluster: String,
     /// The project's own server in the Swarm. Whatever keeps data runs there.
     pub own_node: String,
-    /// Which address range its containers use on each server.
-    pub number: u32,
     /// The servers that are ready for it. Visitors can come through each of them.
     pub servers: Vec<String>,
 }
@@ -65,28 +61,18 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, Placed)>> {
     rows.iter().map(one).collect()
 }
 
-/// Gives a project its place. One that has a place on the same Swarm keeps its address range.
-pub async fn place(tx: &WriteTx, service_id: &str, new: &Placed) -> Result<Placed> {
-    let others = all(&**tx).await?;
-    let own = others.iter().find(|(id, _)| id == service_id).map(|(_, placed)| placed.number);
-    let taken = |number: &u32| others.iter().any(|(_, placed)| placed.number == *number);
-    let number = match own {
-        Some(number) => number,
-        None => (0..MOST)
-            .find(|number| !taken(number))
-            .ok_or_else(|| Error::conflict("There is no room for another project on a Swarm."))?,
-    };
-    let placed = Placed { number, ..new.clone() };
+/// Remembers where a project is.
+pub async fn place(tx: &WriteTx, service_id: &str, new: &Placed) -> Result<()> {
     forget(tx, service_id).await?;
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
         key: Set(key(service_id)),
-        value: Set(Some(Json(json!(placed)))),
+        value: Set(Some(Json(json!(new)))),
         ..Default::default()
     })
     .exec_without_returning(&**tx)
     .await?;
-    Ok(placed)
+    Ok(())
 }
 
 /// Only after everything of the project is gone from the Swarm.
@@ -149,6 +135,12 @@ impl SetSwarm {
             warnings.push(
                 "What keeps data stays on the project's own server and is away while that server \
                  is. The rest moves to other servers."
+                    .into(),
+            );
+            warnings.push(
+                "Podnest's firewall then covers every stack on this Docker Swarm, also those that \
+                 Podnest did not make. They keep the internet, but no longer reach the private \
+                 network or the servers' own ports."
                     .into(),
             );
         }

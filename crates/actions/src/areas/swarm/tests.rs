@@ -11,7 +11,8 @@ use crate::{
     testing::Team,
 };
 
-const FILE: &str = "services:\n  web:\n    image: shop:1\n    ports: ['80:3000']\n    deploy: { replicas: 3 }\n";
+const FILE: &str =
+    "services:\n  web:\n    image: shop:1\n    ports: ['80:3000']\n    deploy: { replicas: 3 }\n";
 
 struct Shop {
     cx: Cx,
@@ -91,20 +92,19 @@ async fn nothing_of_a_server_can_be_opened_or_used() {
 }
 
 #[tokio::test]
-async fn each_project_has_its_own_range() {
+async fn a_place_is_remembered_until_it_is_forgotten() {
     both(|db| async move {
         let (cx, _) = Team::new(db).await;
         let tx = cx.db.begin_write().await.unwrap();
-        let new = Placed { cluster: "one".into(), ..Default::default() };
-        let mut numbers = Vec::new();
-        for id in ["svc_1", "svc_2", "svc_1", "svc_3"] {
-            numbers.push(place(&tx, id, &new).await.unwrap().number);
+        for cluster in ["one", "two"] {
+            let new = Placed { cluster: cluster.into(), ..Default::default() };
+            place(&tx, "svc_1", &new).await.unwrap();
+            place(&tx, "svc_2", &new).await.unwrap();
+            assert_eq!(placed(&*tx, "svc_1").await.unwrap(), Some(new));
         }
-        assert_eq!(numbers, [0, 1, 0, 2]);
         forget(&tx, "svc_2").await.unwrap();
         assert_eq!(placed(&*tx, "svc_2").await.unwrap(), None);
-        assert_eq!(place(&tx, "svc_4", &new).await.unwrap().number, 1);
-        assert_eq!(all(&*tx).await.unwrap().len(), 3);
+        assert_eq!(all(&*tx).await.unwrap().len(), 1);
     })
     .await;
 }

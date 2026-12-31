@@ -15,7 +15,11 @@ use podnest_db::{
 };
 
 use super::{COMPOSE, version::Version};
-use crate::{Engine, deploy::SERVICE, host::{HELPER_IMAGE, Host}};
+use crate::{
+    Engine,
+    deploy::SERVICE,
+    host::{HELPER_IMAGE, Host},
+};
 
 /// The name of the volume with the project's folder. No volume in a file has a space.
 pub(crate) const FOLDER: &str = "project files";

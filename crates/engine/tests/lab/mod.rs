@@ -56,20 +56,39 @@ impl Lab {
         for number in 1..=count {
             let (name, address) = (lab.name(number), lab.address(number));
             docker(&[
-                "run", "-d", "--privileged", "--name", &name, "--hostname", &format!("s{number}"),
-                "--network", &lab.id, "--ip", &address, "-e", "DOCKER_TLS_CERTDIR=",
+                "run",
+                "-d",
+                "--privileged",
+                "--name",
+                &name,
+                "--hostname",
+                &format!("s{number}"),
+                "--network",
+                &lab.id,
+                "--ip",
+                &address,
+                "-e",
+                "DOCKER_TLS_CERTDIR=",
                 // A network that opens everything has a certificate of its own.
-                "-v", "/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro",
-                "-v", &format!("{}:/images.tar:ro", tar.display()),
-                "-v", &format!("{FIREWALL}:/podnest-firewall:ro"),
-                IMAGE, "sh", "-c",
+                "-v",
+                "/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro",
+                "-v",
+                &format!("{}:/images.tar:ro", tar.display()),
+                "-v",
+                &format!("{FIREWALL}:/podnest-firewall:ro"),
+                IMAGE,
+                "sh",
+                "-c",
                 "/usr/sbin/sshd; exec dockerd-entrypoint.sh dockerd -H unix:///var/run/docker.sock \
                  --default-address-pool base=192.168.0.0/16,size=24",
             ]);
         }
         for number in 1..=count {
             lab.wait_for_docker(number).await;
-            lab.sh(number, "docker load -qi /images.tar && sh /podnest-firewall");
+            lab.sh(
+                number,
+                "docker load -qi /images.tar && sh /podnest-firewall",
+            );
         }
         lab.key = Secret::from(lab.sh(1, "cat /client") + "\n");
         let first = lab.address(1);
@@ -115,7 +134,7 @@ impl Lab {
     pub async fn back(&self, number: usize) {
         docker(&["start", &self.name(number)]);
         self.wait_for_docker(number).await;
-        self.sh(number, "sh /podnest-firewall");
+        self.sh(number, "/usr/local/lib/podnest/podnest-firewall");
     }
 
     pub async fn until(&self, seconds: u64, what: &str, is_so: impl Fn() -> bool) {

@@ -5,7 +5,7 @@
 //!
 //! What a Swarm does by itself is not safe for the apps of several teams, so three things are done
 //! another way here:
-//! - Containers do not go out through Docker's own bridge, which no firewall covers (`network.rs`).
+//! - Podnest's firewall covers the bridge through which containers go out (`firewall.rs`).
 //! - A Swarm never downloads an image. Podnest brings each one to the servers, and names it by its
 //!   ID (`images.rs`).
 //! - No server opens a port. Visitors come through Caddy, with the login gate and the rules of the
@@ -16,6 +16,7 @@
 
 mod check;
 mod cluster;
+mod firewall;
 mod images;
 mod network;
 mod spec;
@@ -31,12 +32,12 @@ use bollard::{
     models::{Service, VolumeCreateRequest},
     query_parameters::{ListServicesOptionsBuilder, UpdateServiceOptionsBuilder},
 };
+use futures_util::future::join_all;
 use podnest_actions::areas::{
     compose::{From, Restart, StackSettings},
     services::Found,
     swarm::{self as saved, Placed, placed},
 };
-use futures_util::future::join_all;
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, services, volumes},
@@ -47,7 +48,7 @@ use tokio::time::{Instant, sleep};
 
 pub(crate) use check::check;
 use check::wait_for;
-use cluster::{Cluster, Member, has_firewall};
+use cluster::{Cluster, Member};
 use network::{explain, status};
 use spec::Wanted;
 
@@ -115,24 +116,23 @@ pub(crate) async fn apply(
         cluster: cluster.id.clone(),
         own_node: cluster.own_node.clone(),
         servers: before.map(|before| before.servers).unwrap_or_default(),
-        number: 0,
     };
-    place = save(engine, service_id, &place).await?;
+    save(engine, service_id, &place).await?;
 
     let images = images::find(&cluster, &planned).await?;
-    let ready = prepare(engine, found, version, &cluster, &images, &volumes, place.number, log);
-    let ready = ready.await?;
+    let ready = prepare(engine, found, version, &cluster, &images, &volumes, mode, log).await?;
     if ready.is_empty() {
         return Err(Error::conflict("No server of the Docker Swarm is ready for this project."));
     }
-    let stays = version.project.services.values().any(podnest_actions::areas::compose::Service::stays);
+    let stays =
+        version.project.services.values().any(podnest_actions::areas::compose::Service::stays);
     let own_is_ready = ready.iter().any(|member| member.node_id == cluster.own_node);
     if stays && !own_is_ready && mode == Mode::Deploy {
         return Err(Error::conflict(
             "The project keeps data on its own server, and that server is not ready.",
         ));
     }
-    network::ensure_shared(&cluster.manager, service_id, &found.service.environment_id).await?;
+    network::ensure(&cluster.manager, service_id, &found.service.environment_id).await?;
     let nodes: Vec<&str> = ready.iter().map(|member| &*member.node_id).collect();
     cluster.mark(service_id, &nodes).await?;
     let mut servers = Vec::new();
@@ -236,11 +236,10 @@ fn is_a_task(service: &Service) -> bool {
     mode.is_some_and(|mode| mode.replicated_job.is_some())
 }
 
-async fn save(engine: &Engine, service_id: &str, place: &Placed) -> Result<Placed> {
+async fn save(engine: &Engine, service_id: &str, place: &Placed) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
-    let place = saved::place(&tx, service_id, place).await?;
-    tx.commit().await?;
-    Ok(place)
+    saved::place(&tx, service_id, place).await?;
+    tx.commit().await
 }
 
 /// Brings everything a container needs to each server. Returns those that have it all.
@@ -252,17 +251,20 @@ async fn prepare<'a>(
     cluster: &'a Cluster,
     images: &BTreeMap<String, images::Image>,
     volumes: &BTreeMap<String, volumes::Model>,
-    number: u32,
+    mode: Mode,
     log: Option<&log::Writer>,
 ) -> Result<Vec<&'a Member>> {
     let environment_id = &found.service.environment_id;
     let one = async |member: &Member| {
-        if !has_firewall(engine, &member.server_id).await? {
-            return Err(Error::conflict(
-                "it has no firewall for apps yet. Check the server again, then deploy",
-            ));
-        }
-        network::ensure_bridge(&member.docker, &found.service.id, environment_id, number).await?;
+        network::check_way_out(&member.docker).await?;
+        let guarded = firewall::ensure(engine, &member.server_id, mode == Mode::Deploy).await;
+        guarded.map_err(|error| {
+            tracing::error!("the firewall for a Swarm on {}: {error:?}", member.name);
+            Error::conflict(
+                "Podnest's firewall could not be put on its Docker Swarm network. Check the server \
+                 again, then deploy",
+            )
+        })?;
         images::bring(cluster, member, images).await?;
         if member.node_id == cluster.own_node {
             let used = version.project.services.values().flat_map(|service| &service.mounts);
@@ -278,7 +280,7 @@ async fn prepare<'a>(
             environments::ensure(&engine.cx.db, &*member.host, environment_id).await?;
             files::put(&*member.host, found, version, &folder.id).await?;
         }
-        Ok(())
+        Ok::<_, Error>(())
     };
     let mut ready = Vec::new();
     for member in &cluster.members {
@@ -356,7 +358,8 @@ async fn wait_until_gone(cluster: &Cluster, service_id: &str, name: Option<&str>
                 let label = |label: &str| state.labels.get(label).map(String::as_str);
                 (state.running || state.restarting)
                     && label(SERVICE) == Some(service_id)
-                    && label(SWARM).is_some_and(|own| !own.is_empty() && name.is_none_or(|n| n == own))
+                    && label(SWARM)
+                        .is_some_and(|own| !own.is_empty() && name.is_none_or(|n| n == own))
             });
             if !runs {
                 break;
@@ -428,7 +431,17 @@ async fn take_off(
     }
     let tx = engine.cx.db.begin_write().await?;
     saved::forget(&tx, service_id).await?;
-    tx.commit().await
+    let is_last = saved::all(&*tx).await?.is_empty();
+    tx.commit().await?;
+    if is_last {
+        for member in &cluster.members {
+            // Too strict is no danger, so this is not tried again.
+            if let Err(error) = firewall::lift(engine, &member.server_id).await {
+                tracing::warn!("the firewall for a Swarm stays on {}: {error}", member.name);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Makes Caddy on every server of the project send visitors to it. The project's own server is done
