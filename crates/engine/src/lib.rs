@@ -11,6 +11,7 @@ pub mod doctor;
 pub mod domains;
 mod engine;
 pub mod git;
+pub mod gpu;
 pub mod hide;
 pub mod host;
 pub mod log_export;

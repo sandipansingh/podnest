@@ -3182,6 +3182,103 @@
         },
         "type": "object"
       },
+      "GpuCard": {
+        "properties": {
+          "bus": {
+            "description": "The place in the server where it is plugged in.",
+            "type": "string"
+          },
+          "id": {
+            "description": "NVIDIA's own name for this one card, such as `GPU-18a3e86f-…`. Empty without a driver.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Such as `NVIDIA GeForce RTX 3090`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bus"
+        ],
+        "type": "object"
+      },
+      "GpuUser": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GpusOfApp": {
+        "properties": {
+          "cards": {
+            "description": "The ones it got at its last start.",
+            "items": {
+              "$ref": "#/components/schemas/GpuCard"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "How many it asks for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "cards"
+        ],
+        "type": "object"
+      },
+      "GpusOfServer": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/UsedCard"
+            },
+            "type": "array"
+          },
+          "driver": {
+            "description": "The version of NVIDIA's driver.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When Podnest last looked, in milliseconds. Empty if it never did.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "What is missing before an app can use a card. Podnest does not install it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -10539,6 +10636,28 @@
         ],
         "type": "object"
       },
+      "UsedCard": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GpuCard"
+          },
+          {
+            "properties": {
+              "apps": {
+                "description": "Those that you may see. They share the card and its memory.",
+                "items": {
+                  "$ref": "#/components/schemas/GpuUser"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "apps"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Version": {
         "properties": {
           "engine": {
@@ -10679,6 +10798,21 @@
           "file"
         ],
         "type": "string"
+      },
+      "WantedGpus": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "0 takes them away.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
       },
       "Web": {
         "additionalProperties": false,
@@ -20706,6 +20840,115 @@
         "summary": "The last 100 runs of a scheduled job on the server itself, the newest first"
       }
     },
+    "/servers/{id}/gpus": {
+      "get": {
+        "operationId": "read_server_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpusOfServer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The graphics cards of a server, and which app uses which"
+      }
+    },
+    "/servers/{id}/gpus/look": {
+      "post": {
+        "operationId": "look_for_server_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look which graphics cards a server has. Read them a few seconds later",
+        "x-podnest-action": "gpu.look",
+        "x-podnest-permission": "servers.update"
+      }
+    },
     "/servers/{id}/images": {
       "get": {
         "operationId": "get_servers_id_images",
@@ -23911,6 +24154,123 @@
         },
         "summary": "Upload a file",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/gpus": {
+      "get": {
+        "operationId": "read_service_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpusOfApp"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The graphics cards of an app"
+      },
+      "put": {
+        "operationId": "change_service_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedGpus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Say how many graphics cards an app needs, from its next deploy on",
+        "x-podnest-action": "gpu.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/log-targets": {

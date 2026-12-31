@@ -26,6 +26,7 @@ use bollard::{
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
     Config, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result, Stream, VolumePart,
 };
@@ -43,6 +44,7 @@ use super::{
 };
 use crate::{
     build::port_of,
+    gpu::look,
     network::{self, network_name},
 };
 
@@ -606,6 +608,11 @@ impl Host for LocalHost {
         Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
     }
 
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.pull_image(look::IMAGE).await?;
+        look::look(self.docker().await?).await
+    }
+
     async fn disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
         // Inside a container, only the data folder is a folder of the server itself.
@@ -736,6 +743,7 @@ fn body(
             sysctls: Some(extras.sysctls.clone().into_iter().collect()),
             extra_hosts: Some(extras.hosts.clone()),
             init: Some(extras.init),
+            device_requests: (!extras.gpus.is_empty()).then(|| vec![look::request(&extras.gpus)]),
             readonly_rootfs: Some(extras.read_only),
             restart_policy: spec
                 .restart

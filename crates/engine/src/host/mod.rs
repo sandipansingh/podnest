@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
@@ -165,6 +166,12 @@ pub trait Host: Send + Sync {
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// The server's NVIDIA cards, and what is missing before an app can use them. `looked_at` stays
+    /// empty.
+    async fn gpus(&self) -> Result<ServerGpus> {
+        Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
