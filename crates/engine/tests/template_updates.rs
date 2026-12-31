@@ -25,7 +25,7 @@ use podnest_db::{
     testing::both,
 };
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::{sync::Mutex, time::sleep};
 use world::{World, docker, run, runs};
 
 /// Counts its starts in a volume and shows them, as a program that changes its data does.
@@ -487,6 +487,10 @@ async fn until_copying(world: &World, id: &str) {
     panic!("nothing was copied");
 }
 
+/// Each of these copies fills 4 GB of the disk. Several at once would find no room on GitHub's
+/// machines, and the update would rightly be refused.
+static MUCH_DATA: Mutex<()> = Mutex::const_new(());
+
 async fn with_much_data(world: &World) -> Blog<'_> {
     let blog = Blog::install(world, &self::blog("1", WORKS, DATA)).await;
     world.finish().await;
@@ -499,6 +503,7 @@ async fn with_much_data(world: &World) -> Blog<'_> {
 #[test]
 fn a_copy_that_fails_is_removed() {
     run(async {
+        let _alone = MUCH_DATA.lock().await;
         let world = World::new().await;
         let blog = with_much_data(&world).await;
         docker(&["kill", &format!("copy-{}", blog.id)]);
@@ -512,6 +517,7 @@ fn a_copy_that_fails_is_removed() {
 #[test]
 fn an_update_canceled_while_it_copies_leaves_nothing() {
     run(async {
+        let _alone = MUCH_DATA.lock().await;
         let world = World::new().await;
         let blog = with_much_data(&world).await;
         // So that it still copies when the worker hears of it.
@@ -561,6 +567,7 @@ fn repair_leaves_a_half_done_update_alone() {
 #[test]
 fn a_crash_while_it_copies_starts_the_copy_again() {
     run(async {
+        let _alone = MUCH_DATA.lock().await;
         let mut world = World::new().await;
         let id = with_much_data(&world).await.id;
         world.work.kill();
@@ -571,6 +578,8 @@ fn a_crash_while_it_copies_starts_the_copy_again() {
         world.restart_engine();
         world.finish().await;
         let blog = Blog { world: &world, id };
+        let last = blog.last().await;
+        assert_eq!((last.state, last.reason), (DeployState::Ready, None));
         assert_eq!(blog.page().await, "1 2");
         blog.is_tidy().await;
     });
