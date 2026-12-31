@@ -15,7 +15,13 @@ use podnest_integrations::notifications::{Fact, Level};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{away, may_build, tell};
-use crate::{Engine, build::output::BuildLog, deploy::copies::names, sites::live, work::Every};
+use crate::{
+    Engine,
+    build::output::BuildLog,
+    deploy::copies::{names, wanted},
+    sites::live,
+    work::Every,
+};
 
 const RULE: &str = "app.crashing";
 /// So many crashes, with no quiet time in between, are worth a message.
@@ -121,7 +127,7 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
             let alert = known.remove(&service.id);
             // Repair makes a missing one again.
             let (mut crashing, mut fine) = (None, true);
-            for name in names(row) {
+            for name in wanted(engine, row).await? {
                 let Some(state) = there.get(&*name) else {
                     fine = false;
                     continue;

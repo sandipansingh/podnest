@@ -245,6 +245,37 @@ fn an_app_with_a_volume_never_starts_twice() {
     });
 }
 
+/// The list of its containers is older than the volume then.
+#[test]
+fn a_volume_that_comes_during_a_deploy_gets_one_copy() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let mut change = ChangeService::new(&app.id);
+        let wait = "while [ ! -e /tmp/go ]; do sleep 0.1; done\n\
+                    exec httpd -f -p $PORT -h /app/www";
+        change.settings.insert("copies".into(), json!(2));
+        change.settings.insert("start_command".into(), json!(wait));
+        world.act(change).await;
+        app.push_text("hello");
+        let id = app.queue().await;
+        let meanwhile = async {
+            let start = Instant::now();
+            while runs(&id) != YES {
+                assert!(start.elapsed() < Duration::from_secs(60));
+                sleep(Duration::from_millis(20)).await;
+            }
+            app.set("copies", json!(1)).await;
+            world.act(CreateVolume::new(&app.id, "data", "/data")).await;
+            docker(&["exec", &id, "touch", "/tmp/go"]);
+        };
+        tokio::join!(world.finish(), meanwhile);
+        let one = world.deploy(&id).await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(all(&id)[1..], [None; 3]);
+    });
+}
+
 /// Going back brings a version that had two copies, and only one of them could have the port.
 #[test]
 fn an_app_with_a_port_never_starts_twice() {

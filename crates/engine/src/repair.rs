@@ -199,7 +199,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         }
         found.service.server_id = server_id.to_owned();
         match deploy::start_these(engine, &found, row, &missing, &held).await {
-            Ok(()) => report.started.push(row.id.clone()),
+            Ok(_) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
         }

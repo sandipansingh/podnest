@@ -119,6 +119,9 @@ async fn wake_if(
     let result = async {
         if !missing.is_empty() {
             start_these(engine, &found, &row, &missing, &held).await?;
+            // It may have got a volume since the look.
+            let wanted = copies::wanted(engine, &row).await?;
+            names.retain(|name| wanted.contains(name));
         }
         check::check_all(&*host, &row, &names).await
     }

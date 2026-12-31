@@ -400,18 +400,16 @@ async fn way(
     let path = AppSettings::read(&row.settings.0)?.health_path;
     let check = format!("{}: 1", share::CHECK);
     let caddy = engine.caddy(&found.service.server_id).await?;
-    let mut said = None;
-    for copy in 1..=area::copies(&row.settings.0) {
+    let asks = (1..=area::copies(&row.settings.0)).map(async |copy| {
         let url = format!("http://127.0.0.1:{}{path}", share::port(key.number, copy));
         let command =
             ["wget", "-q", "-O", "/dev/null", "-T", "8", "--header", &to, "--header", &check, &url];
         let (code, answer) = caddy.run(command.map(str::to_owned).to_vec()).await?;
-        if code != 0 {
-            said = Some(answer);
-            break;
-        }
-    }
-    let Some(said) = said else { return Ok(Ok(())) };
+        Ok((code != 0).then_some(answer))
+    });
+    // At the same time, because each may take 8 seconds.
+    let said: Result<Vec<_>> = join_all(asks).await.into_iter().collect();
+    let Some(said) = said?.into_iter().flatten().next() else { return Ok(Ok(())) };
     let host = server.host.as_deref().unwrap_or_default();
     Ok(Err(if said.contains(" 503") {
         format!("The app answers {path} with an error there.")

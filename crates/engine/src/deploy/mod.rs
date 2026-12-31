@@ -220,8 +220,8 @@ async fn steps(
     checked?;
     if !more.is_empty() {
         log.say(&format!("Starting {} copies in total", names.len())).await;
-        until(stop, start_these(engine, found, &row, more, &held)).await?;
-        until(stop, check::check_all(&*host, &row, more)).await?;
+        let started = until(stop, start_these(engine, found, &row, more, &held)).await?;
+        until(stop, check::check_all(&*host, &row, &started)).await?;
     }
     spread::start(engine, found, &row, log, stop).await?;
 
@@ -487,28 +487,35 @@ pub(crate) async fn start(
     held: &OwnedMutexGuard<()>,
 ) -> Result<()> {
     let wanted = copies::wanted(engine, row).await?;
-    start_these(engine, found, row, &wanted, held).await
+    start_these(engine, found, row, &wanted, held).await.map(drop)
 }
 
-/// The same for only some of its containers. The others stay as they are.
+/// The same for only some of its containers. The others stay as they are. Returns those that it
+/// started: `names` may be older than a volume or a port that allows only one.
 pub(crate) async fn start_these(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
     names: &[String],
     _held: &OwnedMutexGuard<()>,
-) -> Result<()> {
-    let wanted = copies::wanted(engine, row).await?;
+) -> Result<Vec<String>> {
+    let spec = spec(engine, found, row).await?;
+    // After `spec`, so that this knows every volume that `spec` has.
+    let mut wanted = copies::wanted(engine, row).await?;
+    if !spec.mounts.is_empty() || !spec.extras.parts.is_empty() {
+        wanted.truncate(1);
+    }
     let mut surplus = copies::names(row);
     surplus.retain(|name| !wanted.contains(name));
     if !surplus.is_empty() {
         copies::remove(&*engine.host(&found.service.server_id).await?, &surplus).await?;
     }
-    let spec = spec(engine, found, row).await?;
     let (host, mut spec) = prepare(engine, found, spec).await?;
     let rows = volumes::of(engine.cx.db.read(), &found.service.id).await?;
     files::put(engine, &*host, found, &rows).await?;
-    for name in names {
+    let mut names = names.to_vec();
+    names.retain(|name| wanted.contains(name));
+    for name in &names {
         copies::set_name(&mut spec, &row.id, name);
         host.remove(name).await?;
         if *name == row.id {
@@ -517,7 +524,7 @@ pub(crate) async fn start_these(
             host.start(&spec).await.map_err(explain)?;
         }
     }
-    Ok(())
+    Ok(names)
 }
 
 /// The same for a copy on one more server. It needs no lock, because it has no files that somebody
