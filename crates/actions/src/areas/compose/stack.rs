@@ -220,6 +220,11 @@ pub struct StackSettings {
     pub server_folders: bool,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
+    /// Only in a service: a person stopped it.
+    pub stopped: bool,
+    /// Only in a service. A newer time makes all containers again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restarted_at: Option<i64>,
     /// Only in a deploy: what was built for it, by service.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, String>,
@@ -236,6 +241,8 @@ impl Default for StackSettings {
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
+            stopped: false,
+            restarted_at: None,
             images: BTreeMap::new(),
         }
     }
@@ -253,6 +260,11 @@ impl StackSettings {
     /// The settings without the sealed part, for the history and the API.
     pub fn shown(&self) -> Value {
         json!(Self { sealed: None, ..self.clone() })
+    }
+
+    /// What a person can change, without whether it runs.
+    pub fn chosen(&self) -> Value {
+        Self { stopped: false, restarted_at: None, ..self.clone() }.shown()
     }
 
     pub fn check(&self) -> Result<()> {

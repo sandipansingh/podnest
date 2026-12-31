@@ -208,6 +208,9 @@ fn fingerprint(spec: &ContainerSpec, service: &Service, version: &Version) -> St
             }
         }
     }
+    if let Some(at) = version.restarted_at {
+        hash.add(&at);
+    }
     hex(&hash.0.finalize())
 }
 

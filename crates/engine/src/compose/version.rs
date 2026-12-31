@@ -18,6 +18,8 @@ pub(super) struct Version {
     pub project: Project,
     /// The files of the project's folder, by path.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// When a person last restarted the project. Not part of what was saved with the version.
+    pub restarted_at: Option<i64>,
     /// The values for `${NAME}`.
     pub env: BTreeMap<String, Secret>,
 }
@@ -27,7 +29,8 @@ impl Version {
         let settings = StackSettings::read(&row.settings.0)?;
         let content = settings.open(&engine.cx, &found.service.id)?;
         let env = values(&open_env(&engine.cx, row)?);
-        Self::read(settings, &content, env)
+        let now = StackSettings::read(&found.service.settings.0)?;
+        Ok(Self { restarted_at: now.restarted_at, ..Self::read(settings, &content, env)? })
     }
 
     pub fn read(
@@ -53,7 +56,7 @@ impl Version {
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
-        Ok(Self { settings, project, files, env })
+        Ok(Self { settings, project, files, env, restarted_at: None })
     }
 
     /// What `env_file` gives a service.

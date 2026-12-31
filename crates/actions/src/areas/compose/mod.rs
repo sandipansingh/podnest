@@ -4,6 +4,7 @@
 
 mod file;
 mod fill;
+mod power;
 mod stack;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use podnest_db::{
     WriteTx,
     entities::{deploys, servers, services},
     kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -27,7 +29,7 @@ use utoipa::ToSchema;
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
-        deploys::{DeployEnv, EnvValue, new_url_id, seal_env},
+        deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
         services::{Found, SourceSpec, free_slug, move_to},
@@ -37,9 +39,13 @@ use crate::{
 
 pub use file::*;
 pub use fill::fill;
+pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
     Checked, Content, Stack, StackSettings, Web, address, check_file, for_sealing_map,
 };
+
+/// The handler in `engine` that makes the containers of a project what the database says.
+pub const APPLY: &str = "compose.apply";
 
 const MOUNT: &str = "servers.mount";
 
@@ -255,7 +261,10 @@ impl ChangeCompose {
     /// The new settings, with the sealed part as it was.
     fn settings(&self, service: &services::Model) -> Result<StackSettings> {
         if let Some(back) = &self.back_to {
-            return StackSettings::read(back);
+            // Whether it runs is not part of the change that is taken back.
+            let now = StackSettings::read(&service.settings.0)?;
+            let (stopped, restarted_at) = (now.stopped, now.restarted_at);
+            return Ok(StackSettings { stopped, restarted_at, ..StackSettings::read(back)? });
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {
@@ -274,7 +283,7 @@ impl ChangeCompose {
     async fn state(&self, tx: &WriteTx) -> Result<Value> {
         let found = Found::find(&**tx, &self.id).await?;
         let mut now = describe(&found);
-        now["settings"] = StackSettings::read(&found.service.settings.0)?.shown();
+        now["settings"] = StackSettings::read(&found.service.settings.0)?.chosen();
         now["source"] = json!(SourceSpec::find(&**tx, &self.id).await?);
         Ok(now)
     }
@@ -306,7 +315,7 @@ impl Action for ChangeCompose {
         settings.check()?;
         let before = self.state(tx).await?;
         let mut after = before.clone();
-        after["settings"] = settings.shown();
+        after["settings"] = settings.chosen();
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }

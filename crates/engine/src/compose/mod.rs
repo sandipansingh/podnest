@@ -34,6 +34,7 @@ use podnest_db::{
     },
     values::Json,
 };
+use serde_json::json;
 use tokio::{sync::OwnedMutexGuard, time::Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -112,6 +113,7 @@ async fn go_live(
         log.say("This version is ready, but was not started: automatic deploys are paused, or a newer version is live").await;
         return Ok(());
     }
+    let was_stopped = is_stopped(engine, &row.service_id).await?;
     let end = version.end();
     let result = async {
         until(stop, run::apply(engine, found, &version, Mode::Deploy, end, Some(log))).await?;
@@ -126,6 +128,9 @@ async fn go_live(
         bring_back(engine, &row.service_id).await;
     }
     if result? {
+        if was_stopped {
+            started(engine, &row.service_id).await?;
+        }
         log.say("This version is live").await;
         if let Err(error) = remove_old(engine, found).await {
             tracing::warn!("old images of {} stay for now: {error}", row.service_id);
@@ -147,11 +152,31 @@ async fn is_newer(engine: &Engine, found: &Found, row: &deploys::Model) -> Resul
     Ok(live.is_none_or(|live| live.number < row.number))
 }
 
+async fn is_stopped(engine: &Engine, service_id: &str) -> Result<bool> {
+    let service = Found::find(engine.cx.db.read(), service_id).await?.service;
+    Ok(StackSettings::read(&service.settings.0)?.stopped)
+}
+
+/// A new version starts a project that a person had stopped.
+async fn started(engine: &Engine, service_id: &str) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    let service = Found::find(&*tx, service_id).await?.service;
+    let server = service.server_id.clone();
+    let mut settings = service.settings.0.clone();
+    settings["stopped"] = json!(false);
+    let mut change = service.into_active_model();
+    change.settings = Set(Json(settings));
+    change.update(&*tx).await?;
+    tx.commit().await?;
+    engine.apply_routes(&server).await
+}
+
 /// Makes the containers what the database says: the live version, or none.
 async fn bring_back(engine: &Engine, service_id: &str) {
     let result = async {
         let db = engine.cx.db.read();
         let live = match Found::find_active(db, service_id).await {
+            Ok(found) if StackSettings::read(&found.service.settings.0)?.stopped => None,
             Ok(found) => found.service.live_deploy_id.clone().map(|live| (found, live)),
             Err(Error::NotFound { .. }) => None,
             Err(error) => return Err(error),
@@ -193,7 +218,11 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         let end = version.end();
         run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
         run::check(engine, &found, &version, end).await?;
-        switch::change(engine, row, who).await
+        let live = switch::change(engine, row, who).await?;
+        if live && now.stopped {
+            started(engine, &row.service_id).await?;
+        }
+        Ok(live)
     }
     .await;
     let result = match result {
@@ -259,7 +288,9 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
 /// Leads visitors to a version that `up` started. The caller holds `lock`.
 pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> Result<()> {
     let row = version_of(engine, service_id, version_id).await?;
-    switch::change(engine, &row, Who::Chosen).await.map(drop)
+    let was_stopped = is_stopped(engine, service_id).await?;
+    switch::change(engine, &row, Who::Chosen).await?;
+    if was_stopped { started(engine, service_id).await } else { Ok(()) }
 }
 
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.

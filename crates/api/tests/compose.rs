@@ -64,6 +64,13 @@ async fn a_project_is_pasted_in_changed_and_deleted() {
         let events = web.call(&owner, "GET /audit-events", Value::Null).await.text;
         assert!(events.contains("compose.show") && !events.contains("swordfish"));
 
+        for step in ["restart", "stop", "start"] {
+            web.call(&owner, &format!("POST /services/{id}/{step}"), Value::Null).await.is(200);
+            let line = format!("GET /services/{id}");
+            let service = web.call(&owner, &line, Value::Null).await.is(200);
+            assert_eq!(service["settings"]["stopped"], step == "stop");
+        }
+
         web.call(&owner, &format!("DELETE /compose/{id}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET /services/{id}"), Value::Null).await.fails(404, "not_found");
     })

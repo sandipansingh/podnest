@@ -6,7 +6,8 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         compose::{
-            ChangeCompose, CreateCompose, DeleteCompose, RestoreCompose, Stack, Web, save_version,
+            ChangeCompose, CreateCompose, DeleteCompose, RestartCompose, RestoreCompose, Stack,
+            StartCompose, StopCompose, Web, save_version,
         },
         deploys::{CreateDeploy, Rollback},
         gate,
@@ -394,6 +395,52 @@ fn repair_follows_the_database() {
         names.sort_unstable();
         let data = ("data", "/var/lib/postgresql/data");
         assert_eq!(names, [data, ("pages", "/www"), ("project files", "")]);
+    });
+}
+
+#[test]
+fn a_stopped_project_stays_stopped_until_it_is_started() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", Stack::new(site("one"))).await;
+        let first = shop.works().await;
+        let before = shop.docker_id("web");
+
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        let after = shop.docker_id("web");
+        assert_ne!(after, before);
+        assert_eq!(shop.visit("/").await, ok("one"));
+        // Only once, not with each repair.
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("web"), after);
+
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&shop.container("web")), None);
+        let (status, page) = shop.visit("/").await;
+        assert!(status == 503 && page.contains("stopped"), "{status} {page}");
+
+        // A deploy that fails leaves it stopped, and one that works starts it.
+        shop.change(|change| {
+            change.timeout_seconds = Some(4);
+            change.compose = Some(site("two").replace("httpd -f", "exit 3 #").into());
+        })
+        .await;
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+        assert_eq!(runs(&shop.container("web")), None);
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("one"));
+
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        shop.change(|change| change.compose = Some(site("three").into())).await;
+        shop.works().await;
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.visit("/").await, ok("three"));
     });
 }
 
