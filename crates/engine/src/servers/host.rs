@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::{AsyncRead, ReadBuf};
 
@@ -265,6 +266,10 @@ impl Host for SshHost {
 
     async fn image_id(&self, name: &str) -> Result<Option<String>> {
         self.there(self.calls.image_id(name)).await
+    }
+
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.there(self.streams.gpus()).await
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
