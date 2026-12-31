@@ -116,17 +116,22 @@ impl LocalHost {
             .with_context(|| format!("Docker does not answer at {}", self.socket.display()))?)
     }
 
-    /// Looks a container up and hides it if Podnest did not make it.
+    /// Looks a container up by its name or whole ID, and hides it if Podnest did not make it.
+    /// Docker itself also takes the first characters of an ID.
     async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
         if id.is_empty() {
             return Ok(None);
         }
         match self.docker().await?.inspect_container(id, None).await {
             Ok(found) => {
+                let name = found.name.as_deref().map(|name| name.trim_start_matches('/'));
+                let is_meant = name == Some(id) || found.id.as_deref() == Some(id);
                 let labels = found.config.as_ref().and_then(|config| config.labels.as_ref());
-                Ok(is_managed(labels).then_some(found))
+                Ok((is_meant && is_managed(labels)).then_some(found))
             }
             Err(error) if status(&error) == Some(404) => Ok(None),
+            // Several IDs start like that, so no container has it as its name.
+            Err(error) if message(&error).contains("multiple IDs found") => Ok(None),
             Err(error) => Err(explain(error, "container")),
         }
     }

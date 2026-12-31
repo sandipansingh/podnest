@@ -339,6 +339,31 @@ async fn containers_run_without_extra_rights() {
 }
 
 #[tokio::test]
+async fn a_name_never_means_the_id_of_another_container() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    for start in [&id[..2], &id[..12]] {
+        assert_eq!(host.state(start).await.unwrap(), None, "{start}");
+        assert!(host.exec(start, &["true".to_owned()]).await.is_err(), "{start}");
+        assert!(host.stop(start, Duration::ZERO).await.is_err(), "{start}");
+        host.remove(start).await.unwrap();
+    }
+    assert!(host.state(&id).await.unwrap().unwrap().running);
+    // A character that starts the IDs of two containers.
+    let mut starts: Vec<String> = vec![id];
+    for n in 0..16 {
+        let next = host.start(&env.spec(&format!("app{n}"), "sleep 300")).await.unwrap();
+        if let Some(same) = starts.iter().find(|one| one[..1] == next[..1]) {
+            assert_eq!(host.state(&same[..1]).await.unwrap(), None);
+            return;
+        }
+        starts.push(next);
+    }
+    unreachable!("there are only 16 characters");
+}
+
+#[tokio::test]
 async fn logs_are_limited() {
     let host = local();
     let env = Env::new(&host).await;
