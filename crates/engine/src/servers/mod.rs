@@ -52,6 +52,10 @@ const MISSING_FOR_MS: i64 = 60_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(60);
 /// `last_seen_at` is not worth writing more often than this.
 const SEEN_EVERY_MS: i64 = 5 * 60_000;
+/// When to try again if a server could not be given what is new.
+const REFRESH_AGAIN_MS: i64 = 60 * 60_000;
+/// The server has everything, so there is nothing to try again.
+const NEVER: i64 = i64::MAX;
 
 /// Every server of the install.
 pub struct Servers {
@@ -63,8 +67,8 @@ pub struct Servers {
     /// Connections that are kept, by the server's ID.
     open: Mutex<HashMap<String, Arc<SshHost>>>,
     misses: Mutex<HashMap<String, Missing>>,
-    /// The servers that this version of Podnest made ready.
-    ready: Mutex<HashSet<String>>,
+    /// When a server gets its next check by itself: `NEVER` once a check has worked.
+    next_check: Mutex<HashMap<String, i64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,7 +94,7 @@ impl Servers {
             places: Places::default(),
             open: Mutex::default(),
             misses: Mutex::default(),
-            ready: Mutex::default(),
+            next_check: Mutex::default(),
         }
     }
 
@@ -129,16 +133,23 @@ impl Servers {
         self.remote(&self.row(server_id).await?)
     }
 
-    /// After an update of Podnest, a server gets what is new for it, such as firewall rules. The
-    /// job is saved once. If the job fails, the server shows why.
+    /// After an update of Podnest, a server gets what is new for it, such as firewall rules. So does
+    /// one that did not answer for a moment: it may have restarted, and without systemd its rules
+    /// are gone then. If the job fails, the server shows why, and the next one comes in an hour.
     async fn refresh(&self, row: &servers::Model) -> Result<()> {
-        if row.kind == ServerKind::Local || lock(&self.ready)?.contains(&row.id) {
+        let now = self.cx.clock.now_ms();
+        let next = lock(&self.next_check)?.get(&row.id).copied();
+        if row.kind == ServerKind::Local || next.is_some_and(|next| now < next) {
             return Ok(());
         }
         let tx = self.cx.db.begin_write().await?;
         enqueue_check(&self.cx, &tx, &row.id, CheckServer::NAME).await?;
-        tx.commit().await?;
-        lock(&self.ready)?.insert(row.id.clone());
+        // Before the job can start, or this would replace its `NEVER`.
+        lock(&self.next_check)?.insert(row.id.clone(), now + REFRESH_AGAIN_MS);
+        if let Err(error) = tx.commit().await {
+            lock(&self.next_check)?.remove(&row.id);
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -194,7 +205,7 @@ impl Servers {
         }
         let host = self.remote(&row)?.context("an SSH server")?;
         host.set_up().await?;
-        lock(&self.ready)?.insert(row.id.clone());
+        lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
         self.save(&row, ONLINE).await
@@ -207,6 +218,7 @@ impl Servers {
         let exists = |id: &String| rows.iter().any(|row| row.id == *id);
         lock(&self.open)?.retain(|id, _| exists(id));
         lock(&self.misses)?.retain(|id, _| exists(id));
+        lock(&self.next_check)?.retain(|id, _| exists(id));
 
         // Until a person had it checked, nobody expects an answer.
         let known = rows.iter().filter(|row| row.status != WAITING);
@@ -231,6 +243,7 @@ impl Servers {
                 }
                 Err(error) => {
                     tracing::warn!("the server {} does not answer: {error}", row.name);
+                    lock(&self.next_check)?.remove(&row.id);
                     if !self.is_lost(&row.id)? {
                         continue;
                     }

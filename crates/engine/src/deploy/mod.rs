@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        databases,
         deploys::{DeployEnv, RUNNING, is_stopped, open_env},
         services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
         volumes,
@@ -46,6 +47,7 @@ use crate::{
     engine::BUILDS,
     git,
     github_builds::{self, Progress},
+    gpu,
     host::Host,
     network, patches, repo_settings, server_safety,
     work::Handler,
@@ -361,12 +363,16 @@ pub(crate) async fn spec(
     let mut env = values(&open_env(&engine.cx, row)?);
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
-    let volumes = volumes::of(engine.cx.db.read(), &found.service.id).await?.into_iter();
-    let mounts = volumes.filter(|volume| volume.kind == VolumeKind::Volume).map(|volume| Mount {
-        source: volume.id,
-        target: volume.mount_path,
-        read_only: false,
-    });
+    let db = engine.cx.db.read();
+    let mut mounts = Vec::new();
+    for volume in volumes::of(db, &found.service.id).await? {
+        let source = match volume.kind {
+            VolumeKind::Volume => volume.id,
+            VolumeKind::Database => databases::volume_of(db, &found.service, &volume).await?,
+            VolumeKind::Folder | VolumeKind::File => continue,
+        };
+        mounts.push(Mount { source, target: volume.mount_path, read_only: false });
+    }
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -375,7 +381,7 @@ pub(crate) async fn spec(
         command: command.map(|command| vec![command]),
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
-        mounts: mounts.collect(),
+        mounts,
         memory_mb: settings.memory_mb,
         cpu_milli: settings.cpu_milli,
         labels: BTreeMap::from([
@@ -391,7 +397,8 @@ pub(crate) async fn spec(
 pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let spec = spec(engine, found, row).await?;
+    let mut spec = spec(engine, found, row).await?;
+    spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
     host.remove(&spec.name).await?;

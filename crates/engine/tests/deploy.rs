@@ -13,6 +13,7 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
             UploadDeploy, upload_file, uploads,
@@ -28,7 +29,8 @@ use podnest_db::{
     entities::{connections, deploys, domains, jobs, services, settings},
     kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
+        PaginatorTrait, QueryFilter, sea_query::Expr,
     },
     testing::both,
 };
@@ -345,6 +347,58 @@ fn the_files_in_a_volume_stay() {
         let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
         let label = docker(&["volume", "inspect", "-f", label, &volume]);
         assert_eq!(label.trim(), environment);
+    }));
+}
+
+#[test]
+fn an_app_gets_the_file_of_a_database() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "sqlite".into(),
+            ..Default::default()
+        });
+        let database = world.act(new.unwrap()).await.id;
+        world.act(ConnectApp::new(&database, &app.id, Some("/srv/db".into()))).await;
+        world.finish().await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        // With the folders of the app, but as another user.
+        let ask = |id: &str, script: &str| {
+            let open = "import sqlite3; db = sqlite3.connect('/srv/db/app.db', autocommit=True)";
+            let script = format!("{open}\n{script}");
+            let folders = ["run", "--rm", "--user", "1234", "--volumes-from", id];
+            let program = ["python:3.14-alpine", "python3", "-c", &script];
+            docker(&[&folders[..], &program].concat())
+        };
+        ask(&one, "db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO t VALUES (7)')");
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        let read = "print(db.execute('SELECT v FROM t').fetchone()[0])";
+        assert_eq!(ask(&two, read).trim(), "7");
+
+        // Without the database, a new version must not start and write into itself.
+        let mut lost = services::Entity::find_by_id(&database)
+            .one(world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        lost.deleted_at = Set(Some(1));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        lost.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        app.push_text("version three");
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Failed);
+        assert!(three.reason.unwrap().contains("Orders"));
+        assert_eq!(app.live().await, Some(two));
     }));
 }
 
@@ -896,12 +950,15 @@ fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
         let host = world.engine.host(LOCAL_SERVER).await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
+        let repeated = Arc::new(AtomicBool::new(false));
+        let seen = repeated.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut asked = vec![0; 8192];
                 let size = stream.read(&mut asked).await.unwrap_or(0);
                 let asked = String::from_utf8_lossy(&asked[..size]).into_owned();
                 let login = asked.lines().find_map(|line| line.split_once("Basic "));
+                seen.fetch_or(login.is_some(), Ordering::SeqCst);
                 let (status, text) = match login {
                     Some((_, login)) => ("403 Forbidden", format!("{login} and {PASSWORD}")),
                     None => ("401 Unauthorized", "who?".into()),
@@ -924,7 +981,9 @@ fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
         let name = format!("podnest-app/{}:one", world.environment);
         let failed = host.take_image(&format!("{address}/a:1"), Some(&login), &name).await;
         let failed = failed.unwrap_err().to_string();
-        assert!(failed.contains("***"), "the registry did not repeat it: {failed}");
+        assert!(repeated.load(Ordering::SeqCst), "the registry did not repeat it: {failed}");
+        // Docker 28 has its own words for it, and Podnest passes none of them on.
+        assert!(failed.contains("***") || failed.contains("was not found"), "{failed}");
         assert!(!failed.contains(PASSWORD) && !failed.contains("ZGFuYTpodW50ZXIy"), "{failed}");
     });
 }

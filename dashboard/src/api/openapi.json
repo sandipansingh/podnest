@@ -2169,9 +2169,20 @@
           "engine": {
             "type": "string"
           },
+          "folders": {
+            "description": "The apps that have its folder",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseFolder"
+            },
+            "type": "array"
+          },
           "host": {
             "description": "For apps in the same environment",
             "type": "string"
+          },
+          "is_file": {
+            "description": "Whether it is a file, such as SQLite. Apps then get its folder, and `host` and `port` are\nempty and 0",
+            "type": "boolean"
           },
           "port": {
             "format": "int64",
@@ -2220,7 +2231,39 @@
           "port",
           "tls",
           "tls_only",
-          "url_without_password"
+          "url_without_password",
+          "is_file",
+          "folders"
+        ],
+        "type": "object"
+      },
+      "DatabaseFolder": {
+        "description": "An app that has the folder of a database that is a file",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "file": {
+            "description": "The file as the app sees it, such as `/data/app.db`",
+            "type": "string"
+          },
+          "mount_path": {
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "volume_id": {
+            "description": "The ID of the app's volume. Delete that to take the folder away",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume_id",
+          "service_id",
+          "app",
+          "mount_path",
+          "file"
         ],
         "type": "object"
       },
@@ -2231,6 +2274,10 @@
           },
           "engine_name": {
             "type": "string"
+          },
+          "is_file": {
+            "description": "True if it is a file that apps open themselves, such as SQLite",
+            "type": "boolean"
           },
           "problem": {
             "description": "Why the last change failed",
@@ -2248,6 +2295,7 @@
         },
         "required": [
           "engine",
+          "is_file",
           "engine_name",
           "version",
           "state"
@@ -3260,6 +3308,10 @@
           "id": {
             "type": "string"
           },
+          "is_file": {
+            "description": "Whether it is a file that apps get as a folder, and not a server. It then has no password, no\npublic access and no \"stop\"",
+            "type": "boolean"
+          },
           "least_memory_mb": {
             "format": "int64",
             "type": "integer"
@@ -3286,6 +3338,7 @@
         "required": [
           "id",
           "name",
+          "is_file",
           "versions",
           "tls",
           "tls_only",
@@ -3904,6 +3957,103 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "GpuCard": {
+        "properties": {
+          "bus": {
+            "description": "The place in the server where it is plugged in.",
+            "type": "string"
+          },
+          "id": {
+            "description": "NVIDIA's own name for this one card, such as `GPU-18a3e86f-…`. Empty without a driver.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Such as `NVIDIA GeForce RTX 3090`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bus"
+        ],
+        "type": "object"
+      },
+      "GpuUser": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GpusOfApp": {
+        "properties": {
+          "cards": {
+            "description": "The ones it got at its last start.",
+            "items": {
+              "$ref": "#/components/schemas/GpuCard"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "How many it asks for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "cards"
+        ],
+        "type": "object"
+      },
+      "GpusOfServer": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/UsedCard"
+            },
+            "type": "array"
+          },
+          "driver": {
+            "description": "The version of NVIDIA's driver.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When Podnest last looked, in milliseconds. Empty if it never did.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "What is missing before an app can use a card. Podnest does not install it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cards"
+        ],
         "type": "object"
       },
       "Health": {
@@ -5368,6 +5518,25 @@
           "name",
           "schedule",
           "command"
+        ],
+        "type": "object"
+      },
+      "NewDatabaseFolder": {
+        "properties": {
+          "mount_path": {
+            "description": "Where the app sees the folder. `/data` by default",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "description": "The app. It must be in the same environment and on the same server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id"
         ],
         "type": "object"
       },
@@ -7375,6 +7544,10 @@
                 "id": {
                   "type": "string"
                 },
+                "is_file": {
+                  "description": "Whether it is a file that apps get as a folder, and not a server. It then has no password, no\npublic access and no \"stop\"",
+                  "type": "boolean"
+                },
                 "least_memory_mb": {
                   "format": "int64",
                   "type": "integer"
@@ -7401,6 +7574,7 @@
               "required": [
                 "id",
                 "name",
+                "is_file",
                 "versions",
                 "tls",
                 "tls_only",
@@ -10695,10 +10869,6 @@
       },
       "ServerSafety": {
         "properties": {
-          "available": {
-            "description": "Whether Podnest can look after this server. Its own is still to come.",
-            "type": "boolean"
-          },
           "problem": {
             "description": "Why the last look or change failed, for people.",
             "type": [
@@ -10723,7 +10893,6 @@
           }
         },
         "required": [
-          "available",
           "working"
         ],
         "type": "object"
@@ -11882,6 +12051,28 @@
         ],
         "type": "object"
       },
+      "UsedCard": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GpuCard"
+          },
+          {
+            "properties": {
+              "apps": {
+                "description": "Those that you may see. They share the card and its memory.",
+                "items": {
+                  "$ref": "#/components/schemas/GpuUser"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "apps"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Version": {
         "properties": {
           "engine": {
@@ -12016,12 +12207,29 @@
         "type": "object"
       },
       "VolumeKind": {
+        "description": "`Database` is the folder of a database that is a file, such as SQLite, in an app. The volume\nbelongs to the database.",
         "enum": [
           "volume",
           "folder",
-          "file"
+          "file",
+          "database"
         ],
         "type": "string"
+      },
+      "WantedGpus": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "0 takes them away.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
       },
       "Web": {
         "additionalProperties": false,
@@ -15735,6 +15943,99 @@
           }
         },
         "summary": "How to connect"
+      }
+    },
+    "/databases/{id}/folders": {
+      "post": {
+        "description": "The app gets it with its next deploy or restart. To take it away, delete the app's volume.",
+        "operationId": "connect_app_to_database",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDatabaseFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give an app the folder of a database that is a file, such as SQLite",
+        "x-podnest-action": "databases.connect_app",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/password": {
@@ -22765,6 +23066,115 @@
         "summary": "The last 100 runs of a scheduled job on the server itself, the newest first"
       }
     },
+    "/servers/{id}/gpus": {
+      "get": {
+        "operationId": "read_server_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpusOfServer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The graphics cards of a server, and which app uses which"
+      }
+    },
+    "/servers/{id}/gpus/look": {
+      "post": {
+        "operationId": "look_for_server_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look which graphics cards a server has. Read them a few seconds later",
+        "x-podnest-action": "gpu.look",
+        "x-podnest-permission": "servers.update"
+      }
+    },
     "/servers/{id}/images": {
       "get": {
         "operationId": "list_server_images",
@@ -26000,6 +26410,123 @@
           }
         },
         "summary": "The file that lets GitHub build this app. It is the same for every app of a repository"
+      }
+    },
+    "/services/{id}/gpus": {
+      "get": {
+        "operationId": "read_service_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpusOfApp"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The graphics cards of an app"
+      },
+      "put": {
+        "operationId": "change_service_gpus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedGpus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Say how many graphics cards an app needs, from its next deploy on",
+        "x-podnest-action": "gpu.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/log-targets": {

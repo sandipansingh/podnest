@@ -106,7 +106,8 @@ fn visitors_get_the_certificate_that_a_person_chose() {
             format!("{files} -exec grep -qF -- '{key}' {{}} \\; -exec stat -c '%a %n' {{}} \\;");
         let found = docker(&["exec", "-u", "0", &world.caddy(), "sh", "-c", &look]);
         assert_eq!(found.trim(), "600 /config/caddy/autosave.json");
-        assert!(!docker(&["logs", &world.caddy()]).contains(key));
+        let log = caddy_log(&world);
+        assert!(log.contains("/load") && !log.contains(key));
 
         // A second name has it from the start, so Caddy asks nobody for one.
         app.domain("new.shop.test").await;
@@ -147,6 +148,35 @@ fn visitors_get_the_certificate_that_a_person_chose() {
 }
 
 /// Caddy also looks at names that browsers ignore, so these would take over another site.
+/// Caddy writes it to the second output, which `docker` leaves out.
+fn caddy_log(world: &World) -> String {
+    let out = std::process::Command::new("docker").args(["logs", &world.caddy()]).output().unwrap();
+    String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+}
+
+/// The domain uses this certificate from now on.
+async fn choose(world: &World, host: &str, made: &Made) -> String {
+    let (team, name) = (world.team.id.clone(), "Mine".to_owned());
+    let new = CreateCertificate::new(team, name, made.chain.clone(), made.key.clone());
+    let id = world.act(new).await.id;
+    let rows = domains::Entity::find().all(world.cx.db.read()).await.unwrap();
+    let mut choose = ChangeDomain::new(&rows.iter().find(|row| row.host == host).unwrap().id);
+    choose.certificate_id = Some(Some(id.clone()));
+    world.act(choose).await;
+    world.finish().await;
+    id
+}
+
+/// Without any of the checks.
+async fn save_chain(world: &World, id: &str, chain: String) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let row = certificates::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+    let mut row = row.into_active_model();
+    row.chain = Set(chain);
+    row.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[test]
 fn a_hidden_name_takes_no_other_site() {
     run(async {
@@ -158,19 +188,7 @@ fn a_hidden_name_takes_no_other_site() {
             app.domain(host).await;
         }
         let first = made(&["mine.test"], None);
-        let new = CreateCertificate::new(
-            world.team.id.clone(),
-            "Mine".into(),
-            first.chain.clone(),
-            first.key.clone(),
-        );
-        let id = world.act(new).await.id;
-        let rows = domains::Entity::find().all(world.cx.db.read()).await.unwrap();
-        let row = rows.iter().find(|row| row.host == "mine.test").unwrap();
-        let mut choose = ChangeDomain::new(&row.id);
-        choose.certificate_id = Some(Some(id.clone()));
-        world.act(choose).await;
-        world.finish().await;
+        let id = choose(&world, "mine.test", &first).await;
         assert!(seen(&world, "mine.test").await == first.der);
 
         let key = KeyPair::from_pem(first.key.expose()).unwrap();
@@ -184,17 +202,38 @@ fn a_hidden_name_takes_no_other_site() {
             params.distinguished_name.push(DnType::CommonName, common);
             let bad = params.self_signed(&key).unwrap();
             // As if it had been saved before this was checked.
-            let tx = world.cx.db.begin_write().await.unwrap();
-            let row = certificates::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
-            let mut row = row.into_active_model();
-            row.chain = Set(bad.pem());
-            row.update(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
+            save_chain(&world, &id, bad.pem()).await;
             world.engine.apply_routes("srv_local").await.unwrap();
             for host in ["victim.example.test", "mine.test"] {
                 assert!(seen(&world, host).await != **bad.der(), "{host} has it: {common}");
             }
         }
+    });
+}
+
+#[test]
+fn a_certificate_that_caddy_refuses_is_not_sent_again_and_again() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("mine").await;
+        app.push_text("hello");
+        app.deploy().await;
+        app.domain("mine.test").await;
+        let first = made(&["mine.test"], None);
+        let id = choose(&world, "mine.test", &first).await;
+        // Its key is another one.
+        save_chain(&world, &id, made(&["mine.test"], None).chain).await;
+        let sent = async || {
+            world.engine.apply_routes("srv_local").await.unwrap();
+            caddy_log(&world).matches(r#""uri":"/load""#).count()
+        };
+        let once = sent().await;
+        assert!(once > 0);
+        assert_eq!(sent().await, once, "each time ends the busy connections of all sites");
+
+        save_chain(&world, &id, first.chain.clone()).await;
+        assert!(sent().await > once);
+        assert!(seen(&world, "mine.test").await == first.der);
     });
 }
 

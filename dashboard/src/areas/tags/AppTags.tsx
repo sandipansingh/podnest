@@ -1,13 +1,12 @@
 import { Link } from '@tanstack/react-router'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { Project, Service } from '../../api/schema'
-import { Button, Load, Problem } from '../../ui'
+import type { Project, Service, Tag } from '../../api/schema'
+import { Button, Empty, Load, Problem } from '../../ui'
+import { Section } from '../../ui/Card'
 import { offerUndo } from '../../ui/changes'
-import { Check } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
-import { Section } from '../teams/parts'
-import { useTags } from './data'
+import { Name, useTags } from './data'
 
 /** Which tags an app has, on its settings. */
 export function AppTags({ app, project }: { app: Service; project: Project }) {
@@ -42,13 +41,13 @@ export function AppTags({ app, project }: { app: Service; project: Project }) {
                 .toSorted((a, b) => a.name.localeCompare(b.name))
               if (items.length === 0) {
                 return (
-                  <p className="text-muted">
+                  <Empty>
                     There are no tags yet. Make some under{' '}
-                    <Link to="/tags" className="underline">
+                    <Link to="/tags" className="text-text underline">
                       Tags
                     </Link>
                     .
-                  </p>
+                  </Empty>
                 )
               }
               return (
@@ -61,17 +60,16 @@ export function AppTags({ app, project }: { app: Service; project: Project }) {
                     save.mutate({ params, body: { tag_ids } })
                   }}
                 >
-                  <fieldset disabled={!mayEdit} className="flex flex-col items-start gap-3">
+                  <fieldset
+                    disabled={!mayEdit}
+                    className="flex min-w-0 flex-col items-start gap-4 rounded-md border border-line bg-panel p-4"
+                  >
                     <legend className="sr-only">Tags of {app.name}</legend>
-                    {items.map((tag) => (
-                      <Check
-                        key={tag.id}
-                        label={tag.name}
-                        name="tag"
-                        value={tag.id}
-                        defaultChecked={chosen.has(tag.id)}
-                      />
-                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      {items.map((tag) => (
+                        <Choice key={tag.id} tag={tag} chosen={chosen.has(tag.id)} />
+                      ))}
+                    </div>
                     <Problem error={save.error} />
                     {mayEdit && (
                       <Button type="submit" look="plain" disabled={save.isPending}>
@@ -86,5 +84,20 @@ export function AppTags({ app, project }: { app: Service; project: Project }) {
         )}
       </Load>
     </Section>
+  )
+}
+
+function Choice({ tag, chosen }: { tag: Tag; chosen: boolean }) {
+  return (
+    <label className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-line-strong/70 bg-raised px-3 py-1.5 transition-colors hover:border-line-strong hover:bg-selected has-checked:border-muted has-checked:bg-selected has-disabled:cursor-default">
+      <input
+        type="checkbox"
+        name="tag"
+        value={tag.id}
+        defaultChecked={chosen}
+        className="accent-button"
+      />
+      <Name tag={tag} />
+    </label>
   )
 }

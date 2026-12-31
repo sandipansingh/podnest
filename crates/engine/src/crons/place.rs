@@ -21,7 +21,7 @@ use crate::{
     Engine,
     compose::is_beside,
     deploy::SERVICE,
-    host::{BoxRead, ContainerState, ExecOutput, Host},
+    host::{BoxRead, ContainerState, ExecOutput, Host, Task},
 };
 
 /// The label with the name of the service in a Compose file.
@@ -133,7 +133,7 @@ impl Place {
             }
             Self::Server { host } => {
                 let script = format!("{ON_SERVER}{START}");
-                host.run_on_server(&shell(&script, &[run_id, command])).await
+                host.run_on_server(Task::Job, &shell(&script, &[run_id, command])).await
             }
         }
     }
@@ -185,7 +185,7 @@ impl Place {
             },
             Self::Server { host } => {
                 let mut found = Vec::new();
-                host.run_on_server(&command).await?.read_to_end(&mut found).await?;
+                host.run_on_server(Task::Job, &command).await?.read_to_end(&mut found).await?;
                 found
             }
         };

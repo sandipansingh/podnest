@@ -7,6 +7,8 @@ use std::{
 
 use podnest_core::{ContainerSpec, Error, Extras, Port, Result};
 
+use crate::gpu::look::is_card_id;
+
 /// Docker refuses less than this.
 const LEAST_MEMORY_MB: u64 = 6;
 /// 4 TB. Docker counts in bytes, and a number that is too large would become no limit at all.
@@ -54,6 +56,10 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     if spec.memory_mb > MOST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
+    }
+    // Docker also takes numbers and `all` here.
+    if !spec.extras.gpus.iter().all(|id| is_card_id(id)) {
+        return Err(Error::invalid("gpus", "A graphics card is named by its ID."));
     }
     for (i, port) in spec.ports.iter().enumerate() {
         if port.container == 0 || port.server == 0 {

@@ -187,11 +187,7 @@ function Environments({ project }: { project: Project }) {
           close={close}
         />
       )}
-      {open?.what === 'copy' && (
-        <Window title={`Copy ${open.environment.name}`} close={close}>
-          <CopyEnvironment environment={open.environment} close={close} />
-        </Window>
-      )}
+      {open?.what === 'copy' && <CopyEnvironment environment={open.environment} close={close} />}
       {open?.what === 'delete' && (
         <DeleteEnvironment
           environment={open.environment}

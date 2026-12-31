@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { RefreshCw, SquareTerminal } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Container, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Select } from '../../ui/fields'
+import { Frame } from './Frame'
 import { Shell } from './Shell'
 import { nounOf } from '../projects/noun'
 
@@ -26,6 +28,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
       {({ items }) => (
         <Choice
           serviceId={app.id}
+          appName={app.name}
           noun={nounOf(app)}
           containers={items
             .filter(({ running }) => running)
@@ -38,9 +41,15 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
   )
 }
 
-type ChoiceProps = { serviceId: string; noun: string; containers: Container[]; refresh: () => void }
+type ChoiceProps = {
+  serviceId: string
+  appName: string
+  noun: string
+  containers: Container[]
+  refresh: () => void
+}
 
-function Choice({ serviceId, noun, containers, refresh }: ChoiceProps) {
+function Choice({ serviceId, appName, noun, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
   const [open, setOpen] = useState<string>()
   const [error, setError] = useState<Error>()
@@ -56,43 +65,64 @@ function Choice({ serviceId, noun, containers, refresh }: ChoiceProps) {
   const container = containers.find(({ name }) => name === chosen) ?? containers[0]
   if (!container) {
     return (
-      <div className="flex flex-col items-start gap-3">
-        <Empty>This {noun} is not running, so there is nothing to open a terminal in.</Empty>
-        <Problem error={error} />
-        <Button look="plain" onClick={refresh}>
-          Look again
-        </Button>
-      </div>
+      <Frame title={appName}>
+        <Middle title={`This ${noun} is not running`} error={error}>
+          <p className="text-muted">
+            There is nothing to open a terminal in. Deploy or start the {noun} first.
+          </p>
+          <Button look="plain" onClick={refresh}>
+            <RefreshCw size={16} />
+            Look again
+          </Button>
+        </Middle>
+      </Frame>
     )
   }
   return (
-    <div className="flex flex-col items-start gap-4">
-      {containers.length > 1 && (
-        <Select
-          label="Container"
-          value={container.name}
-          onChange={(event) => setChosen(event.target.value)}
+    <Frame title={container.compose_name ?? container.name}>
+      <Middle title="Run commands in the live app" error={error}>
+        <p className="text-muted">
+          Changes to files outside its volumes are lost with the next deploy. The history shows that
+          you opened a terminal, but not what you do in it.
+        </p>
+        {containers.length > 1 && (
+          <div className="w-full text-left">
+            <Select
+              label="Container"
+              value={container.name}
+              onChange={(event) => setChosen(event.target.value)}
+            >
+              {containers.map(({ name, compose_name, image }) => (
+                <option key={name} value={name}>
+                  {compose_name ?? name} ({image})
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
+        <Button
+          look="plain"
+          onClick={() => {
+            setError(undefined)
+            setOpen(container.name)
+          }}
         >
-          {containers.map(({ name, compose_name, image }) => (
-            <option key={name} value={name}>
-              {compose_name ?? name} ({image})
-            </option>
-          ))}
-        </Select>
-      )}
-      <p className="text-muted">
-        Commands run inside the live app. Changes to files outside its volumes are lost with the
-        next deploy. The history shows that you opened a terminal, but not what you do in it.
-      </p>
-      <Problem error={error} />
-      <Button
-        onClick={() => {
-          setError(undefined)
-          setOpen(container.name)
-        }}
-      >
-        Open terminal
-      </Button>
+          <SquareTerminal size={16} />
+          Open terminal
+        </Button>
+      </Middle>
+    </Frame>
+  )
+}
+
+function Middle(props: { title: string; error?: Error; children: ReactNode }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-dots p-5">
+      <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border border-line bg-raised p-6 text-center shadow-card">
+        <h2 className="text-base font-semibold">{props.title}</h2>
+        {props.children}
+        <Problem error={props.error} />
+      </div>
     </div>
   )
 }

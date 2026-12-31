@@ -12,4 +12,8 @@ You can upload a certificate of your own for your team and choose it for a domai
 own certificate 3 hours before yours ends. A certificate that also names another team's site is not
 used for it.
 
-Real certificates on a real domain are not tried yet, so treat this as experimental.
+Certificates from Let's Encrypt were tried on a real domain: for Podnest's own address, for app
+addresses and for an app's own domain. Your own uploaded certificates were not tried there, so treat
+them as experimental.
+
+Behind Cloudflare's proxy, read [the limits there](/docs/domains/own-domain/).

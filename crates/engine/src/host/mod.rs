@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
@@ -25,6 +26,7 @@ use crate::inspect::Inside;
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
@@ -138,7 +140,12 @@ pub trait Host: Send + Sync {
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
     /// for it.
-    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, _task: Task, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Like `run_on_server`, but only makes the container and returns its name. Attach to it and
+    /// start it through `inside`. For a terminal.
+    async fn make_on_server(&self, _task: Task, _command: &[String]) -> Result<String> {
         Err(Error::NotBuiltYet)
     }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
@@ -200,6 +207,12 @@ pub trait Host: Send + Sync {
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// The server's NVIDIA cards, and what is missing before an app can use them. `looked_at` stays
+    /// empty.
+    async fn gpus(&self) -> Result<ServerGpus> {
+        Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
