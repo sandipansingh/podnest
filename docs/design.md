@@ -487,7 +487,8 @@ their code as trusted. Pull requests from forks never build.
 ## Accounts, permissions, audit
 
 - Sign-in: email and password, optional two-factor codes. Members join by invite link, so
-  no email server is needed. A command on the server resets a forgotten password.
+  no email server is needed. A command on the server resets a forgotten password. If an Owner of the
+  first team chooses an email connection for it, "Forgot password" sends a link too.
 - Roles: Owner, Admin, Member. Roles are lists of permissions stored as data, so stage 2's
   custom roles need a screen, not a rewrite. **(foundation)**
   - Member: view, deploy, roll back, read logs.
