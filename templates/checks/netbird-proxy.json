@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.83.1",
+  "checked_at": "2026-12-31T05:22:59.215Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for NB_PROXY_TOKEN, NB_PROXY_DOMAIN"
+}

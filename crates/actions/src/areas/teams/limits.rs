@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        backups::ways_back,
         deploys::{RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
@@ -337,6 +338,8 @@ async fn versions(
     services: &[services::Model],
 ) -> Result<HashMap<String, Vec<Value>>> {
     let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    // These jobs are in the group of the database.
+    let ways_back = ways_back(&**tx).await?;
     // A database takes only so many values in one question.
     for some in services.chunks(500) {
         let open = jobs::Entity::find()
@@ -346,6 +349,7 @@ async fn versions(
             .all(&**tx)
             .await?
             .iter()
+            .chain(&ways_back)
             .filter_map(|job| job.payload.0["deploy_id"].as_str().map(str::to_owned))
             .collect();
         let live = some.iter().filter_map(|one| one.live_deploy_id.clone());

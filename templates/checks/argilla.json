@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:37:20.100Z",
-  "seconds": 0,
-  "reason": "not tested: docker.elastic.co is blocked on the test machine"
+  "checked_at": "2026-12-31T09:13:27.040Z",
+  "seconds": 57
 }

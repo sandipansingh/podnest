@@ -10,7 +10,6 @@ services:
       - /app/storage
     volumes:
       - instatic-storage:/app/storage
-    restart: unless-stopped
   instatic:
     image: ghcr.io/corebunch/instatic:0.0.18
     restart: unless-stopped

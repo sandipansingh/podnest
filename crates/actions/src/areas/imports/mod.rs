@@ -23,6 +23,7 @@ use crate::{
     areas::{
         crons::{IN_DATABASE, IN_SERVICE},
         site_rules::ChangeSiteRules,
+        volumes::CreateVolume,
     },
     register_action,
 };
@@ -76,6 +77,12 @@ impl RunImport {
         if services().any(|service| !service.domains.is_empty()) {
             needs.push("domains.create");
         }
+        let volume = |mount: &FoundMount| matches!(mount.what, MountKind::Volume { .. });
+        if services().any(|service| {
+            matches!(service.what, What::App { .. }) && service.mounts.iter().any(volume)
+        }) {
+            needs.push(CreateVolume::PERMISSION);
+        }
         let mut crons = services().filter(|service| !service.crons.is_empty()).peekable();
         if crons.peek().is_some() {
             needs.push(IN_SERVICE);
@@ -102,7 +109,12 @@ impl RunImport {
         let vars = projects.iter().map(|project| project.env.len()).sum::<usize>()
             + environments().map(|environment| environment.env.len()).sum::<usize>()
             + services()
-                .map(|service| service.env.len() + service.domains.len() + service.crons.len())
+                .map(|service| {
+                    service.env.len()
+                        + service.domains.len()
+                        + service.crons.len()
+                        + service.mounts.len()
+                })
                 .sum::<usize>();
         let places = projects.len() + environments().count() + services().count();
         if projects.is_empty() {
