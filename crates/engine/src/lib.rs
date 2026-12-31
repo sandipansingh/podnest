@@ -4,6 +4,7 @@ pub mod build;
 pub mod databases;
 pub mod deploy;
 mod engine;
+pub mod hide;
 pub mod host;
 pub mod log_export;
 pub mod monitoring;

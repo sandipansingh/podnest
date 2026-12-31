@@ -2,6 +2,8 @@
 //!
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
+mod hide;
+
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -28,6 +30,8 @@ use crate::{
     register_action,
 };
 
+pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
     [DeployState::Queued, DeployState::Building, DeployState::Starting, DeployState::Checking];
@@ -40,6 +44,13 @@ pub struct EnvValue {
     #[serde(with = "for_sealing")]
     pub value: Secret,
     pub build_time: bool,
+    /// Nobody may read it in a log. Deploys from before this was saved count as secret.
+    #[serde(default = "yes")]
+    pub secret: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.
@@ -342,7 +353,7 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(deploys::Model, Found)> {
 }
 
 /// Deploys of one service are built one after the other.
-fn deploy_group(service_id: &str) -> String {
+pub fn deploy_group(service_id: &str) -> String {
     format!("deploy:{service_id}")
 }
 
@@ -383,7 +394,8 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             .all(&**tx)
             .await?;
         for var in vars {
-            let value = EnvValue { value: open(cx, &var)?, build_time: var.build_time };
+            let value =
+                EnvValue { value: open(cx, &var)?, build_time: var.build_time, secret: var.secret };
             env.insert(var.name, value);
         }
     }
