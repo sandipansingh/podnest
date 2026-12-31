@@ -117,3 +117,16 @@ test('without a domain the settings say what is missing', async ({ page, podnest
     region(page, 'Sign-in with other accounts').getByText('needs a domain for the dashboard'),
   ).toBeVisible()
 })
+
+test.describe('on a phone', () => {
+  test.use({ domain: 'podnest.localhost', viewport: { width: 390, height: 844 } })
+
+  test('the names of the accounts stay on one line', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await page.goto(`${podnest.url}/settings/sign-in`)
+    const name = page.getByRole('rowheader', { name: 'Infomaniak' })
+    await expect(name).toBeVisible()
+    expect((await name.boundingBox())?.height).toBeLessThan(70)
+    await expect(page.getByRole('button', { name: 'Set up Infomaniak' })).toBeInViewport()
+  })
+})

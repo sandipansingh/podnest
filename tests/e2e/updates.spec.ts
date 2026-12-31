@@ -23,7 +23,7 @@ test('Podnest is updated, and the page follows it', async ({ page, podnest }) =>
   const now = await fakeVersion(page)
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/settings/updates`)
-  await expect(page.getByText('Deploys work')).toBeVisible()
+  await expect(page.getByText('Working', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Update Podnest' }).click()
   const question = page.getByRole('dialog', {

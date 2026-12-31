@@ -38,9 +38,7 @@ const columns: Column<One>[] = [
     wideOnly: true,
     cell: ({ provider }) => (
       <span className="text-muted">
-        {provider.experimental
-          ? 'Experimental, not with a real account yet'
-          : 'With a real account'}
+        {provider.experimental ? 'Experimental' : 'With a real account'}
       </span>
     ),
   },
@@ -56,7 +54,7 @@ export default function SignInProviders() {
       ) : (
         <Section
           title="Sign-in with other accounts"
-          about="People can sign in with these accounts after they have connected them on their account page."
+          about="People can sign in with these accounts after they have connected them on their account page. Experimental means that Podnest was not tried with a real account there yet."
         >
           <Load query={settings}>
             {({ dashboard_domain: domain }) =>
@@ -97,10 +95,14 @@ function Providers({ domain }: { domain: string }) {
                   empty="There are no accounts to sign in with."
                   rows={rows}
                   id={({ provider }) => provider.id}
-                  columns={columns}
-                  {...(mayEdit && {
-                    actions: (one: One) => buttons(one, setOpen),
-                  })}
+                  columns={
+                    mayEdit
+                      ? [
+                          ...columns,
+                          { title: 'Actions', right: true, cell: (one) => buttons(one, setOpen) },
+                        ]
+                      : columns
+                  }
                 />
                 {chosen && open?.what === 'fields' && (
                   <Fields {...chosen} domain={domain} close={close} />
@@ -119,25 +121,34 @@ function Providers({ domain }: { domain: string }) {
 
 type Open = { id: string; what: 'fields' | 'off' }
 
+/** `Set up` always shows, as it is the main thing to do here. The others wait for the pointer. */
 function buttons({ provider: { id, name }, saved }: One, open: (open: Open) => void) {
-  return (
-    <span className="flex gap-2 whitespace-nowrap max-md:flex-col">
+  if (!saved)
+    return (
       <Button
         look="plain"
-        aria-label={saved ? `Change ${name}` : `Set up ${name}`}
+        aria-label={`Set up ${name}`}
         onClick={() => open({ id, what: 'fields' })}
       >
-        {saved ? 'Change' : 'Set up'}
+        Set up
       </Button>
-      {saved && (
-        <Button
-          look="plain"
-          aria-label={`Switch ${name} off`}
-          onClick={() => open({ id, what: 'off' })}
-        >
-          Switch off
-        </Button>
-      )}
+    )
+  return (
+    <span className="flex justify-end gap-2 whitespace-nowrap group-focus-within:opacity-100 group-hover:opacity-100 max-md:flex-col md:pointer-fine:opacity-0">
+      <Button
+        look="plain"
+        aria-label={`Change ${name}`}
+        onClick={() => open({ id, what: 'fields' })}
+      >
+        Change
+      </Button>
+      <Button
+        look="plain"
+        aria-label={`Switch ${name} off`}
+        onClick={() => open({ id, what: 'off' })}
+      >
+        Switch off
+      </Button>
     </span>
   )
 }

@@ -41,7 +41,6 @@ export default function Updates() {
   const progress = progressOf(now?.update, asked)
   return (
     <Page
-      status={now && <Health now={now} going={progress === 'going'} />}
       actions={
         now &&
         can('system.update') && (
@@ -81,12 +80,6 @@ export default function Updates() {
       )}
     </Page>
   )
-}
-
-function Health({ now, going }: { now: Version; going: boolean }) {
-  if (going) return <Status look="building">Updating</Status>
-  if (now.engine.status === 'ok') return <Status look="live">Deploys work</Status>
-  return <Status look="failed">Deploys do not work</Status>
 }
 
 const WORDS = {
@@ -140,6 +133,17 @@ function Now({ now, progress }: NowProps) {
       <Facts
         facts={[
           { title: 'Version', value: `Podnest ${version}` },
+          {
+            title: 'Deploys',
+            value:
+              engine.status === 'ok' ? (
+                <StateLine look="live" word="Working" />
+              ) : progress === 'going' ? (
+                <StateLine look="building" word="Updating" />
+              ) : (
+                <StateLine look="failed" word="Not working" />
+              ),
+          },
           {
             title: 'Last update',
             value:

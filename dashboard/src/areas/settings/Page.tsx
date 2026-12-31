@@ -10,7 +10,7 @@ const tabs = [
   { to: '/settings/updates', title: 'Updates', icon: RefreshCw },
 ]
 
-type PageProps = { status?: ReactNode; actions?: ReactNode; children: ReactNode }
+type PageProps = { actions?: ReactNode; children: ReactNode }
 
 /** The frame of the pages for the whole install. */
 export function Page(props: PageProps) {
@@ -18,7 +18,6 @@ export function Page(props: PageProps) {
     <Screen
       title="Settings"
       about="For this whole Podnest, and all of its teams."
-      status={props.status}
       actions={props.actions}
     >
       <Tabs label="Parts of the settings" tabs={tabs} />
