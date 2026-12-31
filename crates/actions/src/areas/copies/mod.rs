@@ -321,7 +321,8 @@ impl Action for DuplicateService {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let original = self.original(tx).await?;
         if !can_copy(original.service.kind) {
-            return Err(Error::NotBuiltYet);
+            let message = "Install it a second time from the one-click services instead.";
+            return Err(Error::conflict(message));
         }
         not_a_preview(&original.place)?;
         let place = self.place(tx, &original).await?;

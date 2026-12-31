@@ -13,6 +13,7 @@ use podnest_actions::{
             ChangeCompose, CreateCompose, DeleteCompose, RestartCompose, RestoreCompose, Stack,
             StartCompose, StopCompose, Web, save_version,
         },
+        copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
         gate,
         services::SourceSpec,
@@ -675,5 +676,23 @@ fn what_runs_counts_in_the_limits() {
         world.act(Rollback { deploy_id: big.id }).await;
         world.finish().await;
         assert_eq!((total().await, shop.visit("/").await), (json!(900), ok("big")));
+    });
+}
+
+#[test]
+fn a_copy_runs_next_to_its_original_with_data_of_its_own() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", shop("the shop")).await;
+        shop.works().await;
+        shop.works().await;
+        assert_eq!(shop.visit("/starts").await, ok("2"));
+
+        let id = world.act(DuplicateService::new(&shop.id, "second")).await.id;
+        let copy = Shop { world: &world, id, slug: "shop-2".into() };
+        copy.works().await;
+        assert_eq!(copy.visit("/").await, ok("the shop"));
+        assert_eq!(copy.visit("/starts").await, ok("1"));
+        assert_eq!(shop.visit("/starts").await, ok("2"));
     });
 }
