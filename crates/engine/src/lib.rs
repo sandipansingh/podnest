@@ -23,6 +23,7 @@ pub mod repair;
 mod repo_settings;
 pub mod routes;
 pub mod saml;
+pub mod server_moves;
 pub mod server_safety;
 pub mod servers;
 pub mod site_rules;

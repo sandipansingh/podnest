@@ -27,7 +27,7 @@ use podnest_db::{
 use crate::{
     Engine, compose, deploy,
     host::ENVIRONMENT,
-    moves,
+    server_moves,
     sites::live,
     spread,
     work::{Every, Handler},
@@ -172,7 +172,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         match rows.get(name.as_str()) {
             Some(row) if RUNNING.contains(&row.state) => {}
             Some(row) if row.state == DeployState::Ready => {
-                if moves::remove_lost(engine, &*host, server_id, row, state).await? {
+                if server_moves::remove_lost(engine, &*host, server_id, row, state).await? {
                     report.removed.push(name.clone());
                     continue;
                 }

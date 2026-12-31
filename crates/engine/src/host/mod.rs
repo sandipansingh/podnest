@@ -7,6 +7,7 @@ mod exec;
 mod local;
 mod logs;
 mod on_server;
+mod one_image;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
@@ -18,6 +19,7 @@ use tokio::io::AsyncRead;
 
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -112,6 +114,7 @@ pub trait Host: Send + Sync {
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// The opposite of `load_image`, for another server. Read it to the end: only then is it whole.
+    /// It holds no other name than this one, whatever the server says.
     async fn save_image(&self, _image: &str) -> Result<BoxRead> {
         Err(Error::NotBuiltYet)
     }

@@ -23493,7 +23493,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Restart without a deploy. Only databases for now",
+        "summary": "Restart without a deploy. Not for apps yet",
         "x-podnest-action": "databases.restart",
         "x-podnest-permission": "services.restart"
       }

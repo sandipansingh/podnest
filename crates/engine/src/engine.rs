@@ -31,6 +31,9 @@ pub struct Engine {
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
+    /// One move to another server at a time, because each sends a whole image. It also keeps the
+    /// clean-up of old servers from removing what a move back needs.
+    pub(crate) moving: Mutex<()>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -58,6 +61,7 @@ impl Engine {
             servers,
             tunnel,
             memory: Memory::default(),
+            moving: Mutex::default(),
             routing: Mutex::default(),
         }
     }

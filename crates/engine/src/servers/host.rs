@@ -23,7 +23,7 @@ use super::{
 use crate::{
     host::{
         BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server,
+        ServerUsage, of_server, only,
     },
     routes::Caddy,
 };
@@ -279,7 +279,7 @@ impl Host for SshHost {
     async fn save_image(&self, image: &str) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
         let output = self.there(host.save_image(image)).await?;
-        Ok(Box::pin(Whole { output, door }))
+        Ok(only(Box::pin(Whole { output, door }), image))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

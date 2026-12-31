@@ -378,13 +378,6 @@ async fn delete(
     caller.change(&state, plan, DeleteService { id }).await
 }
 
-/// Whether it is a Compose project or a one-click service. The action checks who may change it.
-async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
-    let service = services::Entity::find_by_id(id).one(state.cx.db.read()).await?;
-    let kind = service.map(|service| service.kind);
-    Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
-}
-
 /// Move an app to another server. It stays where it is until it works there
 #[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
     params(("id" = String, Path)), request_body = MoveService,
@@ -403,7 +396,14 @@ async fn move_service(
     caller.change(&state, plan, action).await
 }
 
-/// Restart without a deploy. Only databases for now
+/// Whether it is a Compose project or a one-click service. The action checks who may change it.
+async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
+    let service = services::Entity::find_by_id(id).one(state.cx.db.read()).await?;
+    let kind = service.map(|service| service.kind);
+    Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
+}
+
+/// Restart without a deploy. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(

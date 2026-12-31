@@ -17,8 +17,9 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy, moves,
+    Engine, compose, deploy,
     routes::{Site, SiteTarget},
+    server_moves,
 };
 
 /// Every address that leads somewhere now.
@@ -128,7 +129,7 @@ pub(crate) async fn live_of(
         .all(db)
         .await?;
     let still: HashMap<String, String> =
-        moves::still_on(engine, server_id).await?.into_iter().collect();
+        server_moves::still_on(engine, server_id).await?.into_iter().collect();
     if !still.is_empty() {
         let moved = apps().filter(services::Column::Id.is_in(still.keys())).all(db).await?;
         services.extend(moved.into_iter().filter(|service| service.server_id != server_id).map(

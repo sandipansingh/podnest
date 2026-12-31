@@ -26,13 +26,13 @@ use podnest_actions::{
 };
 use podnest_core::Secret;
 use podnest_db::{
-    entities::{jobs, servers, services},
+    entities::{jobs, servers, service_servers, services},
     kinds::DeployState,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
     values::Json,
 };
-use podnest_engine::{moves::end_old, repair::repair, servers::Places};
+use podnest_engine::{repair::repair, server_moves::end_old, servers::Places};
 use serde_json::json;
 use tokio::{net::TcpListener, time::sleep};
 use world::{App, World, docker, run, runs};
@@ -257,6 +257,10 @@ fn runs_there(container: &str) -> bool {
     there(&["ps", "--format", "{{.Names}}"]).unwrap().lines().any(|name| name == container)
 }
 
+fn images_there(app: &App<'_>) -> String {
+    there(&["images", "-q", &format!("podnest-app/{}", app.id)]).unwrap()
+}
+
 async fn move_to(world: &World, app: &App<'_>, server: &str) {
     world.act(MoveService::new(&app.id, server)).await;
     world.finish().await;
@@ -294,6 +298,7 @@ fn an_app_moves_to_another_server_and_back() {
         world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
         world.finish().await;
         assert_ne!(app.visit("/").await.1, "version two");
+        assert!(second.try_visit("shop.example.com", "").is_err());
         world.act(SetLoginGate { service_id: app.id.clone(), on: false }).await;
         world.act(DeleteService { id: app.id.clone() }).await;
         world.finish().await;
@@ -320,8 +325,7 @@ fn an_app_moves_to_another_server_and_back() {
         end_old(&world.engine).await.unwrap();
         assert!(!runs_there(&two.id));
         assert!(second.try_visit("shop.example.com", "").is_err());
-        let images = ["images", "-q", &format!("podnest-app/{}", app.id)];
-        assert_eq!(there(&images).unwrap(), "");
+        assert_eq!(images_there(&app), "");
         assert!(left(world.cx.db.read(), &app.id).await.unwrap().is_empty());
         assert_eq!(app.visit("/").await.1, "version one");
     }));
@@ -357,6 +361,31 @@ fn the_next_deploy_goes_to_the_new_server_and_old_versions_are_gone() {
         world.act(Rollback { deploy_id: two.id.clone() }).await;
         world.finish().await;
         assert_eq!(second.visit("shop.example.com"), "version two");
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_version_that_is_on_both_servers_can_come_back() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        move_to(&world, &app, &second.id).await;
+        app.push_text("version two");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        move_to(&world, &app, LOCAL_SERVER).await;
+        assert_eq!(app.visit("/").await.1, "version two");
+
+        world.team.clock.advance(Duration::from_secs(24 * 60 * 60 + 1));
+        end_old(&world.engine).await.unwrap();
+        assert_eq!(images_there(&app), "");
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await.1, "version one");
     });
 }
 
@@ -398,9 +427,24 @@ fn an_app_that_does_not_work_there_stays() {
         world.work.kill();
         let tx = world.cx.db.begin_write().await.unwrap();
         jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set("copy".into()),
+            service_id: Set(app.id.clone()),
+            server_id: Set(second.id.clone()),
+            replicas: Set(1),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        repair(&world.engine).await.unwrap();
+        assert!(runs_there(&one.id), "the app runs on both servers");
+        let tx = world.cx.db.begin_write().await.unwrap();
+        service_servers::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         repair(&world.engine).await.unwrap();
         assert!(!runs_there(&one.id));
+        assert_eq!(images_there(&app), "");
         assert_eq!(runs(&one.id), Some(true));
     });
 }

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, jobs, servers, services, settings, volumes},
+    entities::{deploys, jobs, servers, service_servers, services, settings, volumes},
     kinds::{JobState, ServiceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
@@ -14,13 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         deploys::{RUNNING, switch_group},
-        gate,
         servers::{OFFLINE, WAITING},
         services::Found,
-        spread,
     },
     register_action,
 };
@@ -143,11 +141,6 @@ impl Action for MoveService {
         if has_data.one(&**tx).await?.is_some() {
             return Err(Error::conflict("This app keeps data in a volume, so it cannot move yet."));
         }
-        if !spread::copies_of(&**tx, &service.id).await?.is_empty() {
-            return Err(Error::conflict(
-                "This app runs on several servers. Take it back to one server first.",
-            ));
-        }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         let to = to
             .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
@@ -162,9 +155,10 @@ impl Action for MoveService {
                 return Err(Error::conflict(format!("Podnest cannot reach {} now.", server.name)));
             }
         }
-        if to.id != LOCAL_SERVER && gate::is_on(&**tx, &service.id).await? {
+        let spread = service_servers::Column::ServiceId.eq(&service.id);
+        if service_servers::Entity::find().filter(spread).one(&**tx).await?.is_some() {
             return Err(Error::conflict(
-                "The login gate only works on Podnest's own server for now. Switch it off first.",
+                "This app runs on several servers. Take it back to one server first.",
             ));
         }
         let running = deploys::Entity::find()
