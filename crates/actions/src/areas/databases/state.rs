@@ -215,22 +215,17 @@ impl Action for RestoreDatabase {
     }
 }
 
-/// Moves it in or out of the bin, and describes it afterwards. A volume that was deleted before
-/// the database has another time, so it stays in the bin.
+/// Moves it in or out of the bin, and describes it afterwards. The volume from
+/// before an update stays in the bin.
 async fn move_to(
     cx: &Cx,
     tx: &WriteTx,
     service: services::Model,
     to: Option<i64>,
 ) -> Result<Value> {
-    let all = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
-    for volume in all.all(&**tx).await? {
-        if volume.deleted_at == service.deleted_at {
-            let mut volume = volume.into_active_model();
-            volume.deleted_at = Set(to);
-            volume.update(&**tx).await?;
-        }
-    }
+    let mut volume = volume_in_use(&**tx, &service).await?.into_active_model();
+    volume.deleted_at = Set(to);
+    volume.update(&**tx).await?;
     let mut row = service.into_active_model();
     row.deleted_at = Set(to);
     let service = row.update(&**tx).await?;

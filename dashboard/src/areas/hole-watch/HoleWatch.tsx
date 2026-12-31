@@ -37,7 +37,11 @@ const columns: Column<CheckedApp>[] = [
     title: 'Known holes',
     cell: (app) => {
       const { look, word } = stateOf(app)
-      return <Status look={look}>{word}</Status>
+      return (
+        <Status look={look} still>
+          {word}
+        </Status>
+      )
     },
   },
   {
