@@ -162,7 +162,7 @@ pub async fn read(
     Path(server): Path<String>,
     Query(wanted): Query<Wanted>,
 ) -> Result<Response, Refusal> {
-    let turn = inspect.helpers.clone().acquire_owned().await.map_err(anyhow::Error::from)?;
+    let turn = inspect.downloads.take(&wanted.environment_id)?;
     let path = FilePath::parse(&wanted.path)?;
     let host = inspect.servers.host(&server).await?;
     let helper = Helper::start(&*host, &wanted.volume, &wanted.environment_id, false).await?;

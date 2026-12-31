@@ -20,7 +20,11 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, areas::services::Found, register_action};
+use crate::{
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::{compose, services::Found},
+    register_action,
+};
 
 pub use path::FilePath;
 
@@ -273,9 +277,18 @@ pub struct OpenTerminal {
 register_action!(OpenTerminal);
 
 impl OpenTerminal {
-    /// What else is needed for this service. The data of a database is behind its terminal.
-    pub fn also_needs(found: &Found) -> Option<&'static str> {
-        (found.service.kind == ServiceKind::Database).then_some("databases.update")
+    /// Everything that is needed for this service. The data of a database is behind its terminal,
+    /// and so are the folders of the server that a Compose project has.
+    pub async fn all_needs(
+        db: &impl ConnectionTrait,
+        found: &Found,
+    ) -> Result<Vec<(String, Target)>> {
+        let mut needs = vec![(Self::PERMISSION.to_owned(), found.target())];
+        if found.service.kind == ServiceKind::Database {
+            needs.push(("databases.update".to_owned(), found.target()));
+        }
+        needs.extend(compose::needs_inside(db, &found.service).await?);
+        Ok(needs)
     }
 }
 
@@ -292,8 +305,7 @@ impl Action for OpenTerminal {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        let more = Self::also_needs(&found);
-        Ok(more.map(|permission| (permission.to_owned(), found.target())).into_iter().collect())
+        Self::all_needs(&**tx, &found).await
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {

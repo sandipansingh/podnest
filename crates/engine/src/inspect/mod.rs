@@ -10,7 +10,11 @@ mod jobs;
 mod raw;
 mod terminal;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use axum::{
     Json, Router,
@@ -21,7 +25,7 @@ use axum::{
 use bollard::{Docker, errors::Error as DockerError};
 use podnest_core::Error;
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::monitoring::Hosts;
@@ -40,14 +44,47 @@ pub struct Inside {
     pub(crate) socket: PathBuf,
 }
 
-/// Each open folder or file is a small container for a moment.
+/// Each open folder is a small container for a moment.
 const MOST_HELPERS: usize = 8;
+/// A download keeps its container for as long as the other side takes.
+const MOST_DOWNLOADS: usize = 16;
+const MOST_DOWNLOADS_PER_ENVIRONMENT: usize = 3;
+/// Each one is a shell in the container of an app and takes its memory.
+const MOST_TERMINALS: usize = 100;
+const MOST_TERMINALS_PER_SERVICE: usize = 10;
+
+/// Room for a number of things at once, of which one service or environment gets only a part.
+#[derive(Clone)]
+struct Room {
+    free: Arc<Semaphore>,
+    /// Only those that have something open.
+    owners: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    each: usize,
+}
+
+impl Room {
+    fn new(all: usize, each: usize) -> Self {
+        Self { free: Arc::new(Semaphore::new(all)), owners: Arc::default(), each }
+    }
+
+    /// Room for one more, for as long as the permits are kept.
+    fn take(&self, owner: &str) -> Result<[OwnedSemaphorePermit; 2], Error> {
+        let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.retain(|_, free| free.available_permits() < self.each);
+        let new = || Arc::new(Semaphore::new(self.each));
+        let own = owners.entry(owner.to_owned()).or_insert_with(new).clone();
+        let full = |_| Error::TooMany;
+        let own = own.try_acquire_owned().map_err(full)?;
+        Ok([own, self.free.clone().try_acquire_owned().map_err(full)?])
+    }
+}
 
 #[derive(Clone)]
 struct Inspect {
     servers: Arc<dyn Hosts>,
     helpers: Arc<Semaphore>,
-    terminals: terminal::Terminals,
+    downloads: Room,
+    terminals: Room,
     stop: CancellationToken,
 }
 
@@ -63,7 +100,8 @@ pub fn routes(servers: Arc<dyn Hosts>, stop: CancellationToken) -> Router {
         .with_state(Inspect {
             servers,
             helpers: Arc::new(Semaphore::new(MOST_HELPERS)),
-            terminals: Default::default(),
+            downloads: Room::new(MOST_DOWNLOADS, MOST_DOWNLOADS_PER_ENVIRONMENT),
+            terminals: Room::new(MOST_TERMINALS, MOST_TERMINALS_PER_SERVICE),
             stop,
         })
 }
@@ -96,4 +134,19 @@ fn docker_error(error: DockerError) -> Error {
 
 fn is_missing(error: &DockerError) -> bool {
     matches!(error, DockerError::DockerResponseServerError { status_code: 404, .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_service_cannot_take_all_the_room() {
+        let room = Room::new(100, 10);
+        let all: Vec<_> = (0..10).map(|_| room.take("svc_1").unwrap()).collect();
+        assert!(room.take("svc_1").is_err());
+        assert!(room.take("svc_2").is_ok());
+        drop(all);
+        assert!(room.take("svc_1").is_ok());
+    }
 }

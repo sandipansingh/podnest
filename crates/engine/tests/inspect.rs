@@ -624,3 +624,64 @@ async fn all_of_it_works_over_ssh() {
     drop(terminal);
     soon("it ends", || !shop.sh("ps -o args").contains("1234")).await;
 }
+
+/// The app decides what `sh` is in its container.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_never_stops_talking_does_not_fill_the_memory() {
+    let shop = Shop::new().await;
+    shop.sh("rm /bin/sh; printf '#!/bin/yes\n' > /bin/sh; chmod +x /bin/sh");
+    let memory = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmRSS")).unwrap().to_owned();
+        line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
+    };
+    let before = memory();
+    let ask = shop.ask_terminal(&shop.app, &shop.service, &shop.environment);
+    let answer = timeout(Duration::from_secs(10), ask).await;
+    let grown = memory().saturating_sub(before);
+    assert!(grown < 100, "{grown} MB more after 10 seconds");
+    assert!(answer.expect("it goes on").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_whose_program_does_not_read_ends_too() {
+    let shop = Shop::new().await;
+    let mut terminal = shop.terminal().await;
+    terminal.until("# ").await;
+    terminal.write("stty raw -echo; echo rea$((1))dy; sleep 1234\n").await;
+    terminal.until("rea1dy").await;
+    let much = async {
+        for _ in 0..400 {
+            terminal.send(0, &[b'x'; 64 * 1024]).await;
+        }
+    };
+    timeout(Duration::from_secs(5), much).await.ok();
+    drop(terminal);
+    // `web` closes it, but what was typed is still waiting.
+    sleep(Duration::from_secs(25)).await;
+    soon("it ends", || !shop.sh("ps -o args").contains("sleep 1234")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_downloads_do_not_block_the_files_of_others() {
+    let shop = Shop::new().await;
+    shop.sh("head -c 30000000 /dev/zero > /data/big");
+    let client = Client::builder().no_proxy().build().unwrap();
+    let query =
+        [("volume", &shop.volume), ("environment_id", &shop.environment), ("path", &"big".into())];
+    let mut open = Vec::new();
+    for _ in 0..8 {
+        let ask = client.get(format!("{}/files/content", shop.at)).query(&query).send();
+        if let Ok(answer) = timeout(Duration::from_secs(10), ask).await {
+            open.push(answer.unwrap());
+        }
+    }
+    // One environment gets only a part of the room.
+    assert_eq!(open.iter().filter(|answer| answer.status() == 429).count(), 5);
+    let other = Shop::new().await;
+    // Both ask the same engine.
+    let query = [("volume", &other.volume), ("environment_id", &other.environment)];
+    let ask = client.get(format!("{}/files", shop.at)).query(&query).send();
+    let answer = timeout(Duration::from_secs(15), ask).await.expect("the other one waits");
+    assert_eq!(answer.unwrap().status(), 200);
+}

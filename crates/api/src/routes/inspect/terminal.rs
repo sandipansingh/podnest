@@ -27,7 +27,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, split},
     sync::watch,
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use utoipa::IntoParams;
 
@@ -39,6 +39,7 @@ const ASK_EVERY: Duration = Duration::from_secs(30);
 const SILENT_FOR: Duration = Duration::from_secs(90);
 /// How often to check that the person may still use it.
 const CHECK_EVERY: Duration = Duration::from_secs(15);
+const GOODBYE: Duration = Duration::from_secs(5);
 const LARGEST_MESSAGE: usize = 1024 * 1024;
 /// `engine` takes no larger ones.
 const LARGEST_FRAME: usize = 64 * 1024;
@@ -80,9 +81,8 @@ pub async fn open(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let found = Found::find_active(state.cx.db.read(), &id).await?;
-    caller.require("services.terminal", &found.target())?;
-    if let Some(more) = OpenTerminal::also_needs(&found) {
-        caller.require(more, &found.target())?;
+    for (permission, target) in OpenTerminal::all_needs(state.cx.db.read(), &found).await? {
+        caller.require(&permission, &target)?;
     }
     caller.person()?;
     if !is_own_page(&headers) {
@@ -139,9 +139,8 @@ async fn may_stay(state: &AppState, caller: &Caller, id: &str) -> CoreResult<boo
         .await?;
     let access = Access::load(db, &caller.actor, now).await?;
     let found = Found::find_active(db, id).await?;
-    let needs = ["services.terminal"].into_iter().chain(OpenTerminal::also_needs(&found));
-    let target = found.target();
-    let allowed = needs.into_iter().all(|permission| access.allows(permission, &target));
+    let needs = OpenTerminal::all_needs(db, &found).await?;
+    let allowed = needs.iter().all(|(permission, target)| access.allows(permission, target));
     Ok(session.is_some() && access.is_active() && allowed)
 }
 
@@ -208,7 +207,8 @@ where
         () = up => {}
         () = down => {}
     }
-    to_person.send(Message::Close(None)).await.ok();
+    // Whoever stopped reading must not keep the shell open by that.
+    timeout(GOODBYE, to_person.send(Message::Close(None))).await.ok();
 }
 
 async fn send(to: &mut (impl AsyncWrite + Unpin), kind: u8, bytes: &[u8]) -> std::io::Result<()> {

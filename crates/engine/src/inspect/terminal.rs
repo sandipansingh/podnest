@@ -3,11 +3,7 @@
 //! `web` sends frames: one byte for the kind, four for the length, and then that many bytes. Back
 //! come the bytes of the terminal as they are.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use axum::{
@@ -22,7 +18,6 @@ use podnest_core::{Error, Result, new_id};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, copy, split},
-    sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
 
@@ -32,10 +27,12 @@ use crate::{
     host::{ENVIRONMENT, Host, MANAGED},
 };
 
-/// Each one is a shell in the container of an app and takes its memory.
-const MOST_AT_ONCE: usize = 100;
-const MOST_PER_SERVICE: usize = 10;
 const LARGEST_FRAME: usize = 64 * 1024;
+/// How long a program may leave what was typed. While it waits here, nobody notices that the person
+/// has left.
+const NOT_READ_FOR: Duration = Duration::from_secs(30);
+/// How long the container may take to answer. Its `sh` is whatever the app put there.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
 const INPUT: u8 = 0;
 const SIZE: u8 = 1;
 
@@ -63,30 +60,6 @@ each rest KILL "$1"
 exit 0"#;
 const MARK: &str = "PODNEST_TERMINAL";
 
-#[derive(Clone)]
-pub struct Terminals {
-    free: Arc<Semaphore>,
-    /// By the service's ID. Only those with an open terminal.
-    per_service: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
-}
-
-impl Default for Terminals {
-    fn default() -> Self {
-        Self { free: Arc::new(Semaphore::new(MOST_AT_ONCE)), per_service: Arc::default() }
-    }
-}
-
-impl Terminals {
-    /// Room for one more, for as long as the permits are kept.
-    fn permits(&self, service_id: &str) -> Option<[OwnedSemaphorePermit; 2]> {
-        let mut all = self.per_service.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|_, free| free.available_permits() < MOST_PER_SERVICE);
-        let new = || Arc::new(Semaphore::new(MOST_PER_SERVICE));
-        let own = all.entry(service_id.to_owned()).or_insert_with(new).clone();
-        Some([own.try_acquire_owned().ok()?, self.free.clone().try_acquire_owned().ok()?])
-    }
-}
-
 #[derive(Deserialize)]
 pub(super) struct Wanted {
     /// Its ID or name.
@@ -107,7 +80,7 @@ pub async fn open(
     let upgrade = request.extensions_mut().remove::<OnUpgrade>();
     let upgrade =
         upgrade.ok_or_else(|| Error::invalid("", "This address needs the header Upgrade: tcp."))?;
-    let permits = inspect.terminals.permits(&wanted.service_id).ok_or(Error::TooMany)?;
+    let permits = inspect.terminals.take(&wanted.service_id)?;
     let host = inspect.servers.host(&server).await?;
     let inside = host.inside().await?;
     let container = find(&inside, &wanted).await?;
@@ -129,8 +102,10 @@ pub async fn open(
             }
         }
         let end = ["sh", "-c", END, "end", &mark].map(String::from);
-        if let Err(error) = host.exec(&container, &end).await {
-            tracing::debug!("what ran in a terminal was not ended: {error}");
+        match timeout(ANSWERS_WITHIN, host.exec(&container, &end)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::debug!("what ran in a terminal was not ended: {error}"),
+            Err(_) => tracing::debug!("what ran in a terminal was not ended in time"),
         }
     });
     let headers = [(header::CONNECTION, "upgrade"), (header::UPGRADE, "tcp")];
@@ -159,7 +134,9 @@ async fn find(inside: &Inside, wanted: &Wanted) -> Result<String> {
 
 async fn check_shell(host: &dyn Host, container: &str) -> Result<()> {
     let none = "This image has no shell, so it has no terminal.";
-    match host.exec(container, &["sh", "-c", ":"].map(String::from)).await {
+    let ask = ["sh", "-c", ":"].map(String::from);
+    let slow = |_| Error::conflict("This container does not answer, so it has no terminal.");
+    match timeout(ANSWERS_WITHIN, host.exec(container, &ask)).await.map_err(slow)? {
         Ok(output) if output.exit_code == 0 => Ok(()),
         Ok(output) if [126, 127].contains(&output.exit_code) => Err(Error::conflict(none)),
         // Some versions of Docker refuse a missing program right away.
@@ -196,7 +173,7 @@ async fn carry(inside: &Inside, exec: &str, shell: Upgraded, person: Upgraded) -
     let up = async {
         while let Some((kind, bytes)) = next_frame(&mut from_person).await? {
             match (kind, &*bytes) {
-                (INPUT, bytes) => to_shell.write_all(bytes).await?,
+                (INPUT, bytes) => timeout(NOT_READ_FOR, to_shell.write_all(bytes)).await??,
                 (SIZE, &[a, b, c, d]) => {
                     let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
                     let size = ResizeExecOptions { width, height };
@@ -241,15 +218,5 @@ mod tests {
         assert_eq!(next_frame(&mut two).await.unwrap(), None);
         assert!(next_frame(&mut &[0, 255, 0, 0, 0][..]).await.is_err());
         assert!(next_frame(&mut &[0, 0, 0, 0, 9, 1][..]).await.is_err());
-    }
-
-    #[test]
-    fn one_service_cannot_use_up_all_terminals() {
-        let terminals = Terminals::default();
-        let all: Vec<_> = (0..10).map(|_| terminals.permits("svc_1").unwrap()).collect();
-        assert!(terminals.permits("svc_1").is_none());
-        assert!(terminals.permits("svc_2").is_some());
-        drop(all);
-        assert!(terminals.permits("svc_1").is_some());
     }
 }

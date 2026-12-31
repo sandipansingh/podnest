@@ -569,3 +569,35 @@ async fn a_terminal_closes_when_its_owner_loses_access() {
     })
     .await;
 }
+
+/// A shell in a container that sees folders of the server gives these folders too.
+#[tokio::test]
+async fn a_terminal_does_not_lead_to_folders_of_the_server() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::Compose).await;
+        stand_in(&web, 200, vec![]);
+        let (owner, admin) = (by(&web, &team.owner).await, by(&web, &team.admin).await);
+        let folders = async |folders: Value| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let row = services::Entity::find_by_id(&app.id).one(&*tx).await.unwrap().unwrap();
+            let mut row = row.into_active_model();
+            row.settings = Set(podnest_db::values::Json(json!({ "server_folders": folders })));
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        folders(json!([])).await;
+        let mut open =
+            terminal(&web, &app.id, &[("cookie", &admin)], Some("own")).await.expect("allowed");
+        open.send(Message::binary("x")).await.unwrap();
+        assert!(open.next().await.unwrap().unwrap().is_binary());
+
+        folders(json!(["/"])).await;
+        let refused = terminal(&web, &app.id, &[("cookie", &admin)], Some("own")).await;
+        assert_eq!(refused.expect_err("it opened").0, 403);
+        assert!(terminal(&web, &app.id, &[("cookie", &owner)], Some("own")).await.is_ok());
+        after_the_next_check().await;
+        closes(&mut open).await;
+    })
+    .await;
+}

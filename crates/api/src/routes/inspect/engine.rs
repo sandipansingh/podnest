@@ -88,7 +88,7 @@ async fn refusal(answer: Response<Incoming>) -> Error {
             Error::not_found(what.unwrap_or("address"))
         }
         409 => Error::conflict(message),
-        429 => Error::conflict("Too many terminals are open. Close some and try again."),
+        429 => Error::conflict("Too many of these are open at once. Close some and try again."),
         _ => anyhow::anyhow!("engine answered {status}: {message}").into(),
     }
 }
