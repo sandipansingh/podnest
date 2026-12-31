@@ -46,14 +46,14 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check` and `/sign-in/invite` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
-| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
 | Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · `GET /compose/{id}/services` (the state of each container) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
@@ -98,8 +98,14 @@ browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at
   | `refused` | The person or the provider said no |
   | `unknown` | No person here has connected this account |
   | `taken` | The account belongs to another person here |
+  | `invite` | The invite was used, taken back or is too old |
+  | `has_account` | The invited person has an account here already |
   | `company_login_needed` | The person's team allows only company login |
 
+- **Joining with such an account:** `POST /sign-in/invite/with` with the `token` of the invite link,
+  the `provider` and the person's `name` gives a `url` to send the browser to. It is for people
+  without an account here. The new account gets the email of the invite, whatever email the provider
+  knows, and has no password. It comes back signed in at `/`, or at `/sign-in?problem=…`.
 - **Connecting such an account:** `POST /me/linked-accounts` with `{"provider": "google"}` gives a
   `url` to send the browser to. It needs a sign-in from the last 10 minutes. An email is never
   enough to connect an account, also not one that the provider has checked.
