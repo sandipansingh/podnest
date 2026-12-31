@@ -61,7 +61,8 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - run: npm --prefix templates/converter ci
       # A template that does not work is a result, not a failure of this job.
-      - run: npm --prefix templates/converter run check -- "$NAME" --timeout 300
+      # As root, like Podnest itself: the files of a template can end up with an owner of its own.
+      - run: sudo env "PATH=$PATH" npm --prefix templates/converter run check -- "$NAME" --timeout 300
         env:
           NAME: ${{ matrix.name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
