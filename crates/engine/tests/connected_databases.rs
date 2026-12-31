@@ -7,17 +7,21 @@ use std::time::{Duration, Instant};
 use podnest_actions::areas::{
     compose::{CreateCompose, RestartCompose, Stack},
     databases::{CreateDatabase, DeleteDatabase, NewDatabase, SetPassword},
-    deploys::{CreateDeploy, RestartApp, ResumeDeploys, Rollback, hidden_of_deploy, open_env},
+    deploys::{
+        CreateDeploy, RestartApp, ResumeDeploys, Rollback, WAKE, hidden_of_deploy, open_env,
+    },
     env_vars::{ConnectDatabase, DatabasePart, DeleteEnvVar},
 };
 use podnest_core::new_id;
 use podnest_db::{
     entities::{build_logs, deploys, env_vars, jobs},
     kinds::DeployState,
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
+use serde_json::json;
 use tokio::time::sleep;
-use world::{World, run};
+use world::{World, docker, run, runs};
 
 /// Only starts if it gets in. Then it shows who it is in the database, and its version.
 fn app(version: &str) -> String {
@@ -124,6 +128,64 @@ fn an_app_gets_in_after_every_change_of_the_password() {
         for id in [&first.id, &second.id] {
             assert!(!url_of(&world, &world.deploy(id).await).contains("fourth"));
         }
+    });
+}
+
+#[test]
+fn every_copy_of_an_app_gets_the_new_password() {
+    run(async {
+        let world = World::new().await;
+        let (database, _) = database(&world).await;
+        let site = world.app("site").await;
+        site.set("copies", json!(2)).await;
+        world
+            .act(ConnectDatabase::new(&site.id, &database, [("DATABASE_URL", DatabasePart::Url)]))
+            .await;
+        site.push(&[("Dockerfile", &app("one"))]);
+        let first = site.deploy().await;
+        assert_eq!((first.state, first.reason.as_deref()), (DeployState::Ready, None));
+        site.push(&[("Dockerfile", &app("two"))]);
+        assert_eq!(site.deploy().await.state, DeployState::Ready);
+        new_password(&world, &database, "second-password-2").await;
+
+        // Somebody visits the first version, when one of its copies is gone. The other one must not go
+        // on with the old password.
+        let other = format!("{}-2", first.id);
+        docker(&["rm", "-f", &first.id]);
+        assert_eq!(runs(&other), Some(true));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let visit = NewJob {
+            kind: JobKind::Check,
+            payload: json!({ "handler": WAKE, "deploy_id": first.id }),
+            server_id: podnest_actions::LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: 0,
+        };
+        enqueue(&tx, visit).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        let has = |name: &str| docker(&["exec", name, "printenv", "DATABASE_URL"]);
+        assert!(has(&first.id).contains("second%2Dpassword%2D2"));
+        assert_ne!(runs(&other), Some(true));
+
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(site.live().await.as_ref(), Some(&first.id));
+        for name in [&first.id, &other] {
+            assert!(has(name).contains("second%2Dpassword%2D2"), "{name}");
+        }
+        shows(&world, "site.apps.test", "app one").await;
+
+        // The same if all of them still run.
+        new_password(&world, &database, "third-password-3").await;
+        world.act(ResumeDeploys { service_id: site.id.clone(), publish_newest: true }).await;
+        world.finish().await;
+        let live = site.live().await.unwrap();
+        assert_ne!(live, first.id);
+        for name in [&live, &format!("{live}-2")] {
+            assert!(has(name).contains("third%2Dpassword%2D3"), "{name}");
+        }
+        shows(&world, "site.apps.test", "app two").await;
     });
 }
 
