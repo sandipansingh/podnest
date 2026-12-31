@@ -64,7 +64,7 @@ Integrator has already joined it and is testing it.
 |---|---|---|---|---|
 | 295 | `vrlxez` | Several copies of an app on the same server | Cleared | In batch 17 |
 | 316 | `mk0nz2` | Files from the browser, `[skip ci]`, a message when a deploy worked | Cleared | In batch 17 |
-| 328 | `cjsa4q` | Connect a database to an app in one step (database step 0008) | Cleared at 1eb1a4bd | Can be taken into a batch |
+| 328 | `cjsa4q` | Connect a database to an app in one step (database step 0008) | Cleared at 1eb1a4bd | After batch 17: it must be joined with 343 |
 | 332 | `2ihsew` | One more commit for Podnest's own domains, about ending sessions. The rest is in `main` | The rest was cleared | In batch 18 |
 | 333 | `16sz8b` | Apps without a web page, and private apps | Cleared, but it needs one warning about server ports after joining `main` | The end of its full test run |
 | 335 | `bm92wu` | Load a database from a file, download a backup | Changes were asked for. A newer commit is pushed, its second look is not done | In batch 18, when cleared |
@@ -84,7 +84,7 @@ Integrator has already joined it and is testing it.
 | What | Waits for |
 |---|---|
 | A comment on the pull request with the preview's address (cleared) | 343 |
-| A star domain such as `*.shop.com` for one app | 349, and two points from its review |
+| A star domain such as `*.shop.com` for one app | 349, and its full test run (cleared) |
 | A database's own settings, with its page | A pull request, 268 is in `main` |
 | A button that tries a backup place | 345 |
 | Smaller limits on what another server may answer (cleared) | Its tests with real Docker |
@@ -136,7 +136,7 @@ evening of 3 January.
 1. See if 0.1.5-preview.3 is published. Then install it with the line on fresh servers, and update the test
    server to it.
 2. Land batch 17 (PR 350) when its full check and the one of `batch/core-39` are green, then batch 18.
-3. Land 328, then 333, 344, 345 and 346 when they are cleared and their tests are over. 347 follows 345.
+3. Land 328 joined with 343, then 333, 344, 345 and 346 when they are cleared and their tests are over. 347 follows 345.
 4. Open the pull requests that wait: see the table above. Each needs its review.
 5. Finish the tests on real domains: the wildcard waits for a token from the owner, the tunnel comes after
    it. Try the build on GitHub's machines again from 1 January.
