@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.4.5",
+  "checked_at": "2026-12-31T07:43:38.449Z",
+  "seconds": 8,
+  "reason": "did not start: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint pn-naviserver-naviserver-1 (f1f31a2ebd08ad937b1d2bcdbc894acf7b81bcb6b2b7d0b4689cd64bc5853263): failed to listen on TCP socket: address already in use"
+}

@@ -6,10 +6,7 @@ use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 use podnest_core::Result;
 
-use crate::{
-    Engine,
-    server_safety::{Here, Shell},
-};
+use crate::{Engine, server_safety::Shell};
 
 const LIMIT: Duration = Duration::from_secs(30);
 const ON: &str = "/usr/local/lib/podnest/podnest-firewall swarm || exit 1\n";
@@ -62,6 +59,6 @@ pub(super) async fn lift(engine: &Engine, server_id: &str) -> Result<()> {
 async fn shell(engine: &Engine, server_id: &str) -> Result<Shell> {
     Ok(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
-        None => Shell::Here(Here::from_env()),
+        None => Shell::Here(engine.host(server_id).await?),
     })
 }

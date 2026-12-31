@@ -1,0 +1,263 @@
+/* The cabinet beside the sign-in form, with its pods, fans and shutters. See Cabinet.tsx. */
+.signed-out {
+  --gap: 10px;
+  background: radial-gradient(1100px 700px at 74% -8%, #232323, transparent 68%), #0d0d0d;
+}
+.cabinet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-49.2%);
+  padding: 14px;
+  background: linear-gradient(180deg, #232323, #1a1a1a 42%, #151515);
+  box-shadow:
+    0 0 0 1px #303030,
+    inset 0 1px 0 #ffffff14,
+    -40px 0 90px -20px #000c;
+}
+.cabinet::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    340px circle at var(--x, -400px) var(--y, 0px),
+    #ffffff12,
+    transparent 72%
+  );
+}
+.cabinet-bay {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  padding: 5px;
+  background: #1d1d1d;
+  box-shadow:
+    0 0 0 1px #2c2c2c,
+    inset 0 1px 0 #ffffff0d;
+}
+.cabinet-bay:not(.cabinet-screen) .cabinet-well {
+  aspect-ratio: 1/0.86;
+}
+.cabinet-bay.col-span-2 .cabinet-well {
+  aspect-ratio: auto;
+  flex: 1;
+}
+.cabinet-bay.row-span-2 .cabinet-well {
+  aspect-ratio: auto;
+  flex: 1;
+}
+.cabinet-well {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #070707, #101010);
+  box-shadow:
+    inset 0 0 0 1px #262626,
+    inset 0 14px 22px -8px #000;
+}
+.cabinet-bounce {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    75% 62% at 50% 104%,
+    color-mix(in srgb, var(--glow) 42%, transparent),
+    transparent
+  );
+  transition: opacity 0.4s;
+  opacity: 0.75;
+}
+.cabinet-tag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 3px 6px 0;
+  font-size: 12px;
+  color: #9c9c9c;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cabinet-tag i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 9px;
+  transition:
+    background 0.3s,
+    box-shadow 0.3s;
+}
+.cabinet-pod {
+  translate: -50% 0;
+}
+.cabinet-body {
+  position: relative;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--c) 88%, #fff),
+    var(--c) 30%,
+    color-mix(in srgb, var(--c) 74%, #000)
+  );
+  box-shadow:
+    inset 0 1.5px 0 #ffffff73,
+    inset 7px 0 12px -8px #ffffff66,
+    inset -9px 0 14px -8px #0006,
+    0 0 22px #0009;
+}
+.cabinet-eye {
+  display: block;
+  width: clamp(6px, var(--e), 14px);
+  aspect-ratio: 0.56;
+  border-radius: 4px;
+  background: radial-gradient(circle at 34% 24%, #fff 0 13%, transparent 15%), #121212;
+  transition: transform 0.09s;
+}
+.cabinet-shutter {
+  position: absolute;
+  inset: 0;
+  transform: translateY(-102%);
+  transition: transform 0.42s cubic-bezier(0.6, 0, 0.2, 1);
+  background: repeating-linear-gradient(
+    180deg,
+    #4a4a4a 0 1px,
+    #2d2d2d 1px 5px,
+    #232323 10px,
+    #0f0f0f 10px 12px
+  );
+  box-shadow: 0 5px 12px #000;
+}
+.cabinet-shutter::after {
+  content: '';
+  position: absolute;
+  left: 36%;
+  right: 36%;
+  bottom: 7px;
+  height: 4px;
+  border-radius: 4px;
+  background: #4a4a4a;
+}
+.cabinet-shutter.down {
+  transform: none;
+}
+.cabinet-vent {
+  background: radial-gradient(circle, #050505 0 2.9px, #2b2b2b 3.2px 3.7px, transparent 4px) 0
+    0/13px 13px;
+}
+.cabinet-in,
+.cabinet-away {
+  transition: transform 0.75s cubic-bezier(0.35, 1.35, 0.5, 1);
+}
+.cabinet-away {
+  transform: translateY(-125%);
+  transition-timing-function: cubic-bezier(0.6, 0, 0.9, 0.4);
+}
+.signed-out main input {
+  background: #ffffff0a !important;
+  border-color: #343434 !important;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+.signed-out main input:hover:not(:focus) {
+  border-color: #454545 !important;
+}
+.signed-out main input:focus {
+  background: #ffffff0f !important;
+}
+.signed-out main label {
+  font-size: 13px;
+  line-height: 1;
+}
+@media (max-width: 1023px) {
+  .cabinet-big {
+    display: none;
+  }
+  .cabinet-body {
+    border-radius: 11px 11px 0 0;
+  }
+  .signed-out {
+    --gap: 7px;
+  }
+  .cabinet {
+    left: 12px;
+    right: 12px;
+    top: -14px;
+    transform: none;
+    padding: 10px;
+    border-radius: 20px;
+  }
+  .cabinet-bay {
+    padding: 4px;
+    border-radius: 11px;
+  }
+  .cabinet-well {
+    border-radius: 8px;
+  }
+  .cabinet-tag {
+    height: 21px;
+    font-size: 11px;
+    gap: 5px;
+    padding: 2px 4px 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cabinet-bay {
+    animation: cabinet-on 0.7s both;
+  }
+  .cabinet-fan {
+    transform-origin: 50px 50px;
+    animation: cabinet-turn 5s linear infinite;
+  }
+  .signed-out-page > * {
+    animation: signed-out-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .signed-out-page > :nth-child(2) {
+    animation-delay: 50ms;
+  }
+  .signed-out-page > :nth-child(3) {
+    animation-delay: 100ms;
+  }
+  .signed-out-page.shake {
+    animation: signed-out-shake 0.4s;
+  }
+}
+@keyframes cabinet-on {
+  from {
+    opacity: 0.12;
+    filter: brightness(0.2);
+  }
+}
+@keyframes cabinet-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes signed-out-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes signed-out-shake {
+  25% {
+    transform: translateX(-6px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cabinet-shutter,
+  .cabinet-in,
+  .cabinet-away,
+  .cabinet-eye {
+    transition: none;
+  }
+}

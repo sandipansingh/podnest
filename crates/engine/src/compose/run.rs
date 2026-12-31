@@ -108,7 +108,7 @@ pub(super) async fn apply(
                     plan.name
                 )));
             };
-            source::take_image(engine, found, &*host, image, &plan.spec.image).await?;
+            source::take_image(engine, found, &*host, image, None, &plan.spec.image).await?;
         }
         network::ensure(&engine.cx.db, &*host, &found.service.environment_id).await?;
     }

@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "v3.2.1",
-  "checked_at": "2026-12-30T23:22:59.768Z",
-  "seconds": 8,
-  "reason": "not tested: this machine cannot raise the open-file limit to the 262144 that ClickHouse asks for"
+  "checked_at": "2026-12-31T09:44:39.180Z",
+  "seconds": 46
 }

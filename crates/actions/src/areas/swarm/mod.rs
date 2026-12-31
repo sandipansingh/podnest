@@ -173,7 +173,8 @@ impl SetSwarm {
             warnings.push(
                 "Podnest's firewall then covers every stack on this Docker Swarm, also those that \
                  Podnest did not make. They keep the internet, but no longer reach the private \
-                 network or the servers' own ports."
+                 network or the servers' own ports. On the server Podnest runs on, a small container with \
+                 full rights sets this up."
                     .into(),
             );
         }

@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-31T08:09:21.206Z",
+  "seconds": 3,
+  "reason": "an image could not be pulled: Error response from daemon: unauthorized: reqPackageAccess"
+}

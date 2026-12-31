@@ -49,7 +49,8 @@ describe('an import', () => {
       item({ kind: 'domain' }),
       item({ kind: 'compose', state: 'left_out' }),
     ]
-    expect(countInWords(items)).toBe('1 project, 2 apps, 1 domain')
+    expect(countInWords(items)).toBe('1 project, 2 apps and 1 domain')
+    expect(countInWords(items.slice(0, 1))).not.toContain('and')
   })
 
   it('reads the answers of the server', () => {

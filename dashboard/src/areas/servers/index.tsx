@@ -15,5 +15,6 @@ export const area: Area = {
     { path: '/servers/alerts', Component: lazy(() => import('./Alerts')) },
     { path: '/servers/alert-places', Component: lazy(() => import('./AlertPlaces')) },
     { path: '/servers/$serverId', Component: lazy(() => import('./ServerPage')) },
+    { path: '/servers/$serverId/$tab', Component: lazy(() => import('./ServerPage')) },
   ],
 }

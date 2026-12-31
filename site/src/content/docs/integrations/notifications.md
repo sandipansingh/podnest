@@ -13,6 +13,9 @@ description: Get a message by email, chat or webhook when something goes wrong.
 |---|---|
 | Email | An SMTP server, the sender and one or more addresses |
 | Resend | An API key, a verified sender and addresses |
+| Slack | An incoming webhook address |
+| Discord | A channel's webhook address |
+| Telegram | A bot token from @BotFather and the chat ID. A topic ID for groups with topics |
 | Microsoft Teams | The webhook address of a channel's workflow |
 | Mattermost | A webhook address |
 | Lark | A custom bot's webhook address, and its signing secret if signature checks are on |

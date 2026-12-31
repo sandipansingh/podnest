@@ -18,6 +18,7 @@ import type { AppSettings, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
+import { AppPower } from '../deploys/AppPower'
 import { useStartDeploy } from '../deploys/parts'
 import { isRunning } from '../deploys/words'
 import { marksOf, shortOf } from '../map/more'
@@ -102,6 +103,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
         about={<About app={app} />}
         actions={
           <>
+            <AppPower app={app} project={project} />
             {app.url && app.live_deploy_id && (
               <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
                 <ExternalLink size={16} />

@@ -4,7 +4,8 @@ import type { Area } from '..'
 
 export const area: Area = {
   path: '/settings',
-  title: 'Settings',
+  // The menu it is in has the name Settings already.
+  title: 'General',
   nav: 'settings',
   group: 'This Podnest',
   icon: SlidersHorizontal,

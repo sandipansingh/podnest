@@ -10,7 +10,7 @@ use bollard::models::{
     TaskSpecContainerSpec, TaskSpecContainerSpecPrivileges, TaskSpecLogDriver, TaskSpecPlacement,
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
-use podnest_core::{ContainerSpec, Error, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Result};
 
 use super::{MADE_FROM, SWARM, network};
 use crate::host::{
@@ -69,6 +69,13 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
     if !spec.ports.is_empty() {
         return Err(Error::conflict("A project on a Docker Swarm cannot open ports."));
     }
+    // A Swarm takes no such thing, and it must not get lost quietly.
+    if spec.offline || !spec.extras.gpus.is_empty() {
+        return Err(Error::conflict(
+            "A project on a Docker Swarm cannot use a graphics card or be without a network.",
+        ));
+    }
+    let _ = every_field;
     if !wanted.image_id.starts_with("sha256:") {
         return Err(Error::conflict("The image is not on the server."));
     }
@@ -198,6 +205,54 @@ fn container(wanted: &Wanted<'_>, labels: HashMap<String, String>) -> TaskSpecCo
     }
 }
 
+/// Does nothing. It stops compiling when a container gets a new setting, so that whoever adds it
+/// decides here what a Swarm does with it.
+fn every_field(spec: ContainerSpec, extras: Extras) {
+    let ContainerSpec {
+        name: _,
+        image: _,
+        env: _,
+        entrypoint: _,
+        command: _,
+        environment_id: _,
+        offline: _,
+        // Names for the whole environment. A project on a Swarm has a network of its own.
+        aliases: _,
+        mounts: _,
+        server_folders: _,
+        ports: _,
+        memory_mb: _,
+        cpu_milli: _,
+        labels: _,
+        restart: _,
+        extras: _,
+    } = spec;
+    let Extras {
+        // `names` gives the services their names.
+        links: _,
+        parts: _,
+        health: _,
+        tmpfs: _,
+        user: _,
+        working_dir: _,
+        hostname: _,
+        shm_bytes: _,
+        ulimits: _,
+        sysctls: _,
+        hosts: _,
+        drop_rights: _,
+        keep_rights: _,
+        init: _,
+        tty: _,
+        stdin: _,
+        read_only: _,
+        stop_signal: _,
+        stop_seconds: _,
+        only_after_failure: _,
+        gpus: _,
+    } = extras;
+}
+
 /// `name:address` is `address name` for a Swarm.
 fn host_line(line: &str) -> Option<String> {
     let (name, address) = line.split_once([':', '='])?;
@@ -238,7 +293,7 @@ fn fingerprint(wanted: &Wanted<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use podnest_core::{Extras, Mount, Port, Secret};
+    use podnest_core::{Mount, Port, Secret};
 
     use super::*;
 
@@ -287,6 +342,11 @@ mod tests {
         }
         let opens = ContainerSpec { ports: vec![Port { container: 80, server: 81 }], ..app() };
         assert_eq!(made(&opens, |_| ()).unwrap_err().code(), "conflict");
+        let extras = Extras { gpus: vec!["GPU-1".into()], ..Default::default() };
+        let card = ContainerSpec { extras, ..app() };
+        assert_eq!(made(&card, |_| ()).unwrap_err().code(), "conflict");
+        let offline = ContainerSpec { offline: true, ..app() };
+        assert_eq!(made(&offline, |_| ()).unwrap_err().code(), "conflict");
         // A right to use folders of the server does not count here.
         let folder = Mount { source: "/srv/files".into(), target: "/x".into(), read_only: true };
         let mut folders = ContainerSpec { server_folders: true, ..app() };

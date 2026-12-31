@@ -16,7 +16,9 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
 use crate::inspect::Inside;
@@ -28,6 +30,7 @@ pub use local::LocalHost;
 pub(crate) use local::{
     MOST_PROCESSES, RIGHTS_NO_APP_HAS, labels, to_health, to_mount, to_part, to_ulimits,
 };
+pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
@@ -137,7 +140,12 @@ pub trait Host: Send + Sync {
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
     /// for it.
-    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, _task: Task, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Like `run_on_server`, but only makes the container and returns its name. Attach to it and
+    /// start it through `inside`. For a terminal.
+    async fn make_on_server(&self, _task: Task, _command: &[String]) -> Result<String> {
         Err(Error::NotBuiltYet)
     }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
@@ -149,7 +157,7 @@ pub trait Host: Send + Sync {
         Err(Error::NotBuiltYet)
     }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
-    /// missing one is written for the person who chose it. Only public images for now.
+    /// missing one is written for the person who chose it. Only public images.
     ///
     /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
     /// that is already on the server, and that can be private to another team.
@@ -158,7 +166,15 @@ pub trait Host: Send + Sync {
     /// download can move, and returns the port it says it listens on.
     ///
     /// It never uses a copy that is only on the server, because that can be another team's app.
-    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+    ///
+    /// The login goes to whatever registry the image names, so take it from
+    /// `podnest_integrations::registries::login_for`, which checks that.
+    async fn take_image(
+        &self,
+        _image: &str,
+        _login: Option<&Login>,
+        _name: &str,
+    ) -> Result<Option<u16>> {
         Err(Error::NotBuiltYet)
     }
     /// Changes when the image behind this name does. `None` if the server has none.
@@ -191,6 +207,12 @@ pub trait Host: Send + Sync {
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// The server's NVIDIA cards, and what is missing before an app can use them. `looked_at` stays
+    /// empty.
+    async fn gpus(&self) -> Result<ServerGpus> {
+        Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;

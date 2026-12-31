@@ -419,6 +419,24 @@ async fn a_server_gets_what_is_new_after_an_update_of_podnest() {
         install.look().await;
         install.look().await;
         assert_eq!(checks(&install).await, 1, "it was tried again, and then only once");
+
+        // The job failed, or was never done.
+        install.team.clock.advance(Duration::from_secs(3600));
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 2, "one more an hour later");
+        install.servers.check(&install.id).await.unwrap();
+        install.team.clock.advance(Duration::from_secs(3600));
+        install.look().await;
+        assert_eq!(checks(&install).await, 2, "it worked");
+
+        // It may have restarted, and without systemd the rules are gone then.
+        docker(&["pause", &install.machine.name]);
+        assert_eq!(install.look().await, ONLINE, "one miss is not lost yet");
+        docker(&["unpause", &install.machine.name]);
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 3, "it did not answer for a moment");
     })
     .await;
 }

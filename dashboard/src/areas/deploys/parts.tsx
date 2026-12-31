@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
 import type { Deploy } from '../../api/schema'
 import { Button, buttonLook, Empty, Load } from '../../ui'
@@ -17,6 +17,21 @@ export const grounds = {
   building: 'border-building/35 bg-building/6',
   failed: 'border-failed/35 bg-failed/6',
   asleep: 'border-line bg-raised',
+}
+
+/** Pops when `to` changes while someone looks, and stands still when the page opens. */
+export function Answer({ to, children }: { to: string; children: ReactNode }) {
+  const [first] = useState(to)
+  const [changed, setChanged] = useState(false)
+  if (!changed && to !== first) setChanged(true)
+  return (
+    <span
+      key={to}
+      className={`inline-flex min-w-0 origin-left ${changed ? 'motion-safe:animate-pop' : ''}`}
+    >
+      {children}
+    </span>
+  )
 }
 
 export function When({ at }: { at: number }) {
@@ -99,7 +114,9 @@ export function Older({ deploys }: { deploys: ReturnType<typeof useDeploys> }) {
 function Now({ deploy }: { deploy: Deploy }) {
   const { word, look } = statusOf(deploy)
   return (
-    <li className={`rounded-lg border ${grounds[deploy.live ? 'live' : 'building']}`}>
+    <li
+      className={`rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[deploy.live ? 'live' : 'building']}`}
+    >
       <Line deploy={deploy}>
         <Link
           to="/deploys/$deployId"
@@ -111,10 +128,12 @@ function Now({ deploy }: { deploy: Deploy }) {
         </Link>
       </Line>
       <div className="flex justify-between gap-4 border-t border-inherit px-5 py-3">
-        <StateLine
-          look={look}
-          word={deploy.live ? 'Visitors see this one' : (stepNow(deploy) ?? word)}
-        />
+        <Answer to={look}>
+          <StateLine
+            look={look}
+            word={deploy.live ? 'Visitors see this one' : (stepNow(deploy) ?? word)}
+          />
+        </Answer>
         <span className="shrink-0 text-muted tabular-nums">
           <Took deploy={deploy} />
         </span>
@@ -125,7 +144,7 @@ function Now({ deploy }: { deploy: Deploy }) {
 
 function Past({ deploy }: { deploy: Deploy }) {
   return (
-    <li className="relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong hover:bg-selected">
+    <li className="group relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong hover:bg-selected">
       <Line deploy={deploy}>
         <span className="text-muted tabular-nums max-md:hidden">
           <Took deploy={deploy} />
@@ -136,7 +155,10 @@ function Past({ deploy }: { deploy: Deploy }) {
           aria-label={`Open deploy ${deploy.number}`}
           className="p-2 text-muted after:absolute after:inset-0 after:rounded-lg"
         >
-          <ArrowRight size={16} />
+          <ChevronRight
+            size={16}
+            className="motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+          />
         </Link>
       </Line>
     </li>

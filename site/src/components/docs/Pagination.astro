@@ -1,0 +1,9 @@
+---
+// The page before and the page after. The arrow stands on the line of the title.
+import Go from '../site/Go.astro';
+const { prev, next } = Astro.locals.starlightRoute.pagination;
+---
+<nav class="pagination-links print:hidden" aria-label="Pages before and after">
+  {prev && <a href={prev.href} rel="prev"><Go back /><span><small>Previous</small><b>{prev.label}</b></span></a>}
+  {next && <a href={next.href} rel="next"><span><small>Next</small><b>{next.label}</b></span><Go /></a>}
+</nav>
