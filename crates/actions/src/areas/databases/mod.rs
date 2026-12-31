@@ -3,6 +3,7 @@
 //! Every action only saves what should be, together with a job. `engine` then makes the real
 //! database match, in `podnest_engine::databases`.
 
+mod apps;
 mod folder;
 mod input;
 mod overview;
@@ -38,6 +39,8 @@ use crate::{
     register_action,
 };
 
+pub use apps::{ConnectedApp, Variable, connected, read_part};
+pub(in crate::areas) use apps::{check_connection, find_name, needs_to_connect};
 pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, is_file, volume_of};
 pub(crate) use input::engine;
@@ -469,6 +472,10 @@ pub struct Connection {
     /// With the word `PASSWORD` where the password belongs. Some kinds have a token made from the
     /// password instead. That is left out.
     pub url_without_password: String,
+    /// The env vars that apps can get from it.
+    pub variables: Vec<Variable>,
+    /// The apps that have some of them.
+    pub apps: Vec<ConnectedApp>,
 }
 
 /// Where the database belongs, to check who may see it, and how to reach it. Not for one in the
@@ -494,6 +501,8 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         is_file: engine.is_file(),
         folders,
         url_without_password: url,
+        variables: apps::variables(&*engine),
+        apps: connected(db, &found.service.id).await?,
         port: engine.port(),
         host: spec.name,
         server_id: found.service.server_id.clone(),
