@@ -8,6 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
 import { AskAgain, useAgain } from '../account/again'
 import { readAll, useRefresh } from '../projects/data'
+import { openLoginPage } from '../sign-in/leave'
 import { domainsIn, filledIn } from './connection'
 import { Copy, List, Section } from './parts'
 import UserSync from './UserSync'
@@ -316,7 +317,7 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
       const init = { params: { path: { connection: id } } }
       return (await again(() => client.POST('/sso/{connection}/link', init))).data!
     },
-    onSuccess: ({ url }) => window.location.assign(url),
+    onSuccess: ({ url }) => openLoginPage(url),
   })
 
   if (open === 'change') {
