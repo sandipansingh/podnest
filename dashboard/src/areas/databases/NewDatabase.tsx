@@ -51,7 +51,9 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const [more, setMore] = useState(false)
   const engine = engines.find((one) => one.id === engineId)
   const changed = useChanged()
+  // `gcTime` forgets the password when this page is closed.
   const create = api.useMutation('post', '/services', {
+    gcTime: 0,
     onSuccess: (answer, { body }) => changed(`${body.name} was created.`, answer),
     onError: () => setMore(true),
   })

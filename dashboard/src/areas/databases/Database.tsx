@@ -227,7 +227,9 @@ function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolea
 function Password({ id, name }: { id: string; name: string }) {
   const [own, setOwn] = useState<string>()
   const changed = useChanged()
+  // `gcTime` forgets the password when this page is closed.
   const change = api.useMutation('post', '/databases/{id}/password', {
+    gcTime: 0,
     onSuccess: async (answer) => {
       await changed(`The password of ${name} was changed.`, answer)
       setOwn(undefined)
