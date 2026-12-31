@@ -23,7 +23,7 @@ use podnest_actions::areas::{
 use podnest_core::{Result as Answer, Secret};
 use podnest_db::{entities::servers, kinds::DeployState, sea_orm::EntityTrait, testing::both};
 use podnest_engine::{
-    databases::tunnel, engine::Engine, host::Host, monitoring::Hosts, repair::repair, servers::Places,
+    Engine, databases::tunnel, host::Host, monitoring::Hosts, repair::repair, servers::Places,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -296,9 +296,8 @@ fn a_tunnel_reaches_a_database_on_a_second_server() {
         let address = listener.local_addr().unwrap().to_string();
         let routes = tunnel::routes(servers, Default::default());
         tokio::spawn(async { axum::serve(listener, routes).await });
-        let (_, found) = podnest_actions::areas::databases::connection(world.cx.db.read(), &id)
-            .await
-            .unwrap();
+        let (_, found) =
+            podnest_actions::areas::databases::connection(world.cx.db.read(), &id).await.unwrap();
         assert_eq!(found.server_id, second.id);
         let path = |server: &str| {
             let (name, environment) = (&found.host, &world.environment);

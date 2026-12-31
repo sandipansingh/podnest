@@ -982,12 +982,16 @@ async fn whole_life(sample: &'static Sample) {
 
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let routes = podnest_engine::databases::tunnel::routes(Arc::new(OneServer(shop.host.clone())), Default::default());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        Default::default(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let Shop { service, name, environment, .. } = &shop;
     let port = open.engine.port();
-    let path =
-        format!("/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+    let path = format!(
+        "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+    );
     tunnel(&socket, &path).await.unwrap();
 }
 
@@ -1022,11 +1026,16 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let stop = CancellationToken::new();
-    let routes = podnest_engine::databases::tunnel::routes(Arc::new(OneServer(shop.host.clone())), stop.clone());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        stop.clone(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let path = |environment: &str, port: u16| {
         let Shop { service, name, .. } = &shop;
-        format!("/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+        format!(
+            "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+        )
     };
     let right = path(&shop.environment, 5432);
 
