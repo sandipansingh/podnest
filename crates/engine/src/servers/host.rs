@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
     pin::Pin,
@@ -261,6 +261,10 @@ impl Host for SshHost {
 
     async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
         self.there(self.calls.remove_network(environment_id, caddy)).await
+    }
+
+    async fn all_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        self.there(self.calls.all_volumes()).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {

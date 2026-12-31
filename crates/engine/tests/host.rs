@@ -501,6 +501,41 @@ async fn volumes_keep_their_data_and_are_labelled() {
 }
 
 #[tokio::test]
+async fn volumes_are_listed_with_their_environment() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let (own, foreign) = (new_id("vol"), docker(&["volume", "create"]));
+    let _volume = Foreign(&["volume", "rm"], foreign.clone());
+    let mut spec = env.spec("db", "sleep 300");
+    spec.mounts = vec![Mount { source: own.clone(), target: "/data".into(), read_only: false }];
+    host.start(&spec).await.unwrap();
+    let all = host.all_volumes().await.unwrap();
+    assert_eq!(all[&own].get(ENVIRONMENT), Some(&env.id));
+    assert!(!all.contains_key(&foreign));
+}
+
+#[tokio::test]
+async fn an_offline_container_reaches_nothing() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let web = host.start(&env.web("web")).await.unwrap();
+    let id = host.start(&env.spec("near", "sleep 300")).await.unwrap();
+    let ask = "wget -q -T 2 -O - http://web:8080";
+    eventually("its neighbour answers", 10, async || sh(&host, &id, ask).await.exit_code == 0)
+        .await;
+    let address = inspect(&web, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}");
+
+    let spec = ContainerSpec { offline: true, aliases: vec![], ..env.spec("alone", "sleep 300") };
+    let id = host.start(&spec).await.unwrap();
+    for ask in [ask, &format!("wget -q -T 2 -O - http://{address}:8080")] {
+        assert_ne!(sh(&host, &id, ask).await.exit_code, 0, "{ask}");
+    }
+    assert_eq!(sh(&host, &id, "ls /sys/class/net").await.out, b"lo\n");
+    // Its network is not needed, and it is still found and removed like any other.
+    assert!(host.list().await.unwrap().iter().any(|state| state.id == id));
+}
+
+#[tokio::test]
 async fn a_volume_podnest_did_not_make_is_refused() {
     let host = local();
     let env = Env::new(&host).await;

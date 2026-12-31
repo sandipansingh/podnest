@@ -114,10 +114,11 @@ async fn add_jobs(db: &impl ConnectionTrait, backups: &mut [Backup]) -> Result<(
     // The part after the prefix sorts by time, and a job is never older than its backup.
     let oldest = backups.iter().filter_map(|backup| backup.id.split_once('_')).map(|id| id.1);
     let Some(oldest) = oldest.min().map(|time| format!("job_{time}")) else { return Ok(()) };
-    let services: Vec<_> = backups.iter().filter_map(|backup| backup.service_id.clone()).collect();
+    let services = backups.iter().filter_map(|backup| backup.service_id.as_deref());
+    let groups: Vec<_> = services.flat_map(|id| [id.to_owned(), area::verify_group(id)]).collect();
     let jobs = jobs::Entity::find()
         .filter(jobs::Column::Kind.is_in([JobKind::Backup, JobKind::Verify, JobKind::Restore]))
-        .filter(jobs::Column::GroupKey.is_in(services))
+        .filter(jobs::Column::GroupKey.is_in(groups))
         .filter(jobs::Column::Id.gt(oldest))
         .order_by_asc(jobs::Column::Id)
         .all(db)

@@ -48,6 +48,12 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     if spec.memory_mb > MOST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
     }
+    if spec.offline && !(spec.aliases.is_empty() && spec.ports.is_empty()) {
+        return Err(Error::invalid(
+            "offline",
+            "A container without a network cannot have names or ports in it.",
+        ));
+    }
     for (i, port) in spec.ports.iter().enumerate() {
         if port.container == 0 || port.server == 0 {
             return Err(Error::invalid("ports", "A port is a number from 1 to 65535."));
@@ -239,6 +245,20 @@ mod tests {
     use podnest_core::{Mount, VolumePart};
 
     use super::*;
+
+    #[test]
+    fn an_offline_container_has_no_names_or_ports() {
+        let spec = || ContainerSpec {
+            name: "check".into(),
+            memory_mb: 64,
+            offline: true,
+            ..Default::default()
+        };
+        check(&spec(), &[]).unwrap();
+        check(&ContainerSpec { aliases: vec!["db".into()], ..spec() }, &[]).unwrap_err();
+        let ports = vec![Port { container: 5432, server: 5432 }];
+        check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
+    }
 
     fn mounting(source: &str) -> Result<()> {
         mounting_as(source, true, true)

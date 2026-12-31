@@ -25,6 +25,9 @@ pub(crate) use usage::of_server;
 pub const MANAGED: &str = "dev.podnest.managed";
 /// Holds the ID of the environment a container or network belongs to.
 pub const ENVIRONMENT: &str = "dev.podnest.environment";
+/// On the container that checks a backup, with the ID of the backup. A volume that is made for a
+/// container with this label gets it too.
+pub const CHECK: &str = "dev.podnest.check";
 
 /// Builds stop before this much space is left, so that Podnest can always save its own data.
 pub const RESERVED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -39,7 +42,7 @@ pub trait Host: Send + Sync {
     /// Makes the network of an environment if it is missing. `subnet` comes from `next_subnet`.
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
     /// Creates and starts a container and returns its ID. The image must already be on the server,
-    /// and the environment's network must exist. Named volumes are made if they are missing. After
+    /// and the environment's network must exist, except for an `offline` one. Named volumes are made if they are missing. After
     /// a failure, no container is left behind.
     ///
     /// `Error::Invalid` for a specification that would endanger others. Most of all, a name or an
@@ -145,6 +148,10 @@ pub trait Host: Send + Sync {
     /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
+    /// The names of the volumes Podnest made, with their labels.
+    async fn all_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
