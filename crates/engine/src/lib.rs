@@ -15,6 +15,7 @@ pub mod doctor;
 pub mod domains;
 mod engine;
 pub mod git;
+mod git_polls;
 mod github_builds;
 pub mod gpu;
 pub mod hide;

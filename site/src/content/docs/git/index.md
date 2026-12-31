@@ -44,7 +44,9 @@ Podnest is away is picked up later: it looks on start and every 6 hours.
 GitHub set up through [Connect GitHub](/docs/git/github/) sends pushes by itself. For other hosts you
 add a webhook, as each page says.
 
-Without a connection, an app can use a [deploy hook](/docs/apps/auto-deploy/#from-a-link-deploy-hooks).
+Without a connection, or if the Git host cannot reach Podnest, an app can
+[look for new commits itself](/docs/apps/auto-deploy/#without-a-webhook), or use a
+[deploy hook](/docs/apps/auto-deploy/#from-a-link-deploy-hooks).
 
 ## Results on the Git host
 

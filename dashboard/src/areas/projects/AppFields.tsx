@@ -338,7 +338,7 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint={`Needs a connection to the Git host, with its messages switched on.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
+        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>

@@ -7,6 +7,7 @@ import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
+import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
@@ -56,6 +57,7 @@ export default function Settings({ service, project }: Props) {
         project={project}
         mayEdit={can('services.update', place)}
       />
+      <GitPoll service={service} project={project} />
       <SwarmSetting service={service} mayEdit={can('services.update', place)} />
       <MoveServer service={service} team_id={project.team_id} />
       {can('services.delete', place) && <Delete service={service} />}

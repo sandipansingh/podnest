@@ -7,6 +7,7 @@ import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { DeployWait } from '../deploy-waits/DeployWait'
+import { GitPoll } from '../git-polls/GitPoll'
 import { AppCopies } from '../copies/AppCopies'
 import { MoveServer } from '../servers/MoveServer'
 import { AppTags } from '../tags/AppTags'
@@ -45,6 +46,7 @@ export default function AppSettings({ app, project }: Props) {
       <Ports app={app} project={project} />
       <DockerSettings app={app} project={project} />
       <GraphicsCards app={app} project={project} />
+      <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <AppTags app={app} project={project} />

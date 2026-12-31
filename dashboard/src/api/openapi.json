@@ -1598,6 +1598,36 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_GitPollState": {
+        "allOf": [
+          {
+            "properties": {
+              "every_minutes": {
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Id": {
         "allOf": [
           {
@@ -4335,6 +4365,20 @@
         ],
         "type": "object"
       },
+      "EditGitPoll": {
+        "properties": {
+          "every_minutes": {
+            "description": "5, 15 or 60. Empty switches it off",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "EditLimit": {
         "description": "`null` takes one limit away. What is missing stays as it is.",
         "properties": {
@@ -5624,6 +5668,55 @@
           "connection_id",
           "path"
         ],
+        "type": "object"
+      },
+      "GitPoll": {
+        "properties": {
+          "cannot": {
+            "description": "Why Podnest cannot look for new commits here. Empty if it can",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every_minutes": {
+            "description": "5, 15 or 60. Empty if it is off, as by default",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When Podnest looked last",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last look did not work. After that, Podnest looks less often",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GitPollState": {
+        "properties": {
+          "every_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "GithubForm": {
@@ -34589,6 +34682,124 @@
           }
         },
         "summary": "The content of a file"
+      }
+    },
+    "/services/{id}/git-poll": {
+      "get": {
+        "operationId": "read_git_poll",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitPoll"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether Podnest looks for new commits by itself, and how the last look went"
+      },
+      "put": {
+        "description": "For apps whose Git host cannot reach Podnest. All rules for pushes count here too.",
+        "operationId": "set_git_poll",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditGitPoll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_GitPollState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look for new commits every few minutes and deploy them, or not any more",
+        "x-podnest-action": "git_polls.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/github-workflow": {
