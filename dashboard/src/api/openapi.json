@@ -4249,6 +4249,17 @@
               "null"
             ]
           },
+          "bots": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteBots",
+                "description": "Replaces all of it. What is left out is off or empty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "compress": {
             "type": [
               "boolean",
@@ -4917,6 +4928,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots"
           },
           "compress": {
             "type": "boolean"
@@ -5733,6 +5747,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots"
           },
           "compress": {
             "type": "boolean"
@@ -14271,6 +14288,34 @@
         ],
         "type": "object"
       },
+      "SiteBots": {
+        "description": "A simple filter by names and paths. A bot that lies about its name gets through",
+        "properties": {
+          "ai": {
+            "description": "Those that collect pages to train AI, such as GPTBot",
+            "type": "boolean"
+          },
+          "names": {
+            "description": "Parts of the names of other programs, as they stand in `User-Agent`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "description": "Such as `/admin`, with all below it. Nobody gets there, not even people",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "probes": {
+            "description": "Known break-in tries, such as requests for `/.env`",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "SiteLogin": {
         "properties": {
           "username": {
@@ -14319,6 +14364,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots",
+            "description": "Which programs do not get in"
           },
           "compress": {
             "description": "Texts such as HTML, CSS and JSON get smaller on their way to visitors. Off at first, because\nwhere a page shows a secret next to text that somebody else wrote, its size can help to guess\nthe secret",
@@ -14374,7 +14423,8 @@
           "block_ips",
           "headers",
           "redirects",
-          "compress"
+          "compress",
+          "bots"
         ],
         "type": "object"
       },

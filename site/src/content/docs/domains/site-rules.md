@@ -12,6 +12,8 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
   somebody can try.
 - **IP addresses:** **Only let in** or **Keep out**, one address or range per line, such as
   `203.0.113.0/24`.
+- **Bots:** keep out programs that collect pages for AI, known break-in tries such as `/.env`, and
+  other bots by a part of their name. **Closed paths** are closed for everybody, with all below them.
 - **Redirects:** lead visitors of `/old` to `/new` or to `https://example.com/new`. `/old/*` covers
   everything below it, and `/new/*` keeps the rest of the path. The first that fits wins. **For good**
   (308) stays in people's browsers, so try it without first.
@@ -20,6 +22,12 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
 - **Headers:** added to every answer. A header on a domain wins over one here.
 - **Own pages:** your HTML for errors and maintenance, up to 64 KB. Programs still get what the app
   answers.
+
+**Bots:** this is a simple filter, not a full firewall. A bot that lies about its name gets through.
+AI search and assistants that a person sends still get in. Add their names if you do not want them.
+WordPress paths such as `/wp-login.php` are not on the list of break-in tries, because a WordPress site
+needs them. If your app is not WordPress, add them to the closed paths. The addresses of single deploys
+do not have this filter. If a service such as Cloudflare keeps copies of your pages, bots can get those.
 
 **Compression and secrets:** where a page shows a secret next to text that somebody else wrote, the size
 of the answer can help to guess the secret. So Podnest does not compress what another site asks for in

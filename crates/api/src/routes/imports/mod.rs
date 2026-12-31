@@ -27,7 +27,10 @@ use self::{
     coolify::{__path_from_coolify, from_coolify},
     dokploy::{__path_from_dokploy, from_dokploy},
 };
-use crate::{Answer, ApiError, AppState, Caller, Routes, routes::site_rules::SiteRedirect};
+use crate::{
+    Answer, ApiError, AppState, Caller, Routes,
+    routes::site_rules::{SiteBots, SiteRedirect},
+};
 
 /// For a build method that is newer than this code. It does not name the method, because the file or
 /// the server can say anything there, and notes stay in the audit log.
@@ -86,6 +89,8 @@ pub struct ImportedRules {
     pub redirects: Vec<SiteRedirect>,
     #[serde(default)]
     pub compress: bool,
+    #[serde(default)]
+    pub bots: SiteBots,
 }
 
 pub fn routes() -> Routes {

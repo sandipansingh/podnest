@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::areas::{
-    compose::Stack, crons::CronSpec, databases::Limits, services::SourceSpec, site_rules::Redirect,
+    compose::Stack,
+    crons::CronSpec,
+    databases::Limits,
+    services::SourceSpec,
+    site_rules::{Bots, Redirect},
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -95,6 +99,8 @@ pub struct FoundRules {
     pub redirects: Vec<Redirect>,
     #[serde(default)]
     pub compress: bool,
+    #[serde(default)]
+    pub bots: Bots,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

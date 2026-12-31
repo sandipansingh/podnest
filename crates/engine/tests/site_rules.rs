@@ -8,7 +8,7 @@ use std::{
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use podnest_actions::areas::site_rules::{ChangeSiteRules, Login, MAINTENANCE, Redirect};
+use podnest_actions::areas::site_rules::{Bots, ChangeSiteRules, Login, MAINTENANCE, Redirect};
 use podnest_core::Secret;
 use podnest_db::{
     entities::domains,
@@ -158,6 +158,7 @@ fn rules_hold_at_every_address() {
 
         a_password_is_needed(&shop).await;
         only_some_addresses_get_in(&shop).await;
+        bots_are_kept_out(&shop).await;
         own_headers_are_sent_as_typed(&shop).await;
         people_see_the_own_pages(&shop).await;
         answers_get_smaller_on_their_way(&shop).await;
@@ -341,6 +342,108 @@ async fn only_some_addresses_get_in(shop: &Shop<'_>) {
     assert_eq!((everywhere(), shop.everywhere().await), ([200, 200, 308], [403, 403, 403]));
     shop.rules(|rules| rules.block_ips = Some(vec![])).await;
     assert_eq!(shop.everywhere().await, [200, 200, 308]);
+}
+
+const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                       Chrome/140.0.0.0 Safari/537.36";
+
+async fn bots_are_kept_out(shop: &Shop<'_>) {
+    let ask = async |host: &str, agent: &str, path: &str| {
+        let ask = shop.world.ask("GET", host, path).header("user-agent", agent);
+        ask.send().await.unwrap().status().as_u16()
+    };
+    let gpt = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; \
+               +https://openai.com/gptbot)";
+    let tries = [
+        "/.env",
+        "/api/.env.local",
+        "/.git/config",
+        "/%2eenv",
+        "//.env",
+        "/x/../.ENV",
+        "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+    ];
+    assert_eq!(ask(OPEN[0], gpt, "/").await, 200, "it is off by default");
+    assert_eq!(ask(OPEN[0], BROWSER, tries[0]).await, 200);
+
+    let set = async |bots: Bots| shop.rules(|rules| rules.bots = Some(bots)).await;
+    set(Bots { ai: true, ..Bots::default() }).await;
+    for host in [OPEN[0], OPEN[1], REDIRECT] {
+        for agent in [gpt, "CCBot/2.0 (https://commoncrawl.org/faq/)", "claudebot"] {
+            assert_eq!(ask(host, agent, "/").await, 403, "{host} {agent}");
+        }
+    }
+    // So that it can read what the app has to say to it.
+    assert_eq!(ask(OPEN[0], gpt, "/robots.txt").await, 200);
+    // Search engines, and those that a person sends.
+    for agent in [
+        BROWSER,
+        "",
+        "Mozilla/5.0 (compatible; Googlebot/2.1)",
+        "ChatGPT-User/1.0",
+        "Claude-User/1.0",
+        "curl/8.0",
+    ] {
+        assert_eq!(ask(OPEN[0], agent, "/").await, 200, "{agent}");
+    }
+    assert_eq!(ask(OPEN[0], BROWSER, tries[0]).await, 200);
+
+    set(Bots { probes: true, ..Bots::default() }).await;
+    assert_eq!(ask(OPEN[0], gpt, "/").await, 200);
+    for path in tries {
+        let answer = shop.untidy(OPEN[1], path);
+        assert!(answer.starts_with("http/1.1 403"), "{path} {answer}");
+        assert!(answer.contains("cache-control: no-store"), "{answer}");
+    }
+    for path in [
+        "/",
+        "/env",
+        "/environment",
+        "/a.env",
+        "/me/shop/src/main/.env",
+        "/wp-login.php",
+        "/shop.git/config",
+        "/.well-known/security.txt",
+    ] {
+        assert_eq!(ask(OPEN[0], BROWSER, path).await, 200, "{path}");
+    }
+
+    let odd = "Bad.Bot (+{env.PATH}) [1]";
+    set(Bots {
+        names: vec![odd.into(), "Scraper".into()],
+        paths: vec!["/admin".into(), "/wp-login.php".into()],
+        ..Bots::default()
+    })
+    .await;
+    for agent in ["Mozilla/5.0 bad.bot (+{env.PATH}) [1]", "my-scraper/2"] {
+        assert_eq!(ask(OPEN[0], agent, "/").await, 403, "{agent}");
+    }
+    assert_eq!(ask(OPEN[0], "BadxBot (+{env.PATH}) [1]", "/").await, 200);
+    for path in ["/admin", "/admin/", "/Admin/users?a=1", "//admin", "/x/../admin", "/wp-login.php"]
+    {
+        let answer = shop.untidy(OPEN[0], path);
+        assert!(answer.starts_with("http/1.1 403"), "{path} {answer}");
+    }
+    for path in ["/administrator", "/x/admin", "/?/admin"] {
+        assert_eq!(ask(OPEN[0], BROWSER, path).await, 200, "{path}");
+    }
+
+    // Names that are as hard to compare as possible, and none of them is in what the visitor sends.
+    let hard = |n: usize| format!("{}{}c", if n % 2 == 0 { "a" } else { "b" }, "a".repeat(n));
+    set(Bots { names: (2..98).map(hard).collect(), ..Bots::default() }).await;
+    for (lines, signs, answer) in [(1, 900, 200), (1, 10_000, 403), (100, 99, 403)] {
+        let start = Instant::now();
+        let mut ask = shop.world.ask("GET", OPEN[0], "/");
+        for _ in 0..lines {
+            ask = ask.header("user-agent", "a".repeat(signs));
+        }
+        assert_eq!(ask.send().await.unwrap().status(), answer, "{lines} {signs}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{lines} {signs} {:?}", start.elapsed());
+    }
+    let real = format!("{BROWSER} {}", "x/1 ".repeat(100));
+    assert_eq!(ask(OPEN[0], &real, "/").await, 200);
+    set(Bots::default()).await;
+    assert_eq!(ask(OPEN[0], gpt, "/admin").await, 200);
 }
 
 async fn own_headers_are_sent_as_typed(shop: &Shop<'_>) {

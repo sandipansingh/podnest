@@ -407,6 +407,115 @@ async fn smaller_answers_are_a_choice_with_a_warning_that_undo_takes_back() {
     .await;
 }
 
+fn against(id: &str, bots: Bots) -> ChangeSiteRules {
+    ChangeSiteRules { bots: Some(bots), ..ChangeSiteRules::new(id) }
+}
+
+fn texts(all: &[&str]) -> Vec<String> {
+    all.iter().map(|&one| one.to_owned()).collect()
+}
+
+#[tokio::test]
+async fn bots_are_kept_out_also_of_a_copy_until_somebody_takes_it_back() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (id, to) = (app(&cx, &team, "shop").await, app(&cx, &team, "copy").await);
+        let own = Bots { probes: true, names: texts(&["CopyBot"]), ..Bots::default() };
+        act(&cx, &team.admin, against(&to, own)).await;
+        let bots = Bots {
+            ai: true,
+            probes: false,
+            names: texts(&[" AhrefsBot ", "ahrefsbot", "My Bot/1.0 (+x)"]),
+            paths: texts(&["/admin/*", "/admin", "/xmlrpc.php"]),
+        };
+        let event = act(&cx, &team.admin, against(&id, bots)).await.1;
+        let saved = rules(&cx, &id).await.bots;
+        assert!(saved.ai && !saved.probes);
+        assert_eq!(saved.names, ["AhrefsBot", "My Bot/1.0 (+x)"]);
+        assert_eq!(saved.paths, ["/admin", "/xmlrpc.php"]);
+
+        let tx = db.begin_write().await.unwrap();
+        copy(&cx, &tx, &id, &to).await.unwrap();
+        tx.commit().await.unwrap();
+        let copied = rules(&cx, &to).await.bots;
+        // What was closed only at the copy stays closed.
+        assert!(copied.ai && copied.probes);
+        assert_eq!(copied.names, ["AhrefsBot", "My Bot/1.0 (+x)", "CopyBot"]);
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert_eq!(rules(&cx, &id).await, Rules::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_name_or_path_that_would_keep_out_everybody_is_refused() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        let name = |text: &str| Bots { names: texts(&[text]), ..Bots::default() };
+        let path = |text: &str| Bots { paths: texts(&[text]), ..Bots::default() };
+        let mut wrong = Vec::new();
+        // The last ones are in what every browser sends, or what Podnest itself does.
+        for text in ["", "ab", "Bot\n1", "Böt", "Mozilla", "safari/", "KHTML", "CriOS", "Podnest"]
+        {
+            wrong.push(name(text));
+        }
+        for text in [
+            "",
+            "/",
+            "/*",
+            "admin",
+            "/a*",
+            "/*/a",
+            "/a?b=1",
+            "/a b",
+            "/{env.HOME}",
+            "/%61",
+            "//a",
+            "/a/../b",
+            "/./a",
+            "/.well-known",
+            "/.well-known/acme-challenge",
+            "/.Podnest/gate",
+        ] {
+            wrong.push(path(text));
+        }
+        let many: Vec<_> = (0..=MOST_BOTS).map(|n| format!("bot-{n}")).collect();
+        wrong.push(Bots { names: many.clone(), ..Bots::default() });
+        let many = many.iter().map(|one| format!("/{one}")).collect();
+        wrong.push(Bots { paths: many, ..Bots::default() });
+        wrong.push(name(&"a".repeat(101)));
+        for bots in wrong {
+            let shown = format!("{bots:?}");
+            let error = run(&cx, &team.owner, against(&id, bots)).await.unwrap_err();
+            let field = matches!(&error, Error::Invalid { field, .. } if field == "bots");
+            assert!(field, "{shown} {error:?}");
+        }
+        assert!(all(&cx).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_approves_is_told_that_a_path_is_closed_or_bots_come_back() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        let warnings = async |bots: Bots| {
+            let tx = cx.db.begin_write().await.unwrap();
+            against(&id, bots).preview(&tx).await.unwrap().warnings
+        };
+        let bots = Bots { ai: true, paths: texts(&["/admin"]), ..Bots::default() };
+        assert_eq!(warnings(bots.clone()).await, ["Nobody gets to /admin, not even people."]);
+        act(&cx, &team.admin, against(&id, bots.clone())).await;
+        assert!(warnings(bots).await.is_empty());
+        let fewer = ["Some bots, paths or break-in tries are no longer blocked."];
+        assert_eq!(warnings(Bots::default()).await, fewer);
+    })
+    .await;
+}
+
 /// Rows from before redirects existed must neither close the site nor stop an undo.
 #[tokio::test]
 async fn rules_from_an_older_version_still_count() {
@@ -417,12 +526,14 @@ async fn rules_from_an_older_version_still_count() {
         let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&id)));
         let row = row.one(cx.db.read()).await.unwrap().unwrap();
         let mut value = row.value.unwrap().0;
-        for new in ["redirects", "compress"] {
+        for new in ["redirects", "compress", "bots"] {
             value.as_object_mut().unwrap().remove(new).unwrap();
         }
         assert!(serde_json::from_value::<Shown>(value).unwrap().login.is_some());
         let described = Shown::default().describe();
-        assert!(described.get("redirects").or(described.get("compress")).is_none());
+        for new in ["redirects", "compress", "bots"] {
+            assert!(described.get(new).is_none(), "{new}");
+        }
     })
     .await;
 }

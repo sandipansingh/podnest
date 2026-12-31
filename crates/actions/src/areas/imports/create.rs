@@ -30,7 +30,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
-        site_rules::{ChangeSiteRules, Redirect},
+        site_rules::{Bots, ChangeSiteRules, Redirect},
         teams::limits,
         volumes::CreateVolume,
     },
@@ -85,6 +85,7 @@ pub struct ShownRules {
     pub pages: BTreeMap<String, usize>,
     pub redirects: Vec<Redirect>,
     pub compress: bool,
+    pub bots: Bots,
 }
 
 #[derive(Debug, Serialize)]
@@ -762,7 +763,7 @@ impl Walk<'_> {
         if *rules == FoundRules::default() {
             return Ok(());
         }
-        let FoundRules { pages, allow_ips, block_ips, headers, redirects, compress } =
+        let FoundRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
             rules.clone();
         let shown = ShownRules {
             allow_ips: allow_ips.clone(),
@@ -771,6 +772,7 @@ impl Walk<'_> {
             pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
             redirects: redirects.clone(),
             compress,
+            bots: bots.clone(),
         };
         let change = ChangeSiteRules {
             pages: Some(pages),
@@ -779,6 +781,7 @@ impl Walk<'_> {
             headers: Some(headers),
             redirects: Some(redirects),
             compress: Some(compress),
+            bots: Some(bots),
             ..ChangeSiteRules::new(service_id)
         };
         if let Err(error) = change.preview(self.tx).await {
