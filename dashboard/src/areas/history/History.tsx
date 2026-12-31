@@ -6,6 +6,7 @@ import { api, client } from '../../api/client'
 import type { AuditEvent } from '../../api/schema'
 import { Button, buttonLook, Load, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { DayField } from '../../ui/DayField'
 import { StateIcon } from '../../ui/State'
 import { Status } from '../../ui/Status'
 import { List, Row, Table, Tools } from '../../ui/Table'
@@ -150,7 +151,7 @@ function Filters({ onSearch }: { onSearch: (search: Search) => void }) {
     const timer = setTimeout(() => onSearch(readSearch(form)), 300)
     return () => clearTimeout(timer)
   }, [fields, onSearch])
-  const day = 'h-9 w-full min-w-0 rounded-sm border border-line bg-panel px-2 text-text'
+  const day = (name: 'from' | 'to') => (value: string) => setFields({ ...fields, [name]: value })
   return (
     <search>
       <Tools
@@ -176,12 +177,10 @@ function Filters({ onSearch }: { onSearch: (search: Search) => void }) {
           </Filter>
         )}
         <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:flex-nowrap">
-          <label className="flex min-w-0 flex-1 items-center gap-2 text-muted">
-            From <input type="date" className={day} value={fields.from} onChange={set('from')} />
-          </label>
-          <label className="flex min-w-0 flex-1 items-center gap-2 text-muted">
-            until <input type="date" className={day} value={fields.to} onChange={set('to')} />
-          </label>
+          <span className="text-muted">From</span>
+          <DayField label="From" value={fields.from} max={fields.to} choose={day('from')} />
+          <span className="text-muted">until</span>
+          <DayField label="Until" value={fields.to} min={fields.from} choose={day('to')} />
         </div>
         {Object.values(fields).some(Boolean) && (
           <Button look="quiet" onClick={() => setFields(NOTHING)}>
@@ -312,7 +311,7 @@ function Check() {
           title="Look for changed or missing records"
           about="Podnest can prove that nobody touched them. It reads the history of the whole install, so only the first team may do it."
         >
-          <output>
+          <output className="empty:absolute">
             {check.data?.ok && (
               <span className="flex items-center gap-2 text-live">
                 <StateIcon look="live" />
