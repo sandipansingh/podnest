@@ -6,8 +6,11 @@ import { Cabinet } from './Cabinet'
 import { lessMotion } from './motion'
 import { reaction } from './reaction'
 
-/** Waits a moment after signing in, so that people see that it worked. */
-export const welcome = () => new Promise<void>((done) => setTimeout(done, lessMotion() ? 0 : 900))
+/**
+ * Goes on a moment after signing in, so that people see that it worked. It returns nothing to wait
+ * for: a request only counts as done when its `onSuccess` is.
+ */
+export const welcome = (next: () => void) => void setTimeout(next, lessMotion() ? 0 : 900)
 
 type Props = {
   title: string
@@ -24,8 +27,8 @@ export function SignedOutFrame({ title, word, welcomes, children }: Props) {
   const { name: brand } = useBranding()
   const page = useRef<HTMLElement>(null)
   const [answer, forget] = useAnswer()
-  const { field, length, guest } = useTyping(page, forget)
-  const reacts = reaction({ word, field, length, status: answer })
+  const { field, typed, guest } = useTyping(page, forget)
+  const reacts = reaction({ word, field, typed, status: answer })
   return (
     <div className="signed-out relative grid min-h-dvh overflow-x-clip max-lg:grid-rows-[auto_1fr] lg:grid-cols-[minmax(440px,43fr)_57fr]">
       <div className="relative flex min-w-0 flex-col px-6 pt-7 pb-6 max-lg:order-2 sm:px-10 lg:py-9">
@@ -60,15 +63,15 @@ export function SignedOutFrame({ title, word, welcomes, children }: Props) {
   )
 }
 
-/** Which field is in use. Of a password, only the length is read, which the field shows too. */
-function useTyping(page: RefObject<HTMLElement | null>, typed: () => void) {
+/** Which field is in use. Of a password, it only says whether there is one. */
+function useTyping(page: RefObject<HTMLElement | null>, forget: () => void) {
   const [field, setField] = useState('')
-  const [length, setLength] = useState(0)
+  const [typed, setTyped] = useState(false)
   const [guest, setGuest] = useState('')
   const type = useEffectEvent(({ target }: Event) => {
-    typed()
+    forget()
     if (!(target instanceof HTMLInputElement)) return
-    if (target.name === 'password') setLength(target.value.length)
+    if (target.name === 'password') setTyped(target.value !== '')
     if (target.name === 'name') setGuest(target.value.trim().split(/\s/)[0] ?? '')
   })
   useEffect(() => {
@@ -89,17 +92,19 @@ function useTyping(page: RefObject<HTMLElement | null>, typed: () => void) {
       element.removeEventListener('input', type)
     }
   }, [page])
-  return { field, length, guest }
+  return { field, typed, guest }
 }
 
 /** What the server said to the last thing that was sent from this page, until someone types again. */
 function useAnswer() {
   const [begin] = useState(() => Date.now())
   const [seen, setSeen] = useState(0)
-  const last = useMutationState({ select: ({ state }) => state as MutationState }).at(-1)
-  const sent = last?.submittedAt ?? 0
-  const known = last && sent >= begin && sent > seen && last.status !== 'idle'
-  const status = known ? answerOf(last) : undefined
+  // Not the whole state: it also holds the password that was sent.
+  const last = useMutationState({
+    select: ({ state }) => ({ sent: state.submittedAt, status: answerOf(state as MutationState) }),
+  }).at(-1)
+  const sent = last?.sent ?? 0
+  const status = sent >= begin && sent > seen ? last?.status : undefined
   return [status, () => setSeen(sent)] as const
 }
 

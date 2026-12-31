@@ -44,10 +44,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
   })
   const join = api.useMutation('post', '/sign-in/invite', {
     // A full load, so that nothing of the time before stays in memory.
-    onSuccess: async () => {
-      await welcome()
-      window.location.replace('/teams')
-    },
+    onSuccess: () => welcome(() => window.location.replace('/teams')),
   })
   // The browser sends the token back to this page after signing in.
   const signIn = `/sign-in?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`
@@ -64,7 +61,10 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
               <>
                 <p className="text-muted">You are signed in as {person.name}.</p>
                 <Problem error={join.error} />
-                <Button disabled={join.isPending} onClick={() => join.mutate({ body: { token } })}>
+                <Button
+                  disabled={join.isPending || join.isSuccess}
+                  onClick={() => join.mutate({ body: { token } })}
+                >
                   Join
                 </Button>
               </>
@@ -87,6 +87,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
                 token={token}
                 email={invite.email}
                 pending={join.isPending}
+                done={join.isSuccess}
                 error={join.error}
                 send={(name, password) => join.mutate({ body: { token, name, password } })}
               />
@@ -137,6 +138,7 @@ function NewAccount(props: {
   token: string
   email: string
   pending: boolean
+  done: boolean
   error: unknown
   send: (name: string, password: string) => void
 }) {
@@ -174,10 +176,12 @@ function NewAccount(props: {
         error={wrong}
       />
       <Problem error={wrong} fields={['name', 'password']} />
-      <Submit pending={props.pending}>Create account and join</Submit>
+      <Submit pending={props.pending} done={props.done}>
+        Create account and join
+      </Submit>
       <OtherAccounts
         token={props.token}
-        disabled={props.pending}
+        disabled={props.pending || props.done}
         failed={setError}
         name={() => {
           const field = element.current?.elements.namedItem('name')

@@ -239,11 +239,12 @@ function useLife(root: React.RefObject<HTMLDivElement | null>, mood: Mood) {
       element.style.setProperty('--x', `${event.clientX - left}px`)
       element.style.setProperty('--y', `${event.clientY - top}px`)
     }
-    // Where the next letter comes, about.
+    // Where the next letter comes, about. For a password or a code, that would tell how long it is.
     const type = ({ target: field }: Event) => {
       if (!(field instanceof HTMLInputElement)) return
       const { left, top, width } = field.getBoundingClientRect()
-      target.x = left + 14 + Math.min(field.value.length * 7.5, width - 30)
+      const letters = ['password', 'code'].includes(field.name) ? 0 : field.value.length
+      target.x = left + 14 + Math.min(letters * 7.5, width - 30)
       target.y = top + 20
     }
     const touch = ({ target: over }: PointerEvent) => {
