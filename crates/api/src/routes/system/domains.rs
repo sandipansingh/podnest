@@ -32,6 +32,7 @@ pub struct PodnestDomains {
 }
 
 #[derive(Debug, Deserialize, ToSchema, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct NewPodnestDomains {
     /// Such as `deploy.example.com`.
     pub dashboard_domain: String,
