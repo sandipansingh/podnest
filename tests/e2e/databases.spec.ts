@@ -180,6 +180,7 @@ test('the list is searched, and a project opens the form with its place', async 
   expect(added.ok(), await added.text()).toBe(true)
   await page.goto(`${podnest.url}/projects/${project}`)
   await page.getByRole('link', { name: 'staging' }).click()
+  await page.getByRole('button', { name: 'More' }).click()
   await page.getByRole('link', { name: 'New database' }).click()
   await expect(page.getByLabel('Project').locator('option:checked')).toHaveText('Shop / staging')
 })

@@ -7,6 +7,8 @@ test('the settings have their own menu, with a way back', async ({ page, podnest
   await openSettings(page, 'Teams')
   await expect(page.getByRole('heading', { name: 'Teams', level: 1 })).toBeVisible()
   await expect(main).toBeHidden()
+  await openSettings(page, 'General')
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
 
   await page.getByRole('link', { name: 'Back to dashboard' }).click()
   await expect(main).toBeVisible()
