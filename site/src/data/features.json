@@ -10,7 +10,7 @@
       {
         "name": "Builds with Railpack, a Dockerfile, a static site or Nixpacks",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; not tried on real servers"
+        "proof": "Automatic tests in the repository; sample builds on x86-64 and ARM64"
       },
       {
         "name": "Build on your server or on GitHub's machines",
@@ -257,7 +257,7 @@
       {
         "name": "Heroku and Paketo buildpacks",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; not tried on real servers"
+        "proof": "Automatic tests in the repository; sample builds on x86-64 and ARM64"
       },
       {
         "name": "A preview for every pull request or branch, with a masked copy of the database",

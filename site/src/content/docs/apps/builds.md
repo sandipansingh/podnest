@@ -24,7 +24,9 @@ For a repository with several apps, set **Folder of the app**, such as `apps/web
 These three are **experimental**, from version 0.1.5-preview.2. They build on your own server only,
 not with **Build on GitHub**.
 
+- Sample builds with all three also passed on ARM machines.
 - The first Heroku build downloads about 0.5 GB, the first Paketo build about 1.7 GB (6 GB unpacked).
+  On ARM, Paketo needs about 13 GB of free disk.
 - Heroku and Paketo need lock files (such as `composer.lock`, or `requirements.txt` for Python), and
   often a `Procfile`.
 - Nixpacks gets no new versions from its makers, and has no Go 1.26.
