@@ -1,16 +1,15 @@
-import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Copy, Download } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { client } from '../../api/client'
 import type { Environment, Project } from '../../api/schema'
-import { Button, Problem } from '../../ui'
+import { Button } from '../../ui'
 import { Section } from '../../ui/Card'
 import { List, Row } from '../../ui/Table'
 import { useRefresh } from '../projects/data'
 import { CopyForm } from './CopyForm'
-import { fileName } from './plan'
+import { ExportForm } from './ExportForm'
 
 /** Copying and exporting a project, on its settings. */
 export function ProjectCopies({ project }: { project: Project }) {
@@ -85,35 +84,17 @@ export function CopyEnvironment(props: { environment: Environment; close: () => 
 }
 
 function Export({ project }: { project: Project }) {
-  const load = useMutation({
-    // Not kept, because env vars are in it.
-    gcTime: 0,
-    mutationFn: async () => {
-      const params = { path: { id: project.id } }
-      const { data } = await client.GET('/projects/{id}/export', { params })
-      save(fileName(project.name), JSON.stringify(data, null, 2))
-    },
-  })
+  const [open, setOpen] = useState(false)
   return (
     <Row
       title="Export this project"
-      about="A file to import on another Podnest. The values of secret env vars are not in it, and neither are data and domains."
+      about="For another Podnest, or as Docker Compose files that run without Podnest."
     >
-      <Button look="plain" disabled={load.isPending} onClick={() => load.mutate()}>
+      <Button look="plain" onClick={() => setOpen(true)}>
         <Download size={16} />
-        Download file
+        Export project
       </Button>
-      <Problem error={load.error} />
+      {open && <ExportForm project={project} close={() => setOpen(false)} />}
     </Row>
   )
-}
-
-function save(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  // Safari still reads it for a moment.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }

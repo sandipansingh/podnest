@@ -155,7 +155,9 @@ test('a project is exported and imported', async ({ page, podnest }) => {
   await page.getByRole('link', { name: 'Shop' }).click()
   await tab(page, 'Settings').click()
   const started = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download file' }).click()
+  await page.getByRole('button', { name: 'Export project' }).click()
+  const form = page.getByRole('dialog', { name: 'Export Shop' })
+  await form.getByRole('button', { name: 'Download' }).click()
   const download = await started
   expect(download.suggestedFilename()).toBe('shop.podnest.json')
   const path = await download.path()
@@ -204,4 +206,52 @@ test('a project is exported and imported', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Import project' }).click()
   await expect(title(page, 'Second')).toBeVisible()
   await expect(page.getByRole('row').getByRole('link', { name: 'Web', exact: true })).toBeVisible()
+})
+
+test('a project is exported as Docker Compose files, with its secrets only after a yes', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page, 'Shop')
+  const api = `${podnest.url}/api/v1`
+  const places = await (await page.request.get(`${api}/environments`)).json()
+  const made = await page.request.post(`${api}/services`, {
+    data: {
+      environment_id: places.items[0].id,
+      kind: 'database',
+      name: 'Shop DB',
+      database: { engine: 'postgres', password: 'correct-horse-battery' },
+    },
+  })
+  expect(made.ok(), await made.text()).toBe(true)
+  await tab(page, 'Settings').click()
+
+  const form = page.getByRole('dialog', { name: 'Export Shop', exact: true })
+  const secrets = form.getByLabel('Include passwords and other secret values')
+  const exported = async (withSecrets: boolean) => {
+    await page.getByRole('button', { name: 'Export project' }).click()
+    await expect(secrets).toBeHidden()
+    await form.getByLabel('Without Podnest, with Docker Compose').check()
+    await expect(secrets).not.toBeChecked()
+    await secrets.setChecked(withSecrets)
+    await form.getByRole('button', { name: 'Download' }).click()
+    const name = withSecrets ? 'Export Shop with its secret values?' : 'Export Shop?'
+    const question = page.getByRole('dialog', { name, exact: true })
+    await expect(question).toContainText(withSecrets ? 'Keep them private.' : 'Compose projects')
+    const started = page.waitForEvent('download')
+    await question.getByRole('button', { name: 'Download files' }).click()
+    const download = await started
+    expect(download.suggestedFilename()).toBe('shop.zip')
+    await expect(form).toBeHidden()
+    // The texts are not compressed, so they can be read as they are.
+    return readFile(await download.path(), 'utf8')
+  }
+
+  const files = await exported(false)
+  expect(files).toContain('shop/production/compose.yaml')
+  expect(files).toContain('shop/README.md')
+  expect(files).toContain('SHOP_DB_PASSWORD')
+  expect(files).not.toContain('correct-horse-battery')
+  expect(await exported(true)).toContain('correct-horse-battery')
 })
