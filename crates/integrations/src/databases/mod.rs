@@ -17,6 +17,12 @@ pub trait DatabaseEngine: Send + Sync {
 
     fn port(&self) -> u16;
 
+    /// Where it answers with TLS when `DbSpec::tls` is set. Only this port is ever opened to the
+    /// internet for a database with TLS.
+    fn tls_port(&self) -> u16 {
+        self.port()
+    }
+
     /// Whether apps can connect with TLS when `DbSpec::tls` is set.
     fn supports_tls(&self) -> bool;
 

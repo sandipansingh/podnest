@@ -14,7 +14,7 @@ React, built into plain files that `podnest-server web` sends. `make dev` runs i
 - **Before something risky** show `<Confirm>`, and after a change call `offerUndo('My Shop was
 deleted.', answer)`. Both are in `src/ui/changes.tsx`.
 - **A tab on the page of an app or project:** export `tab` from `app-tab.tsx` or `project-tab.tsx` in
-  the area's folder. The type is in `src/areas/projects/tabs.ts`.
+  the area's folder. The type is in `src/areas/projects/tabs.tsx`.
 - **Colors and fonts:** only the names in `design/tokens.css`, such as `bg-panel` and `text-muted`.
   Color is only for a status, together with its word.
 - **No code or fonts from other sites.** The page's content policy blocks them, and also code or
