@@ -43,7 +43,7 @@ impl Default for Places {
             run: "/run/caddy".into(),
             data: "/var/lib/podnest/caddy".into(),
             gate: "/run/podnest-gate".into(),
-            web: "podnest-web.podnest_database:3000".into(),
+            web: "podnest-web.podnest-system_database:3000".into(),
             ports: "-p 80:80 -p 443:443 -p 443:443/udp".into(),
             check_ports: "80 443".into(),
         }
