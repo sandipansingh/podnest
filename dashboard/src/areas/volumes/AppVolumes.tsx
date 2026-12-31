@@ -70,7 +70,7 @@ function Restart({ close, ...props }: Props & { close: () => void }) {
         <output>The app gets the change with its next deploy or restart.</output>
         {can('services.restart', placeOf(props)) && !props.app.stopped && (
           <Button
-            look="plain"
+            look="warn-soft"
             disabled={restart.isPending}
             onClick={() => restart.mutate({ params: { path: { id: props.app.id } } })}
           >
@@ -116,13 +116,18 @@ function Row({ item, done, ...props }: Props & { item: Volume; done: () => void 
           </Button>
         )}
         {can('volumes.delete', place) && (
-          <Button look="plain" aria-label={`Delete ${item.name}`} onClick={() => setOpen('delete')}>
+          <Button
+            look="danger-soft"
+            aria-label={`Delete ${item.name}`}
+            onClick={() => setOpen('delete')}
+          >
             Delete
           </Button>
         )}
       </div>
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete ${item.name}?`}
           action="Delete volume"
           pending={remove.isPending}

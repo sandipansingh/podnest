@@ -46,7 +46,7 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
                 }
               >
                 {mayChange && (
-                  <Button look="plain" onClick={() => setAsking(true)}>
+                  <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                     {on ? 'Switch the gate off' : 'Switch the gate on'}
                   </Button>
                 )}
@@ -54,6 +54,7 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
             </List>
             {asking && (
               <Confirm
+                look={on ? 'warn' : 'go'}
                 title={
                   on ? `Let everyone open ${app.name}?` : `Let only your team open ${app.name}?`
                 }

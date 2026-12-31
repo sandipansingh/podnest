@@ -171,6 +171,7 @@ function Actions(props: Props) {
       )}
       {can('deploys.create', placeOf(props)) && (
         <Button
+          look="go"
           disabled={deploy.isPending}
           onClick={() => deploy.mutate({ params: { path: { id: service.id } }, body: {} })}
         >
@@ -363,22 +364,23 @@ function Power(props: Props) {
     <div className="flex flex-wrap items-center gap-2">
       <Problem error={start.error} />
       {stopped && can('services.update', place) && (
-        <Button look="plain" disabled={start.isPending} onClick={() => start.mutate(path)}>
+        <Button look="go-soft" disabled={start.isPending} onClick={() => start.mutate(path)}>
           Start
         </Button>
       )}
       {!stopped && can('services.restart', place) && (
-        <Button look="plain" onClick={() => setAsking('restart')}>
+        <Button look="warn-soft" onClick={() => setAsking('restart')}>
           Restart
         </Button>
       )}
       {!stopped && can('services.update', place) && (
-        <Button look="plain" onClick={() => setAsking('stop')}>
+        <Button look="warn-soft" onClick={() => setAsking('stop')}>
           Stop
         </Button>
       )}
       {asking && (
         <Confirm
+          look="warn"
           title={`${asking === 'stop' ? 'Stop' : 'Restart'} ${service.name}?`}
           action={asking === 'stop' ? 'Stop project' : 'Restart project'}
           pending={chosen.isPending}

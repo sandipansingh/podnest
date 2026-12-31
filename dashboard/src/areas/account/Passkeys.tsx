@@ -123,11 +123,12 @@ function One({ passkey }: { passkey: Passkey }) {
         )
       }
     >
-      <Button look="plain" aria-label={`Remove ${name}`} onClick={() => setAsking(true)}>
+      <Button look="danger-soft" aria-label={`Remove ${name}`} onClick={() => setAsking(true)}>
         Remove
       </Button>
       {asking && (
         <Confirm
+          look="danger"
           title={`Remove the passkey ${name}?`}
           action="Remove passkey"
           pending={remove.isPending}

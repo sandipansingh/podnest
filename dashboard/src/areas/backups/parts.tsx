@@ -123,11 +123,22 @@ export function More({ label, children }: { label: string; children: ReactNode }
   )
 }
 
-export function MoreItem({ onClick, ...props }: ComponentProps<'button'>) {
+/** `danger` for a delete, as with `Button`. */
+export function MoreItem({
+  look,
+  onClick,
+  ...props
+}: ComponentProps<'button'> & { look?: 'danger' | 'warn' }) {
+  const color =
+    look === 'danger'
+      ? 'text-failed hover:bg-failed-bg'
+      : look === 'warn'
+        ? 'text-building hover:bg-building-bg'
+        : 'hover:bg-selected'
   return (
     <button
       type="button"
-      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-left -outline-offset-2 transition-colors hover:bg-selected"
+      className={`flex w-full cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-left -outline-offset-2 transition-colors ${color}`}
       onClick={(event) => {
         event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
         onClick?.(event)

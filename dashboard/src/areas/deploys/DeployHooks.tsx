@@ -113,7 +113,7 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
       </div>
       {mayDelete && (
         <Button
-          look="plain"
+          look="danger-soft"
           aria-label={`Delete the deploy hook ${hook.name}`}
           onClick={() => setAsking(true)}
         >
@@ -122,6 +122,7 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
       )}
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the deploy hook ${hook.name}?`}
           action="Delete deploy hook"
           pending={remove.isPending}

@@ -168,12 +168,13 @@ function Delete({ service }: { service: Service }) {
         title="Delete this Compose project"
         about="All its services stop, and its addresses no longer answer."
       >
-        <Button look="plain" onClick={() => setAsking(true)}>
+        <Button look="danger" onClick={() => setAsking(true)}>
           Delete Compose project
         </Button>
       </Row>
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the Compose project ${service.name}?`}
           action="Delete Compose project"
           pending={remove.isPending}

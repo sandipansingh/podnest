@@ -18,6 +18,12 @@
   --color-button: var(--button);
   --color-button-text: var(--button-text);
   --color-focus: var(--focus);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-go: var(--go);
+  --color-go-text: var(--go-text);
   --color-live: var(--live);
   --color-live-bg: var(--live-bg);
   --color-building: var(--building);

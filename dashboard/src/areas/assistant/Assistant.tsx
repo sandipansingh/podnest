@@ -153,7 +153,7 @@ function SwitchOn({ team_id }: { team_id: string }) {
           error={error}
         />
         <Problem error={error} fields={['url', 'model', 'key']} />
-        <Button type="submit" className="self-start" disabled={save.isPending}>
+        <Button look="go" type="submit" className="self-start" disabled={save.isPending}>
           Switch on
         </Button>
       </form>
@@ -201,12 +201,13 @@ function Account(props: { state: State; team_id: string; mayChange: boolean }) {
         </div>
       </dl>
       {props.mayChange && (
-        <Button look="plain" className="self-start" onClick={() => setAsking(true)}>
+        <Button look="warn-soft" className="self-start" onClick={() => setAsking(true)}>
           Switch off
         </Button>
       )}
       {asking && (
         <Confirm
+          look="warn"
           title="Switch the assistant off?"
           action="Switch off"
           pending={off.isPending}

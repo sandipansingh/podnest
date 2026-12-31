@@ -1,6 +1,6 @@
 import { Copy as CopyIcon, Check } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { Button, Panel, Problem } from '../../ui'
+import { Button, Panel, Problem, type Strong } from '../../ui'
 import { type Look, Status } from '../../ui/Status'
 import { Window } from '../../ui/Window'
 import type { State } from './data'
@@ -84,6 +84,7 @@ export function Ask(props: {
   title: string
   /** The button that does it. */
   action: string
+  look?: Strong
   pending: boolean
   error: unknown
   /** The names of its fields, which show their own problems. */
@@ -107,7 +108,7 @@ export function Ask(props: {
           <Button look="plain" onClick={props.close}>
             Cancel
           </Button>
-          <Button type="submit" disabled={props.pending}>
+          <Button look={props.look} type="submit" disabled={props.pending}>
             {props.action}
           </Button>
         </div>
