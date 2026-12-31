@@ -116,6 +116,8 @@ test('a database whose image is still coming says so, and the page follows it', 
 }) => {
   await start(page, podnest)
   await create(page)
+  // Leaving the page earlier would stop the request that makes it.
+  await expect(page.getByRole('link', { name: 'Open the database' })).toBeVisible()
   let state = 'downloading'
   await page.route(/\/api\/v1\/services(\/svc_\w+)?(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.continue()

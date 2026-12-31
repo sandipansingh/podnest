@@ -139,17 +139,27 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
   )
 }
 
-export function GitFields({ source, error }: { source?: SourceSpec; error: unknown }) {
+type GitProps = { source?: SourceSpec; error: unknown; branches?: string[] }
+
+export function GitFields({ source, error, branches = [] }: GitProps) {
   return (
     <>
       <Field
         label="Branch"
         name="branch"
+        list="branches"
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
+      <datalist id="branches">
+        {branches.map((branch) => (
+          <option key={branch} value={branch}>
+            {branch}
+          </option>
+        ))}
+      </datalist>
       <Field
         label="Folder of the app"
         name="root_dir"
