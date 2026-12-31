@@ -1,15 +1,17 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, type UseQueryResult } from '@tanstack/react-query'
+import { Check, ChevronRight, GitBranch, Rocket } from 'lucide-react'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
 import type { Connection, Environment, Project, SourceSpec } from '../../api/schema'
-import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
-import { Check, Select, TextArea } from '../../ui/fields'
+import { Button, buttonLook, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
+import { Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
 import { type Created, createApp, type Plan } from './create'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
+import { FieldGroup, Pick } from './parts'
 import { type Form, formOf, settingsOf } from './settings'
 import { connectedSource, gitSource } from './source'
 import { Trail } from './tabs'
@@ -33,7 +35,7 @@ export default function NewApp() {
             title="New app"
             about={
               <>
-                Several services in one file?{' '}
+                From your code or a finished image to a live address. Several services in one file?{' '}
                 <Link to={`/compose/new/${inside.id}`} className="underline">
                   Make a Compose project
                 </Link>
@@ -150,10 +152,10 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   if (made?.failed) {
     return (
       <Panel>
-        <div className="flex flex-col items-start gap-3">
+        <div className="flex flex-col items-start gap-4">
           <p>The app was created, but {made.failed} did not work.</p>
           <Problem error={made.problem} />
-          <Link to={appPage(made.id)} className="underline">
+          <Link to={appPage(made.id)} className={buttonLook('plain')}>
             Open the app
           </Link>
         </div>
@@ -170,124 +172,203 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   )
   const fields = ['name', 'repo', ...MORE]
   return (
-    <form className="flex max-w-lg flex-col gap-4" onSubmit={send}>
-      <Field label="Name" name="name" required error={create.error} />
-      {environments.length > 1 && (
-        <Select label="Environment" name="environment_id">
-          {environments.map((environment) => (
-            <option key={environment.id} value={environment.id}>
-              {environment.name}
-            </option>
-          ))}
-        </Select>
-      )}
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1">Where it comes from</legend>
-        <Check
-          type="radio"
-          name="kind"
-          label="Git repository"
-          checked={kind === 'git'}
-          onChange={() => setKind('git')}
-        />
-        <Check
-          type="radio"
-          name="kind"
-          label="Docker image"
-          checked={kind === 'image'}
-          onChange={() => setKind('image')}
-        />
-      </fieldset>
-
-      {kind === 'image' ? (
-        <Field
-          key="image"
-          label="Image"
-          name="repo"
-          required
-          autoCapitalize="none"
-          placeholder="nginx:1.29"
-          error={create.error}
-        />
-      ) : (
-        <>
-          <Account
-            project={project}
-            here={`/projects/${project.id}/new-app`}
-            connections={usable ?? []}
-            chosen={connection?.id ?? ''}
-            choose={setConnectionId}
-          />
-          <Field
-            key="repo"
-            label="Repository"
-            name="repo"
-            required
-            value={repo}
-            onChange={(event) => setRepo(event.target.value)}
-            autoCapitalize="none"
-            list="repos"
-            placeholder="https://github.com/owner/name"
-            hint={
-              connection
-                ? 'Git submodules must be public.'
-                : 'An address, or owner/name for GitHub.'
-            }
-            error={create.error}
-          />
-          <datalist id="repos">
-            {repos.data?.items.map((one) => (
-              <option key={one.name} value={one.name}>
-                {one.name}
-              </option>
-            ))}
-          </datalist>
-        </>
-      )}
-
-      <details
-        open={more}
-        onToggle={(event) => setMore(event.currentTarget.open)}
-        // A field that is wrong must not stay hidden.
-        onInvalidCapture={() => setMore(true)}
-      >
-        <summary className="cursor-pointer">More settings</summary>
-        <div className="mt-4 flex flex-col gap-4">
-          {kind === 'git' && (
-            <GitFields
-              error={create.error}
-              branches={(known && branches.data?.items.map((one) => one.name)) || []}
+    <form
+      className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]"
+      onSubmit={send}
+    >
+      <div className="flex min-w-0 flex-col gap-6">
+        <fieldset className="min-w-0">
+          <legend className="mb-3 font-medium">Where it comes from</legend>
+          <div className="grid gap-4 max-md:gap-2 md:grid-cols-2">
+            <Pick
+              name="kind"
+              mark="github"
+              title="Git repository"
+              about="GitHub, or any other Git host"
+              checked={kind === 'git'}
+              choose={() => setKind('git')}
             />
-          )}
-          <AppFields error={create.error} builds={kind === 'git'} />
-        </div>
-      </details>
+            <Pick
+              name="kind"
+              mark="image"
+              title="Docker image"
+              about="It is built already"
+              checked={kind === 'image'}
+              choose={() => setKind('image')}
+            />
+          </div>
+        </fieldset>
 
-      {mayAddVars && (
-        <TextArea
-          label="Env vars"
-          name="env"
-          placeholder="NAME=value"
-          hint="One on each line, or the text of a .env file. They are saved as secrets."
-        />
-      )}
-      {envProblem && <Problem error={new Error(envProblem)} />}
-      <p className="text-muted">
-        Files that the app writes to its own disk are lost with the next deploy.
-      </p>
-      <Problem error={create.error} fields={fields} />
-      <div className="flex flex-wrap gap-2">
-        {mayDeploy && (
-          <Button type="submit" disabled={create.isPending}>
-            Create and deploy
-          </Button>
+        <Panel>
+          {kind === 'image' ? (
+            <Field
+              key="image"
+              label="Image"
+              name="repo"
+              required
+              autoCapitalize="none"
+              placeholder="nginx:1.29"
+              error={create.error}
+            />
+          ) : (
+            <div className="flex flex-col gap-5">
+              <Account
+                project={project}
+                here={`/projects/${project.id}/new-app`}
+                connections={usable ?? []}
+                chosen={connection?.id ?? ''}
+                choose={setConnectionId}
+              />
+              <Field
+                key="repo"
+                label="Repository"
+                name="repo"
+                required
+                value={repo}
+                onChange={(event) => setRepo(event.target.value)}
+                autoCapitalize="none"
+                autoComplete="off"
+                placeholder={connection ? 'Find a repository' : 'https://github.com/owner/name'}
+                hint={
+                  connection
+                    ? 'Git submodules must be public.'
+                    : 'An address, or owner/name for GitHub.'
+                }
+                error={create.error}
+              />
+              {connection && <Repos query={repos} written={repo} choose={setRepo} />}
+            </div>
+          )}
+        </Panel>
+
+        {mayAddVars && (
+          <Panel>
+            <TextArea
+              label="Env vars"
+              name="env"
+              placeholder="NAME=value"
+              hint="One on each line, or the text of a .env file. They are saved as secrets."
+            />
+            {envProblem && <Problem error={new Error(envProblem)} />}
+          </Panel>
         )}
-        <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
-          Create without deploying
-        </Button>
+
+        <details
+          open={more}
+          onToggle={(event) => setMore(event.currentTarget.open)}
+          // A field that is wrong must not stay hidden.
+          onInvalidCapture={() => setMore(true)}
+          className="group"
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg border border-line bg-panel px-5 py-3 transition-colors hover:bg-raised">
+            <ChevronRight size={16} className="text-muted group-open:rotate-90" />
+            <span className="font-medium">More settings</span>
+            <span className="text-muted max-md:hidden">Build, start and limits</span>
+          </summary>
+          <div className="mt-6 flex flex-col gap-6">
+            {kind === 'git' && (
+              <FieldGroup title="Code">
+                <GitFields
+                  error={create.error}
+                  branches={(known && branches.data?.items.map((one) => one.name)) || []}
+                />
+              </FieldGroup>
+            )}
+            <AppFields error={create.error} builds={kind === 'git'} />
+          </div>
+        </details>
+      </div>
+
+      <div className="lg:sticky lg:top-20">
+        <Panel>
+          <div className="flex flex-col gap-5">
+            <Field
+              label="Name"
+              name="name"
+              required
+              placeholder="Web"
+              hint="It is also the start of its address."
+              error={create.error}
+            />
+            {environments.length > 1 && (
+              <Select label="Environment" name="environment_id">
+                {environments.map((environment) => (
+                  <option key={environment.id} value={environment.id}>
+                    {environment.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <p className="text-muted">
+              Files that the app writes to its own disk are lost with the next deploy. Add a volume
+              to keep them.
+            </p>
+            <Problem error={create.error} fields={fields} />
+            <div className="flex flex-col gap-2 border-t border-line pt-5">
+              {mayDeploy && (
+                <Button type="submit" disabled={create.isPending}>
+                  <Rocket size={16} />
+                  Create and deploy
+                </Button>
+              )}
+              <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
+                Create without deploying
+              </Button>
+            </div>
+          </div>
+        </Panel>
       </div>
     </form>
+  )
+}
+
+/** So many fit without a second bar to scroll. */
+const SHOWN = 6
+
+/** What the connection can read, by what is written in the field above. */
+function Repos(props: {
+  query: UseQueryResult<{ items: { name: string }[] }>
+  written: string
+  choose: (name: string) => void
+}) {
+  const wanted = props.written.trim().toLowerCase()
+  return (
+    <Load query={props.query}>
+      {({ items }) => {
+        const found = items.filter(({ name }) => name.toLowerCase().includes(wanted))
+        if (found.length === 0) {
+          return <p className="text-muted">The connection shows no repository with this name.</p>
+        }
+        return (
+          <>
+            <ul
+              aria-label="Repositories"
+              className="divide-y divide-line overflow-hidden rounded-md border border-line"
+            >
+              {found.slice(0, SHOWN).map(({ name }) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    aria-pressed={name === props.written}
+                    className="flex w-full cursor-pointer items-center gap-3 bg-raised px-4 py-3 text-left font-medium wrap-anywhere transition-colors hover:bg-selected aria-pressed:bg-selected"
+                    onClick={() => props.choose(name)}
+                  >
+                    <GitBranch size={16} className="shrink-0 text-muted" />
+                    <span className="min-w-0 flex-1">{name}</span>
+                    {name === props.written && <Check size={16} />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {found.length > SHOWN && (
+              <p className="text-muted">
+                And {found.length - SHOWN} more. Write a part of the name to find one.
+              </p>
+            )}
+          </>
+        )
+      }}
+    </Load>
   )
 }
 
@@ -304,9 +385,10 @@ type AccountProps = {
 export function Account({ project, here, connections, chosen, choose }: AccountProps) {
   const can = useCan()
   const github = connections.some((one) => one.provider === 'github')
+  const mayConnect = !github && can('connections.create', { team_id: project.team_id })
   return (
     <>
-      {connections.length > 0 ? (
+      {connections.length > 0 && (
         <Select
           label="Read it with"
           value={chosen}
@@ -319,19 +401,27 @@ export function Account({ project, here, connections, chosen, choose }: AccountP
             </option>
           ))}
         </Select>
-      ) : (
-        <p className="text-muted">
-          A public repository works right away. A private one needs a connection to its Git host.
-        </p>
       )}
-      {!github && can('connections.create', { team_id: project.team_id }) && (
-        <Link
-          to="/connect"
-          search={{ team: project.team_id, next: here }}
-          className="self-start underline"
-        >
-          Connect GitHub
-        </Link>
+      {(mayConnect || connections.length === 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-md border border-line bg-raised px-4 py-3">
+          <div>
+            <p className="font-medium">Is it private?</p>
+            <p className="text-muted">
+              {mayConnect
+                ? 'Connect GitHub, and choose what Podnest may read.'
+                : 'An Owner of the team can connect its Git host.'}
+            </p>
+          </div>
+          {mayConnect && (
+            <Link
+              to="/connect"
+              search={{ team: project.team_id, next: here }}
+              className={buttonLook('plain')}
+            >
+              Connect GitHub
+            </Link>
+          )}
+        </div>
       )}
     </>
   )

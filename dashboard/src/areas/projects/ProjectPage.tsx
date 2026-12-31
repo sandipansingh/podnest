@@ -9,6 +9,7 @@ import { Status } from '../../ui/Status'
 import { Tabs } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
 import { type Item, places } from '../map/facts'
+import { ChosenInView } from './parts'
 import { projectTabs, Trail } from './tabs'
 
 const ProjectMap = lazy(() => import('../map/ProjectMap'))
@@ -83,33 +84,36 @@ function Page({ project, data }: { project: Project; data: Data }) {
           </>
         }
       >
-        <Tabs
-          label="Parts"
-          tabs={[
-            ...all.map(({ id, name }, i) => ({
-              to: base,
-              search: i === 0 ? {} : { environment: id },
-              active: path === undefined && id === place?.id,
-              title: name,
-              icon: i === 0 ? Globe : GitBranch,
-            })),
-            ...projectTabs.map((one) => ({
-              to: `${base}/${one.path}`,
-              title: one.title,
-              ...(one.path === 'settings' && { icon: Settings }),
-            })),
-          ]}
-        >
-          {mayAddEnvironment && (
-            <Link
-              to={`${base}/settings`}
-              className="flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap text-muted transition-colors hover:bg-raised hover:text-text"
-            >
-              <Plus size={16} />
-              New environment
-            </Link>
-          )}
-        </Tabs>
+        <ChosenInView chosen={`${path} ${place?.id}`}>
+          <Tabs
+            label="Parts"
+            tabs={[
+              ...all.map(({ id, name }, i) => ({
+                to: base,
+                search: i === 0 ? {} : { environment: id },
+                active: path === undefined && id === place?.id,
+                title: name,
+                icon: i === 0 ? Globe : GitBranch,
+              })),
+              ...projectTabs.map((one) => ({
+                to: `${base}/${one.path}`,
+                title: one.title,
+                ...(one.path === 'settings' && { icon: Settings }),
+              })),
+            ]}
+          >
+            {mayAddEnvironment && (
+              <Link
+                to={`${base}/settings`}
+                search={{ new: 'environment' }}
+                className="flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap text-muted transition-colors hover:bg-raised hover:text-text"
+              >
+                <Plus size={16} />
+                New environment
+              </Link>
+            )}
+          </Tabs>
+        </ChosenInView>
         {path === undefined && place ? (
           <ProjectMap key={place.id} project={project} place={place} />
         ) : tab ? (
