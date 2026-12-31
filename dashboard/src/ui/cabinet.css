@@ -158,16 +158,18 @@
 }
 .signed-out main input {
   background: #ffffff0a !important;
-  border-color: #343434 !important;
   transition:
     border-color 0.2s,
     background 0.2s;
 }
-.signed-out main input:hover:not(:focus) {
+.signed-out main input:not([aria-invalid='true']) {
+  border-color: #343434 !important;
+}
+.signed-out main input:hover:not(:focus, [aria-invalid='true']) {
   border-color: #454545 !important;
 }
 .signed-out main input:focus {
-  background: #ffffff0f !important;
+  background: #ffffff14 !important;
 }
 .signed-out main label {
   font-size: 13px;

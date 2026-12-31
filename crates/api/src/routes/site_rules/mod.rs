@@ -55,6 +55,10 @@ pub struct SiteRules {
     pub headers: BTreeMap<String, String>,
     /// Lead the visitors of a path to another place. The first that fits wins
     pub redirects: Vec<SiteRedirect>,
+    /// Texts such as HTML, CSS and JSON get smaller on their way to visitors. Off at first, because
+    /// where a page shows a secret next to text that somebody else wrote, its size can help to guess
+    /// the secret
+    pub compress: bool,
     /// Empty if visitors need no password
     pub login: Option<SiteLogin>,
 }
@@ -98,6 +102,7 @@ pub struct EditSiteRules {
     pub block_ips: Option<Vec<String>>,
     pub headers: Option<BTreeMap<String, String>>,
     pub redirects: Option<Vec<SiteRedirect>>,
+    pub compress: Option<bool>,
     /// `null` lets people in without a password
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<NewSiteLogin>)]
@@ -134,6 +139,7 @@ async fn read(
         block_ips: rules.block_ips,
         headers: rules.headers,
         redirects: rules.redirects.into_iter().map(Into::into).collect(),
+        compress: rules.compress,
         login: rules.login.map(|login| SiteLogin { username: login.username }),
     }))
 }
@@ -156,6 +162,7 @@ async fn change(
     action.block_ips = edit.block_ips;
     action.headers = edit.headers;
     action.redirects = edit.redirects.map(|all| all.into_iter().map(Into::into).collect());
+    action.compress = edit.compress;
     action.login = match edit.login {
         None => None,
         Some(None) => Some(None),

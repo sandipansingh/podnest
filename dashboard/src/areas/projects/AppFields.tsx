@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select, TextArea } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
@@ -10,7 +11,12 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'stage',
+  'install_command',
+  'build_command',
+  'output_dir',
   'patch',
+  'reach',
   'start_command',
   'before_live_command',
   'port',
@@ -36,11 +42,12 @@ type Props = {
 /** How an app is built and run. `settingsOf` reads what was written. */
 export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
+  const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
-          <Build build={settings.build ?? { method: 'auto' }} error={error} />
+          <Build settings={settings} error={error} />
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
           </div>
@@ -56,6 +63,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
+        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
         <Field
           label="Start command"
           name="start_command"
@@ -70,26 +78,44 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
           error={error}
         />
+        {reach === 'nobody' ? (
+          <>
+            {/* They mean nothing now, and stay for a later change of mind. */}
+            <input type="hidden" name="port" value={settings.port ?? ''} />
+            <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+          </>
+        ) : (
+          <>
+            <Field
+              label="Port"
+              name="port"
+              type="number"
+              min={1}
+              max={65535}
+              defaultValue={settings.port ?? ''}
+              hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
+              error={error}
+            />
+            <Field
+              label="Health check path"
+              name="health_path"
+              required
+              defaultValue={settings.health_path ?? '/'}
+              hint={
+                reach === 'private'
+                  ? 'A deploy goes live when this address answers without a server error, or when the port is open and does not speak HTTP.'
+                  : 'A deploy goes live when this address answers without a server error.'
+              }
+              error={error}
+            />
+          </>
+        )}
         <Field
-          label="Port"
-          name="port"
-          type="number"
-          min={1}
-          max={65535}
-          defaultValue={settings.port ?? ''}
-          hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
-          error={error}
-        />
-        <Field
-          label="Health check path"
-          name="health_path"
-          required
-          defaultValue={settings.health_path ?? '/'}
-          hint="A deploy goes live when this address answers without a server error."
-          error={error}
-        />
-        <Field
-          label="Seconds to wait for the health check"
+          label={
+            reach === 'nobody'
+              ? 'Seconds to wait until it keeps running'
+              : 'Seconds to wait for the health check'
+          }
           name="health_timeout_seconds"
           type="number"
           required
@@ -101,9 +127,14 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
-        <div className="@xl:col-span-2">
-          <UndoOnErrors settings={settings} app={app} />
-        </div>
+        {reach === 'public' ? (
+          <div className="@xl:col-span-2">
+            <UndoOnErrors settings={settings} app={app} />
+          </div>
+        ) : (
+          // It counts the errors that visitors get, and there are none.
+          settings.undo_on_errors && <input type="hidden" name="undo_on_errors" value="on" />
+        )}
       </FieldGroup>
       <FieldGroup title="Limits" about="So that one app cannot take the whole server.">
         <Field
@@ -126,13 +157,19 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
-        <Copies saved={settings.copies ?? 1} error={error} />
+        <Copies saved={settings.copies ?? 1} reach={reach} error={error} />
       </FieldGroup>
     </>
   )
 }
 
-function Copies({ saved, error }: { saved: number; error: unknown }) {
+const SHARED: { [reach in Reach]: string } = {
+  public: 'Visitors are shared between them.',
+  private: 'The other apps are shared between them.',
+  nobody: 'All of them do the same work, which suits a queue that gives each task to one of them.',
+}
+
+function Copies({ saved, reach, error }: { saved: number; reach: Reach; error: unknown }) {
   const [copies, setCopies] = useState(String(saved))
   return (
     <div className="flex flex-col gap-2">
@@ -145,20 +182,22 @@ function Copies({ saved, error }: { saved: number; error: unknown }) {
         max={10}
         value={copies}
         onChange={(event) => setCopies(event.target.value)}
-        hint="How many run side by side on each server. Visitors are shared between them. Each may use the whole memory and processor limit."
+        hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
         error={error}
       />
       {Number(copies) > 1 && (
         <p className="text-sm text-muted">
-          Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3
-          storage, or visitors lose them when another copy answers.
+          {reach === 'nobody'
+            ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
+            : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
         </p>
       )}
     </div>
   )
 }
 
-function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+function Build({ settings, error }: { settings: Partial<AppSettings>; error: unknown }) {
+  const build = settings.build ?? { method: 'auto' }
   const [method, setMethod] = useState<string>(build.method)
   const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
   return (
@@ -178,24 +217,70 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
-        <Field
-          key="dockerfile"
-          label="Path of the Dockerfile"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'Dockerfile'}
-          error={error}
-        />
+        <>
+          <Field
+            key="dockerfile"
+            label="Path of the Dockerfile"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'Dockerfile'}
+            error={error}
+          />
+          <Field
+            label="Stage"
+            name="stage"
+            autoCapitalize="none"
+            defaultValue={(build.method === 'dockerfile' && build.stage) || ''}
+            hint="Stops at this stage of the Dockerfile, the name after AS. Empty means the last one."
+            error={error}
+          />
+        </>
       )}
       {method === 'static' && (
-        <Field
-          key="static"
-          label="Folder with the files"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'dist'}
-          error={error}
-        />
+        <>
+          <Field
+            key="static"
+            label="Folder with the files"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'dist'}
+            error={error}
+          />
+          <Check
+            name="single_page"
+            defaultChecked={build.method === 'static' && (build.single_page ?? false)}
+            label="Single-page app"
+            hint="Pages without a file of their own, such as /about, open index.html instead of an error."
+          />
+        </>
+      )}
+      {['auto', 'railpack', 'nixpacks'].includes(method) && (
+        <>
+          <Field
+            label="Install command"
+            name="install_command"
+            autoCapitalize="none"
+            defaultValue={settings.install_command ?? ''}
+            hint="Such as npm ci. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Build command"
+            name="build_command"
+            autoCapitalize="none"
+            defaultValue={settings.build_command ?? ''}
+            hint="Such as npm run build. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Output folder"
+            name="output_dir"
+            autoCapitalize="none"
+            defaultValue={settings.output_dir ?? ''}
+            hint="Only for a website, such as dist. Podnest then serves the files in it, and no program runs."
+            error={error}
+          />
+        </>
       )}
     </>
   )
@@ -214,19 +299,12 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
       <Field
         label="Branch"
         name="branch"
-        list="branches"
+        suggestions={branches}
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
-      <datalist id="branches">
-        {branches.map((branch) => (
-          <option key={branch} value={branch}>
-            {branch}
-          </option>
-        ))}
-      </datalist>
       <Field
         label={`Folder of the ${noun}`}
         name="root_dir"

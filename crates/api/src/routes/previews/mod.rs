@@ -14,7 +14,7 @@ use podnest_actions::{
             OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
             all_copied, all_details, hidden_data,
         },
-        services::Found,
+        services::{Found, Reach},
     },
 };
 use podnest_core::created_at_ms;
@@ -98,6 +98,8 @@ pub struct PreviewSettings {
     /// Whether each pull request gets a preview
     pub on: bool,
     pub branches: BranchPreviews,
+    /// Whether a comment on each pull request says where its preview is
+    pub comments: bool,
     /// Empty if previews use the env vars of the app as they are, with its real database
     pub data: Option<CopiedDatabase>,
 }
@@ -139,6 +141,7 @@ pub struct BranchPreviews {
 pub struct ChangePreviewSettings {
     pub on: Option<bool>,
     pub branches: Option<BranchPreviews>,
+    pub comments: Option<bool>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -220,7 +223,9 @@ impl Preview {
         copy: &services::Model,
         domain: Option<&str>,
     ) -> Self {
-        let live = copy.live_deploy_id.is_some() && copy.deleted_at.is_none();
+        let live = copy.live_deploy_id.is_some()
+            && copy.deleted_at.is_none()
+            && Reach::of(copy) == Reach::Public;
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             needs_approval: row.closed_at.is_none() && details.needs_approval(),
@@ -252,9 +257,9 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls, branches } = Wanted::read(db, &id).await?;
+    let Wanted { pulls, branches, comments } = Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
-    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), data }))
+    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), comments, data }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -272,7 +277,12 @@ async fn set(
         .change(
             &state,
             plan,
-            SetPreviews { service_id: id, on: new.on, branches: new.branches.map(Into::into) },
+            SetPreviews {
+                service_id: id,
+                on: new.on,
+                branches: new.branches.map(Into::into),
+                comments: new.comments,
+            },
         )
         .await
 }

@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
 use podnest_core::{Error, Result};
-use podnest_db::{WriteTx, kinds::ConnectionKind};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, services},
+    kinds::{ConnectionKind, ServiceKind},
+};
 use podnest_integrations::registries::registry_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,11 +21,20 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
+    pub reach: Reach,
     pub build: BuildMethod,
     pub build_on: BuildPlace,
     /// The private images that the app's Dockerfile may use. A build gets no others from their
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     pub base_images: Vec<BaseImage>,
+    /// Replaces the command that installs what the app needs. This one, `build_command` and
+    /// `output_dir` are for builds without a Dockerfile, with Railpack or Nixpacks.
+    pub install_command: Option<String>,
+    /// Replaces the command that builds the app.
+    pub build_command: Option<String>,
+    /// The folder with the finished files of a website, such as `dist`. Only these files are then
+    /// served, and no program of the app runs.
+    pub output_dir: Option<String>,
     /// The text of a `git diff`, which changes the code before each build. It is not secret.
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
@@ -57,6 +70,49 @@ fn is_usual(options: &DockerOptions) -> bool {
     *options == DockerOptions::default()
 }
 
+/// Who can open an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Everyone, at its addresses.
+    #[default]
+    Public,
+    /// Only the other apps in its environment. It has no address on the internet.
+    Private,
+    /// Nobody, because it opens no port, such as a worker, a queue reader or a chat bot. A new
+    /// version goes live when it keeps running.
+    Nobody,
+}
+
+impl Reach {
+    /// What a person wants for a service now. This decides whether visitors get in, so a value that
+    /// cannot be read lets nobody in. Only apps have this setting.
+    pub fn of(service: &services::Model) -> Self {
+        match service.kind {
+            ServiceKind::App => Self::read(&service.settings.0),
+            _ => Self::Public,
+        }
+    }
+
+    /// What the settings of an app or of one of its deploys say.
+    pub fn read(settings: &Value) -> Self {
+        match &settings["reach"] {
+            Value::Null => Self::Public,
+            reach => Self::deserialize(reach).unwrap_or(Self::Nobody),
+        }
+    }
+
+    /// Whether visitors may be sent to a version of an app. What the app is set to now counts, also
+    /// for older versions. One that was made without a port has nothing to answer with.
+    pub fn lets_visitors_in(service: &services::Model, deploy: &deploys::Model) -> bool {
+        Self::of(service) == Self::Public && !Self::opens_no_port(deploy)
+    }
+
+    pub fn opens_no_port(deploy: &deploys::Model) -> bool {
+        Self::read(&deploy.settings.0) == Self::Nobody
+    }
+}
+
 /// A private image that a Dockerfile starts from or copies from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +130,9 @@ pub enum BuildPlace {
     /// The server Podnest runs on.
     #[default]
     Server,
+    /// A server with the role `build`, so that the server of the app has no work with it. Podnest
+    /// picks one that this team may use and that has the same kind of processor.
+    BuildServer,
     /// GitHub's machines. The repository needs the file that `GET /services/{id}/github-workflow`
     /// gives.
     Github,
@@ -81,6 +140,7 @@ pub enum BuildPlace {
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
 const LONGEST_PATCH: usize = 64 * 1024;
+const LONGEST_COMMAND: usize = 4000;
 /// Of an app on each of its servers.
 pub const MOST_COPIES: u16 = 10;
 const MOST_BASE_IMAGES: usize = 20;
@@ -94,10 +154,17 @@ pub enum BuildMethod {
     Auto,
     Dockerfile {
         path: String,
+        /// The stage to stop at. Nothing means the last one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
     },
     /// Serves a folder of finished files.
     Static {
         dir: String,
+        /// Shows `index.html` for every address without a file, for apps whose program in the
+        /// browser knows the pages.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        single_page: bool,
     },
     Railpack,
     Nixpacks,
@@ -108,6 +175,11 @@ pub enum BuildMethod {
 }
 
 impl BuildMethod {
+    /// Whether it finds out by itself which commands build the app, and takes others.
+    pub fn takes_commands(&self) -> bool {
+        matches!(self, Self::Auto | Self::Railpack | Self::Nixpacks)
+    }
+
     /// Whether only the server can build this way, and not GitHub.
     pub fn only_here(&self) -> bool {
         matches!(self, Self::Nixpacks | Self::Heroku | Self::Paketo)
@@ -117,9 +189,13 @@ impl BuildMethod {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            reach: Reach::Public,
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
             base_images: Vec::new(),
+            install_command: None,
+            build_command: None,
+            output_dir: None,
             patch: None,
             start_command: None,
             before_live_command: None,
@@ -186,8 +262,46 @@ impl AppSettings {
         if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
             return Err(wrong("patch", "It may have at most 64 KB."));
         }
+        if self.reach == Reach::Nobody && matches!(self.build, BuildMethod::Static { .. }) {
+            return Err(wrong(
+                "reach",
+                "A folder of finished files is a website, so it needs visitors.",
+            ));
+        }
         BaseImage::check(&self.base_images)?;
-        if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
+        if let BuildMethod::Dockerfile { stage: Some(stage), .. } = &self.build {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+            if !stage.starts_with(|c: char| c.is_ascii_alphanumeric()) || !stage.chars().all(plain)
+            {
+                return Err(wrong("stage", "Write the name that is after AS in the Dockerfile."));
+            }
+        }
+        for (name, value) in [
+            ("install_command", &self.install_command),
+            ("build_command", &self.build_command),
+            ("output_dir", &self.output_dir),
+        ] {
+            let Some(value) = value else { continue };
+            if value.trim().is_empty() {
+                return Err(wrong(name, "It is empty. Remove it to use the default."));
+            }
+            if value.chars().any(char::is_control) || value.len() > LONGEST_COMMAND {
+                return Err(wrong(name, "It must be one line with at most 4,000 letters."));
+            }
+            if !self.build.takes_commands() {
+                return Err(wrong(name, "It works only with Railpack and Nixpacks."));
+            }
+        }
+        if let Some(dir) = &self.output_dir {
+            super::source::inside("output_dir", dir)?;
+            // It would show the source code to everyone.
+            if dir.split('/').all(|part| part.is_empty() || part == ".") {
+                return Err(wrong("output_dir", "Choose a folder that holds only finished files."));
+            }
+        }
+        if let BuildMethod::Dockerfile { path, .. } | BuildMethod::Static { dir: path, .. } =
+            &self.build
+        {
             super::source::inside("build", path)?;
         }
         if self.build_on == BuildPlace::Github && self.build.only_here() {
@@ -267,6 +381,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_build_server_builds_in_every_way() {
+        for method in ["auto", "railpack", "nixpacks", "heroku", "paketo"] {
+            let all = json!({ "build": { "method": method }, "build_on": "build_server" });
+            assert_eq!(AppSettings::read(&all).unwrap().build_on, BuildPlace::BuildServer);
+        }
+    }
+
+    #[test]
     fn nixpacks_and_buildpacks_build_only_on_the_server() {
         for method in ["nixpacks", "heroku", "paketo"] {
             let on = |place| {
@@ -276,5 +398,38 @@ mod tests {
             assert!(on("github").unwrap_err().public_message().contains("only on this server"));
         }
         assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
+
+    #[test]
+    fn a_stage_is_one_plain_name() {
+        let read = |stage: Value| {
+            let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": stage });
+            AppSettings::read(&json!({ "build": build }))
+        };
+        for fine in [json!("web"), json!("web-1.2_x"), json!("0"), json!(null)] {
+            assert!(read(fine.clone()).is_ok(), "{fine}");
+        }
+        for wrong in ["", " ", "-web", "a b", "a\nb", "$(id)"] {
+            assert!(read(json!(wrong)).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_commands_of_a_build_fit_the_way_to_build() {
+        let read = |name: &str, value: &str, method: &str| {
+            AppSettings::read(&json!({ name: value, "build": { "method": method } }))
+        };
+        for name in ["install_command", "build_command", "output_dir"] {
+            for method in ["auto", "railpack", "nixpacks"] {
+                assert!(read(name, "dist", method).is_ok(), "{name} {method}");
+            }
+            for (value, method) in [(" ", "auto"), ("a\nb", "auto"), ("dist", "heroku")] {
+                let error = read(name, value, method).unwrap_err();
+                assert!(error.public_message().contains(name), "{error}");
+            }
+        }
+        for dir in ["../other", ".", "/", "./."] {
+            assert!(read("output_dir", dir, "auto").is_err(), "{dir}");
+        }
     }
 }

@@ -93,13 +93,27 @@ impl Names {
             None => {
                 if let Some(alias) = known.get(&(name.clone(), RecordType::CNAME)) {
                     add(query.name(), alias);
-                } else if !known.keys().any(|(there, _)| *there == name) {
+                } else if known.keys().any(|(there, _)| *there == name) {
+                    // It has other records.
+                } else if let Some(data) = star(&known, &name, query.query_type()) {
+                    add(query.name(), data);
+                } else {
                     answer.metadata.response_code = ResponseCode::NXDomain;
                 }
             }
         }
         answer.to_vec().ok()
     }
+}
+
+/// A record such as `*.shop.test` answers for names that have none.
+fn star<'a>(
+    known: &'a HashMap<(String, RecordType), Vec<RData>>,
+    name: &str,
+    kind: RecordType,
+) -> Option<&'a Vec<RData>> {
+    let (_, above) = name.split_once('.')?;
+    known.get(&(format!("*.{above}"), kind))
 }
 
 fn text(value: &str) -> RData {

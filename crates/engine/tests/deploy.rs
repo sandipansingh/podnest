@@ -99,6 +99,55 @@ fn a_good_app_goes_live() {
 }
 
 #[test]
+fn an_app_and_its_build_know_their_address_commit_and_branch() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let facts = "$PODNEST_URL $PODNEST_COMMIT $PODNEST_BRANCH";
+        let dockerfile = SITE.replace(
+            "CMD",
+            &format!(
+                "ARG PODNEST_COMMIT\n\
+                 RUN --mount=type=secret,id=PODNEST_URL,env=PODNEST_URL \\\n\
+                 echo \"$PODNEST_URL $PODNEST_COMMIT\" | tee /app/www/build\n\
+                 CMD echo \"{facts}\" >/app/www/run; "
+            ),
+        );
+        let commit = app.push(&[("Dockerfile", &dockerfile), ("www/index.html", "one")]);
+        let deploy = app.deploy().await;
+        let log = world.log(&deploy.id).await.join("\n");
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
+        let url = "https://shop.apps.test";
+        assert_eq!(app.visit("/run").await.1, format!("{url} {commit} main\n"));
+        assert_eq!(app.visit("/build").await.1, format!("{url} {commit}\n"));
+        // They are no secrets, so the log shows them.
+        assert!(log.contains(&format!("{url} {commit}")), "{log}");
+
+        // An own domain is what visitors see, and what the person says goes before all.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        // Nobody can open a star, so it is never the address.
+        for host in ["*.shop.test", "shop.test"] {
+            let domain = domains::ActiveModel {
+                id: Set(new_id("dom")),
+                service_id: Set(app.id.clone()),
+                host: Set(host.into()),
+                path: Set("/".into()),
+                headers: Set(Json(json!({}))),
+                access_rules: Set(Json(json!({}))),
+                status: Set("active".into()),
+                ..Default::default()
+            };
+            domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        app.env("PODNEST_BRANCH", "mine").await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine\n"));
+        assert_eq!(app.visit("/build").await.1, format!("https://shop.test {commit}\n"));
+    });
+}
+
+#[test]
 fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
     run(async {
         let world = World::new().await;
@@ -151,6 +200,7 @@ fn a_broken_app_never_goes_live() {
             ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
         world.wants_messages().await;
+        world.hears_only_about(&app.id).await;
         app.env("API_KEY", "a-secret-value").await;
         let mut told_before = 0;
         let texts = [
@@ -1298,6 +1348,8 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
                 method: Method::Auto,
                 args: [].into(),
                 env: [].into(),
+                facts: Default::default(),
+                no_cache: false,
                 login: None,
                 bases: vec![Access { login: login.clone(), image: "acme/base".into() }],
                 image: format!("podnest-app/{}:one", world.environment),

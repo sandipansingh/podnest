@@ -26,8 +26,13 @@ pub use state::{CopyState, State, save_states, states};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        backups::refuse_while_going_back, deploys::switch_group, moves::is_moving, ports,
-        servers::ONLINE, services::Found, teams::limits,
+        backups::refuse_while_going_back,
+        deploys::switch_group,
+        moves::is_moving,
+        ports,
+        servers::{ONLINE, check_place},
+        services::{Found, Reach},
+        teams::limits,
     },
     register_action,
 };
@@ -137,9 +142,12 @@ impl Action for Spread {
         let (mut names, mut addresses) = (Vec::new(), Vec::new());
         for id in &self.server_ids {
             let server = servers::Entity::find_by_id(id).one(&**tx).await?;
-            let server = server
-                .filter(|it| it.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
-                .ok_or_else(|| Error::not_found("server"))?;
+            // One that already has a copy may keep it.
+            let server = if before.contains(id) {
+                server.ok_or_else(|| Error::not_found("server"))?
+            } else {
+                check_place(server, &place.project.team_id)?
+            };
             if server.id == service.server_id {
                 return Err(Error::conflict(format!(
                     "{} is the app's own server, so it runs there anyway.",
@@ -168,6 +176,12 @@ impl Action for Spread {
         let mut warnings = Vec::new();
         // Going back to one server is always possible.
         if !self.server_ids.is_empty() {
+            if Reach::of(&service) != Reach::Public {
+                return Err(Error::conflict(
+                    "Only an app that everyone can open runs on several servers, because they share \
+                     its visitors.",
+                ));
+            }
             check(tx, &service, self.server_ids.len()).await?;
             refuse_while_going_back(&**tx, &service.id).await?;
         }

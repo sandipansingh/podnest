@@ -93,8 +93,8 @@ not yet tried with real accounts and servers.
 | **[Teams](https://podnest.dev/docs/teams/members-and-roles/)** | Passkeys, two-factor codes, custom roles, and [company login](https://podnest.dev/docs/teams/company-login/) with OIDC, SAML and SCIM |
 | **[Tools](https://podnest.dev/docs/tools/cli/)** | Command line, [API](https://podnest.dev/docs/tools/api/), [TypeScript SDK](https://podnest.dev/docs/tools/sdk/), [Terraform](https://podnest.dev/docs/tools/terraform/), and an [MCP server](https://podnest.dev/docs/tools/mcp/) for AI apps |
 
-**Planned, not working yet:** Docker Swarm, a separate build server, wildcard addresses through
-Cloudflare, and masked database copies for previews.
+**Planned, not working yet:** Docker Swarm, a separate build server, and masked database copies
+for previews.
 
 The [feature list](https://podnest.dev/docs/features/) shows the state of every single feature.
 

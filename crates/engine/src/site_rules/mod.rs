@@ -4,9 +4,12 @@
 //! can never become a setting or read one.
 
 pub(crate) mod certificates;
+mod compress;
 
 use podnest_actions::areas::site_rules::{MAINTENANCE, Redirect, Rules, SERVER_ERRORS};
 use serde_json::{Value, json};
+
+pub(crate) use compress::compress;
 
 use crate::routes::{StaticPage, literal, not_in_a_cdn, static_page};
 

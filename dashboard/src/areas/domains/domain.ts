@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import type { Look } from '../../ui/Status'
+import { isStar } from './host'
 
 export type Domain = components['schemas']['Domain']
 export type DomainDns = components['schemas']['DomainDns']
@@ -44,10 +45,17 @@ export const madeAt = (
 ): string | undefined =>
   record && dns_account?.made.includes(record) ? dns_account.account : undefined
 
+/** Where visitors open it. A star stands for many names, so it has no address of its own. */
+export const addressOf = ({ host, path }: Domain): string | undefined =>
+  isStar(host) ? undefined : `https://${host}${path}`
+
 /** Who looks after the certificate, or what it waits for. */
 export function certificateOf(domain: Domain, tunnel: boolean): string {
   if (tunnel) return 'From Cloudflare'
   if (domain.certificate_id) return 'Your own'
+  if (['no_account', 'possible'].includes(domain.star_certificate?.state ?? '')) {
+    return 'Needs a DNS account'
+  }
   const { step } = stateOf(domain.status)
   if (step === 'done') return 'Renews by itself'
   return step === 'certificate' ? 'On its way' : 'Not yet'
