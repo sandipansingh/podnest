@@ -5,15 +5,39 @@ description: Deploy and manage apps with the podnest program.
 
 `podnest` uses only Podnest's public API.
 
-There is no ready download of the command line yet, so build it from the code:
+It is a preview, like Podnest itself.
+
+## Install
+
+On macOS and Linux:
 
 ```sh
-git clone https://github.com/sandipansingh/podnest
-cd podnest
-cargo build --release -p podnest-cli
+curl -fsSL https://podnest.dev/cli.sh | sh
 ```
 
-The program is `target/release/podnest`.
+It goes to `~/.local/bin` and needs no root. If your terminal does not look there, the script says
+which line to add.
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://podnest.dev/cli.ps1 | iex
+```
+
+It goes to `%LOCALAPPDATA%\Programs\podnest`.
+
+Run the same line again to update. Set `PODNEST_VERSION`, such as `0.1.5-preview.2`, to take one
+version, and `PODNEST_INSTALL_DIR` to use another folder. To remove `podnest`, delete the file.
+
+### By hand
+
+The files and `SHA256SUMS` are on the [releases page](https://github.com/sandipansingh/podnest/releases),
+for macOS on Apple and Intel chips, Linux on x86_64 and ARM, and Windows on x86_64.
+
+- The programs are not signed by Apple or Microsoft, so a file that you download with a browser can
+  bring up a warning.
+- The checksum finds a broken download. It does not show that nobody changed the release.
+- `podnest dev` was not tested on Windows.
 
 ## Sign in
 
