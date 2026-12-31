@@ -242,6 +242,15 @@ impl ChangeService {
     fn changes_code(&self) -> bool {
         self.source.is_some() || self.no_source || self.dockerfile.is_some()
     }
+
+    /// Whoever names the pasted source again without a text means the one that is saved.
+    fn keeps_dockerfile(&self, found: &Found) -> bool {
+        let pasted = |source: &SourceSpec| source.kind == SourceKind::Inline;
+        self.source.as_ref().is_some_and(pasted)
+            && self.dockerfile.is_none()
+            && self.old_dockerfile.is_none()
+            && saved_dockerfile(found).is_some()
+    }
 }
 
 register_action!(ChangeService);
@@ -291,6 +300,8 @@ impl Action for ChangeService {
         let merged = merge(&found.service.settings.0, &self.settings);
         if self.changes_code() {
             after["source"] = json!(source);
+        }
+        if self.changes_code() && !self.keeps_dockerfile(&found) {
             after[dockerfile::KEY] = match (&self.dockerfile, &self.old_dockerfile) {
                 (Some(text), _) => json!(dockerfile::about(text)),
                 (None, Some(old)) if !old.is_empty() => json!("The text from before"),
@@ -341,7 +352,7 @@ impl Action for ChangeService {
             row.name = Set(clean_name(name)?);
         }
         let mut settings = merge(&found.service.settings.0, &self.settings);
-        if self.changes_code() {
+        if self.changes_code() && !self.keeps_dockerfile(&found) {
             let sealed = match (&self.dockerfile, &self.old_dockerfile) {
                 (Some(text), _) => Some(seal_dockerfile(cx, &self.id, text)?),
                 (None, old) => old.clone().filter(|old| !old.is_empty()),

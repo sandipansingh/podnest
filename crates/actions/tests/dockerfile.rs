@@ -140,6 +140,12 @@ async fn an_app_moves_between_a_text_and_git() {
         assert_eq!((shop.source(&id).await, shop.text(&id).await), (SourceKind::Git, None));
 
         shop.go(paste(&id, ONE)).await;
+        // To name the same source again takes nothing away.
+        let mut same = ChangeService::new(&id);
+        same.source = Some(SourceSpec::of(SourceKind::Inline));
+        shop.go(same).await;
+        assert_eq!(shop.text(&id).await.as_deref(), Some(ONE));
+
         let mut back = ChangeService::new(&id);
         back.source = Some(git);
         let (_, event) = shop.go(back).await;
