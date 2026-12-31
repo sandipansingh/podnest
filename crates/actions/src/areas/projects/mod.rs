@@ -151,6 +151,7 @@ impl Action for DeleteProject {
     const NAME: &'static str = "projects.delete";
     const PERMISSION: &'static str = "projects.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {

@@ -482,6 +482,11 @@ async fn going_back_pauses_new_deploys_until_someone_resumes() {
 
         let new = shop.go(CreateDeploy::new(&app, None)).await.0.id;
         shop.set_state(&new, DeployState::Ready).await;
+        // Resuming alone is enough: the next deploy, which an AI may start, would go live.
+        for publish_newest in [true, false] {
+            let resume = ResumeDeploys { service_id: app.clone(), publish_newest };
+            shop.ai(resume).await.expect("a person went back, so a person has to resume");
+        }
         shop.go(ResumeDeploys { service_id: app.clone(), publish_newest: true }).await;
         assert!(shop.service(&app).await.auto_deploy_paused_at.is_none());
         let last = shop.jobs().await.pop().unwrap();
@@ -604,10 +609,10 @@ async fn a_key_of_a_script_needs_no_approval_and_an_ai_can_be_allowed() {
         let (var, _) = done(run(&shop.cx, key, var).await.unwrap());
         done(run(&shop.cx, key, new_value(&var.id, "2")).await.unwrap());
 
-        let allowed = [("mcp.allowed_actions".to_owned(), json!(["services.change"]))];
+        let allowed = [("mcp.allowed_actions".to_owned(), json!(["services.delete"]))];
         shop.go(ChangeSettings { values: allowed.into() }).await;
-        assert_eq!(shop.ai(start_with(&app, "npm start")).await, None);
-        shop.ai(shop.new_app("third")).await.expect("only one was allowed");
+        assert_eq!(shop.ai(DeleteService { id: made.id }).await, None);
+        shop.ai(start_with(&app, "npm start")).await.expect("only one was allowed");
     })
     .await;
 }
