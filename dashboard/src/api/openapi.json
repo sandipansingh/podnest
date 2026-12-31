@@ -378,6 +378,59 @@
         },
         "type": "object"
       },
+      "AppSleep": {
+        "properties": {
+          "after_minutes": {
+            "description": "The app sleeps after so many minutes without visitors. Empty means that it never does",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "asleep": {
+            "description": "Whether it sleeps right now. The next visitor wakes it up",
+            "type": "boolean"
+          },
+          "cannot": {
+            "description": "Why this app cannot sleep. Also when it was switched on before the reason came",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "least_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "most_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asleep",
+          "least_minutes",
+          "most_minutes"
+        ],
+        "type": "object"
+      },
+      "AppSleepState": {
+        "properties": {
+          "after_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Approval": {
         "properties": {
           "commit_sha": {
@@ -1330,6 +1383,36 @@
               "text",
               "steps"
             ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_AppSleepState": {
+        "allOf": [
+          {
+            "properties": {
+              "after_minutes": {
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
             "type": "object"
           },
           {
@@ -3633,6 +3716,20 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "EditAppSleep": {
+        "properties": {
+          "after_minutes": {
+            "description": "Empty keeps the app awake",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -21143,6 +21240,24 @@
         "x-podnest-permission": "environments.create"
       }
     },
+    "/gate/asleep": {
+      "get": {
+        "description": "Caddy keeps the request meanwhile, also what was sent with it. It asks this only after the login\ngate and all other rules let the visitor in.",
+        "operationId": "wake_app",
+        "responses": {
+          "204": {
+            "description": "The app runs. Go on to it"
+          },
+          "404": {
+            "description": "There is no app at this address"
+          },
+          "503": {
+            "description": "It still wakes up"
+          }
+        },
+        "summary": "Wake up an app that sleeps. Caddy asks this before it passes a request on to one"
+      }
+    },
     "/gate/check": {
       "get": {
         "operationId": "check_gate",
@@ -34697,6 +34812,124 @@
         },
         "summary": "Change who gets in at a service, and what visitors see instead of it",
         "x-podnest-action": "site_rules.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/sleep": {
+      "get": {
+        "operationId": "read_app_sleep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSleep"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether an app sleeps while nobody visits it"
+      },
+      "put": {
+        "description": "The next visitor wakes it up. An app with several copies, open ports or scheduled jobs cannot\nsleep.",
+        "operationId": "set_app_sleep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditAppSleep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_AppSleepState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let an app sleep while nobody visits it, or keep it awake",
+        "x-podnest-action": "app_sleep.set",
         "x-podnest-permission": "services.update"
       }
     },

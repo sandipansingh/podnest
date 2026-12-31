@@ -295,6 +295,7 @@ impl World {
             gate: None,
             rules,
             log: Some(log.into()),
+            sleep: None,
         };
         let shared = |service: &str, keys: &[Key]| Shared {
             address: address_of(service),
