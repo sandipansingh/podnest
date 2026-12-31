@@ -16,7 +16,7 @@ const looks: Record<Look, string> = {
 
 /** The look of a button, for a link that stands where a button would. */
 export const buttonLook = (look: Look = 'main') =>
-  `inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 font-medium transition-colors disabled:cursor-default disabled:opacity-50 ${looks[look]}`
+  `inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 font-medium transition motion-safe:active:scale-[0.97] disabled:cursor-default disabled:active:scale-100 disabled:opacity-50 ${looks[look]}`
 
 /** `main` once on a page, for the main thing to do there. */
 export function Button({
