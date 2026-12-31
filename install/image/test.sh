@@ -41,6 +41,8 @@ version() { call GET /system/version | field version; }
 projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
 new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
 
+# Where there is a systemd, it would be faster than this test. on-server.sh tries that part. An update starts it again.
+without_systemd() { [ ! -d /run/systemd/system ] || systemctl stop podnest-update.path; }
 wait_for_request() { for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done; }
 
 first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
@@ -98,10 +100,10 @@ scenario() {
   check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine sh -c 'getent hosts podnest-web.podnest-system_database'
 
   newest "$second"
+  without_systemd
   check "the dashboard asks for an update" is "$(code POST /system/update)" 200
   wait_for_request
   check "engine passes it to the server" is "$(cat "$asked")" latest
-  # systemd does this by itself where there is one. Then there is nothing left to do here.
   check "updates" admin requested-update
   check "and says how it went" is "$(call GET /system/version | grep -o '"state":"[a-z]*"')" '"state":"done"'
   check "runs the new version" is "$(version)" "$second"
@@ -114,6 +116,7 @@ scenario() {
   check "the new one does" is "$(sign_in "$password again")" 200
 
   newest "$broken"
+  without_systemd
   check "the dashboard asks for a broken version" is "$(code POST /system/update)" 200
   wait_for_request
   check "it is refused" no admin requested-update
