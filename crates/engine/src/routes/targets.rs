@@ -4,7 +4,7 @@
 //! in that millisecond is dropped, on every site. So the config only names these files, and a
 //! switch to another container changes a file and nothing else.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, bail};
 use bollard::{
@@ -17,6 +17,9 @@ use futures_util::TryStreamExt;
 use podnest_core::{OrInternal, Result};
 use serde_json::Value;
 
+use super::Site;
+use crate::app_sleep::VISITS;
+
 /// In Caddy's own volume, next to the config it saves, so that both survive a restart together.
 const DIR: &str = "/config/podnest/targets";
 
@@ -25,6 +28,9 @@ pub(super) type Targets = BTreeMap<String, String>;
 
 /// While this file is there, Caddy closes each connection after its answer, see `Caddy::apply`.
 pub(super) const CLOSING: &str = "/config/podnest/closing";
+
+/// While an app sleeps, there is an empty file with the ID of its service, see `app_sleep`.
+pub(crate) const ASLEEP: &str = "/config/podnest/asleep";
 
 /// Arguments: `add` or `replace`, then a name and an address for each site. A file is made under
 /// another name first, so that Caddy never reads half of it.
@@ -44,7 +50,48 @@ done
 for name in *; do
   case "$names" in *" $name "*) ;; *) rm -f "$name" ;; esac
 done
-rm -f "$CLOSING""#;
+rm -f "$CLOSING"
+# After the targets, so that a request that goes on finds an app that runs.
+[ -z "$MAY_SLEEP" ] || mkdir -p "$ASLEEP" "$VISITS"
+for id in $SLEEPS; do : > "$ASLEEP/$id"; done
+for file in "$ASLEEP"/* "$VISITS"/*; do
+  [ -e "$file" ] || continue
+  case "$file" in "$ASLEEP"/*) stay=" $SLEEPS " ;; *) stay=" $MAY_SLEEP " ;; esac
+  name=${file##*/}
+  case "$stay" in *" ${name%%-*} "*) ;; *) rm -f "$file" ;; esac
+done"#;
+
+/// The IDs of the apps that may sleep, and of those that do.
+#[derive(Default)]
+pub(super) struct Sleepers {
+    may: BTreeSet<String>,
+    now: BTreeSet<String>,
+}
+
+impl Sleepers {
+    /// Only for sites that `config` accepted, which checks the IDs.
+    pub(super) fn of(sites: &[Site]) -> Self {
+        let mut all = Self::default();
+        for sleep in sites.iter().filter_map(|site| site.sleep.as_ref()) {
+            all.may.insert(sleep.service_id.clone());
+            if sleep.now {
+                all.now.insert(sleep.service_id.clone());
+            }
+        }
+        all
+    }
+
+    fn env(&self) -> [String; 4] {
+        let list =
+            |ids: &BTreeSet<String>| ids.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+        [
+            format!("MAY_SLEEP={}", list(&self.may)),
+            format!("SLEEPS={}", list(&self.now)),
+            format!("ASLEEP={ASLEEP}"),
+            format!("VISITS={VISITS}"),
+        ]
+    }
+}
 
 /// The file for a host. Only for hosts that passed `check_host`, which allows no `/`.
 pub(super) fn file_name(host: &str) -> String {
@@ -61,12 +108,17 @@ pub(super) async fn add(docker: &Docker, container: &str, targets: &Targets) -> 
     if targets.is_empty() {
         return Ok(());
     }
-    run(docker, container, "add", targets).await
+    run(docker, container, "add", targets, &Sleepers::default()).await
 }
 
 /// Makes these the only sites. From here on, new requests go to the new addresses.
-pub(super) async fn replace(docker: &Docker, container: &str, targets: &Targets) -> Result<()> {
-    run(docker, container, "replace", targets).await
+pub(super) async fn replace(
+    docker: &Docker,
+    container: &str,
+    targets: &Targets,
+    sleep: &Sleepers,
+) -> Result<()> {
+    run(docker, container, "replace", targets, sleep).await
 }
 
 /// From here on, no connection stays open without a request in it.
@@ -94,12 +146,20 @@ async fn set_closing(docker: &Docker, container: &str, script: &str) -> Result<(
 }
 
 /// Runs inside Caddy's container, because Caddy may be on another server.
-async fn run(docker: &Docker, container: &str, how: &str, targets: &Targets) -> Result<()> {
+async fn run(
+    docker: &Docker,
+    container: &str,
+    how: &str,
+    targets: &Targets,
+    sleep: &Sleepers,
+) -> Result<()> {
     let mut command: Vec<String> = ["sh", "-c", SCRIPT, "sh", how].map(str::to_owned).into();
     for (name, address) in targets {
         command.extend([name.clone(), address.clone()]);
     }
-    ask(docker, container, command)
+    let mut places = places();
+    places.extend(sleep.env());
+    ask_with(docker, container, command, places)
         .await
         .map(drop)
         .with_context(|| format!("saving the targets in the container {container}"))
@@ -128,7 +188,16 @@ fn places() -> Vec<String> {
 
 /// Runs a command that has to work, and gives back what it says.
 async fn ask(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
-    match exec(docker, container, command, places()).await? {
+    ask_with(docker, container, command, places()).await
+}
+
+async fn ask_with(
+    docker: &Docker,
+    container: &str,
+    command: Vec<String>,
+    env: Vec<String>,
+) -> anyhow::Result<String> {
+    match exec(docker, container, command, env).await? {
         (0, said) => Ok(said),
         (code, said) => bail!("exit code {code}: {said}"),
     }

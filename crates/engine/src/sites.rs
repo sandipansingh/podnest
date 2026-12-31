@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        app_sleep,
         deploys::{Addresses, stopped_apps},
         gate, request_logs,
         site_rules::{self, Rules},
@@ -20,7 +21,7 @@ use podnest_db::{
 
 use crate::{
     Engine, compose, deploy,
-    routes::{Site, SiteTarget, StaticPage},
+    routes::{Site, SiteTarget, Sleep, StaticPage},
     server_moves,
 };
 
@@ -76,6 +77,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             headers,
             gate: None,
             log: None,
+            sleep: None,
             rules: Rules::default(),
         });
     }
@@ -90,8 +92,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let (headers, rules) = Default::default();
+        let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard = Site { host, path: None, to, headers, gate: None, log: None, rules };
+        let dashboard = Site { host, path: None, to, headers, gate, log, sleep, rules };
         sites.insert(dashboard.host.clone(), dashboard);
     }
     Ok(sites.into_values().collect())
@@ -103,6 +106,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
 pub(crate) struct Guards {
     gates: HashSet<String>,
     logs: HashSet<String>,
+    may_sleep: HashSet<String>,
+    asleep: HashSet<String>,
     rules: HashMap<String, Rules>,
 }
 
@@ -110,7 +115,10 @@ impl Guards {
     async fn read(engine: &Engine) -> Result<Self> {
         let gates = gate::all_on(engine.cx.db.read()).await?;
         let logs = request_logs::all_on(engine.cx.db.read()).await?;
-        Ok(Self { gates, logs, rules: site_rules::all(&engine.cx).await? })
+        let may_sleep = app_sleep::all(engine.cx.db.read()).await?.into_keys().collect();
+        let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
+        let rules = site_rules::all(&engine.cx).await?;
+        Ok(Self { gates, logs, may_sleep, asleep, rules })
     }
 
     /// `headers` are those of a domain. They win over the same ones of its service.
@@ -129,19 +137,24 @@ impl Guards {
         }
         let gate = self.gates.get(service_id).cloned();
         let log = self.logs.get(service_id).cloned();
-        Site { host, path: None, to, headers, gate, log, rules }
+        let now = self.asleep.contains(service_id);
+        // One that sleeps when this is switched off still has to wake up.
+        let sleep = (now || self.may_sleep.contains(service_id))
+            .then(|| Sleep { service_id: service_id.to_owned(), now });
+        Site { host, path: None, to, headers, gate, log, sleep, rules }
     }
 }
 
 /// The apps that are not in the bin, each with its live deploy. One that just moved to another server
-/// is still here for a while, with the version that it had then.
+/// is still here for a while, with the version that it had then. One that is stopped or sleeps is left out.
 pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
     let stopped = stopped_apps(engine.cx.db.read()).await?;
     let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
-    live.retain(|(service, _)| !stopped.contains(&service.id));
+    let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
+    live.retain(|(service, _)| !stopped.contains(&service.id) && !asleep.contains(&service.id));
     Ok(live)
 }
 

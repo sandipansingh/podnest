@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::{GO_BACK, Mark, is_going_back, is_held_back, moment, save_before_deploy, ways_back},
     databases::folders,
     deploys::{DeployEnv, is_stopped, open_env, set_stopped},
@@ -558,7 +559,8 @@ impl<'a> Way<'a> {
 
     async fn start_live(&self, found: &Found) -> Result<()> {
         let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-        if is_stopped(self.engine.cx.db.read(), self.service_id).await? {
+        let db = self.engine.cx.db.read();
+        if is_stopped(db, self.service_id).await? || is_asleep(db, self.service_id).await? {
             return Ok(());
         }
         let held = compose::lock(self.service_id).await;

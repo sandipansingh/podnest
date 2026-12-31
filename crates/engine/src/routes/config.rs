@@ -13,7 +13,7 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{network::network_name, request_logs, site_rules, spread::Shares};
+use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -50,7 +50,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
-    let logs = request_logs::server_logs(&sites);
+    let mut logs = request_logs::server_logs(&sites);
+    let has_log = logs.is_some();
+    let visits = app_sleep::add_logs(&sites, &mut logs);
     let mut routes =
         sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
@@ -72,7 +74,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
         "admin": { "listen": "unix//run/caddy/admin.sock" },
-        "logging": request_logs::logging(logs.is_some()),
+        "logging": app_sleep::logging(request_logs::logging(has_log), visits),
         "apps": {}
     });
     match tls {
@@ -255,7 +257,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Who may not visit is not logged either, or they could fill the log.
-    handle.extend(site.log.is_some().then(request_logs::skip));
+    handle.extend((site.log.is_some() || site.sleep.is_some()).then(request_logs::skip));
     // Before everything else that answers.
     handle.extend(site_rules::addresses(&site.rules, places.unknown));
     if let Some(service_id) = &site.log {
@@ -286,6 +288,15 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     let maintenance = site_rules::maintenance(&site.rules);
     if let (SiteTarget::App { .. } | SiteTarget::Page(_), None) = (&site.to, &maintenance) {
         handle.extend(site_rules::redirects(&site.rules));
+    }
+    // A visitor who only sees that the site is closed is none.
+    if let (SiteTarget::App { .. }, Some(sleep), None) = (&site.to, &site.sleep, &maintenance) {
+        check_name(&sleep.service_id)?;
+        let mut wake = ask(&sleep.service_id, "asleep", tls, places.web);
+        // Longer than `web` lets a request wait for the app.
+        wake["transport"]["response_header_timeout"] = json!("60s");
+        let wake = go_on_if_yes(wake, json!({ "handler": "vars" }));
+        handle.extend(app_sleep::steps(site, sleep, wake));
     }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
@@ -397,6 +408,15 @@ fn ask(service_id: &str, path: &str, tls: &Tls, web: &str) -> Value {
     ask
 }
 
+/// `web` says yes with 204. Any other answer goes to the visitor.
+fn go_on_if_yes(mut ask: Value, go_on: Value) -> Value {
+    ask["handle_response"] = json!([{
+        "match": { "status_code": [204] },
+        "routes": [{ "handle": [go_on] }]
+    }]);
+    ask
+}
+
 /// On every site with a gate.
 const GATE: &str = "/.podnest/gate";
 
@@ -404,7 +424,7 @@ const GATE: &str = "/.podnest/gate";
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
 fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
     let ask = |path| ask(service_id, path, tls, web);
-    let mut check = ask("check");
+    let check = ask("check");
     // This step leads on to the site. At the address of a single deploy, `web` says which one.
     let mut go_on = json!({ "handler": "vars" });
     if service_id == BY_ADDRESS {
@@ -412,17 +432,13 @@ fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
         let network = network_name(&said("Environment"));
         go_on[DEPLOY] = json!(format!("{}.{network}:{}", said("Deploy"), said("Port")));
     }
-    check["handle_response"] = json!([{
-        "match": { "status_code": [204] },
-        "routes": [{ "handle": [go_on] }]
-    }]);
     [
         json!({ "handler": "subroute", "routes": [{
             "match": [{ "path": [GATE] }],
             "handle": [ask("enter?{http.request.uri.query}")],
             "terminal": true
         }]}),
-        check,
+        go_on_if_yes(check, go_on),
         not_in_a_cdn(),
     ]
 }
@@ -575,6 +591,7 @@ mod tests {
             headers: BTreeMap::new(),
             gate: None,
             log: None,
+            sleep: None,
             rules: Rules::default(),
         }
     }

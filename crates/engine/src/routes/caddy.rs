@@ -156,6 +156,7 @@ impl Caddy {
             certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
         let mut config = new(&certificates)?;
         let targets = config::targets(sites);
+        let sleepers = targets::Sleepers::of(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
@@ -183,7 +184,7 @@ impl Caddy {
             }
             return Err(error);
         }
-        targets::replace(&docker, &self.container, &targets).await?;
+        targets::replace(&docker, &self.container, &targets, &sleepers).await?;
         Ok(left_out)
     }
 
@@ -285,6 +286,21 @@ impl Caddy {
             .await
             .with_context(|| format!("a command in the container {}", self.container))
             .internal()
+    }
+
+    /// How many requests go on right now for one of these addresses, such as a long download or an
+    /// open WebSocket.
+    pub(crate) async fn open_requests(&self, hosts: &[&str]) -> Result<u64> {
+        let ask = async {
+            let ask = Request::get("/reverse_proxy/upstreams").header("Host", "localhost");
+            let answer =
+                timeout(Duration::from_secs(10), self.ask(ask.body(Full::default())?)).await??;
+            let all: Vec<Value> = serde_json::from_slice(&answer)?;
+            let ours: Vec<String> = hosts.iter().map(|host| targets::placeholder(host)).collect();
+            let ours = all.iter().filter(|one| ours.iter().any(|name| one["address"] == **name));
+            anyhow::Ok(ours.filter_map(|one| one["num_requests"].as_u64()).sum())
+        };
+        ask.await.context("asking Caddy for the open requests").internal()
     }
 
     pub(crate) fn docker(&self) -> Result<Docker> {

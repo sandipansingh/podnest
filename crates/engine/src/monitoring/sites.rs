@@ -8,7 +8,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use podnest_actions::{
-    areas::{deploys::stopped_apps, gate, site_rules},
+    areas::{app_sleep::asleep_apps, deploys::stopped_apps, gate, site_rules},
     instance_team,
 };
 use podnest_core::{OrInternal, Result, new_id};
@@ -134,7 +134,8 @@ async fn crashing(watch: &Watch<'_>) -> Result<HashSet<String>> {
 }
 
 /// Every service that visitors can reach. One in a project or environment in the bin has no team
-/// here, so it is left out, and so is an app that a person stopped.
+/// here, so it is left out, and so is an app that a person stopped. One that sleeps would wake up from the
+/// question, and it answers as soon as somebody visits.
 async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let db = watch.db.read();
     let services = services::Entity::find()
@@ -142,7 +143,8 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)
         .await?;
-    let stopped = stopped_apps(db).await?;
+    let mut stopped = stopped_apps(db).await?;
+    stopped.extend(asleep_apps(db).await?);
     let services: Vec<_> =
         services.into_iter().filter(|service| !stopped.contains(&service.id)).collect();
     let mut addresses: HashMap<String, domains::Model> = HashMap::new();

@@ -189,6 +189,7 @@ impl World {
             headers: BTreeMap::new(),
             gate,
             log: None,
+            sleep: None,
             rules: Default::default(),
         };
         let app = || SiteTarget::App {

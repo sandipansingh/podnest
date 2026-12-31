@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::is_going_back,
     deploys::{RUNNING, is_stopped},
     moves::left,
@@ -176,6 +177,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         let moved = found.service.server_id != server_id;
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
+            || is_asleep(db, &service.id).await?
         {
             continue;
         }
@@ -284,7 +286,8 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
     let live = service.live_deploy_id.as_ref() == Some(&row.id)
         && service.deleted_at.is_none()
-        && !is_stopped(&*tx, &service.id).await?;
+        && !is_stopped(&*tx, &service.id).await?
+        && !is_asleep(&*tx, &service.id).await?;
     if live {
         return Ok(false);
     }

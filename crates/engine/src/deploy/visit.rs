@@ -88,7 +88,7 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
 
 /// Returns once a switch of this service is due, or it goes back with its database. An old version
 /// that hangs must not hold it up.
-async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
+pub(crate) async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
     loop {
         sleep(Duration::from_secs(1)).await;
         if is_going_back(engine.cx.db.read(), service_id).await? {

@@ -281,6 +281,7 @@ fn caddy_leaves_out_what_it_cannot_read_and_asks_nobody_about_the_rest() {
             headers: Default::default(),
             gate: None,
             log: None,
+            sleep: None,
             rules: Default::default(),
         };
         let caddy = Caddy::new(world.config.caddy_socket.clone()).with_container(world.caddy());
