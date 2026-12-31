@@ -402,7 +402,8 @@ async fn say(
         url: dashboard.map(|domain| format!("https://{domain}/{page}")),
         at_ms: engine.cx.clock.now_ms(),
     };
-    notifications::send(tx, &*engine.cx.clock, &place.project.team_id, &notice).await
+    let team = &place.project.team_id;
+    notifications::send_about(tx, &*engine.cx.clock, team, Some(&service.id), &notice).await
 }
 
 #[cfg(test)]

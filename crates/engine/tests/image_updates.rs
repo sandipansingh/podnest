@@ -84,6 +84,8 @@ fn a_newer_version_is_told_once() {
         world.wants_messages().await;
         let registry = Registry::start().await;
         let app = world.image_app("shop", &registry.publish("shop:6", "one")).await;
+        // Also a place that hears only about this app.
+        world.hears_only_about(&app.id).await;
         let first = app.deploy().await;
         assert_eq!(first.state, DeployState::Ready, "{:?}", first.reason);
         // Off by default: nobody asks, and nothing is saved.
