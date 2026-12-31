@@ -7,9 +7,9 @@ const rows = `14 17 17 31 17 17 17,30 17 17 30 17 17 30,14 17 16 16 16 17 14,30 
 
 export function dots(el: HTMLCanvasElement) {
   const cols = Number(el.dataset.cols ?? 80);
-  const lines = 13;
+  let lines = 13;
   const pen = el.getContext('2d')!;
-  const lit = new Float32Array(cols * lines);
+  let lit = new Float32Array(cols * lines);
   let text = el.dataset.dots!.toUpperCase();
   let color = '#f2f2f2';
   let since = 0;
@@ -23,14 +23,19 @@ export function dots(el: HTMLCanvasElement) {
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.clearRect(0, 0, w, h);
     const cell = w / cols;
+    // As many rows as the frame has room for, always an odd number, so that the words stand in the middle.
+    const room = Math.max(9, Math.floor((h / cell - 1) / 2) * 2 + 1);
+    if (room !== lines) [lines, lit] = [room, new Float32Array(cols * room)];
+    const top = (h - lines * cell) / 2;
+    const over = (lines - 7) / 2;
     const first = Math.floor((cols - (text.length * 6 - 1)) / 2);
     const age = (now - since) / 1000;
     let moving = age * 90 < cols + lines + 10;
-    const dot = (x: number, y: number, r: number) => (pen.beginPath(), pen.arc((x + 0.5) * cell, (y + 0.5) * cell, cell * r, 0, 7), pen.fill());
+    const dot = (x: number, y: number, r: number) => (pen.beginPath(), pen.arc((x + 0.5) * cell, top + (y + 0.5) * cell, cell * r, 0, 7), pen.fill());
     for (let y = 0; y < lines; y++) for (let x = 0; x < cols; x++) {
       const i = y * cols + x;
       const col = x - first;
-      const row = rows[letters.indexOf(text[Math.floor(col / 6)] ?? ' ')]?.[y - 3] ?? 0;
+      const row = rows[letters.indexOf(text[Math.floor(col / 6)] ?? ' ')]?.[y - over] ?? 0;
       const on = col >= 0 && col % 6 < 5 && (row >> (4 - (col % 6))) & 1;
       const wave = calm ? 0 : Math.max(0, 1 - Math.abs(age * 90 - x - y) / 5) * 0.8;
       const goal = Math.max(on && (calm || age * 90 > x + y) ? 1 : 0, wave);

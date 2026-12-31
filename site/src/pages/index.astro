@@ -28,8 +28,8 @@ const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bas
 // What stands in the cabinet, place by place. `phone` also shows on a phone.
 type Place = { pod?: string; kind?: string; free?: string; wide?: boolean; tall?: boolean; phone?: boolean };
 const places: Place[] = [
-  { pod: 'shop', wide: true, phone: true }, { pod: 'blog', phone: true }, { kind: 'screen', phone: true }, { pod: 'api', tall: true, phone: true }, { pod: 'worker', phone: true }, { pod: 'chat', wide: true },
-  { kind: 'fan' }, { pod: 'docs' }, { free: 'mail', phone: true }, { kind: 'bars', wide: true }, { pod: 'website', phone: true }, { free: 'jobs' }, { kind: 'vent' }, { kind: 'fan' }, { pod: 'photos' }, { kind: 'vent' },
+  { pod: 'shop', wide: true, phone: true }, { pod: 'blog', phone: true }, { kind: 'screen', phone: true }, { pod: 'api', tall: true, phone: true }, { pod: 'docs' }, { pod: 'chat', wide: true },
+  { kind: 'fan' }, { pod: 'worker', phone: true }, { free: 'mail', phone: true }, { kind: 'bars', wide: true }, { pod: 'website', phone: true }, { free: 'jobs' }, { kind: 'vent' }, { kind: 'fan' }, { pod: 'photos' }, { kind: 'vent' },
 ];
 
 const hosts = ['siGithub', 'siGitlab', 'siBitbucket', 'siGitea', 'siForgejo'];
