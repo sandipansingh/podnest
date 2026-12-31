@@ -4,6 +4,9 @@
 //! The old server goes on serving the app for a while, because an address needs time to lead
 //! somewhere else. That version stays as it is, also when the app is deployed again.
 
+mod environment;
+
+pub use environment::moved;
 use podnest_actions::areas::{
     deploys::{RUNNING, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},

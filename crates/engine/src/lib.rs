@@ -3,6 +3,7 @@
 pub mod backups;
 pub mod build;
 pub mod compose;
+pub mod crons;
 pub mod databases;
 pub mod deploy;
 mod engine;
@@ -14,6 +15,7 @@ pub mod moves;
 pub mod network;
 mod patches;
 pub mod previews;
+pub mod purge;
 pub mod repair;
 mod repo_settings;
 pub mod routes;

@@ -36,7 +36,7 @@ pub use share::{Shared, Shares, Way};
 
 use crate::{
     Engine, deploy,
-    host::Host,
+    host::{ContainerState, ENVIRONMENT, Host},
     network::network_name,
     sites,
     work::{Every, Handler},
@@ -221,8 +221,7 @@ async fn copy(
     let host = engine.host(&server.id).await?;
     let mut is_new = false;
     let result = async {
-        let state = host.state(&row.id).await?;
-        if !state.is_some_and(|state| state.running) {
+        if !host.state(&row.id).await?.is_some_and(|state| works(found, &state)) {
             is_new = true;
             let gone =
                 || Error::conflict("This version has no image any more. Deploy it again first.");
@@ -251,6 +250,12 @@ async fn copy(
     }
 }
 
+/// Whether a copy runs in the network of its environment, where visitors are sent. After a move to
+/// another environment, it has to be made again.
+fn works(found: &Found, state: &ContainerState) -> bool {
+    state.running && state.labels.get(ENVIRONMENT) == Some(&found.service.environment_id)
+}
+
 async fn answers(host: &dyn Host) -> bool {
     matches!(timeout(ANSWER, host.disk()).await, Ok(Ok(_)))
 }
@@ -263,6 +268,16 @@ async fn there(engine: &Engine, service_id: &str) -> Result<Vec<servers::Model>>
         return Ok(Vec::new());
     }
     Ok(servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?)
+}
+
+/// Has the copies made again after their app was moved to another environment.
+pub(crate) async fn follow(engine: &Engine, found: &Found) -> Result<()> {
+    if copies_of(engine.cx.db.read(), &found.service.id).await?.is_empty() {
+        return Ok(());
+    }
+    let tx = engine.cx.db.begin_write().await?;
+    ask(&engine.cx, &tx, &found.service, &[]).await?;
+    tx.commit().await
 }
 
 /// Brings all copies of an app to its live version, and visitors to them.
@@ -435,12 +450,14 @@ async fn look_on(
 ) -> (Option<CopyState>, bool) {
     let state = async { engine.host(&server.id).await?.state(&row.id).await };
     match timeout(ANSWER, state).await {
-        Ok(Ok(Some(state))) if state.running => match way(engine, found, row, server).await {
-            Ok(Ok(())) => (Some(saw(engine, row, State::Running, None)), false),
-            Ok(Err(problem)) => (Some(saw(engine, row, State::Failed, Some(problem))), false),
-            // The app's own server is away, so nothing is known about this one.
-            Err(_) => (old.cloned(), false),
-        },
+        Ok(Ok(Some(state))) if works(found, &state) => {
+            match way(engine, found, row, server).await {
+                Ok(Ok(())) => (Some(saw(engine, row, State::Running, None)), false),
+                Ok(Err(problem)) => (Some(saw(engine, row, State::Failed, Some(problem))), false),
+                // The app's own server is away, so nothing is known about this one.
+                Err(_) => (old.cloned(), false),
+            }
+        }
         Ok(Ok(_)) => {
             let now = engine.cx.clock.now_ms();
             let tried = old.is_some_and(|old| {

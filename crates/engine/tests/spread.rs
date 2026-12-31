@@ -19,12 +19,14 @@ use std::{
 
 use machine::{CADDY, Elsewhere, IMAGE, Machine, more_dockers};
 use podnest_actions::areas::{
+    copies::ChangeEnvironment,
     deploys::Rollback,
+    environments::CreateEnvironment,
     servers::{AddServer, CheckServer},
     spread::{CopyState, Spread, State, states},
 };
 use podnest_core::Secret;
-use podnest_db::{kinds::DeployState, testing::both};
+use podnest_db::{entities::environments, kinds::DeployState, sea_orm::EntityTrait, testing::both};
 use podnest_engine::{repair::repair, servers::Places, spread::look};
 use tokio::time::sleep;
 use world::{App, SITE, World, docker, run, runs};
@@ -35,7 +37,7 @@ struct Server {
     elsewhere: Elsewhere,
     caddy: String,
     network: String,
-    environment: String,
+    environments: Vec<String>,
 }
 
 impl Server {
@@ -82,7 +84,7 @@ impl Server {
                 elsewhere,
                 caddy: places.caddy.clone(),
                 network: places.network.clone(),
-                environment: world.environment.clone(),
+                environments: vec![world.environment.clone()],
             });
         }
         world.finish().await;
@@ -117,13 +119,24 @@ impl Drop for Server {
     fn drop(&mut self) {
         let run = |args: &[&str]| self.elsewhere.docker(args).unwrap_or_default();
         run(&["rm", "-fv", &self.caddy]);
-        let label = format!("label=dev.podnest.environment={}", self.environment);
-        for id in run(&["ps", "-aq", "--filter", &label]).split_whitespace() {
-            run(&["rm", "-fv", id]);
+        for environment in &self.environments {
+            let label = format!("label=dev.podnest.environment={environment}");
+            for id in run(&["ps", "-aq", "--filter", &label]).split_whitespace() {
+                run(&["rm", "-fv", id]);
+            }
+            run(&["network", "rm", &format!("podnest-{environment}")]);
         }
-        run(&["network", "rm", &format!("podnest-{}", self.environment)]);
         run(&["network", "rm", &self.network]);
     }
+}
+
+/// One more environment in the project of the world.
+async fn staging(world: &World) -> String {
+    let home = environments::Entity::find_by_id(&world.environment).one(world.cx.db.read()).await;
+    let project = home.unwrap().unwrap().project_id;
+    let id = world.act(CreateEnvironment::new(project, "staging")).await.id;
+    world.more.lock().unwrap().push(id.clone());
+    id
 }
 
 async fn seen(world: &World, app: &App<'_>) -> BTreeMap<String, CopyState> {
@@ -167,7 +180,9 @@ fn an_app_runs_on_three_servers() {
     run(both(|db| async move {
         let mut world = World::on(db).await;
         let folder = tempfile::tempdir().unwrap();
-        let servers = Server::two(&mut world, folder.path()).await;
+        let mut servers = Server::two(&mut world, folder.path()).await;
+        let staging = staging(&world).await;
+        servers.iter_mut().for_each(|server| server.environments.push(staging.clone()));
         let [b, c] = &servers;
         let app = world.app("shop").await;
         app.push_text("version one");
@@ -224,6 +239,12 @@ fn an_app_runs_on_three_servers() {
         look(&world.engine).await.unwrap();
         world.finish().await;
         assert_eq!(b.runs(&one.id), Some(true));
+
+        // The copies follow the app to another environment, which has a network of its own.
+        world.act(ChangeEnvironment { service_id: app.id.clone(), environment_id: staging }).await;
+        world.finish().await;
+        name_copies(&servers, &one.id);
+        until_answers(&app, &["own", "b", "c"]).await;
 
         // Back to one server.
         world.act(Spread::new(&app.id, [&c.id])).await;
