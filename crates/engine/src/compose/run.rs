@@ -171,6 +171,11 @@ pub(super) async fn apply(
     Ok(beside)
 }
 
+/// An image can bring the label, but only without a value.
+fn door(state: &ContainerState) -> Option<&String> {
+    state.labels.get(DOOR).filter(|door| !door.is_empty())
+}
+
 /// How visitors reach the services of a project now, where it is not by the usual name.
 pub(super) async fn doors(
     host: &dyn Host,
@@ -181,8 +186,8 @@ pub(super) async fn doors(
     let mut doors = BTreeMap::new();
     for name in version.project.services.keys() {
         let state = host.state(&now_at(found, beside, name)).await?;
-        if let Some(door) = state.and_then(|state| state.labels.get(DOOR).cloned()) {
-            doors.insert(name.clone(), door);
+        if let Some(door) = state.as_ref().and_then(door) {
+            doors.insert(name.clone(), door.clone());
         }
     }
     Ok(doors)
@@ -210,7 +215,7 @@ fn is_right(state: &ContainerState, plan: &Planned, mode: Mode) -> bool {
         return false;
     }
     // Visitors are led to the name that is saved with the live version.
-    if mode != Mode::Update && state.labels.get(DOOR) != plan.spec.labels.get(DOOR) {
+    if mode != Mode::Update && door(state) != plan.spec.labels.get(DOOR) {
         return false;
     }
     if state.running || state.restarting {
@@ -447,5 +452,20 @@ async fn page(
                  Choose the right port in the settings of the page."
             )
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_door_that_an_image_brings_does_not_count() {
+        let state = |value: &str| ContainerState {
+            labels: [(DOOR.to_owned(), value.to_owned())].into(),
+            ..ContainerState::default()
+        };
+        assert_eq!(door(&state("")), None);
+        assert_eq!(door(&state("door_1")).map(String::as_str), Some("door_1"));
     }
 }
