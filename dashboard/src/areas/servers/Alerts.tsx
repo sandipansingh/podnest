@@ -77,7 +77,7 @@ function Checks() {
           {settings.data && <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>}
           {settings.data && can('settings.update') && (
             <Button
-              look="plain"
+              look={on ? 'warn-soft' : 'go-soft'}
               disabled={change.isPending}
               aria-label={`${on ? 'Switch off' : 'Switch on'} site checks and usage`}
               onClick={() => change.mutate({ body: { values: { 'monitoring.enabled': !on } } })}

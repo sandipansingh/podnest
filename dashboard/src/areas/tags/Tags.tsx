@@ -161,7 +161,12 @@ function Actions({ tag, roles }: { tag: Tag; roles: MyTeam[] }) {
   return (
     <>
       <IconButton icon={Pencil} label={`Change ${tag.name}`} onClick={() => setOpen('change')} />
-      <IconButton icon={Trash2} label={`Delete ${tag.name}`} onClick={() => setOpen('delete')} />
+      <IconButton
+        look="danger-soft"
+        icon={Trash2}
+        label={`Delete ${tag.name}`}
+        onClick={() => setOpen('delete')}
+      />
       {open === 'change' && (
         <TagWindow
           title={`Change the tag ${tag.name}`}
@@ -175,6 +180,7 @@ function Actions({ tag, roles }: { tag: Tag; roles: MyTeam[] }) {
       )}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete the tag ${tag.name}?`}
           action="Delete tag"
           pending={remove.isPending}

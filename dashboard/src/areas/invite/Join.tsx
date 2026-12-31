@@ -56,6 +56,15 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
       </p>
       <Load query={me}>
         {(person) => {
+          const next = join.isSuccess && (
+            <output className="text-muted">
+              You are in. If nothing opens,{' '}
+              <a href="/teams" className="text-text underline">
+                open your teams
+              </a>
+              .
+            </output>
+          )
           if (person?.email === invite.email) {
             return (
               <>
@@ -67,6 +76,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
                 >
                   Join
                 </Button>
+                {next}
               </>
             )
           }
@@ -91,13 +101,17 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
                 error={join.error}
                 send={(name, password) => join.mutate({ body: { token, name, password } })}
               />
-              <CompanyLogins token={token} email={invite.email} />
-              <p className="text-muted">
-                Do you have an account already?{' '}
-                <a href={signIn} className="text-text underline">
-                  Sign in first
-                </a>
-              </p>
+              {next || (
+                <>
+                  <CompanyLogins token={token} email={invite.email} />
+                  <p className="text-muted">
+                    Do you have an account already?{' '}
+                    <a href={signIn} className="text-text underline">
+                      Sign in first
+                    </a>
+                  </p>
+                </>
+              )}
             </>
           )
         }}

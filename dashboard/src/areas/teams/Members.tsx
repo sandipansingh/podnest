@@ -208,6 +208,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
       )}
       {!above && can('members.delete', place) && (
         <IconButton
+          look="danger-soft"
           icon={Trash2}
           label={`Remove ${name}: ${text}`}
           onClick={() => setOpen('remove')}
@@ -248,6 +249,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
       )}
       {open === 'remove' && (
         <Confirm
+          look="danger"
           title={last ? `Remove ${name} from the team?` : `Take this role away from ${name}?`}
           action={last ? 'Remove from team' : 'Take role away'}
           pending={remove.isPending}
@@ -400,12 +402,14 @@ function TakeBack({ invite }: { invite: Invite }) {
   return (
     <>
       <IconButton
+        look="danger-soft"
         icon={Trash2}
         label={`Take back the invite for ${invite.email}`}
         onClick={() => setAsking(true)}
       />
       {asking && (
         <Confirm
+          look="danger"
           title={`Take back the invite for ${invite.email}?`}
           action="Take back invite"
           pending={remove.isPending}

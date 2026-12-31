@@ -33,6 +33,9 @@ path = "src/main.rs"
 
 [dev-dependencies]
 axum = { version = "0.8", features = ["ws"] }
+
+# A whole Podnest, which only runs on Linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 podnest-actions = { path = "../actions" }
 podnest-api = { path = "../api" }
 podnest-db = { path = "../db" }

@@ -138,7 +138,7 @@ function Accounts({ connections, groups, teams, empty }: AccountsProps) {
             )}
             {can('connections.delete', { team_id: connection.team_id }) && (
               <Button
-                look="plain"
+                look="danger-soft"
                 aria-label={`Delete ${connection.name}`}
                 onClick={() => setOpen({ what: 'delete', connection })}
               >

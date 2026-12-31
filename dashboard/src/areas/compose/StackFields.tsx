@@ -79,7 +79,7 @@ export function Pages(props: RowsProps<PageRow>) {
             />
           </div>
           <Button
-            look="plain"
+            look="danger-soft"
             className="self-start"
             aria-label={`Remove page ${at + 1}`}
             onClick={() => remove(at)}
@@ -118,7 +118,7 @@ export function Files(props: RowsProps<FileRow>) {
             onChange={(event) => set(at, { text: event.target.value })}
           />
           <Button
-            look="plain"
+            look="danger-soft"
             className="self-start"
             aria-label={`Remove file ${at + 1}`}
             onClick={() => remove(at)}

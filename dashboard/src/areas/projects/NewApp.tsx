@@ -314,7 +314,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
             <Problem error={create.error} fields={fields} />
             <div className="flex flex-col gap-2 border-t border-line pt-5">
               {mayDeploy && (
-                <Button type="submit" disabled={create.isPending}>
+                <Button look="go" type="submit" disabled={create.isPending}>
                   <Rocket size={16} />
                   Create and deploy
                 </Button>

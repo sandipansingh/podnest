@@ -79,7 +79,7 @@ function Maintenance({ app, rules, mayEdit }: Part) {
     >
       {mayEdit && (
         <Button
-          look="plain"
+          look={on ? 'go-soft' : 'warn-soft'}
           className="self-start"
           disabled={save.pending}
           onClick={() => (on ? save.send({ maintenance: false }) : setAsking(true))}
@@ -90,6 +90,7 @@ function Maintenance({ app, rules, mayEdit }: Part) {
       {!asking && <Problem error={save.error} />}
       {asking && (
         <Confirm
+          look="warn"
           title={`Start maintenance for ${app.name}?`}
           action="Start maintenance"
           pending={save.pending}
@@ -130,7 +131,7 @@ function Password({ app, rules, mayEdit }: Part) {
             {login ? 'Change password' : 'Set a password'}
           </Button>
           {login && (
-            <Button look="plain" onClick={() => setOpen('remove')}>
+            <Button look="danger-soft" onClick={() => setOpen('remove')}>
               Remove password
             </Button>
           )}
@@ -176,6 +177,7 @@ function Password({ app, rules, mayEdit }: Part) {
       )}
       {open === 'remove' && (
         <Confirm
+          look="danger"
           title={`Remove the password of ${app.name}?`}
           action="Remove password"
           pending={save.pending}
