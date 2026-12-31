@@ -43,7 +43,6 @@ test('a connection to another environment names it', () => {
 test('each item opens its own screen', () => {
   expect(find('web').to).toBe('/projects/prj/apps/web')
   expect(find('db').to).toBe('/databases/db')
-  // It has no page yet, and a link must not lead nowhere.
   expect(find('stack').to).toBe('/compose/stack')
 })
 
