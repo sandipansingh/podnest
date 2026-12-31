@@ -357,6 +357,7 @@ pub(crate) async fn spec(
     found: &Found,
     row: &deploys::Model,
 ) -> Result<ContainerSpec> {
+    crate::server_moves::check_not_taken(engine, &found.service)?;
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");

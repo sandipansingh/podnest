@@ -325,8 +325,8 @@ impl Action for DeleteServer {
             .await?;
         if left_on(&**tx, &self.id).await? > 0 {
             return Err(Error::conflict(
-                "Apps that moved away are still served from here, for a day if nobody chose \
-                 otherwise. Delete the server after that.",
+                "What moved away is still here, for a day if nobody chose otherwise. Delete the \
+                 server after that.",
             ));
         }
         let services = match std::cmp::max(main, copies) {

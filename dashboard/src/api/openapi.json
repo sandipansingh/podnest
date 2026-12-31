@@ -4612,6 +4612,36 @@
         ],
         "type": "object"
       },
+      "LastMove": {
+        "description": "How the last move of a service went. All of it is null if there was none, or it worked.",
+        "properties": {
+          "error": {
+            "description": "Why it failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_id": {
+            "description": "Where it goes, or should have gone",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoveState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Limit": {
         "description": "Empty means no limit.",
         "properties": {
@@ -5074,6 +5104,13 @@
           "server_id"
         ],
         "type": "object"
+      },
+      "MoveState": {
+        "enum": [
+          "moving",
+          "failed"
+        ],
+        "type": "string"
       },
       "MyTeam": {
         "description": "One role you have. There can be several for one team, each for another project.",
@@ -26981,6 +27018,31 @@
       }
     },
     "/services/{id}/move": {
+      "get": {
+        "operationId": "read_service_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LastMove"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether a service is moving to another server, or why its last move failed"
+      },
       "post": {
         "operationId": "move_service",
         "parameters": [
@@ -27067,7 +27129,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Move an app to another server. It stays where it is until it works there",
+        "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
         "x-podnest-permission": "services.update"
       }

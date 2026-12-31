@@ -291,6 +291,10 @@ impl Host for SshHost {
         self.there(self.calls.volumes(environment_id)).await
     }
 
+    async fn users_of(&self, volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        self.there(self.calls.users_of(volume)).await
+    }
+
     async fn images(&self, name: &str) -> Result<Vec<String>> {
         self.there(self.calls.images(name)).await
     }
