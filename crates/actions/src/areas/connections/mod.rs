@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{connections, env_vars, services, sources},
+    entities::{connections, domains, env_vars, services, sources},
     kinds::{ConnectionKind, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, ModelTrait, PaginatorTrait, QueryFilter,
+        IntoActiveModel, ModelTrait, PaginatorTrait, QueryFilter, QueryOrder,
     },
 };
 use podnest_integrations::{
@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Risk, Target, Undo,
     areas::{
-        compose::projects_with_registry, domains::all_records, servers::cloud::rented_through,
+        compose::projects_with_registry,
+        domains::{all_records, star_accounts},
+        servers::cloud::rented_through,
     },
     instance_team, mark, register_action,
 };
@@ -344,7 +346,7 @@ impl Action for DeleteConnection {
             .count(&**tx)
             .await?
             + projects_with_registry(tx, &self.id).await?
-            + used_as_base(tx, &self.id).await?;
+            + used_in_settings(tx, &self.id).await?;
         let values = env_vars::Entity::find()
             .filter(env_vars::Column::ConnectionId.eq(&self.id))
             .count(&**tx)
@@ -361,7 +363,8 @@ impl Action for DeleteConnection {
         }
         let services = match used {
             0 => {
-                let warnings = records_left(tx, &row).await?.into_iter().collect();
+                let left = records_left(tx, &row).await?;
+                let warnings = left.into_iter().chain(stars_left(tx, &row).await?).collect();
                 return Ok(Change { before, warnings, ..Default::default() });
             }
             1 => "1 service still gets".to_owned(),
@@ -401,15 +404,15 @@ impl Action for DeleteConnection {
     }
 }
 
-/// How many apps build on private images through this connection.
-async fn used_as_base(tx: &WriteTx, id: &str) -> Result<u64> {
+/// How many apps get private base images or submodules through this connection.
+async fn used_in_settings(tx: &WriteTx, id: &str) -> Result<u64> {
     let apps = services::Entity::find()
         .filter(services::Column::Kind.eq(ServiceKind::App))
         .all(&**tx)
         .await?;
     let uses = |app: &&services::Model| {
-        let images = app.settings.0["base_images"].as_array();
-        images.into_iter().flatten().any(|image| image["connection_id"] == id)
+        let named = ["base_images", "submodules"].map(|name| app.settings.0[name].as_array());
+        named.into_iter().flatten().flatten().any(|one| one["connection_id"] == id)
     };
     Ok(apps.iter().filter(uses).count() as u64)
 }
@@ -440,6 +443,30 @@ async fn records_left(tx: &WriteTx, row: &connections::Model) -> Result<Option<S
         "Podnest made {count} through this connection: {names}. {them} at the provider, and \
          Podnest can no longer remove what it made there. To have that done, remove the records \
          on the pages of their domains first."
+    )))
+}
+
+/// The domains with a star that get their certificate through this account.
+async fn stars_left(tx: &WriteTx, row: &connections::Model) -> Result<Option<String>> {
+    let chosen = star_accounts(&**tx).await?;
+    let through = chosen.into_iter().filter(|(_, one)| one.account.connection_id == row.id);
+    let ids: Vec<String> = through.map(|(id, _)| id).collect();
+    let stars = domains::Entity::find()
+        .filter(domains::Column::Id.is_in(ids))
+        .order_by_asc(domains::Column::Host)
+        .all(&**tx)
+        .await?;
+    if stars.is_empty() {
+        return Ok(None);
+    }
+    let mut names =
+        stars.iter().take(MOST_NAMED).map(|star| &*star.host).collect::<Vec<_>>().join(", ");
+    if stars.len() > MOST_NAMED {
+        names += &format!(" and {} more", stars.len() - MOST_NAMED);
+    }
+    Ok(Some(format!(
+        "Podnest gets the certificate of {names} through this connection. It can no longer renew \
+         it, so browsers stop opening these names when it ends."
     )))
 }
 

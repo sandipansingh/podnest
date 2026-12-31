@@ -13,6 +13,8 @@ export const domainsOf = (id: string) =>
         const all = state.data?.items ?? []
         // Podnest needs only seconds to create or remove a DNS record.
         if (all.some(({ dns_account }) => dns_account?.state === 'working')) return 2_000
+        // A new certificate of a star takes some minutes, also while an older one still works.
+        if (all.some(({ star_certificate }) => star_certificate?.state === 'working')) return 5_000
         return all.some(({ status }) => stateOf(status).step !== 'done') ? 10_000 : false
       },
     },

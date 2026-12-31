@@ -5,6 +5,7 @@
 //! or in the wrong order does no harm, and a commit that the service does not follow is never deployed.
 
 mod report;
+mod waits;
 
 use podnest_actions::{
     Actor,
@@ -111,13 +112,18 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
             }
         };
         if !is_new {
+            waits::forget_older(engine, &push.service_id, &newest.id).await?;
             return Ok((None, known));
+        }
+        // All of this was looked at before.
+        if waits::is_held(engine, &push.service_id, &newest.id).await? {
+            return Ok((Some(newest), known));
         }
         let about = (newest, &push, &history);
         Ok((to_deploy(engine, &found, &source, &url, about, reach).await?, known))
     };
     match look.await {
-        Ok((Some(commit), _)) => deploy(engine, &push, &commit).await,
+        Ok((Some(commit), _)) => deploy(engine, &found, &source, &push, &commit).await,
         // Large hosts take a moment until every one of their machines knows a new commit.
         Ok((None, false)) => again(engine, &found, push).await.map(drop),
         Ok((None, true)) => Ok(()),
@@ -130,7 +136,8 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
                 return Ok(());
             }
             // A deploy that fails is where people look for the reason.
-            deploy(engine, &push, &Commit { id: commit, ..Default::default() }).await
+            let commit = Commit { id: commit, ..Default::default() };
+            deploy(engine, &found, &source, &push, &commit).await
         }
     }
 }
@@ -194,7 +201,17 @@ async fn again(engine: &Engine, found: &Found, mut push: PushJob) -> Result<bool
     Ok(true)
 }
 
-async fn deploy(engine: &Engine, push: &PushJob, commit: &Commit) -> Result<()> {
+/// Deploys a commit, unless the app waits for its tests and they did not pass yet.
+async fn deploy(
+    engine: &Engine,
+    found: &Found,
+    source: &SourceSpec,
+    push: &PushJob,
+    commit: &Commit,
+) -> Result<()> {
+    if !waits::may_deploy(engine, found, source, push, commit).await? {
+        return Ok(());
+    }
     let mut action = CreateDeploy::new(&push.service_id, Some(commit.id.clone()));
     action.trigger = DeployTrigger::Push;
     if push.commit.as_ref() == Some(&commit.id) {

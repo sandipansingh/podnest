@@ -97,8 +97,8 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 |---|---|
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
-| `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
-| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
+| `backup_plans` | service_id or `platform`, part (a database inside a Compose project), store_id, schedule, time_zone, keep_count, keep_days, enabled |
+| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
 
 ## Servers and connections
 
@@ -118,7 +118,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
 | `plans` | team_id, project_id, project_name, environment_id, environment_name, target_type, target_id, target_name, scope_name, hidden_value, undo_of, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
-| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume |
+| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume. `asked_with:<deploy>:<service>` and `storage_of:<deploy>:<service>` say, sealed and without the value of a secret, what a version was made with. `status_page:<address>` holds a public status page with its apps and notes |
 
 ## Kept apart: usage and request logs
 

@@ -26,9 +26,10 @@ use crate::{
     areas::{
         compose::{Content, Project, StackSettings, Web},
         databases::{APPLY, password_place},
+        deploy_waits,
         env_vars::{open, place},
         gate, ports,
-        services::free_slug,
+        services::{free_slug, open_dockerfile, seal_dockerfile},
         site_rules,
         volumes::{file_content, save_file},
     },
@@ -119,6 +120,13 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
         warnings.push(text.to_owned());
     }
     for service in copied.clone().filter(|service| service.kind == ServiceKind::App) {
+        if !service.settings.0["dockerfile"].is_null() {
+            warnings.push(format!(
+                "If the Dockerfile of \"{}\" itself names another app or database of the \
+                 environment, change that name in the copy. Env vars get the new names.",
+                service.name
+            ));
+        }
         if !ports::of(&**tx, &service.id).await?.is_empty() {
             let name = &service.name;
             warnings.push(format!("The ports that \"{name}\" opens on the server stay with it."));
@@ -223,6 +231,11 @@ impl Copy {
         if old.kind == ServiceKind::Compose {
             (settings, own) = copy_stack(cx, tx, old, id).await?;
         }
+        if old.kind == ServiceKind::App
+            && let Some(text) = open_dockerfile(cx, &old.id, &old.settings.0)?
+        {
+            settings.0["dockerfile"] = json!(seal_dockerfile(cx, id, &text)?);
+        }
         services::Entity::insert(services::ActiveModel {
             id: Set(id.to_owned()),
             environment_id: Set(environment_id.to_owned()),
@@ -238,6 +251,7 @@ impl Copy {
         // Without these, everyone could open the copy of an app that keeps people out.
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
+        deploy_waits::copy(tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;

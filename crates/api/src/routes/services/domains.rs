@@ -10,8 +10,9 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, CreateRecords, DeleteDomain, Records,
-            RemoveRecords, WAITING, checks, read_host, records,
+            ACTIVE, ChangeDomain, Check, CreateDomain, CreateRecords, DeleteDomain, GetCertificate,
+            Records, RemoveRecords, StarAccount, StopCertificate, WAITING, Wildcard, checks,
+            read_name, records, star_accounts, star_covers, star_of, star_states,
         },
         services::Found,
         tunnel,
@@ -65,6 +66,42 @@ pub struct Domain {
     /// What a DNS account that the team connected can do for this domain. Empty if there is nothing
     /// to do
     pub dns_account: Option<DomainDns>,
+    /// Only for a star such as `*.shop.com` that uses no certificate of your own
+    pub star_certificate: Option<StarCertificate>,
+}
+
+/// The certificate for all names of a star. Podnest gets it through a DNS account of the team, but
+/// only after somebody chose that
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct StarCertificate {
+    /// The name of the connection that it comes through, or could. Empty if no DNS account of the
+    /// team holds the domain
+    pub account: Option<String>,
+    /// `no_account`, `possible`: nothing happens until somebody chooses it, `working`, `failed`: see
+    /// `problem`; Podnest tries again by itself, or `made`
+    pub state: String,
+    /// In milliseconds. Podnest gets a new one long before
+    pub expires_at: Option<i64>,
+    pub problem: Option<String>,
+}
+
+impl StarCertificate {
+    fn new(offered: &Records, chosen: Option<StarAccount>, now: Wildcard) -> Self {
+        let state = match (&chosen, &offered.account) {
+            (None, None) => "no_account",
+            (None, Some(_)) => "possible",
+            (Some(_), _) if now.problem.is_some() => "failed",
+            (Some(_), _) if now.expires_at.is_some() => "made",
+            (Some(_), _) => "working",
+        };
+        let account = chosen.map(|chosen| chosen.account).or_else(|| offered.account.clone());
+        Self {
+            account: account.map(|account| account.name),
+            state: state.to_owned(),
+            expires_at: now.expires_at,
+            problem: now.problem,
+        }
+    }
 }
 
 /// The records of a domain at a DNS account that the team connected
@@ -150,6 +187,7 @@ impl Domain {
         row: domains::Model,
         check: Option<Check>,
         found: Records,
+        star: Option<StarCertificate>,
         through_tunnel: bool,
         now: i64,
     ) -> Self {
@@ -177,6 +215,7 @@ impl Domain {
             proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
             dns_account,
+            star_certificate: star,
         }
     }
 }
@@ -197,12 +236,22 @@ async fn domains_of(
     let found = page.read(db, rows, domains::Column::Id, Order::OldestFirst, id_of, Some).await?;
     let mut checks = checks(db, found.items.iter().map(|row| &*row.id)).await?;
     let mut records = records(db, found.items.iter().map(|row| &*row.id)).await?;
+    let is_star = |row: &domains::Model| star_of(&row.host).is_some();
+    let (mut chosen, mut stars) = Default::default();
+    if found.items.iter().any(is_star) {
+        chosen = star_accounts(db).await?;
+        stars = star_states(db, found.items.iter().map(|row| &*row.id)).await?;
+    }
     let through_tunnel = tunnel::describe(db).await?["on"] == true;
     let now = state.cx.clock.now_ms();
     let show = |row: domains::Model| {
         let check = checks.remove(&row.id);
         let records = records.remove(&row.id).unwrap_or_default();
-        Domain::new(row, check, records, through_tunnel, now)
+        let star = (is_star(&row) && row.certificate_id.is_none() && !through_tunnel).then(|| {
+            let state = stars.remove(&row.id).unwrap_or_default();
+            StarCertificate::new(&records, chosen.remove(&row.id), state)
+        });
+        Domain::new(row, check, records, star, through_tunnel, now)
     };
     Ok(Page { items: found.items.into_iter().map(show).collect(), next: found.next })
 }
@@ -321,10 +370,49 @@ pub async fn remove_records(
     caller.change(&state, plan, RemoveRecords { id: item }).await
 }
 
+/// Let Podnest get and renew the certificate of a star such as `*.shop.com`
+///
+/// Only possible if `star_certificate` of the domain says so. For each new certificate, Podnest adds
+/// a TXT record at the DNS account that holds the domain, and removes it after some minutes.
+#[utoipa::path(post, path = "/services/{id}/domains/{item}/certificate",
+    operation_id = "get_domain_certificate",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn get_certificate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, GetCertificate { id: item }).await
+}
+
+/// Throw away the certificate that Podnest got for a star, and get no new one
+#[utoipa::path(delete, path = "/services/{id}/domains/{item}/certificate",
+    operation_id = "stop_domain_certificate",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn stop_certificate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, StopCertificate { id: item }).await
+}
+
 /// The names of Podnest itself. Every app has one below the apps domain already, and a new app
 /// could need any of the others.
 fn is_free(state: &AppState, host: &str) -> Result<(), Error> {
-    let host = read_host("host", host)?;
+    let host = read_name("host", host)?;
+    let own = [&state.config.dashboard_domain, &state.config.apps_domain];
+    if own.into_iter().flatten().any(|own| star_covers(&host, &own.to_ascii_lowercase())) {
+        let message = format!(
+            "{host} would also cover an address of Podnest itself. Add the names that you need one \
+             by one."
+        );
+        return Err(Error::invalid("host", message));
+    }
     if state.config.dashboard_domain.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(&host)) {
         return Err(Error::invalid("host", "This is the address of the dashboard."));
     }

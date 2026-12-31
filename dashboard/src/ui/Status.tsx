@@ -21,11 +21,13 @@ type StatusProps = {
   children: string
   /** Without its ground, for rows and cards that have many. */
   quiet?: boolean
+  /** A warning in amber, while nothing is running: its dot does not pulse. */
+  still?: boolean
   /** Reads it out when it changes. Give it to one status of a page at most. */
   announce?: string
 }
 
-export function Status({ look, children, quiet, announce }: StatusProps) {
+export function Status({ look, children, quiet, still, announce }: StatusProps) {
   return (
     <span
       role={announce ? 'status' : undefined}
@@ -34,7 +36,7 @@ export function Status({ look, children, quiet, announce }: StatusProps) {
     >
       <span
         aria-hidden="true"
-        className={`size-1.5 rounded-full bg-current ${look === 'building' ? 'motion-safe:animate-pulse' : ''}`}
+        className={`size-1.5 rounded-full bg-current ${look === 'building' && !still ? 'motion-safe:animate-pulse' : ''}`}
       />
       {children}
     </span>

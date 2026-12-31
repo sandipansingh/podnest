@@ -31,10 +31,13 @@ impl Backups<'_> {
         if !self.is_due(cx.db.read(), plan).await? {
             return Ok(());
         }
-        let thing = match Thing::find_saved(cx.db.read(), plan.service_id.as_deref()).await {
-            Err(Error::NotFound { .. }) => return Ok(()),
-            thing => thing?,
-        };
+        let thing =
+            match Thing::find_saved(cx.db.read(), plan.service_id.as_deref(), plan.part.as_deref())
+                .await
+            {
+                Err(Error::NotFound { .. }) => return Ok(()),
+                thing => thing?,
+            };
         // Nothing changes in it meanwhile. It is backed up when it runs again.
         if thing.check_ready(cx.db.read()).await.is_err() {
             return Ok(());
@@ -54,6 +57,7 @@ impl Backups<'_> {
         }
         let new = NewBackup {
             service_id: thing.service_id().unwrap_or(PODNEST).to_owned(),
+            part: plan.part.clone(),
             store_id: plan.store_id.clone(),
             plan_id: Some(plan.id.clone()),
             reason: BackupReason::Schedule,

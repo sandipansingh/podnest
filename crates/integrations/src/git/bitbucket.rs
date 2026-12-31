@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
-    moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget,
+    Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -383,6 +383,17 @@ impl GitHost for Bitbucket {
         });
         self.http.send(self.request(Method::POST, address).json(&body)).await.map(drop)
     }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let number = comment.pull_request.to_string();
+        let mut path = vec!["pullrequests", &*number, "comments"];
+        path.extend(comment.id.as_deref());
+        let method = if comment.id.is_some() { Method::PUT } else { Method::POST };
+        let request = self.request(method, self.repo_url(&comment.repo, &path)?);
+        let body = json!({ "content": { "raw": comment.text } });
+        let written: Written = self.http.json(request.json(&body)).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +402,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::{open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -569,6 +581,20 @@ mod tests {
             "repository": {"full_name": "acme/shop"},
             "push": {"changes": [{"new": null}, {"new": new}]},
         })
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/2.0/repositories/acme/shop/pullrequests/7/comments".into()),
+            json!({ "content": { "raw": "Ready" } }),
+        );
+        let change = (
+            ("PUT", "/2.0/repositories/acme/shop/pullrequests/7/comments/11".into()),
+            json!({ "content": { "raw": "Removed" } }),
+        );
+        comments(&bitbucket(&server), &server, "acme/shop", [new, change]).await;
     }
 
     #[tokio::test]

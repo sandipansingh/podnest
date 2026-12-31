@@ -79,8 +79,10 @@ fn is_open(state: BackupState) -> bool {
 }
 
 /// What it is a backup of. `None` if that was removed for good.
-fn thing(row: &backups::Model) -> Option<&str> {
-    row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST))
+fn thing(row: &backups::Model) -> Option<(&str, Option<&str>)> {
+    let id = row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST));
+    // The volumes of a project and each database in it are different things.
+    Some((id?, row.part.as_deref()))
 }
 
 /// Whether it never takes the place of a real backup.
@@ -93,6 +95,8 @@ fn is_aside(row: &backups::Model) -> bool {
 fn still_held(rows: &[backups::Model], held: &[(String, Held)]) -> HashSet<String> {
     let newer = |row: &backups::Model, service: &str, at: i64| {
         row.service_id.as_deref() == Some(service)
+            // One database of a project is not all its data.
+            && row.part.is_none()
             && row.state == BackupState::Done
             && row.verify_result.is_none()
             && row.reason != BackupReason::Upload
@@ -132,7 +136,7 @@ fn too_old<'a>(
             BackupState::Done if row.verify_result.is_some() || is_aside(row) => {
                 let newest = !is_aside(row)
                     && thing(row)
-                        .is_some_and(|of| !has_newer.contains(of) && has_newer_broken.insert(of));
+                        .is_some_and(|of| !has_newer.contains(&of) && has_newer_broken.insert(of));
                 if !named && !newest && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
@@ -168,6 +172,7 @@ mod tests {
             id: new_id("bak"),
             plan_id: plan.map(str::to_owned),
             service_id: Some("svc_1".into()),
+            part: None,
             store_id: "bst_1".into(),
             state,
             size_bytes: None,
@@ -184,6 +189,7 @@ mod tests {
         let plan = backup_plans::Model {
             id: "bpl_1".into(),
             service_id: Some("svc_1".into()),
+            part: None,
             store_id: "bst_1".into(),
             schedule: "0 3 * * *".into(),
             time_zone: "UTC".into(),
@@ -234,6 +240,10 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
         let failed = backup(BackupState::Failed, None, None);
         rows.insert(0, failed);
+        assert!(still_held(&rows, &held).contains(&id));
+        let part =
+            backups::Model { part: Some("db".into()), ..backup(BackupState::Done, None, None) };
+        rows.insert(0, part);
         assert!(still_held(&rows, &held).contains(&id));
         rows.insert(0, backup(BackupState::Done, None, None));
         assert!(still_held(&rows, &held).is_empty());
@@ -296,6 +306,16 @@ mod tests {
         };
         let own = || copy(area::OWN_FOLDER);
         assert_eq!(gone(vec![own(), own(), copy("shop-db")], None, &[]), [1, 2]);
+    }
+
+    #[test]
+    fn each_database_in_a_project_keeps_its_newest() {
+        let of = |part: Option<&str>| backups::Model {
+            part: part.map(str::to_owned),
+            ..backup(BackupState::Done, None, Some(NOW - 1))
+        };
+        let rows = vec![of(Some("db")), of(None), of(Some("db")), of(Some("other")), of(None)];
+        assert_eq!(gone(rows, None, &[]), [2, 4]);
     }
 
     #[test]

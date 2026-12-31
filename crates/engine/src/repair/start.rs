@@ -11,7 +11,7 @@ use std::{
 use futures_util::{FutureExt, StreamExt, future::join_all, stream};
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::{notifications, tunnel},
+    areas::{notifications, services::Reach, tunnel},
     instance_team,
 };
 use podnest_core::{Clock, OrInternal, Result, SystemClock, new_id};
@@ -46,12 +46,17 @@ const MOST_TRIES: i64 = 2;
 /// Its row in `settings`, with a `Known`.
 const SETTING: &str = "engine.last_start";
 
-/// Asks a container for a page the way Caddy does. Every answer below 500 is fine.
+/// Asks a container for a page the way Caddy does. Every answer below 500 is fine. With a third
+/// value, an open port that does not speak HTTP is fine too.
 const ASK: &str = r#"
 ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
 status=$(timeout 10 wget -S -O /dev/null "http://$ip:$1$2" 2>&1 |
   sed -n 's|^ *HTTP/[0-9.]* \([0-9][0-9]*\).*|\1|p' | head -n 1)
-[ -n "$status" ] && [ "$status" -lt 500 ] && echo up
+if [ -n "$status" ]; then
+  [ "$status" -lt 500 ] && echo up
+elif [ -n "$3" ]; then
+  nc -z -w 5 "$ip" "$1" && echo up
+fi
 "#;
 
 inventory::submit! {
@@ -368,8 +373,13 @@ async fn answers(engine: &Engine, server_id: &str, row: &deploys::Model) -> bool
             return Ok(false);
         }
         let settings = podnest_actions::areas::services::AppSettings::read(&row.settings.0)?;
+        if settings.reach == Reach::Nobody {
+            return Ok(true);
+        }
         let port = deploy::port(row).to_string();
-        let command = ["sh", "-c", ASK, "sh", &port, &settings.health_path].map(str::to_owned);
+        let open = if settings.reach == Reach::Private { "open" } else { "" };
+        let command =
+            ["sh", "-c", ASK, "sh", &port, &settings.health_path, open].map(str::to_owned);
         Ok::<_, podnest_core::Error>(host.run_beside(&row.id, &command).await?.out == b"up\n")
     };
     ask.await.unwrap_or_else(|error| {

@@ -5,6 +5,7 @@ use podnest_db::{
     kinds::{DeployState, SourceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ColumnTrait, IntoActiveModel, QueryFilter, QueryOrder},
     testing::both,
+    values::Json,
 };
 
 use super::*;
@@ -13,6 +14,7 @@ use crate::{
     areas::{
         compose::{CreateCompose, Stack, StackSettings, Web},
         databases::{CreateDatabase, NewDatabase},
+        deploy_waits,
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
         environments::CreateEnvironment,
@@ -182,6 +184,16 @@ async fn a_copied_project_works_on_its_own() {
         let mut rules = site_rules::ChangeSiteRules::new(&shop.app);
         rules.allow_ips = Some(vec!["203.0.113.7".into()]);
         shop.go(rules).await;
+        // Saved without its action, which needs a real connection to GitHub.
+        let waits = settings::ActiveModel {
+            id: Set("set_waits".into()),
+            key: Set(format!("deploy_waits:{}", shop.app)),
+            value: Set(Some(podnest_db::values::Json(json!({ "without_tests": true })))),
+            ..Default::default()
+        };
+        let tx = db.begin_write().await.unwrap();
+        settings::Entity::insert(waits).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
 
         let (copy, event) = shop.go(DuplicateProject::new(&shop.project, "Shop 2")).await;
         let project = projects::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap().unwrap();
@@ -213,6 +225,8 @@ async fn a_copied_project_works_on_its_own() {
         assert!(gate::is_on(shop.db.read(), &app.id).await.unwrap());
         let rules = site_rules::read(shop.db.read(), &app.id).await.unwrap();
         assert_eq!(rules.allow_ips, ["203.0.113.7"]);
+        // Nor does it deploy what failed its tests.
+        assert!(deploy_waits::rule(shop.db.read(), &app.id).await.unwrap().is_some());
         assert!(!gate::is_on(shop.db.read(), &database.id).await.unwrap());
 
         undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
@@ -740,6 +754,38 @@ async fn grant(shop: &Shop, actor: &Actor, staging: &str, permissions: &[&str]) 
         role_id: Set(id),
         project_id: Set(Some(shop.project.clone())),
         environment_id: Set(Some(shop.production.clone())),
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_with_private_submodules_needs_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let staging = shop.staging().await;
+        let admin = &shop.team.admin;
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        let app = shop.new_app(&shop.production, "Books").await;
+        let copy = || {
+            let mut copy = DuplicateService::new(&app, "mine");
+            copy.environment_id = Some(staging.clone());
+            copy
+        };
+        run(&shop.cx, admin, copy()).await.unwrap();
+        let named = json!([{ "repo": "acme/payroll", "connection_id": "con_code" }]);
+        let tx = db.begin_write().await.unwrap();
+        services::ActiveModel {
+            id: Set(app.clone()),
+            settings: Set(Json(json!({ "submodules": named }))),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(shop.refused(admin, copy()).await.0, "forbidden");
+        assert_eq!(shop.refused(admin, move_to(&app, &staging)).await.0, "forbidden");
+        shop.go(copy()).await;
     })
     .await;
 }

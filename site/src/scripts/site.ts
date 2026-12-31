@@ -25,7 +25,8 @@ function loop(el: Element, round: (seen: () => boolean) => Promise<void>) {
   });
 }
 
-// Titles: each letter rolls up from below when the title comes into view, and again the next time.
+// Titles: each word rolls up from below when the title comes into view, and again the next time.
+// Words and not letters, because a slow computer cannot move thirty small things at once.
 for (const title of all('[data-fall], .part h2.title')) {
   if (calm) break;
   if (title.children.length) continue;
@@ -36,11 +37,11 @@ for (const title of all('[data-fall], .part h2.title')) {
     box.append(...inside);
     return box;
   };
-  const words = title.textContent!.split(' ').map((word) => make('word', [...word].map((letter) => {
-    const roll = Object.assign(document.createElement('i'), { textContent: letter });
+  const words = title.textContent!.split(' ').map((word) => {
+    const roll = Object.assign(document.createElement('i'), { textContent: word });
     roll.style.setProperty('--n', String(n++));
-    return make('char', [roll]);
-  })));
+    return make('word', [roll]);
+  });
   const line = make('', words.flatMap((word, i) => (i ? [' ', word] : [word])));
   line.setAttribute('aria-hidden', 'true');
   title.replaceChildren(line);
@@ -52,13 +53,14 @@ for (const title of all('[data-fall], .part h2.title')) {
   }, { threshold: [0, 0.35] }).observe(title);
 }
 
-/** Runs something once per picture while the page moves. */
-function onScroll(run: () => void) {
+/** Runs something once per picture while the page moves and the part is close. */
+function onScroll(near: Element, run: () => void) {
   let asked = false;
-  const ask = () => asked || ((asked = true), requestAnimationFrame(() => ((asked = false), run())));
+  let close = false;
+  new IntersectionObserver((list) => { close = list.at(-1)!.isIntersecting; run(); }, { rootMargin: '30% 0px' }).observe(near);
+  const ask = () => !close || asked || ((asked = true), requestAnimationFrame(() => ((asked = false), run())));
   addEventListener('scroll', ask, { passive: true });
   addEventListener('resize', ask);
-  run();
 }
 
 // Long sentences: the words light up as fast as you scroll.
@@ -72,7 +74,7 @@ for (const text of all('[data-read]')) {
     part.replaceWith(...made);
     return made.filter((word) => typeof word !== 'string') as HTMLElement[];
   });
-  onScroll(() => {
+  onScroll(text, () => {
     const { top, bottom } = text.getBoundingClientRect();
     if (top > innerHeight * 1.2 || bottom < -200) return;
     const p = (innerHeight * 0.88 - top) / (innerHeight * 0.38 + bottom - top);
@@ -187,6 +189,35 @@ for (const part of all('[data-cheer]')) {
   for (const [event, mood] of [['pointerenter', 'glad'], ['focus', 'glad'], ['pointerleave', 'look'], ['blur', 'look']]) button.addEventListener(event, () => (part.dataset.mood = mood));
 }
 
+// The free place in the last row: your app comes down into it, and the others are glad.
+for (const spot of all('[data-spot]')) {
+  const others = all('.crowd > *', spot.closest('section')!);
+  const pod = spot.querySelector<HTMLElement>('[data-pod]')!;
+  const says = spot.querySelector('.spot-says')!;
+  let turn = 0;
+  const come = async () => {
+    if (spot.classList.contains('taken')) return hop(pod);
+    const mine = ++turn;
+    spot.classList.add('taken');
+    says.textContent = 'live';
+    await wait(calm ? 0 : 520);
+    const here = others.indexOf(spot);
+    for (let far = 1; far < others.length && mine === turn; far++) {
+      for (const other of [others[here - far], others[here + far]]) hop(other?.querySelector('[data-pod]'));
+      await wait(70);
+    }
+  };
+  spot.addEventListener('click', come);
+  spot.closest('section')!.querySelector('.btn')!.addEventListener('pointerenter', come);
+  if (calm) continue;
+  watch(spot, async (seen) => {
+    const mine = ++turn;
+    if (seen) return void (await wait(2400), mine === turn && come());
+    spot.classList.remove('taken');
+    says.textContent = 'your app';
+  }, 0);
+}
+
 // One push on its way down: the pod follows the page, and says where it is.
 for (const way of all('[data-way]')) {
   const lift = way.querySelector<HTMLElement>('[data-lift]')!;
@@ -196,9 +227,7 @@ for (const way of all('[data-way]')) {
     continue;
   }
   way.classList.add('moves');
-  let asked = false;
-  const place = () => {
-    asked = false;
+  onScroll(way, () => {
     const { top, height } = way.getBoundingClientRect();
     const line = innerHeight * 0.55;
     way.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
@@ -209,10 +238,7 @@ for (const way of all('[data-way]')) {
       if (here) says = stop;
     }
     lift.textContent = says.dataset.liftSays!;
-  };
-  addEventListener('scroll', () => asked || ((asked = true), requestAnimationFrame(place)), { passive: true });
-  addEventListener('resize', place);
-  place();
+  });
 }
 for (const box of all('[data-pull]')) {
   const buttons = all<HTMLButtonElement>('button', box);
@@ -253,20 +279,45 @@ for (const shelf of all('[data-shelf]')) {
   const cabinet = shelf.querySelector('.cabinet')!;
   const [first, all_] = [says.textContent!, more.firstChild!.textContent!];
   let open = kinds[0].dataset.shelfKind!;
-  const show = (name: string) => bays.forEach((box) => (box.hidden = box.dataset.shelfBays !== name));
+  // The list follows the page at once. The cabinet waits until the page rests on a kind: then those inside
+  // go down, and the next ones come up. So a quick scroll ends in one calm change instead of eight.
+  let shown = open;
+  let timer = 0;
+  let busy = false;
+  const show = (name: string) => {
+    shown = name;
+    bays.forEach((box) => (box.classList.remove('leaves'), (box.hidden = box.dataset.shelfBays !== name)));
+  };
+  const later = () => (clearTimeout(timer), (timer = window.setTimeout(change, 170)));
+  async function change() {
+    const words = () => field.value.trim();
+    if (busy || words() || shown === open) return;
+    if (calm) return show(open);
+    busy = true;
+    bays.find((box) => box.dataset.shelfBays === shown)?.classList.add('leaves');
+    await wait(300);
+    if (!words()) show(open);
+    await wait(650);
+    busy = false;
+    if (shown !== open) later();
+  }
   const choose = (kind: HTMLButtonElement) => {
     if (kind.dataset.shelfKind === open) return;
     open = kind.dataset.shelfKind!;
     kinds.forEach((other) => (other.classList.toggle('on', other === kind), other.setAttribute('aria-pressed', String(other === kind))));
-    if (!field.value.trim()) show(open);
+    later();
   };
   // Beside the list the middle of the screen counts, and on a phone the middle of what is left under the cabinet.
-  const line = () => {
+  const side = cabinet.parentElement!;
+  const line = (after = false) => {
     const under = cabinet.getBoundingClientRect();
-    return under.left > kinds[0].getBoundingClientRect().left + 100 ? innerHeight / 2 : under.bottom + (innerHeight - under.bottom) * 0.35;
+    if (under.left > kinds[0].getBoundingClientRect().left + 100) return innerHeight / 2;
+    // After a tap the cabinet hangs under the menu, wherever it is now.
+    const bottom = under.bottom - (after ? side.getBoundingClientRect().top - parseFloat(getComputedStyle(side).top) : 0);
+    return bottom + (innerHeight - bottom) * 0.35;
   };
   const middle = (kind: Element) => { const { top, height } = kind.getBoundingClientRect(); return top + height / 2; };
-  onScroll(() => {
+  onScroll(shelf, () => {
     const { top, bottom } = shelf.getBoundingClientRect();
     if (top > innerHeight || bottom < 0) return;
     const at = line();
@@ -275,7 +326,7 @@ for (const shelf of all('[data-shelf]')) {
   kinds.forEach((kind) => kind.addEventListener('click', () => {
     field.value = '';
     find();
-    scrollBy({ top: middle(kind) - line(), behavior: calm ? 'auto' : 'smooth' });
+    scrollBy({ top: middle(kind) - line(true), behavior: calm ? 'auto' : 'smooth' });
   }));
 
   type Found = { slug: string; name: string; words: string; tone: string; ink: string; path: string };

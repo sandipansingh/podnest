@@ -6,7 +6,7 @@ const label = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/
 export function readHost(text: string): Answer {
   const typed = text.trim()
   if (typed === '') return { problem: 'Enter a domain, such as shop.com.' }
-  if (typed.includes('*')) return { problem: 'Add each name by itself, without a *.' }
+  if (typed.includes('*')) return { problem: 'Write one name here, without a *.' }
   const odd = { problem: 'This is not a domain. Write it like shop.com or www.shop.com.' }
   let url: URL
   try {
@@ -25,6 +25,17 @@ export function readHost(text: string): Answer {
   }
   return { host }
 }
+
+/** The same, or all names below a domain, such as `*.shop.com`. */
+export function readName(text: string): Answer {
+  const typed = text.trim()
+  const base = typed.replace(/^(https?:\/\/)?\*\./i, '')
+  const answer = readHost(base)
+  if (base === typed || answer.problem !== undefined) return answer
+  return { host: `*.${answer.host}` }
+}
+
+export const isStar = (host: string) => host.startsWith('*.')
 
 /** `www.shop.com` for `shop.com` and the other way round. Nothing for other subdomains. */
 export function otherWww(host: string): string | undefined {

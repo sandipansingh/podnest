@@ -84,6 +84,7 @@ pub struct ShownRules {
     /// How many bytes each page has. The page itself is among the hidden values.
     pub pages: BTreeMap<String, usize>,
     pub redirects: Vec<Redirect>,
+    pub compress: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -562,6 +563,12 @@ impl Walk<'_> {
                 ));
                 continue;
             }
+            // A star could cover an address of Podnest, which only the page for domains checks.
+            if let Err(error) = read_host("host", host) {
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its address {shown} is not added. {reason}"));
+                continue;
+            }
             let mut create = CreateDomain::new(id, host);
             create.path.clone_from(path);
             create.port = domain.port.map(i64::from);
@@ -755,13 +762,15 @@ impl Walk<'_> {
         if *rules == FoundRules::default() {
             return Ok(());
         }
-        let FoundRules { pages, allow_ips, block_ips, headers, redirects } = rules.clone();
+        let FoundRules { pages, allow_ips, block_ips, headers, redirects, compress } =
+            rules.clone();
         let shown = ShownRules {
             allow_ips: allow_ips.clone(),
             block_ips: block_ips.clone(),
             headers: headers.clone(),
             pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
             redirects: redirects.clone(),
+            compress,
         };
         let change = ChangeSiteRules {
             pages: Some(pages),
@@ -769,6 +778,7 @@ impl Walk<'_> {
             block_ips: Some(block_ips),
             headers: Some(headers),
             redirects: Some(redirects),
+            compress: Some(compress),
             ..ChangeSiteRules::new(service_id)
         };
         if let Err(error) = change.preview(self.tx).await {

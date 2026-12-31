@@ -8,7 +8,7 @@ import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { Window } from '../../ui/Window'
 import { DOMAINS } from './data'
 import { changesOf, type Domain, readHeaders, writeHeaders } from './domain'
-import { readHost } from './host'
+import { readHost, readName } from './host'
 import { nounOf } from '../projects/noun'
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
@@ -45,7 +45,7 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
   const error = mistake ?? create.error
 
   const send = (form: FormData) => {
-    const { host, problem } = readHost(text(form, 'host'))
+    const { host, problem } = readName(text(form, 'host'))
     if (problem !== undefined) return setMistake(wrong('host', problem))
     const app = apps.length > 1 ? text(form, 'app') : (apps[0]?.id ?? '')
     if (taken(app).some((domain) => domain.host === host)) {
@@ -73,7 +73,7 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
           autoCorrect="off"
           spellCheck={false}
           placeholder="shop.com"
-          hint="One that you own. The next step shows what to set at your DNS provider."
+          hint="One that you own, or *.shop.com for all names below it. The next step shows what to set at your DNS provider."
           error={error}
         />
         {apps.length > 1 && (

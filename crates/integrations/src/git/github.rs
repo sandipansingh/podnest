@@ -5,6 +5,7 @@
 //! The app signs in with its private key and gets tokens that last an hour. Each one is only for
 //! what it is needed for, such as reading one repository.
 
+mod checks;
 mod jobs;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,8 +27,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push, PushTarget,
-    Repo, StartWorkflow, Workflow, WorkflowEnd, moment,
+    Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
+    PullRequest, Push, PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -496,6 +497,10 @@ impl GitHost for GitHub {
         }
     }
 
+    async fn tests(&self, repo: &str, commit: &str) -> Result<Vec<CommitTest>> {
+        self.tests_of(repo, commit).await
+    }
+
     async fn start_workflow(&self, start: &StartWorkflow) -> Result<String> {
         self.start(start).await
     }
@@ -529,6 +534,26 @@ impl GitHost for GitHub {
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
 
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let (owner, name) = split(&comment.repo)?;
+        let token = self.token_for(owner, name, json!({ "pull_requests": "write" })).await?;
+        // For GitHub, a pull request is an issue too.
+        let number = comment.pull_request.to_string();
+        let request = match &comment.id {
+            Some(id) => {
+                let path = ["repos", owner, name, "issues", "comments", id];
+                self.request(Method::PATCH, &path, &token)?
+            }
+            None => {
+                let path = ["repos", owner, name, "issues", &number, "comments"];
+                self.request(Method::POST, &path, &token)?
+            }
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
+
     fn jobs(&self) -> Option<&dyn JobHost> {
         Some(self)
     }
@@ -547,9 +572,10 @@ mod tests {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::{git::Runner, open, signature::sign};
 
-    const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
+    pub(super) const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
     const NEXT: &str = "d049f6c27a2244e12041955e262a404c7faba355";
 
     static KEY: LazyLock<RsaKeyPair> =
@@ -583,7 +609,7 @@ mod tests {
         settings
     }
 
-    fn github(address: Option<&str>) -> Box<dyn GitHost> {
+    pub(super) fn github(address: Option<&str>) -> Box<dyn GitHost> {
         open("github", settings(address)).unwrap()
     }
 
@@ -609,7 +635,7 @@ mod tests {
     }
 
     /// A GitHub where the app is installed on `acme`, which has the repository `acme/shop`.
-    async fn stand_in(wanted: serde_json::Value) -> MockServer {
+    pub(super) async fn stand_in(wanted: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v3/repos/acme/shop/installation"))
@@ -775,6 +801,23 @@ mod tests {
             "ref": r#ref, "after": after, "repository": { "full_name": "acme/shop" },
             "head_commit": { "id": NEXT, "message": "Fix cart", "author": { "name": "Ada" } },
         })
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = stand_in(
+            json!({ "repositories": ["shop"], "permissions": { "pull_requests": "write" } }),
+        )
+        .await;
+        let new = (
+            ("POST", "/api/v3/repos/acme/shop/issues/7/comments".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PATCH", "/api/v3/repos/acme/shop/issues/comments/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*github(Some(&server.uri())), &server, "acme/shop", [new, change]).await;
     }
 
     #[tokio::test]
