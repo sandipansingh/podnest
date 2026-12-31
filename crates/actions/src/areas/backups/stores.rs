@@ -13,9 +13,7 @@ use podnest_db::{
         IntoActiveModel, ModelTrait, PaginatorTrait, QueryFilter,
     },
 };
-use podnest_integrations::{
-    Kind, ProviderInfo, all, backup_stores::BackupStore, open as open_provider,
-};
+use podnest_integrations::{Kind, ProviderInfo, all, backup_stores::BackupStore, open_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,15 +46,26 @@ fn place(id: &str) -> String {
     format!("backup_stores:{id}")
 }
 
+/// Opens a store. Only one of the first team, which owns the install, may be in a private network.
+pub async fn open(
+    db: &impl ConnectionTrait,
+    secrets: &SecretBox,
+    row: &backup_stores::Model,
+) -> Result<Box<dyn BackupStore>> {
+    let first_team = row.team_id == instance_team(db).await?;
+    open_with(provider(row.kind)?.id, settings(secrets, row)?.into_iter().collect(), first_team)
+}
+
 /// Whether the provider accepts these settings. It does not connect.
-fn check(kind: StoreKind, settings: &Filled) -> Result<()> {
+async fn check(tx: &WriteTx, team_id: &str, kind: StoreKind, settings: &Filled) -> Result<()> {
     let provider = provider(kind)?;
     let known = |name: &&String| provider.fields.iter().any(|field| field.id == **name);
     if let Some(name) = settings.keys().find(|name| !known(name)) {
         return Err(Error::invalid(name, format!("{} has no field {name}.", provider.name)));
     }
     let settings = settings.clone().into_iter().collect();
-    open_provider::<dyn BackupStore>(provider.id, settings).map(drop)
+    let first_team = team_id == instance_team(&**tx).await?;
+    open_with::<dyn BackupStore>(provider.id, settings, first_team).map(drop)
 }
 
 /// A folder of the server is only for those who control the server.
@@ -122,8 +131,8 @@ impl Action for CreateStore {
         needs(tx, self.kind).await
     }
 
-    async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
-        check(self.kind, &filled(&self.settings))?;
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check(tx, &self.team_id, self.kind, &filled(&self.settings)).await?;
         let after = json!({ "name": clean_name(&self.name)?, "kind": self.kind });
         Ok(Change { after, ..Default::default() })
     }
@@ -246,7 +255,7 @@ impl Action for ChangeStore {
                 };
                 undo.settings.entry(field.clone()).or_default();
             }
-            check(old.kind, &settings)?;
+            check(tx, &old.team_id, old.kind, &settings).await?;
             row.settings_sealed = Set(seal(&cx.secrets, &old.id, &settings)?.into());
         }
         let row = row.update(&**tx).await?;

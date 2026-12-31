@@ -30,7 +30,9 @@ pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
-pub use stores::{ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, provider, settings};
+pub use stores::{
+    ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, open, provider, settings,
+};
 
 /// The handlers of the jobs in `engine`. Each payload holds the `backup_id`.
 pub const MAKE: &str = "backups.make";
