@@ -144,7 +144,7 @@ impl SourceSpec {
     /// Whoever takes code through a connection can read that code, so they must be allowed to use
     /// the connection. A person who only works on one project is not. `now` is the source before
     /// the change, which may stay.
-    pub(super) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
+    pub(crate) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
         let same = |now: &&Self| now.connection_id == self.connection_id && now.repo == self.repo;
         match &self.connection_id {
             Some(id) if now.filter(same).is_none() => {
