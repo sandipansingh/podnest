@@ -3,9 +3,12 @@ import { api } from '../../api/client'
 import { Button, Field, Load, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
+import { ownZone, zoneNames } from '../../ui/zones'
 import { useRefresh } from '../projects/data'
 import { hasParts } from '../projects/noun'
 import { type At, changesOf, type Cron, isServer, placeOf, readForm } from './cron'
+
+const ZONES = zoneNames()
 
 const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
 
@@ -90,7 +93,8 @@ export function CronForm({ at, cron, close }: Props) {
         autoCapitalize="none"
         autoComplete="off"
         spellCheck={false}
-        defaultValue={old?.time_zone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone}
+        defaultValue={old?.time_zone ?? ownZone()}
+        suggestions={ZONES}
         error={error}
       />
       <Field
