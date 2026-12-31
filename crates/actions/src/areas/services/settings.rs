@@ -1,9 +1,17 @@
+use std::collections::BTreeMap;
+
 use podnest_core::{Error, Result};
+use podnest_db::{WriteTx, kinds::ConnectionKind};
+use podnest_integrations::registries::registry_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::docker::DockerOptions;
+use crate::{
+    Target,
+    areas::connections::{find_in_team, target_of},
+};
 
 /// The settings of an app. Only what differs from the default is saved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -11,6 +19,9 @@ use super::docker::DockerOptions;
 pub struct AppSettings {
     pub build: BuildMethod,
     pub build_on: BuildPlace,
+    /// The private images that the app's Dockerfile may use. A build gets no others from their
+    /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
+    pub base_images: Vec<BaseImage>,
     /// The text of a `git diff`, which changes the code before each build. It is not secret.
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
@@ -37,6 +48,16 @@ fn is_usual(options: &DockerOptions) -> bool {
     *options == DockerOptions::default()
 }
 
+/// A private image that a Dockerfile starts from or copies from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BaseImage {
+    /// Its name without a version, such as `ghcr.io/acme/base`.
+    pub image: String,
+    /// The connection to its registry.
+    pub connection_id: String,
+}
+
 /// Whose machines do the work of a build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +72,7 @@ pub enum BuildPlace {
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
 const LONGEST_PATCH: usize = 64 * 1024;
+const MOST_BASE_IMAGES: usize = 20;
 
 /// How the code becomes an image.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -86,6 +108,7 @@ impl Default for AppSettings {
         Self {
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
+            base_images: Vec::new(),
             patch: None,
             start_command: None,
             before_live_command: None,
@@ -147,6 +170,7 @@ impl AppSettings {
         if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
             return Err(wrong("patch", "It may have at most 64 KB."));
         }
+        self.check_base_images()?;
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
@@ -157,6 +181,56 @@ impl AppSettings {
             ));
         }
         Ok(())
+    }
+
+    fn check_base_images(&self) -> Result<()> {
+        if self.base_images.len() > MOST_BASE_IMAGES {
+            let why = format!("It may have at most {MOST_BASE_IMAGES} images.");
+            return Err(wrong("base_images", &why));
+        }
+        let mut registries = BTreeMap::new();
+        for BaseImage { image, connection_id } in &self.base_images {
+            let fits =
+                |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-/:[]".contains(c);
+            let last = image.rsplit('/').next().unwrap_or_default();
+            if last.is_empty() || last.contains(':') || !image.chars().all(fits) {
+                let why = format!(
+                    "Write \"{image}\" in small letters and without a version, such as \
+                     ghcr.io/acme/base."
+                );
+                return Err(wrong("base_images", &why));
+            }
+            let registry = registry_of(image);
+            let first = registries.entry(registry).or_insert(connection_id);
+            if *first != connection_id {
+                let why = "Images from the same registry must use the same connection.";
+                return Err(wrong("base_images", why));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the base images use connections of this team to registries.
+    pub(super) async fn check_connections(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
+        for base in &self.base_images {
+            if find_in_team(&**tx, team_id, &base.connection_id).await?.kind
+                != ConnectionKind::Registry
+            {
+                return Err(wrong("base_images", "The connection is not to an image registry."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whoever writes a Dockerfile can read the images it uses, so a person who names a new one
+    /// must be allowed to use the connection.
+    pub(super) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
+        let had = |base: &&BaseImage| now.is_some_and(|now| now.base_images.contains(base));
+        let new = self.base_images.iter().filter(|base| !had(base));
+        let need = |base: &BaseImage| {
+            ("connections.read".to_owned(), target_of(team_id, &base.connection_id))
+        };
+        new.map(need).collect()
     }
 }
 

@@ -181,6 +181,7 @@ function AllowedForm({ saved }: { saved: string[] }) {
       </fieldset>
       {asking && (
         <Confirm
+          look="warn"
           title="Let every AI do this without asking?"
           action="Allow"
           pending={save.isPending}

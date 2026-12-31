@@ -102,6 +102,11 @@ test('an owner lets a command run on the server itself', async ({ page, podnest 
   await openJobs(page, podnest.url)
   await page.getByRole('link', { name: 'Scheduled jobs of the server' }).click()
   await expect(page.getByText('This server has no scheduled jobs yet.')).toBeVisible()
+  const parts = page.getByRole('navigation', { name: 'Parts of the server' })
+  await expect(parts.getByRole('link', { name: 'Scheduled jobs' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
   await page.getByRole('button', { name: 'Add job' }).click()
   await expect(page.getByText('Runs as root on the server itself')).toBeVisible()
   await page.getByLabel('Name').fill('Clean up')

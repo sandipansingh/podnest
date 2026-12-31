@@ -106,7 +106,7 @@ const columnsOf = (place: Place | undefined): Column<Folder>[] => [
 
 const takeAway = (choose: (folder: Folder) => void) => (folder: Folder) => (
   <Button
-    look="plain"
+    look="danger-soft"
     className="whitespace-nowrap"
     aria-label={`Take it away from ${folder.app}`}
     onClick={() => choose(folder)}
@@ -190,6 +190,7 @@ function TakeAway({ database, folder, done, close }: Props & { folder: Folder })
   })
   return (
     <Confirm
+      look="danger"
       title={`Take ${database.name} away from ${folder.app}?`}
       action="Take away"
       pending={remove.isPending}

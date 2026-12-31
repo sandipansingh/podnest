@@ -154,7 +154,11 @@ function Row(props: { certificate: Certificate; mayReplace: boolean; mayRemove: 
             </Button>
           )}
           {props.mayRemove && !used && (
-            <Button look="plain" aria-label={`Remove ${name}`} onClick={() => setOpen('remove')}>
+            <Button
+              look="danger-soft"
+              aria-label={`Remove ${name}`}
+              onClick={() => setOpen('remove')}
+            >
               Remove
             </Button>
           )}
@@ -175,6 +179,7 @@ function Row(props: { certificate: Certificate; mayReplace: boolean; mayRemove: 
       )}
       {open === 'remove' && (
         <Confirm
+          look="danger"
           title={`Remove ${name}?`}
           action="Remove certificate"
           pending={remove.isPending}

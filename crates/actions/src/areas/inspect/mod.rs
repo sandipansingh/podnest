@@ -3,6 +3,7 @@
 //! An AI needs approval for a change to a file. It cannot open a terminal or read a file at all,
 //! because nobody could approve that before it happened.
 
+pub mod on_server;
 mod path;
 #[cfg(test)]
 mod tests;

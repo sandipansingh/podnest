@@ -102,7 +102,7 @@ function Place({ at, servers, remove }: PlaceProps) {
     >
       {state && <Status look={state.look}>{state.word}</Status>}
       {remove && (
-        <Button look="plain" aria-label={`Remove ${at.name}`} onClick={remove}>
+        <Button look="danger-soft" aria-label={`Remove ${at.name}`} onClick={remove}>
           Remove
         </Button>
       )}
@@ -179,6 +179,7 @@ function Remove({ at, ...props }: ChangeProps & { at: ServiceServer }) {
   const server_ids = copies(props.on).filter((id) => id !== at.server_id)
   return (
     <Confirm
+      look="danger"
       title={`Remove ${props.app.name} from ${at.name}?`}
       action="Remove server"
       pending={change.isPending}

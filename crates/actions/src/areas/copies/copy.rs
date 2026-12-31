@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use podnest_core::{Result, new_id};
+use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{
@@ -296,7 +296,8 @@ impl Copy {
             for old in vars {
                 let id = new_id("var");
                 let value = open(cx, &old)?;
-                let value = self.renamed.apply_except(&old.name, value.expose(), own);
+                let value = value.as_ref().map_or("", Secret::expose);
+                let value = self.renamed.apply_except(&old.name, value, own);
                 let sealed = cx.secrets.seal(value.as_bytes(), &place(&id))?;
                 env_vars::Entity::insert(env_vars::ActiveModel {
                     id: Set(id),
@@ -306,6 +307,8 @@ impl Copy {
                     value_sealed: Set(sealed.into()),
                     secret: Set(old.secret),
                     build_time: Set(old.build_time),
+                    connection_id: Set(old.connection_id),
+                    store_path: Set(old.store_path),
                 })
                 .exec_without_returning(&**tx)
                 .await?;

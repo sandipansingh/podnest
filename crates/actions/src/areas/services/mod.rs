@@ -31,7 +31,7 @@ use crate::{
 };
 
 pub use docker::{DockerOptions, Ulimit};
-pub use settings::{AppSettings, BuildMethod, BuildPlace};
+pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -114,7 +114,9 @@ impl Action for CreateService {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
-        Ok(self.source.iter().flat_map(|source| source.needs(None, &team_id)).collect())
+        let settings = AppSettings::read(&merge(&json!({}), &self.settings))?;
+        let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
+        Ok(source.chain(settings.needs(None, &team_id)).collect())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -131,7 +133,7 @@ impl Action for CreateService {
         }
         let name = clean_name(&self.name)?;
         let settings = merge(&json!({}), &self.settings);
-        AppSettings::read(&settings)?;
+        AppSettings::read(&settings)?.check_connections(tx, &team_id).await?;
         let after = json!({
             "name": name,
             "slug": free_slug(tx, &name).await?,
@@ -209,15 +211,22 @@ impl Action for ChangeService {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = Found::find(&**tx, &self.id).await?;
+        let team_id = &found.place.project.team_id;
         let mut needs = Vec::new();
         // Whoever changes what runs beside folders of the server has these folders too.
         if self.source.is_some() || self.no_source || !self.settings.is_empty() {
             needs.extend(beside_folders(tx, &self.id).await?);
         }
-        let Some(source) = &self.source else { return Ok(needs) };
-        let team_id = Found::find(&**tx, &self.id).await?.place.project.team_id;
-        let now = SourceSpec::find(&**tx, &self.id).await?;
-        needs.extend(source.needs(now.as_ref(), &team_id));
+        if let Some(source) = &self.source {
+            let now = SourceSpec::find(&**tx, &self.id).await?;
+            needs.extend(source.needs(now.as_ref(), team_id));
+        }
+        if self.settings.contains_key("base_images") {
+            let saved = &found.service.settings.0;
+            let new = AppSettings::read(&merge(saved, &self.settings))?;
+            needs.extend(new.needs(AppSettings::read(saved).ok().as_ref(), team_id));
+        }
         Ok(needs)
     }
 
@@ -235,7 +244,10 @@ impl Action for ChangeService {
         }
         if !self.settings.is_empty() {
             let merged = merge(&found.service.settings.0, &self.settings);
-            AppSettings::read(&merged)?;
+            let settings = AppSettings::read(&merged)?;
+            if self.settings.contains_key("base_images") {
+                settings.check_connections(tx, &found.place.project.team_id).await?;
+            }
             after["settings"] = json!(self.settings);
         }
         let before = self.current(tx, &found).await?;

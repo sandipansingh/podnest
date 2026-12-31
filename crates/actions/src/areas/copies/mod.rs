@@ -24,6 +24,7 @@ use crate::{
     areas::{
         compose::DeleteCompose,
         databases::DeleteDatabase,
+        env_vars::needs_to_copy,
         environments::{self as environments_area, DeleteEnvironment, Place},
         projects::{self as projects_area, DeleteProject},
         services::{DeleteService, Found},
@@ -56,6 +57,17 @@ async fn of_original(
         .chain(file.then_some("volumes.update"))
         .map(|name| (name.to_owned(), target.clone()))
         .collect())
+}
+
+/// What it takes to set the values from secret stores that these have.
+async fn of_stores(
+    tx: &WriteTx,
+    team_id: &str,
+    places: impl IntoIterator<Item = String>,
+    all: &[services::Model],
+) -> Result<Vec<(String, Target)>> {
+    let services = all.iter().map(|service| service.id.clone());
+    needs_to_copy(tx, team_id, &places.into_iter().chain(services).collect::<Vec<_>>()).await
 }
 
 /// What it takes to make these services one by one.
@@ -123,6 +135,10 @@ impl Action for DuplicateProject {
         let mut needs = of_copy(&self.target(tx).await?, &services);
         let original = projects_area::target(self.original(tx).await?);
         needs.extend(of_original(tx, &original, &services).await?);
+        let environments = environments_of(tx, &self.project_id).await?;
+        let places = environments.into_iter().map(|environment| environment.id);
+        let places = places.chain([self.project_id.clone()]);
+        needs.extend(of_stores(tx, &original.team_id, places, &services).await?);
         Ok(needs)
     }
 
@@ -230,6 +246,8 @@ impl Action for DuplicateEnvironment {
         let original = self.original(tx).await?;
         let original = original.target("environment", &self.environment_id);
         needs.extend(of_original(tx, &original, &services).await?);
+        let places = [self.environment_id.clone()];
+        needs.extend(of_stores(tx, &original.team_id, places, &services).await?);
         Ok(needs)
     }
 
@@ -326,6 +344,7 @@ impl Action for DuplicateService {
         let services = [original.service.clone()];
         let mut needs = of_original(tx, &original.target(), &services).await?;
         needs.extend(of_copy(&self.target(tx).await?, &services));
+        needs.extend(of_stores(tx, &original.target().team_id, [], &services).await?);
         Ok(needs)
     }
 

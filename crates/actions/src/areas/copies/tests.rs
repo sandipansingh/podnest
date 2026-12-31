@@ -121,7 +121,7 @@ impl Shop {
             .await
             .unwrap();
         let open = |row: env_vars::Model| {
-            let value = crate::areas::env_vars::open(&self.cx, &row).unwrap();
+            let value = crate::areas::env_vars::open(&self.cx, &row).unwrap().unwrap();
             (row.name, value.expose().to_owned())
         };
         rows.into_iter().map(open).collect()

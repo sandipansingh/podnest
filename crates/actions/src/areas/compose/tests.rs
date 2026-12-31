@@ -1,7 +1,7 @@
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{self, *},
-    kinds::{DeployState, ServiceKind},
+    kinds::{ConnectionKind, DeployState, ServiceKind},
     sea_orm::EntityTrait,
     testing::both,
 };
@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, Outcome,
     areas::{
+        connections::{CreateConnection, DeleteConnection},
         crons::{ChangeCron, CreateCron, CronSpec},
         deploys::{CreateDeploy, open_env},
         projects::CreateProject,
@@ -473,6 +474,120 @@ async fn new_folders_of_the_server_switch_the_scheduled_jobs_off() {
         done(run(&shop.cx, owner, change(&["/mnt/films"])).await);
         done(run(&shop.cx, owner, change(&[])).await);
         assert!(is_on(&on).await);
+    })
+    .await;
+}
+
+/// Whoever chooses the image can read every one that the login may read.
+#[tokio::test]
+async fn private_images_need_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, owner) = (&shop.cx, &shop.team.owner);
+        let connect = async |kind, provider: &str, settings: &[(&str, &str)]| {
+            let fields =
+                settings.iter().map(|(id, value)| ((*id).to_owned(), Some(Secret::from(*value))));
+            let team = shop.team.id.clone();
+            let (provider, name) = (provider.to_owned(), provider.to_owned());
+            let new = CreateConnection::new(team, kind, provider, name, fields.collect());
+            match run(cx, owner, new).await.unwrap() {
+                Outcome::Done { value, .. } => value.id,
+                outcome => panic!("{outcome:?}"),
+            }
+        };
+        let login = [("username", "dana"), ("password", "hunter2")];
+        let hub = connect(ConnectionKind::Registry, "docker_hub", &login).await;
+        let github = connect(ConnectionKind::Registry, "github", &login).await;
+        let ai = connect(ConnectionKind::Ai, "mistral", &[("api_key", "x")]).await;
+
+        let refused = async |registries: &[&str]| {
+            let mut stack = Stack::new(FILE);
+            stack.registries = registries.iter().map(|id| (*id).to_owned()).collect();
+            preview(cx, owner, shop.create(stack)).await.unwrap_err()
+        };
+        assert_eq!(refused(&["con_of_somebody_else"]).await.code(), "not_found");
+        for wrong in [vec![&*ai], vec![&*hub, &*hub]] {
+            let error = refused(&wrong).await;
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "registries"));
+        }
+
+        let mut stack = Stack::new(FILE);
+        stack.registries = vec![hub.clone()];
+        let id = done(run(cx, owner, shop.create(stack.clone())).await).0;
+        let needs = async |change: ChangeCompose| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = change.needs(&tx).await.unwrap();
+            needs.into_iter().map(|(name, target)| (name, target.id.unwrap())).collect::<Vec<_>>()
+        };
+        let read = |id: &str| ("connections.read".to_owned(), id.to_owned());
+        {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = shop.create(stack).needs(&tx).await.unwrap();
+            assert_eq!(needs[0].0, "connections.read");
+        }
+        let change = |edit: fn(&mut ChangeCompose)| {
+            let mut change = ChangeCompose::new(&id);
+            edit(&mut change);
+            change
+        };
+        assert_eq!(needs(change(|c| c.name = Some("Other".into()))).await, []);
+        assert_eq!(needs(change(|c| c.memory_mb = Some(512))).await, []);
+        assert_eq!(needs(change(|c| c.registries = Some(vec![]))).await, []);
+        // Another image through the same login.
+        assert_eq!(needs(change(|c| c.compose = Some(FILE.into()))).await, [read(&hub)]);
+        assert_eq!(needs(change(|c| c.path = Some("b/compose.yml".into()))).await, [read(&hub)]);
+        let mut more = ChangeCompose::new(&id);
+        more.registries = Some(vec![hub.clone(), github.clone()]);
+        assert_eq!(needs(more).await, [read(&github)]);
+
+        // Without it, the project could not be deployed again.
+        let delete = |id: &str| DeleteConnection { id: id.to_owned() };
+        let error = preview(cx, owner, delete(&hub)).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        let event = done(run(cx, owner, change(|c| c.registries = Some(vec![]))).await).1;
+        preview(cx, owner, delete(&hub)).await.unwrap();
+        undo(cx, owner, &event).await.unwrap();
+        let settings = StackSettings::read(&shop.service(&id).await.settings.0).unwrap();
+        assert_eq!(settings.registries, [hub]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_project_moves_from_a_pasted_file_to_git_and_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, admin) = (&shop.cx, &shop.team.admin);
+        let id = shop.made().await;
+        let from = async || {
+            let tx = cx.db.begin_write().await.unwrap();
+            let source = SourceSpec::find(&*tx, &id).await.unwrap().unwrap();
+            (source.kind, source.repo)
+        };
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/shop".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        let event = done(run(cx, admin, change).await).1;
+        assert_eq!(from().await, (SourceKind::Github, Some("acme/shop".into())));
+        undo(cx, admin, &event).await.unwrap();
+        assert_eq!(from().await, (SourceKind::Inline, None));
+        assert_eq!(shop.stack(&id).await.compose.expose(), FILE);
+
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/shop".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        done(run(cx, admin, change).await);
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some("services: { web: { image: 'shop:2' } }".into());
+        change.files = Some(Default::default());
+        let event = done(run(cx, admin, change).await).1;
+        assert_eq!(from().await, (SourceKind::Inline, None));
+        assert!(shop.stack(&id).await.compose.expose().contains("shop:2"));
+        assert!(shop.stack(&id).await.files.is_empty());
+        undo(cx, admin, &event).await.unwrap();
+        assert_eq!(from().await.0, SourceKind::Github);
     })
     .await;
 }

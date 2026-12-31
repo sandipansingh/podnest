@@ -1,4 +1,11 @@
-import type { AppSettings, BuildMethod, EditService, Service, SourceSpec } from '../../api/schema'
+import type {
+  AppSettings,
+  BaseImage,
+  BuildMethod,
+  EditService,
+  Service,
+  SourceSpec,
+} from '../../api/schema'
 import { gitSource } from './source'
 
 /** What the person wrote, by the name of the field. */
@@ -22,7 +29,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (form.name && form.name !== app.name) edit.name = form.name
   const source = app.source && sourceOf(app.source, form)
   if (source && !same(source, app.source)) edit.source = source
-  const saved = app.settings as Record<string, unknown>
+  const old = app.settings as Partial<AppSettings>
+  const saved: Record<string, unknown> = { ...old, base_images: inOrder(old.base_images ?? []) }
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
     // A switch that is off is not in the form, and off is the default.
     return !same(value, saved[name] || null)
@@ -31,11 +39,17 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   return Object.keys(edit).length > 0 ? edit : undefined
 }
 
-/** Empty fields are `null`, which means the default. The Docker options have a form of their own. */
+/**
+ * Empty fields are `null`, which means the default. Without their fields, private base images are
+ * left out, because naming them would delete the saved ones. The Docker options have a form of their
+ * own.
+ */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
   const cores = number(form.cpu_milli)
+  const base_images = baseImagesOf(form)
   return {
+    ...(base_images && { base_images }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     patch: form.patch || null,
@@ -48,8 +62,29 @@ export function settingsOf(form: Form) {
     save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in Exclude<keyof AppSettings, 'docker'>]: unknown }
+  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'docker'>]: unknown }
 }
+
+/** Each connection has its own field, with one image on each line. */
+export const BASE_IMAGES = 'base_images:'
+
+function baseImagesOf(form: Form): BaseImage[] | undefined {
+  const fields = Object.entries(form).filter(([name]) => name.startsWith(BASE_IMAGES))
+  if (fields.length === 0) return undefined
+  const images = fields.flatMap(([name, text = '']) =>
+    linesOf(text).map((image) => ({ image, connection_id: name.slice(BASE_IMAGES.length) })),
+  )
+  return inOrder(images)
+}
+
+const inOrder = (images: BaseImage[]) =>
+  images.toSorted((a, b) => (a.image < b.image ? -1 : a.image > b.image ? 1 : 0))
+
+const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
 
 export function buildOf(method: string, path: string): BuildMethod {
   if (method === 'dockerfile') return { method, path }
@@ -73,14 +108,14 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
       Object.assign(next, { kind, repo })
     }
   }
+  if (form.connection_id !== undefined) next.connection_id = form.connection_id || null
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
   if (form.deploy_on !== undefined) {
     next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
   }
   if (form.watch_paths !== undefined) {
-    const lines = form.watch_paths.split('\n').map((line) => line.trim())
-    next.watch_paths = lines.filter((line) => line !== '')
+    next.watch_paths = linesOf(form.watch_paths)
   }
   return next
 }

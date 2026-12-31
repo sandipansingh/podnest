@@ -360,7 +360,8 @@ impl<'a> Writer<'a> {
                 .all(self.cx.db.read())
                 .await?;
             for row in rows {
-                let value = open(self.cx, &row)?;
+                // One from a secret store stays empty, like all secrets that are left out.
+                let value = open(self.cx, &row)?.unwrap_or_else(|| "".into());
                 let var = Var { id: row.id, scope: scope_type, secret: row.secret, value };
                 vars.insert(row.name, var);
             }

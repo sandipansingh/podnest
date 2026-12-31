@@ -34,7 +34,7 @@ export function BlockDeploys() {
           return (
             <div className="flex flex-wrap items-center gap-3">
               <Button
-                look="plain"
+                look={on ? 'warn-soft' : 'go-soft'}
                 disabled={change.isPending}
                 onClick={() => (on ? set() : ask(true))}
               >
@@ -43,6 +43,7 @@ export function BlockDeploys() {
               <output className="text-muted">{on ? 'On for all apps.' : 'Off.'}</output>
               {asking && (
                 <Confirm
+                  look="go"
                   title="Check every new version?"
                   action="Switch it on"
                   pending={change.isPending}

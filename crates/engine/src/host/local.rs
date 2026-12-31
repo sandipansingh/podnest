@@ -23,7 +23,8 @@ use bollard::{
         ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
         ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
+        RenameContainerOptionsBuilder, StatsOptionsBuilder, StopContainerOptionsBuilder,
+        TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -39,7 +40,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
     Files, Health, Host, MANAGED, ServerUsage, Task, apart, beside,
-    check::{check, check_labels},
+    check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
     on_server,
@@ -48,7 +49,7 @@ use super::{
 use crate::{
     build::{hidden, port_of},
     gpu::look,
-    inspect::Inside,
+    inspect::{Inside, OwnShell, ServerShell},
     network::{self, network_name},
 };
 
@@ -362,6 +363,14 @@ impl Host for LocalHost {
         Ok(())
     }
 
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        check_name("name", name)?;
+        let (id, _) = self.find_id(id).await?;
+        let options = RenameContainerOptionsBuilder::default().name(name).build();
+        let docker = self.docker().await?;
+        docker.rename_container(&id, options).await.map_err(|e| explain(e, "container"))
+    }
+
     async fn remove(&self, id: &str) -> Result<()> {
         let ours = |found: &_| is_managed(labels_of(found)) || apart::is_apart(labels_of(found));
         let found = self.inspect(id).await?.filter(ours);
@@ -481,6 +490,11 @@ impl Host for LocalHost {
     async fn make_on_server(&self, task: Task, command: &[String]) -> Result<String> {
         self.pull_image(on_server::IMAGE).await?;
         on_server::make(self.docker().await?, self.first_process, task, command).await
+    }
+
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let docker = self.docker().await?;
+        Ok([docker.clone(), docker.clone()])
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
@@ -732,6 +746,10 @@ impl Host for LocalHost {
         let docker = self.docker().await?.clone();
         Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
     }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::Own(OwnShell::open(self, size).await?))
+    }
 }
 
 fn labels(environment_id: &str) -> HashMap<String, String> {
@@ -751,7 +769,7 @@ fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
 
 /// With NVIDIA's runtime as Docker's default, any container could take every card with an env var.
 /// Another default stays, because the owner may have chosen a stricter one.
-fn runtime(usual: Option<&str>) -> Option<String> {
+pub(crate) fn runtime(usual: Option<&str>) -> Option<String> {
     usual.is_some_and(|name| name.starts_with("nvidia")).then(|| "runc".to_owned())
 }
 

@@ -11,7 +11,11 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use bollard::exec::{CreateExecOptions, ResizeExecOptions};
+use bollard::{
+    Docker,
+    exec::{CreateExecOptions, ResizeExecOptions},
+    query_parameters::ResizeContainerTTYOptionsBuilder,
+};
 use hyper::upgrade::{OnUpgrade, Upgraded};
 use hyper_util::rt::TokioIo;
 use podnest_core::{Error, Result, new_id};
@@ -30,11 +34,11 @@ use crate::{
 const LARGEST_FRAME: usize = 64 * 1024;
 /// How long a program may leave what was typed. While it waits here, nobody notices that the person
 /// has left.
-const NOT_READ_FOR: Duration = Duration::from_secs(30);
+pub(super) const NOT_READ_FOR: Duration = Duration::from_secs(30);
 /// How long the container may take to answer. Its `sh` is whatever the app put there.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
-const INPUT: u8 = 0;
-const SIZE: u8 = 1;
+pub(super) const INPUT: u8 = 0;
+pub(super) const SIZE: u8 = 1;
 
 const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 /// Docker leaves a shell running when its terminal is gone. Everything that was started in the
@@ -77,9 +81,7 @@ pub async fn open(
     Query(wanted): Query<Wanted>,
     mut request: Request,
 ) -> Result<Response, Refusal> {
-    let upgrade = request.extensions_mut().remove::<OnUpgrade>();
-    let upgrade =
-        upgrade.ok_or_else(|| Error::invalid("", "This address needs the header Upgrade: tcp."))?;
+    let upgrade = take_upgrade(&mut request)?;
     let permits = inspect.terminals.take(&wanted.service_id)?;
     let host = inspect.servers.host(&server).await?;
     let inside = host.inside().await?;
@@ -89,11 +91,16 @@ pub async fn open(
     let mark = new_id("term");
     let shell = start(&inside, &container, &mark, (wanted.columns, wanted.rows)).await;
     let stop = inspect.stop.clone();
-    tokio::spawn(async move {
+    inspect.open.spawn(async move {
         let _permits = permits;
         let carried = async {
             let (exec, shell) = shell?;
-            carry(&inside, &exec, shell, upgrade.await.map_err(anyhow::Error::from)?).await
+            carry(
+                shell,
+                upgrade.await.map_err(anyhow::Error::from)?,
+                Window::Exec(&inside.docker, &exec),
+            )
+            .await
         };
         tokio::select! {
             () = stop.cancelled() => {}
@@ -108,8 +115,17 @@ pub async fn open(
             Err(_) => tracing::debug!("what ran in a terminal was not ended in time"),
         }
     });
+    Ok(opened())
+}
+
+pub(super) fn take_upgrade(request: &mut Request) -> Result<OnUpgrade> {
+    let upgrade = request.extensions_mut().remove::<OnUpgrade>();
+    upgrade.ok_or_else(|| Error::invalid("", "This address needs the header Upgrade: tcp."))
+}
+
+pub(super) fn opened() -> Response {
     let headers = [(header::CONNECTION, "upgrade"), (header::UPGRADE, "tcp")];
-    Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
+    (StatusCode::SWITCHING_PROTOCOLS, headers).into_response()
 }
 
 /// The full ID, if the container is really one of this service.
@@ -166,8 +182,31 @@ async fn start(
     Ok((exec.id, shell))
 }
 
+/// What Docker calls the thing that has the terminal.
+pub(super) enum Window<'a> {
+    Exec(&'a Docker, &'a str),
+    Container(&'a Docker, &'a str),
+}
+
+impl Window<'_> {
+    /// The shell may just have ended.
+    pub async fn resize(&self, (width, height): (u16, u16)) {
+        let (w, h) = (width.into(), height.into());
+        let done = match self {
+            Self::Exec(docker, id) => {
+                docker.resize_exec(id, ResizeExecOptions { width, height }).await
+            }
+            Self::Container(docker, id) => {
+                let size = ResizeContainerTTYOptionsBuilder::default().w(w).h(h).build();
+                docker.resize_container_tty(id, size).await
+            }
+        };
+        done.ok();
+    }
+}
+
 /// Until the shell ends or the person leaves.
-async fn carry(inside: &Inside, exec: &str, shell: Upgraded, person: Upgraded) -> Result<()> {
+pub(super) async fn carry(shell: Upgraded, person: Upgraded, window: Window<'_>) -> Result<()> {
     let (mut from_shell, mut to_shell) = split(TokioIo::new(shell));
     let (mut from_person, mut to_person) = split(TokioIo::new(person));
     let up = async {
@@ -175,12 +214,8 @@ async fn carry(inside: &Inside, exec: &str, shell: Upgraded, person: Upgraded) -
             match (kind, &*bytes) {
                 (INPUT, bytes) => timeout(NOT_READ_FOR, to_shell.write_all(bytes)).await??,
                 (SIZE, &[a, b, c, d]) => {
-                    let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
-                    let size = ResizeExecOptions { width, height };
-                    // The shell may just have ended.
-                    timeout(Duration::from_secs(10), inside.docker.resize_exec(exec, size))
-                        .await
-                        .ok();
+                    let size = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+                    timeout(Duration::from_secs(10), window.resize(size)).await.ok();
                 }
                 _ => bail!("an unknown frame"),
             }
@@ -195,7 +230,9 @@ async fn carry(inside: &Inside, exec: &str, shell: Upgraded, person: Upgraded) -
 }
 
 /// `None` when the other side has left.
-async fn next_frame(from: &mut (impl AsyncRead + Unpin)) -> anyhow::Result<Option<(u8, Vec<u8>)>> {
+pub(super) async fn next_frame(
+    from: &mut (impl AsyncRead + Unpin),
+) -> anyhow::Result<Option<(u8, Vec<u8>)>> {
     let Ok(kind) = from.read_u8().await else { return Ok(None) };
     let length = from.read_u32().await? as usize;
     if length > LARGEST_FRAME {

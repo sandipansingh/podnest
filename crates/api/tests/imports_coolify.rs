@@ -133,7 +133,7 @@ async fn a_coolify_install_moves_over_and_can_be_undone() {
         assert_eq!(projects::Entity::find().count(db.read()).await.unwrap(), 1);
         let made = item(items, "production", "Web");
         assert_eq!((&made["kind"], &made["state"]), (&json!("app"), &json!("new")));
-        let names = ["RAILPACK_BUILD_CMD", "DATABASE_URL", "REDIS_URL", "API_KEY", "HOST_NAME"];
+        let names = ["NIXPACKS_BUILD_CMD", "DATABASE_URL", "REDIS_URL", "API_KEY", "HOST_NAME"];
         for name in names.into_iter().chain(["BASE_URL"]) {
             assert!(made["env_vars"].as_array().unwrap().contains(&name.into()), "{made}");
         }

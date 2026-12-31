@@ -6,10 +6,21 @@ import { useTitle } from './branding'
 import { box } from './fields'
 import { BarActions, BarTitle } from './Trail'
 
-type Look = 'main' | 'plain' | 'quiet'
+/** What a button does, as its color. The solid ones are for the one button that does it. */
+export type Strong = 'main' | 'danger' | 'warn' | 'go'
+export type Look = Strong | 'plain' | 'quiet' | 'danger-soft' | 'warn-soft' | 'go-soft'
+
+const solid = 'border border-transparent shadow-[inset_0_-1px_0_rgb(0_0_0/0.15)] hover:opacity-90'
+const soft = 'border bg-raised'
 
 const looks: Record<Look, string> = {
-  main: 'border border-transparent bg-button text-button-text shadow-[inset_0_-1px_0_rgb(0_0_0/0.15)] hover:opacity-90',
+  main: `${solid} bg-button text-button-text`,
+  danger: `${solid} bg-danger text-danger-text`,
+  warn: `${solid} bg-warn text-warn-text`,
+  go: `${solid} bg-go text-go-text`,
+  'danger-soft': `${soft} border-failed/30 text-failed hover:border-failed/60 hover:bg-failed-bg`,
+  'warn-soft': `${soft} border-building/30 text-building hover:border-building/60 hover:bg-building-bg`,
+  'go-soft': `${soft} border-live/30 text-live hover:border-live/60 hover:bg-live-bg`,
   plain: 'border border-line-strong/70 bg-raised hover:border-line-strong hover:bg-selected',
   quiet: 'border border-transparent text-muted hover:bg-selected hover:text-text',
 }
@@ -18,7 +29,14 @@ const looks: Record<Look, string> = {
 export const buttonLook = (look: Look = 'main') =>
   `inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-3 py-1.5 font-medium transition motion-safe:active:scale-[0.97] disabled:cursor-default disabled:active:scale-100 disabled:opacity-50 ${looks[look]}`
 
-/** `main` once on a page, for the main thing to do there. */
+/**
+ * Give it the look of what it does:
+ * - `danger` deletes or cannot be taken back, `warn` interrupts something that runs, `go` starts
+ *   something. The same with `-soft` in rows, and wherever another button matters more.
+ * - `main` for everything else that matters most on a page or in a window, `plain` for the rest.
+ *
+ * One solid button per page or window.
+ */
 export function Button({
   look,
   className = '',

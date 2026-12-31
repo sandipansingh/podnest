@@ -1,5 +1,6 @@
 //! The AI assistant in the dashboard. It is off until an Owner fills in a provider's address, a
-//! model and a key.
+//! model and a key, or chooses
+//! a saved connection.
 //!
 //! For each question, `web` passes messages between the provider and the same tools that an AI app
 //! gets from `podnest mcp`. Those call this API with a key that is marked as an AI's, so everything
@@ -18,11 +19,15 @@ use std::{
 use axum::{Extension, Json, extract::State};
 use podnest_actions::{
     Access, Action,
-    areas::assistant::{self, Account, AskAssistant, ChangeAssistant, target_of},
+    areas::{
+        assistant::{self, Account, AskAssistant, ChangeAssistant, target_of},
+        connections::{open, target_of as connection_target},
+    },
     instance_team,
 };
 use podnest_core::{Error, OrInternal, Result, Secret};
-use podnest_integrations::network::Reach;
+use podnest_db::{entities::connections, sea_orm::EntityTrait};
+use podnest_integrations::{ai::AiProvider, network::Reach};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use utoipa::{IntoParams, ToSchema};
@@ -47,6 +52,7 @@ const MOST_BYTES: usize = 1 << 20;
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(read))
+        .read(routes!(list_models))
         .change::<ChangeAssistant>(routes!(switch_on))
         .change::<ChangeAssistant>(routes!(switch_off))
         .change::<AskAssistant>(routes!(ask).layer(Extension(Running::default())))
@@ -64,6 +70,9 @@ pub struct Assistant {
     /// The address of the AI provider.
     pub url: Option<String>,
     pub model: Option<String>,
+    /// The connection whose key it uses. If it is off and this is filled, it stopped, because that
+    /// connection is gone or has another address.
+    pub connection_id: Option<String>,
 }
 
 /// Whether a team's AI assistant is on
@@ -75,10 +84,36 @@ async fn read(
     Query(OfTeam { team_id }): Query<OfTeam>,
 ) -> Answer<Assistant> {
     caller.require("assistant.read", &target_of(&team_id))?;
-    let account = assistant::read(state.cx.db.read(), &state.cx.secrets, &team_id).await?;
+    let (db, secrets) = (state.cx.db.read(), &state.cx.secrets);
+    let saved = assistant::saved(db, secrets, &team_id).await?;
+    let connection_id = saved.and_then(|account| account.connection_id);
+    let account = assistant::read(db, secrets, &team_id).await?;
     let on = account.is_some();
     let (url, model) = account.map(|account| (account.url, account.model)).unzip();
-    Ok(Json(Assistant { on, url, model }))
+    Ok(Json(Assistant { on, url, model, connection_id }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct OfConnection {
+    connection_id: String,
+}
+
+/// Models that the AI assistant could use through a connection, asked from the provider itself
+///
+/// It costs nothing. Some of them may not be able to use tools, because not every provider says so.
+#[utoipa::path(get, path = "/assistant/models", operation_id = "list_assistant_models",
+    params(OfConnection), responses((status = 200, body = Vec<String>)))]
+async fn list_models(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(OfConnection { connection_id }): Query<OfConnection>,
+) -> Answer<Vec<String>> {
+    let row = connections::Entity::find_by_id(connection_id).one(state.cx.db.read()).await?;
+    let row = row.ok_or_else(|| Error::not_found("connection"))?;
+    caller.require("connections.read", &connection_target(&row.team_id, &row.id))?;
+    caller.require(ChangeAssistant::PERMISSION, &target_of(&row.team_id))?;
+    Ok(Json(open::<dyn AiProvider>(&state.cx, &row).await?.models().await?))
 }
 
 // Without `Debug`, because of the key.
@@ -87,12 +122,15 @@ async fn read(
 pub struct NewAssistant {
     pub team_id: String,
     /// Where the provider takes "chat completions" as OpenAI does, such as
-    /// `https://api.example.com/v1`.
-    pub url: String,
+    /// `https://api.example.com/v1`. Leave it out with `connection_id`.
+    pub url: Option<String>,
     /// As the provider writes it.
     pub model: String,
-    #[schema(value_type = String)]
-    pub key: Secret,
+    /// Leave it out with `connection_id`.
+    #[schema(value_type = Option<String>)]
+    pub key: Option<Secret>,
+    /// A saved connection to an AI provider, which has the address and the key.
+    pub connection_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -111,8 +149,24 @@ async fn switch_on(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewAssistant>,
 ) -> Result<ChangeAnswer<()>, ApiError> {
-    let account = Some(Account { url: new.url, model: new.model, key: new.key });
-    caller.change(&state, plan, ChangeAssistant { team_id: new.team_id, account }).await
+    let NewAssistant { team_id, url, model, key, connection_id } = new;
+    let account = match (connection_id, url, key) {
+        (Some(id), None, None) => {
+            caller.require(ChangeAssistant::PERMISSION, &target_of(&team_id))?;
+            caller.require("connections.read", &connection_target(&team_id, &id))?;
+            // Whoever approves must see the address, and a preview cannot open the connection.
+            let (db, secrets) = (state.cx.db.read(), &state.cx.secrets);
+            let account = assistant::through(db, secrets, &team_id, &id, &model).await?;
+            Account { key: Secret::from(""), ..account }
+        }
+        (None, Some(url), Some(key)) => Account { url, model, key, connection_id: None },
+        _ => {
+            let message = "Send either a connection, or an address and a key.";
+            return Err(Error::invalid("connection_id", message).into());
+        }
+    };
+    let action = ChangeAssistant { team_id, account: Some(account) };
+    caller.change(&state, plan, action).await
 }
 
 /// Switch the AI assistant off
@@ -202,7 +256,12 @@ async fn ask(
     };
     let db = state.cx.db.read();
     let account = assistant::read(db, &state.cx.secrets, &team_id).await?;
-    let account = account.ok_or_else(|| Error::conflict("The assistant is off."))?;
+    let account = account.ok_or_else(|| {
+        Error::conflict(
+            "The assistant stopped, because its account under Connections is gone or has another \
+             address. An Owner can choose it again.",
+        )
+    })?;
     let provider = Provider::new(account, Reach::new(instance_team(db).await? == team_id))?;
     let tools = podnest_mcp::Server::connect(&own_address(&state), token).await?;
     let asking = Asking { state: &state, caller: &caller, team_id: &team_id, provider, tools };

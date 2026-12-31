@@ -27,6 +27,12 @@ pub(super) fn must_be_a_server(database: &databases::Model, what: &str) -> Resul
     Ok(())
 }
 
+/// Whether apps get this database as a folder with a file.
+pub async fn is_file(db: &impl ConnectionTrait, database_id: &str) -> Result<bool> {
+    let database = find_active(db, database_id).await?.database;
+    Ok(input::engine(&database.engine)?.is_file())
+}
+
 /// An app that has the folder of a database.
 #[derive(Clone, Debug)]
 pub struct Folder {
