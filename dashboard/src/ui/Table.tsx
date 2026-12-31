@@ -101,7 +101,7 @@ export function Tools(props: {
           placeholder={props.label}
           value={props.text}
           onChange={(event) => props.find(event.target.value)}
-          className="h-9 w-full rounded-sm border border-line bg-panel pr-3 pl-9 placeholder:text-muted"
+          className="h-10 w-full rounded-sm border border-line bg-panel pr-3 pl-9 placeholder:text-muted"
         />
       </div>
       {props.children}

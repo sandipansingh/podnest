@@ -1,7 +1,8 @@
 import { useMutation } from '@tanstack/react-query'
+import { Building2, ChevronRight, Fingerprint } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, codeOf } from '../../api/client'
-import { Button, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem } from '../../ui'
 import { focus } from '../../ui/fields'
 import { keepNext } from './next'
 import { hasPasskeys, signInWithPasskey } from './passkey'
@@ -62,6 +63,7 @@ function FirstStep({
         name="email"
         type="email"
         autoComplete="username"
+        placeholder="you@example.com"
         required
         defaultValue={email}
         readOnly={email !== undefined}
@@ -74,25 +76,40 @@ function FirstStep({
         required
       />
       <Problem error={signIn.error ?? passkey.error} />
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" disabled={pending} className="h-10">
         Sign in
+        <ChevronRight size={16} />
       </Button>
-      {hasPasskeys() && (
-        <Button look="plain" disabled={pending} onClick={() => passkey.mutate()}>
-          Use a passkey
-        </Button>
-      )}
+      <div className="flex items-center gap-4 text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+        or
+      </div>
       {company === undefined ? (
-        <Button
-          look="plain"
-          disabled={pending}
-          onClick={(event) => {
-            const field = event.currentTarget.form?.elements.namedItem('email')
-            if (field instanceof HTMLInputElement && field.reportValidity()) setCompany(field.value)
-          }}
-        >
-          Use company login
-        </Button>
+        <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
+          {hasPasskeys() && (
+            <Button
+              look="plain"
+              className="h-10"
+              disabled={pending}
+              onClick={() => passkey.mutate()}
+            >
+              <Fingerprint size={16} />
+              Use a passkey
+            </Button>
+          )}
+          <Button
+            look="plain"
+            className="h-10 whitespace-nowrap"
+            disabled={pending}
+            onClick={(event) => {
+              const field = event.currentTarget.form?.elements.namedItem('email')
+              if (field instanceof HTMLInputElement && field.reportValidity())
+                setCompany(field.value)
+            }}
+          >
+            <Building2 size={16} />
+            Use company login
+          </Button>
+        </div>
       ) : (
         <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}
@@ -109,7 +126,7 @@ function Providers({ search }: { search: string }) {
       key={id}
       href={`/api/v1/sign-in/with/${encodeURIComponent(id)}/start`}
       onClick={() => keepNext(search)}
-      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+      className={`${buttonLook('plain')} h-10`}
     >
       Continue with {name}
     </a>
@@ -133,7 +150,7 @@ function Companies(props: { email: string; search: string; close: () => void }) 
                 ref={items.length === 1 ? focus : undefined}
                 href={`/api/v1/sso/${encodeURIComponent(id)}/start`}
                 onClick={() => keepNext(search)}
-                className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium break-words"
+                className={`${buttonLook('plain')} min-h-10 wrap-anywhere`}
               >
                 Continue with {name}
               </a>

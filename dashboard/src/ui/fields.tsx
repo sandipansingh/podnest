@@ -35,7 +35,7 @@ function Around(props: Shared & { name?: string; children: (common: object) => R
 export function Select({ label, hint, error, name, ...props }: ComponentProps<'select'> & Shared) {
   return (
     <Around label={label} hint={hint} error={error} name={name}>
-      {(common) => <select className={`h-9 ${box}`} {...common} {...props} />}
+      {(common) => <select className={`h-10 ${box}`} {...common} {...props} />}
     </Around>
   )
 }

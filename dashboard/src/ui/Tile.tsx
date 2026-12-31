@@ -15,10 +15,11 @@ import {
 } from 'simple-icons'
 
 /** The marks of what runs in a service or where its code is. `light` ones have no own color here. */
-const MARKS: Record<string, { path: string; hex?: string }> = {
+const MARKS: Record<string, { path: string; hex?: string; part?: string }> = {
   // Its own blue is too dark on black.
   postgres: { path: siPostgresql.path, hex: '7A9BFF' },
-  mysql: siMysql,
+  // Only the dolphin: the letters under it are too small to read here.
+  mysql: { path: siMysql.path, hex: '7FB8E0', part: '13.8 3.4 9.9 9.45' },
   mariadb: { path: siMariadb.path },
   mongodb: siMongodb,
   redis: siRedis,
@@ -56,7 +57,7 @@ export function Tile({ of = [], name, size = 'middle' }: TileProps) {
     >
       {mark ? (
         <svg
-          viewBox="0 0 24 24"
+          viewBox={mark.part ?? '0 0 24 24'}
           className="size-[55%] fill-text"
           style={mark.hex ? { fill: `#${mark.hex}` } : undefined}
         >
