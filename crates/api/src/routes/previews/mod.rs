@@ -1,28 +1,190 @@
 //! Previews of pull requests.
 
-use axum::http::Method;
+use std::collections::HashMap;
+
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use podnest_actions::{
+    Ref,
+    areas::{
+        previews::{
+            ApprovePreview, ClosePreview, Details, PreviewsState, SetPreviews, all_details, is_on,
+        },
+        services::Found,
+    },
+};
+use podnest_core::created_at_ms;
+use podnest_db::{
+    entities::{previews, services},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use utoipa_axum::routes;
 
 use crate::{
-    Routes,
-    later::{self, Id},
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    later::Id,
+    list::{Order, PageQuery},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Preview {
     pub id: String,
+    /// The app that the pull request is for
     pub service_id: String,
     pub environment_id: String,
+    /// The copy of the app, with its deploys and logs
+    pub copy_id: String,
     pub pull_request: i64,
     pub branch: String,
+    /// Written by the author of the pull request, who may be a stranger
+    pub title: String,
+    pub author: Option<String>,
+    /// The repository with the change
+    pub from_repo: Option<String>,
+    /// Whether the change comes from another repository
+    pub from_fork: bool,
+    /// The newest commit of the pull request
+    pub commit_sha: String,
+    /// Nothing of this commit is built until a person approves it
+    pub needs_approval: bool,
+    /// Where it answers. Empty while no version of it is live
     pub url: Option<String>,
+    pub created_at: i64,
     pub closed_at: Option<i64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewSettings {
+    /// Whether each pull request gets a preview
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Approval {
+    /// The commit you looked at. If the pull request has a newer one, this is refused
+    pub commit_sha: String,
+}
+
 pub fn routes() -> Routes {
-    Routes::new().planned([
-        later::list::<Preview>("/services/{id}/previews", "Previews of a service"),
-        later::act::<Id>(Method::POST, "/previews/{id}/close", "Close a preview"),
-    ])
+    Routes::new()
+        .read(routes!(list))
+        .read(routes!(settings))
+        .change::<SetPreviews>(routes!(set))
+        .change::<ApprovePreview>(routes!(approve))
+        .change::<ClosePreview>(routes!(close))
+}
+
+/// The previews of an app, newest first
+#[utoipa::path(get, path = "/services/{id}/previews", operation_id = "list_previews",
+    params(("id" = String, Path), PageQuery), responses((status = 200, body = Page<Preview>)))]
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(page): Query<PageQuery>,
+) -> Answer<Page<Preview>> {
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    let rows = previews::Entity::find().filter(previews::Column::ServiceId.eq(id));
+    let id_of = |row: &previews::Model| row.id.clone();
+    let page = page.read(db, rows, previews::Column::Id, Order::NewestFirst, id_of, Some).await?;
+    let mut details = all_details(db, page.items.iter().map(|row| &*row.id)).await?;
+    let copies = details.values().map(|one| &one.copy_id);
+    let copies = services::Entity::find().filter(services::Column::Id.is_in(copies));
+    let copies: HashMap<String, services::Model> =
+        copies.all(db).await?.into_iter().map(|copy| (copy.id.clone(), copy)).collect();
+    let domain = state.config.apps_domain.as_deref();
+    let items = page.items.into_iter().filter_map(|row| {
+        let details = details.remove(&row.id)?;
+        let copy = copies.get(&details.copy_id)?;
+        Some(Preview::new(row, details, copy, domain))
+    });
+    Ok(Json(Page { items: items.collect(), next: page.next }))
+}
+
+impl Preview {
+    fn new(
+        row: previews::Model,
+        details: Details,
+        copy: &services::Model,
+        domain: Option<&str>,
+    ) -> Self {
+        let live = copy.live_deploy_id.is_some() && copy.deleted_at.is_none();
+        Self {
+            created_at: created_at_ms(&row.id).unwrap_or_default(),
+            needs_approval: row.closed_at.is_none() && details.needs_approval(),
+            url: domain.filter(|_| live).map(|domain| format!("https://{}.{domain}", copy.slug)),
+            id: row.id,
+            service_id: row.service_id,
+            environment_id: row.environment_id,
+            copy_id: details.copy_id,
+            pull_request: row.pull_request,
+            branch: row.branch,
+            title: details.title,
+            author: details.author,
+            from_repo: details.from_repo,
+            from_fork: details.from_fork,
+            commit_sha: details.commit,
+            closed_at: row.closed_at,
+        }
+    }
+}
+
+/// Whether an app gets previews
+#[utoipa::path(get, path = "/services/{id}/previews/settings", operation_id = "read_preview_settings",
+    params(("id" = String, Path)), responses((status = 200, body = PreviewSettings)))]
+async fn settings(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<PreviewSettings> {
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    Ok(Json(PreviewSettings { on: is_on(db, &id).await? }))
+}
+
+/// Switch previews on or off. Off removes the open ones
+#[utoipa::path(patch, path = "/services/{id}/previews/settings", operation_id = "change_preview_settings",
+    params(("id" = String, Path)), request_body = PreviewSettings,
+    responses((status = 200, body = Changed<PreviewSettings>)))]
+async fn set(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<PreviewSettings>,
+) -> Result<ChangeAnswer<PreviewsState>, ApiError> {
+    caller.change(&state, plan, SetPreviews { service_id: id, on: new.on }).await
+}
+
+/// Build a commit from another repository
+#[utoipa::path(post, path = "/previews/{id}/approve", operation_id = "approve_preview",
+    params(("id" = String, Path)), request_body = Approval,
+    responses((status = 200, body = Changed<Id>)))]
+async fn approve(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<Approval>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let actor_id = Some(caller.actor.id.clone());
+    let action = ApprovePreview { id, commit_sha: new.commit_sha, actor_id };
+    caller.change(&state, plan, action).await
+}
+
+/// Close a preview. The next push to the pull request makes it again
+#[utoipa::path(post, path = "/previews/{id}/close", operation_id = "close_preview",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn close(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, ClosePreview { id, changed_at: None }).await
 }

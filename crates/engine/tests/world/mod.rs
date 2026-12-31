@@ -104,6 +104,8 @@ pub struct World {
     pub cx: Cx,
     pub team: Team,
     pub environment: String,
+    /// Other ones to remove at the end, such as those of previews.
+    pub more: Mutex<Vec<String>>,
     pub engine: Arc<Engine>,
     pub work: Work,
 }
@@ -153,7 +155,19 @@ impl World {
         let bench = Bench::shared();
         let places = (Places::default(), Outside::default());
         let (engine, work) = engine(&id, &cx, &config, &bench, places);
-        Self { id, dir, git, bench, config, cx, team, environment, engine, work }
+        Self {
+            id,
+            dir,
+            git,
+            bench,
+            config,
+            cx,
+            team,
+            environment,
+            more: Mutex::default(),
+            engine,
+            work,
+        }
     }
 
     /// Another engine for the same install, as after a restart.
@@ -267,17 +281,21 @@ impl Drop for World {
             String::from_utf8_lossy(&out).split_whitespace().map(str::to_owned).collect()
         };
         let _ = run(&["rm", "-f", "-v", &format!("{}-caddy", self.id)]);
-        let label = format!("label=dev.podnest.environment={}", self.environment);
-        for id in list(&["ps", "-aq", "--filter", &label]) {
-            let _ = run(&["rm", "-f", "-v", &id]);
+        let mut environments = std::mem::take(&mut *self.more.lock().unwrap());
+        environments.push(self.environment.clone());
+        for environment in environments {
+            let label = format!("label=dev.podnest.environment={environment}");
+            for id in list(&["ps", "-aq", "--filter", &label]) {
+                let _ = run(&["rm", "-f", "-v", &id]);
+            }
+            let _ = run(&["network", "rm", &format!("podnest-{environment}")]);
         }
-        let _ = run(&["network", "rm", &format!("podnest-{}", self.environment)]);
         let _ = run(&["network", "rm", &format!("{}-base", self.id)]);
         // Only the images of this world's services.
         let folders = fs::read_dir(self.dir.path().join("images")).into_iter().flatten().flatten();
         for service in folders {
             let name = format!("podnest-app/{}", service.file_name().display());
-            for image in list(&["images", "-q", &name]) {
+            for image in list(&["images", "--format", "{{.Repository}}:{{.Tag}}", &name]) {
                 let _ = run(&["rmi", "-f", &image]);
             }
         }

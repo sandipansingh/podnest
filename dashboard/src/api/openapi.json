@@ -196,6 +196,18 @@
         },
         "type": "object"
       },
+      "Approval": {
+        "properties": {
+          "commit_sha": {
+            "description": "The commit you looked at. If the pull request has a newer one, this is refused",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit_sha"
+        ],
+        "type": "object"
+      },
       "AuditCheck": {
         "properties": {
           "first_broken": {
@@ -494,17 +506,16 @@
       "Branch": {
         "properties": {
           "commit_sha": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Its newest commit",
+            "type": "string"
           },
           "name": {
             "type": "string"
           }
         },
         "required": [
-          "name"
+          "name",
+          "commit_sha"
         ],
         "type": "object"
       },
@@ -801,6 +812,35 @@
             },
             "required": [
               "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_PreviewSettings": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "description": "Whether each pull request gets a preview",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
             ],
             "type": "object"
           },
@@ -2068,6 +2108,22 @@
         ],
         "type": "object"
       },
+      "FinishGithub": {
+        "properties": {
+          "code": {
+            "description": "Both are in the address that GitHub sent the browser to",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "type": "object"
+      },
       "FirstCode": {
         "properties": {
           "code": {
@@ -2081,6 +2137,23 @@
         "required": [
           "id",
           "code"
+        ],
+        "type": "object"
+      },
+      "GithubForm": {
+        "properties": {
+          "action": {
+            "description": "Send a form with the method POST to this address, in the same window",
+            "type": "string"
+          },
+          "manifest": {
+            "description": "The value of the form's only field, `manifest`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "manifest"
         ],
         "type": "object"
       },
@@ -3912,6 +3985,40 @@
         ],
         "type": "object"
       },
+      "Page_Branch": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "commit_sha": {
+                  "description": "Its newest commit",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "commit_sha"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Connection": {
         "properties": {
           "items": {
@@ -4687,6 +4794,110 @@
         ],
         "type": "object"
       },
+      "Page_Preview": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "author": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "closed_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "commit_sha": {
+                  "description": "The newest commit of the pull request",
+                  "type": "string"
+                },
+                "copy_id": {
+                  "description": "The copy of the app, with its deploys and logs",
+                  "type": "string"
+                },
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "environment_id": {
+                  "type": "string"
+                },
+                "from_fork": {
+                  "description": "Whether the change comes from another repository",
+                  "type": "boolean"
+                },
+                "from_repo": {
+                  "description": "The repository with the change",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "needs_approval": {
+                  "description": "Nothing of this commit is built until a person approves it",
+                  "type": "boolean"
+                },
+                "pull_request": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "service_id": {
+                  "description": "The app that the pull request is for",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "Written by the author of the pull request, who may be a stranger",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "Where it answers. Empty while no version of it is live",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "service_id",
+                "environment_id",
+                "copy_id",
+                "pull_request",
+                "branch",
+                "title",
+                "from_fork",
+                "commit_sha",
+                "needs_approval",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Project": {
         "properties": {
           "items": {
@@ -4771,6 +4982,43 @@
                 "name",
                 "experimental",
                 "fields"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Repo": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "default_branch": {
+                  "description": "Empty if the repository has no commit yet",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "description": "The host's full name for it, such as `acme/shop`. A service's `source.repo` takes this",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
               ],
               "type": "object"
             },
@@ -5533,6 +5781,12 @@
       },
       "Preview": {
         "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "branch": {
             "type": "string"
           },
@@ -5543,20 +5797,53 @@
               "null"
             ]
           },
+          "commit_sha": {
+            "description": "The newest commit of the pull request",
+            "type": "string"
+          },
+          "copy_id": {
+            "description": "The copy of the app, with its deploys and logs",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
           "environment_id": {
             "type": "string"
           },
+          "from_fork": {
+            "description": "Whether the change comes from another repository",
+            "type": "boolean"
+          },
+          "from_repo": {
+            "description": "The repository with the change",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
+          },
+          "needs_approval": {
+            "description": "Nothing of this commit is built until a person approves it",
+            "type": "boolean"
           },
           "pull_request": {
             "format": "int64",
             "type": "integer"
           },
           "service_id": {
+            "description": "The app that the pull request is for",
+            "type": "string"
+          },
+          "title": {
+            "description": "Written by the author of the pull request, who may be a stranger",
             "type": "string"
           },
           "url": {
+            "description": "Where it answers. Empty while no version of it is live",
             "type": [
               "string",
               "null"
@@ -5567,8 +5854,26 @@
           "id",
           "service_id",
           "environment_id",
+          "copy_id",
           "pull_request",
-          "branch"
+          "branch",
+          "title",
+          "from_fork",
+          "commit_sha",
+          "needs_approval",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewSettings": {
+        "properties": {
+          "on": {
+            "description": "Whether each pull request gets a preview",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -5727,6 +6032,7 @@
       "Received": {
         "properties": {
           "accepted": {
+            "description": "Whether something here follows this repository and branch",
             "type": "boolean"
           }
         },
@@ -5764,25 +6070,19 @@
       "Repo": {
         "properties": {
           "default_branch": {
+            "description": "Empty if the repository has no commit yet",
             "type": [
               "string",
               "null"
             ]
           },
           "name": {
-            "type": "string"
-          },
-          "private": {
-            "type": "boolean"
-          },
-          "url": {
+            "description": "The host's full name for it, such as `acme/shop`. A service's `source.repo` takes this",
             "type": "string"
           }
         },
         "required": [
-          "name",
-          "url",
-          "private"
+          "name"
         ],
         "type": "object"
       },
@@ -6457,7 +6757,7 @@
             "$ref": "#/components/schemas/SourceKind"
           },
           "repo": {
-            "description": "The Git address, `owner/name` for GitHub, or the name of the image.",
+            "description": "The Git address, `owner/name` for GitHub, or the name of the image. With a connection to a\nGit host it is the host's own name for it, as `GET /connections/{id}/repos` gives it.",
             "type": [
               "string",
               "null"
@@ -9418,7 +9718,7 @@
     },
     "/connections/{id}/branches": {
       "get": {
-        "operationId": "get_connections_id_branches",
+        "operationId": "list_branches",
         "parameters": [
           {
             "in": "path",
@@ -9429,17 +9729,10 @@
             }
           },
           {
+            "description": "The name that `GET /connections/{id}/repos` gives, such as `acme/shop`.",
             "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
+            "name": "repo",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -9450,62 +9743,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Branch"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Branch"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Branches of a repository",
-        "x-podnest-planned": true
+        "summary": "Branches of a repository, asked from the host itself"
       }
     },
     "/connections/{id}/repos": {
       "get": {
-        "operationId": "get_connections_id_repos",
+        "operationId": "list_repos",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9516,36 +9770,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Repo"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Repo"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Repositories it can see",
-        "x-podnest-planned": true
+        "summary": "Repositories that a connection to a Git host can read, asked from the host itself"
       }
     },
     "/databases/{id}/connection": {
@@ -10461,6 +10692,126 @@
         "summary": "Go back to an app after signing in"
       }
     },
+    "/git/github/finish": {
+      "post": {
+        "operationId": "finish_github",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishGithub"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Finish connecting GitHub. The connection has an `install_url` for choosing repositories",
+        "x-podnest-action": "connections.create",
+        "x-podnest-permission": "connections.create"
+      }
+    },
+    "/git/github/new": {
+      "get": {
+        "operationId": "start_github",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The GitHub organization that the app is for. Empty means the person's own account",
+            "in": "query",
+            "name": "organization",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubForm"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start connecting GitHub"
+      }
+    },
     "/hooks/build/{deploy}": {
       "post": {
         "operationId": "post_hooks_build_deploy",
@@ -10657,7 +11008,7 @@
     },
     "/hooks/git/{connection}": {
       "post": {
-        "operationId": "post_hooks_git_connection",
+        "operationId": "git_hook",
         "parameters": [
           {
             "in": "path",
@@ -10666,15 +11017,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -10682,163 +11024,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "From another Git host",
-        "x-podnest-planned": true
+        "summary": "A message from another Git host"
       }
     },
     "/hooks/github": {
       "post": {
-        "operationId": "post_hooks_github",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "operationId": "github_hook",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "A message from GitHub",
-        "x-podnest-planned": true
+        "summary": "A message from GitHub, sent by the app that was made for this install"
       }
     },
     "/imports/coolify": {
@@ -13200,9 +13409,9 @@
         "summary": "Show the new values that a plan hides"
       }
     },
-    "/previews/{id}/close": {
+    "/previews/{id}/approve": {
       "post": {
-        "operationId": "post_previews_id_close",
+        "operationId": "approve_preview",
         "parameters": [
           {
             "in": "path",
@@ -13222,31 +13431,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13293,8 +13496,91 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Close a preview",
-        "x-podnest-planned": true
+        "summary": "Build a commit from another repository",
+        "x-podnest-action": "previews.approve",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/previews/{id}/close": {
+      "post": {
+        "operationId": "close_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Close a preview. The next push to the pull request makes it again",
+        "x-podnest-action": "previews.close",
+        "x-podnest-permission": "services.delete"
       }
     },
     "/projects": {
@@ -18686,7 +18972,7 @@
     },
     "/services/{id}/previews": {
       "get": {
-        "operationId": "get_services_id_previews",
+        "operationId": "list_previews",
         "parameters": [
           {
             "in": "path",
@@ -18697,14 +18983,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -18718,14 +19008,107 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/Page_Preview"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The previews of an app, newest first"
+      }
+    },
+    "/services/{id}/previews/settings": {
+      "get": {
+        "operationId": "read_preview_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewSettings"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether an app gets previews"
+      },
+      "patch": {
+        "operationId": "change_preview_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_PreviewSettings"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Preview"
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
                       },
-                      "type": "array"
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
                     },
-                    "next": {
+                    "plan_id": {
                       "oneOf": [
                         {
                           "type": "null"
@@ -18737,17 +19120,18 @@
                     }
                   },
                   "required": [
-                    "items"
+                    "change"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "OK"
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Previews of a service",
-        "x-podnest-planned": true
+        "summary": "Switch previews on or off. Off removes the open ones",
+        "x-podnest-action": "previews.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/request-logs": {
