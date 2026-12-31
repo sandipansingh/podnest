@@ -51,6 +51,8 @@ pub enum Method {
     Auto,
     Dockerfile {
         path: String,
+        /// The stage to stop at, or else the last one.
+        stage: Option<String>,
     },
     /// Serves a folder of finished files.
     Static {
@@ -249,9 +251,11 @@ impl Builder {
     ) -> Result<Built> {
         // Worked out first, so that a wrong path is reported before anything is started.
         let recipe = match &req.method {
-            Method::Dockerfile { path } => Some(dockerfile::recipe(root, path)?),
+            Method::Dockerfile { path, stage } => {
+                Some(dockerfile::recipe(root, path, stage.as_deref())?)
+            }
             Method::Auto if root.join(dockerfile::DEFAULT).exists() => {
-                Some(dockerfile::recipe(root, dockerfile::DEFAULT)?)
+                Some(dockerfile::recipe(root, dockerfile::DEFAULT, None)?)
             }
             Method::Static { dir, single_page } => {
                 Some(static_site::recipe(root, dir, *single_page)?)

@@ -80,7 +80,7 @@ docker buildx create --name "$builder" --driver docker-container \
   --driver-opt "image=$buildkit" >/dev/null
 
 case "$method" in
-  dockerfile) build -f "./$path" . ;;
+  dockerfile) build ${stage:+--target "$stage"} -f "./$path" . ;;
   static) with_files ;;
   railpack) with_railpack ;;
   auto) if [ -e Dockerfile ]; then build -f Dockerfile .; else with_railpack; fi ;;

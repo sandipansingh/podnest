@@ -180,7 +180,7 @@ async fn images(
         let request = BuildRequest {
             source: base.to_owned(),
             root_dir: build.context.clone(),
-            method: Method::Dockerfile { path: build.dockerfile.clone() },
+            method: Method::Dockerfile { path: build.dockerfile.clone(), stage: None },
             args: build.args.clone(),
             env: version.env.clone(),
             facts: BTreeMap::new(),

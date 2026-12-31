@@ -933,6 +933,13 @@
               },
               "path": {
                 "type": "string"
+              },
+              "stage": {
+                "description": "The stage to stop at. Nothing means the last one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [

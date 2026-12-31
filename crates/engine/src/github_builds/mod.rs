@@ -220,12 +220,16 @@ fn script(
 ) -> Result<String> {
     let (method, path) = match &settings.build {
         BuildMethod::Auto => ("auto", ""),
-        BuildMethod::Dockerfile { path } => ("dockerfile", path.as_str()),
+        BuildMethod::Dockerfile { path, .. } => ("dockerfile", path.as_str()),
         BuildMethod::Static { dir, .. } => ("static", dir.as_str()),
         BuildMethod::Railpack => ("railpack", ""),
         BuildMethod::Nixpacks | BuildMethod::Heroku | BuildMethod::Paketo => {
             return Err(Error::conflict("Nixpacks and buildpacks work only on this server."));
         }
+    };
+    let stage = match &settings.build {
+        BuildMethod::Dockerfile { stage: Some(stage), .. } => stage.as_str(),
+        _ => "",
     };
     let single_page = matches!(settings.build, BuildMethod::Static { single_page: true, .. });
     let mut script = String::new();
@@ -234,6 +238,7 @@ fn script(
         ("image", image),
         ("method", method),
         ("path", path),
+        ("stage", stage),
         ("root", &source.root_dir),
         ("patch", settings.patch.as_deref().unwrap_or_default()),
         ("railpack", railpack),

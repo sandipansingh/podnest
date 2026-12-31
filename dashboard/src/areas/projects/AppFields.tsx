@@ -10,6 +10,7 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'stage',
   'install_command',
   'build_command',
   'output_dir',
@@ -154,14 +155,24 @@ function Build({ settings, error }: { settings: Partial<AppSettings>; error: unk
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
-        <Field
-          key="dockerfile"
-          label="Path of the Dockerfile"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'Dockerfile'}
-          error={error}
-        />
+        <>
+          <Field
+            key="dockerfile"
+            label="Path of the Dockerfile"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'Dockerfile'}
+            error={error}
+          />
+          <Field
+            label="Stage"
+            name="stage"
+            autoCapitalize="none"
+            defaultValue={(build.method === 'dockerfile' && build.stage) || ''}
+            hint="Stops at this stage of the Dockerfile, the name after AS. Empty means the last one."
+            error={error}
+          />
+        </>
       )}
       {method === 'static' && (
         <>

@@ -90,8 +90,8 @@ const linesOf = (text: string) =>
     .map((line) => line.trim())
     .filter((line) => line !== '')
 
-function buildOf({ method, build: path = '', single_page }: Form): BuildMethod {
-  if (method === 'dockerfile') return { method, path }
+function buildOf({ method, build: path = '', single_page, stage }: Form): BuildMethod {
+  if (method === 'dockerfile') return { method, path, ...(stage && { stage }) }
   if (method === 'static') {
     return { method, dir: path, ...(single_page && { single_page: true }) }
   }

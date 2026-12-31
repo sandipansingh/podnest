@@ -436,6 +436,14 @@ fn github_builds_a_folder_of_files() {
 }
 
 #[test]
+fn github_stops_at_the_chosen_stage() {
+    let file = "FROM busybox:1.37 AS web\nRUN mkdir /site && echo web >/site/index.html\n\
+                CMD httpd -f -p $PORT -h /site\nFROM web AS last\nRUN echo last >/site/index.html\n";
+    let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": "web" });
+    run(builds(&[("Dockerfile", file)], build, "web\n"));
+}
+
+#[test]
 fn github_builds_a_single_page_app() {
     run(async {
         let world = world().await;

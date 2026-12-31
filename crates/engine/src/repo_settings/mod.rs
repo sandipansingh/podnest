@@ -147,7 +147,7 @@ mod tests {
             memory_mb: 256,
             cpu_milli: Some(500),
             before_live_command: Some("npm run migrate".into()),
-            build: BuildMethod::Dockerfile { path: "Dockerfile.web".into() },
+            build: BuildMethod::Dockerfile { path: "Dockerfile.web".into(), stage: None },
             ..saved
         };
         assert_eq!(new, expected);

@@ -101,6 +101,17 @@ test('a folder of files can be a single-page app', () => {
   expect(editOf(saved, files)).toEqual({ settings: { build } })
 })
 
+test('a Dockerfile can have a stage', () => {
+  const file = { ...form, method: 'dockerfile', build: 'Dockerfile' }
+  const build = { method: 'dockerfile', path: 'Dockerfile' }
+  expect(editOf(app, { ...file, stage: '' })).toEqual({ settings: { build } })
+  const web = { ...build, stage: 'web' }
+  expect(editOf(app, { ...file, stage: 'web' })).toEqual({ settings: { build: web } })
+  const saved = { ...app, settings: { ...(app.settings as object), build: web } }
+  expect(editOf(saved, { ...file, stage: 'web' })).toBeUndefined()
+  expect(editOf(saved, { ...file, stage: '' })).toEqual({ settings: { build } })
+})
+
 test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })

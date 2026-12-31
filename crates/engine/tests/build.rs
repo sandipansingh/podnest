@@ -317,7 +317,8 @@ fn builds_a_dockerfile() {
 fn builds_an_app_in_a_folder_of_the_repository() {
     run(async {
         let bench = Bench::shared();
-        let mut request = bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into() });
+        let mut request =
+            bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into(), stage: None });
         request.root_dir = "/dockerfile/".into();
         bench.build_ok(&request).await;
     });
@@ -425,6 +426,27 @@ fn a_changed_value_is_not_taken_from_the_cache() {
             bench.build_ok(&request).await;
             let key = docker_text(&["run", "--rm", &request.image, "cat", "/key"]);
             assert_eq!(key, value);
+        }
+    });
+}
+
+#[test]
+fn a_build_stops_at_the_chosen_stage() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37 AS web\nCMD echo web\nFROM web AS worker\nCMD echo worker\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        for (stage, says) in [(Some("web"), "web"), (None, "worker"), (Some("other"), "")] {
+            let stage = stage.map(str::to_owned);
+            request.method = Method::Dockerfile { path: "Dockerfile".into(), stage };
+            match bench.build(&request).await.0 {
+                Ok(_) => assert_eq!(docker_text(&["run", "--rm", &request.image]), says),
+                Err(error) => {
+                    assert!(says.is_empty() && error.to_string().contains("other"), "{error}");
+                }
+            }
         }
     });
 }
@@ -1242,7 +1264,7 @@ fn what_cannot_be_built_is_refused_before_it_starts() {
         );
         assert!(ask(|r| r.root_dir = "shop".into()).await.contains("\"shop\""));
         let missing = |r: &mut BuildRequest| {
-            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into() }
+            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into(), stage: None }
         };
         assert!(ask(missing).await.contains("\"deploy/Dockerfile\""));
         let bad_name = |r: &mut BuildRequest| {

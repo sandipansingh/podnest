@@ -98,6 +98,9 @@ pub enum BuildMethod {
     Auto,
     Dockerfile {
         path: String,
+        /// The stage to stop at. Nothing means the last one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
     },
     /// Serves a folder of finished files.
     Static {
@@ -199,6 +202,13 @@ impl AppSettings {
             return Err(wrong("patch", "It may have at most 64 KB."));
         }
         BaseImage::check(&self.base_images)?;
+        if let BuildMethod::Dockerfile { stage: Some(stage), .. } = &self.build {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+            if !stage.starts_with(|c: char| c.is_ascii_alphanumeric()) || !stage.chars().all(plain)
+            {
+                return Err(wrong("stage", "Write the name that is after AS in the Dockerfile."));
+            }
+        }
         for (name, value) in [
             ("install_command", &self.install_command),
             ("build_command", &self.build_command),
@@ -218,7 +228,7 @@ impl AppSettings {
         if let Some(dir) = &self.output_dir {
             super::source::inside("output_dir", dir)?;
         }
-        if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path, .. } =
+        if let BuildMethod::Dockerfile { path, .. } | BuildMethod::Static { dir: path, .. } =
             &self.build
         {
             super::source::inside("build", path)?;
@@ -303,6 +313,20 @@ mod tests {
             assert!(on("github").unwrap_err().public_message().contains("only on this server"));
         }
         assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
+
+    #[test]
+    fn a_stage_is_one_plain_name() {
+        let read = |stage: Value| {
+            let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": stage });
+            AppSettings::read(&json!({ "build": build }))
+        };
+        for fine in [json!("web"), json!("web-1.2_x"), json!("0"), json!(null)] {
+            assert!(read(fine.clone()).is_ok(), "{fine}");
+        }
+        for wrong in ["", " ", "-web", "a b", "a\nb", "$(id)"] {
+            assert!(read(json!(wrong)).is_err(), "{wrong}");
+        }
     }
 
     #[test]

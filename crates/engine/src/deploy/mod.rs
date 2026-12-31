@@ -625,7 +625,7 @@ async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
 fn method(method: &BuildMethod) -> Method {
     match method.clone() {
         BuildMethod::Auto => Method::Auto,
-        BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
+        BuildMethod::Dockerfile { path, stage } => Method::Dockerfile { path, stage },
         BuildMethod::Static { dir, single_page } => Method::Static { dir, single_page },
         BuildMethod::Railpack => Method::Railpack,
         BuildMethod::Nixpacks => Method::Nixpacks,
