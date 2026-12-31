@@ -1,7 +1,7 @@
 {
   "slug": "netdata",
   "name": "Netdata",
-  "description": "Netdata is a real-time monitoring tool for system and application performance. Self-host it on your own server with Dokploy, which deploys Netdata as a Docker Compose service in a few clicks.",
+  "description": "Netdata is a real-time monitoring tool for system and application performance.",
   "category": "monitoring",
   "tags": [
     "monitoring",

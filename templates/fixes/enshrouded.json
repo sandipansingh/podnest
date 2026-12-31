@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "SERVER_NAME",
+      "value": "Enshrouded"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "KWNT_SIGNIN_HINT",
+      "value": "Use the api_token that Podnest showed when this service was installed."
+    }
+  ]
+}

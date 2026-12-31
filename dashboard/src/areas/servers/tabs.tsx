@@ -1,4 +1,11 @@
-import { BellRing, LayoutDashboard, type LucideIcon, Settings, ShieldCheck } from 'lucide-react'
+import {
+  BellRing,
+  Boxes,
+  LayoutDashboard,
+  type LucideIcon,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react'
 import { type ComponentType, lazy } from 'react'
 import type { useCan } from '../../api/access'
 import type { ServerDetails } from '../../api/schema'
@@ -29,6 +36,13 @@ const all: ServerTab[] = [
     icon: BellRing,
     order: 20,
     Component: lazy(() => import('./ServerAlerts')),
+  },
+  {
+    path: 'containers',
+    title: 'Containers',
+    icon: Boxes,
+    order: 30,
+    Component: lazy(() => import('./ServerContainers')),
   },
   {
     path: 'settings',

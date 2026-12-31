@@ -1,6 +1,6 @@
 import type { ImportItem } from '../../api/schema'
 import { Section } from '../teams/parts'
-import { kindInWords, sort } from './found'
+import { kindInWords, rulesInWords, sort } from './found'
 
 function Notes({ notes }: { notes: string[] }) {
   if (notes.length === 0) return null
@@ -34,6 +34,20 @@ function Item({ item }: { item: ImportItem }) {
           <p className="font-mono text-muted wrap-anywhere">{item.env_vars.join(', ')}</p>
         </details>
       )}
+      {item.scheduled_jobs?.map((job, at) => (
+        <div key={at}>
+          <p className="wrap-anywhere">
+            Scheduled job {job.name}{' '}
+            <span className="text-muted">
+              ({job.schedule}, {job.time_zone})
+            </span>
+          </p>
+          <pre className="font-mono whitespace-pre-wrap text-muted wrap-anywhere">
+            {job.command}
+          </pre>
+        </div>
+      ))}
+      {item.site_rules && <Notes notes={rulesInWords(item.site_rules)} />}
       <Notes notes={item.notes} />
     </li>
   )

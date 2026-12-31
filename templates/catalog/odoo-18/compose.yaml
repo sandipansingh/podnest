@@ -5,9 +5,9 @@ services:
     depends_on:
       - db
     environment:
-      - HOST=db
-      - USER=odoo
-      - PASSWORD=odoo
+      HOST: db
+      USER: odoo
+      PASSWORD: ${PASSWORD}
     volumes:
       - odoo-web-data:/var/lib/odoo
       - ./files/config:/etc/odoo
@@ -16,9 +16,9 @@ services:
   db:
     image: postgres:17
     environment:
-      - POSTGRES_DB=postgres
-      - POSTGRES_USER=odoo
-      - POSTGRES_PASSWORD=odoo
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${PASSWORD}
     volumes:
       - odoo-db-data:/var/lib/postgresql/data
     restart: unless-stopped

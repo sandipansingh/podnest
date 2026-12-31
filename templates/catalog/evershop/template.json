@@ -27,7 +27,7 @@
     },
     {
       "name": "db_password",
-      "value": "postgres"
+      "value": "${DB_PASSWORD_2}"
     },
     {
       "name": "db_name",
@@ -52,6 +52,11 @@
     {
       "name": "DB_PORT",
       "value": "${db_port}"
+    },
+    {
+      "name": "DB_PASSWORD_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

@@ -1,7 +1,7 @@
 {
   "slug": "minio",
   "name": "Minio",
-  "description": "MinIO is an open-source, S3-compatible object storage server. Self-host it on your own server with Dokploy, which deploys MinIO as a Docker Compose service in a few clicks.",
+  "description": "MinIO is an open-source, S3-compatible object storage server.",
   "category": "storage",
   "tags": [
     "storage"

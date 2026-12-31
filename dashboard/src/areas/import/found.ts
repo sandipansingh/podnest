@@ -1,4 +1,4 @@
-import type { CoolifyInstall, DokployExport, ImportItem } from '../../api/schema'
+import type { CoolifyInstall, DokployExport, ImportItem, ImportedRules } from '../../api/schema'
 
 export type Source = 'coolify' | 'dokploy'
 
@@ -82,6 +82,19 @@ export function countInWords(items: ImportItem[]): string {
   return [...counts]
     .map(([kind, count]) => `${count} ${(KINDS[kind] ?? [kind, kind])[count === 1 ? 0 : 1]}`)
     .join(', ')
+}
+
+/** What visitors of the site get. */
+export function rulesInWords({ allow_ips, block_ips, headers, pages }: ImportedRules): string[] {
+  const own = Object.keys(pages)
+  return [
+    allow_ips.length > 0 && `Only visitors from these addresses get in: ${allow_ips.join(', ')}`,
+    block_ips.length > 0 && `These addresses are kept out: ${block_ips.join(', ')}`,
+    ...Object.entries(headers).map(
+      ([name, value]) => `Each answer has the header ${name}: ${value}`,
+    ),
+    own.length > 0 && `It has own pages for: ${own.join(', ')}`,
+  ].filter((line) => line !== false)
 }
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
