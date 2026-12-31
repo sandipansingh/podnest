@@ -183,7 +183,7 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
                   hint="Empty makes a strong one, which you see once."
                   error={create.error}
                 />
-                <LimitFields least={engine?.least_memory_mb} error={create.error} />
+                <LimitFields key={engineId} engine={engine} error={create.error} />
               </div>
             </details>
           )}

@@ -47,7 +47,8 @@ function Change({ database }: { database: Database }) {
       <Panel>
         <form
           // After a save or an undo, the fields show what is saved now.
-          key={JSON.stringify([name, database.settings])}
+          // It also waits for the kinds, because they say which fields there are.
+          key={JSON.stringify([name, database.settings, engine?.id])}
           className="flex flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault()
@@ -69,11 +70,7 @@ function Change({ database }: { database: Database }) {
               error={save.error}
             />
             {!file && (
-              <LimitFields
-                now={limitsOf(database.settings)}
-                least={engine?.least_memory_mb}
-                error={save.error}
-              />
+              <LimitFields now={limitsOf(database.settings)} engine={engine} error={save.error} />
             )}
           </div>
           {!edit && (
@@ -91,7 +88,7 @@ function Change({ database }: { database: Database }) {
       {edit && (
         <Confirm
           look="warn"
-          title={`Change the limits of ${name}?`}
+          title={`Change the settings of ${name}?`}
           action="Save and restart"
           pending={save.isPending}
           error={save.error}
@@ -99,6 +96,9 @@ function Change({ database }: { database: Database }) {
           close={() => setEdit(undefined)}
         >
           The database restarts, so apps lose it for a moment.
+          {edit.settings &&
+            'options' in edit.settings &&
+            ' If it does not know a setting or its value, it does not start until you change that back.'}
         </Confirm>
       )}
     </Section>
