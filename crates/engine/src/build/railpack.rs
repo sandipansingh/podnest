@@ -19,6 +19,7 @@ pub async fn recipe(
     image: &str,
     root: &Path,
     req: &BuildRequest,
+    caches: &str,
     log: &BuildLog,
 ) -> Result<Recipe> {
     let mut command = vec![
@@ -60,7 +61,7 @@ pub async fn recipe(
             "--local=dockerfile=extra".into(),
             // Makes BuildKit run the steps again when a value changed.
             format!("--opt=build-arg:secrets-hash={}", fingerprint(&req.env)),
-            format!("--opt=build-arg:cache-key={}", req.image.split(':').next().unwrap_or("")),
+            format!("--opt=build-arg:cache-key={caches}"),
         ],
         asks_for_secrets: false,
     })

@@ -20,7 +20,7 @@ use std::{
 };
 
 use podnest_actions::areas::{
-    compose::{StackSettings, count_version},
+    compose::{StackSettings, count_live, count_version},
     deploys::{DeployEnv, open_env},
     services::Found,
 };
@@ -129,6 +129,7 @@ async fn go_live(
         bring_back(engine, &row.service_id).await;
     }
     if result? {
+        now_live(engine, &row.service_id).await?;
         if was_stopped {
             started(engine, &row.service_id).await?;
         }
@@ -223,6 +224,9 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
         run::check(engine, &found, &version, end).await?;
         let live = switch::change(engine, row, who).await?;
+        if live {
+            now_live(engine, &row.service_id).await?;
+        }
         if live && now.stopped {
             started(engine, &row.service_id).await?;
         }
@@ -303,6 +307,7 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     let row = version_of(engine, service_id, version_id).await?;
     let was_stopped = is_stopped(engine, service_id).await?;
     switch::change(engine, &row, Who::Chosen).await?;
+    now_live(engine, service_id).await?;
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
 }
 
@@ -335,6 +340,13 @@ async fn version_of(engine: &Engine, service_id: &str, id: &str) -> Result<deplo
 async fn count(engine: &Engine, service_id: &str, settings: &StackSettings) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     count_version(&tx, service_id, settings).await?;
+    tx.commit().await
+}
+
+/// The version before does not count in the limits any more.
+async fn now_live(engine: &Engine, service_id: &str) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    count_live(&tx, service_id).await?;
     tx.commit().await
 }
 

@@ -396,3 +396,35 @@ async fn a_new_sqlite_file_can_be_opened_by_many_at_once() {
         }
     }
 }
+
+#[tokio::test]
+async fn several_teams_may_wait_for_a_name_but_one_has_it() {
+    both(|db| async move {
+        let tx = db.begin_write().await.unwrap();
+        tx.execute_unprepared(
+            "INSERT INTO teams (id, name, slug) VALUES ('team_1', 'A', 'a'); \
+             INSERT INTO projects (id, team_id, name, slug) VALUES ('prj_1', 'team_1', 'A', 'a'); \
+             INSERT INTO environments (id, project_id, name, kind) \
+                 VALUES ('env_1', 'prj_1', 'A', 'production'); \
+             INSERT INTO servers (id, name, kind, status) VALUES ('srv_1', 'A', 'local', 'ready'); \
+             INSERT INTO services (id, environment_id, server_id, kind, name, slug) \
+                 VALUES ('svc_1', 'env_1', 'srv_1', 'app', 'A', 'a'); \
+             INSERT INTO domains (id, service_id, host, path, port, redirect_to, headers, status) \
+                 VALUES ('dom_1', 'svc_1', 'a.com', '/b', 80, 'b.com', '{\"C\":\"d\"}', 'active'), \
+                        ('dom_2', 'svc_1', 'a.com', '/', NULL, NULL, '{}', 'waiting_for_dns');",
+        )
+        .await
+        .unwrap();
+
+        // The step makes the table again. It must keep every row as it was.
+        let before = domains::Entity::find().all(&*tx).await.unwrap();
+        let step = include_str!("../src/migrations/m0005_domain_claims.sql");
+        tx.execute_unprepared(step).await.unwrap();
+        assert_eq!(domains::Entity::find().all(&*tx).await.unwrap(), before);
+        assert_eq!(before.len(), 2);
+
+        let second = "UPDATE domains SET status = 'active' WHERE id = 'dom_2'";
+        assert!(tx.execute_unprepared(second).await.is_err());
+    })
+    .await;
+}
