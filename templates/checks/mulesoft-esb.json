@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-31T07:46:12.269Z",
+  "seconds": 306,
+  "reason": "mule:8081 does not answer",
+  "log": "mule-1  | =========================================\nmule-1  | Mule Runtime Installation Script\nmule-1  | =========================================\nmule-1  | Mule Version: 4.9.0\nmule-1  | Mule Home: ***\nmule-1  | Logs Path: ***/logs\nmule-1  | Apps Path: ***/apps\nmule-1  | Download URL: https://repository-master.mulesoft.org/nexus/content/repositories/releases/org/mule/distributions/mule-standalone/4.9.0/mule-standalone-4.9.0.tar.gz\nmule-1  | =========================================\nmule-1  | Mule not found at *** - will download and install\nmule-1  | Downloading Mule 4.9.0...\nmule-1  | Download completed. Extracting...\nmule-1  | Mule 4.9.0 installed successfully at ***\nmule-1  | Configured HTTP_PORT=8081 as system property for Mule applications\nmule-1  | =========================================\nmule-1  | Starting Mule ESB 4.9.0...\nmule-1  | HTTP Port: 8081\nmule-1  | Logs Path: ***/logs\nmule-1  | Apps Path: ***/apps\nmule-1  | =========================================\nmule-1  | Switching to user: mule\nmule-1  | MULE_HOME is set to ***\nmule-1  | MULE_BASE is set to ***\nmule-1  | Running Mule...\n"
+}

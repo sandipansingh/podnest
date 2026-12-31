@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "1.4.0",
+  "checked_at": "2026-12-31T07:15:22.284Z",
+  "seconds": 308,
+  "reason": "gathergate keeps restarting",
+  "log": "gathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\ngathergate-1  | [GatherGate] MASTER_KEY must be a 64-character hex string (32 bytes)\n"
+}
