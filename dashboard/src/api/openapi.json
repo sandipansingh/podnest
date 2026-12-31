@@ -19406,6 +19406,7 @@
     },
     "/services/{id}/upload": {
       "post": {
+        "description": "The body is a gzipped tar of at most 500 MB, with paths relative to the app's folder. The app's\nsource must be `upload`.",
         "operationId": "post_services_id_upload",
         "parameters": [
           {
@@ -19426,31 +19427,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -19498,7 +19493,8 @@
           }
         },
         "summary": "Deploy files from a computer",
-        "x-podnest-planned": true
+        "x-podnest-action": "deploys.upload",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/services/{id}/usage": {

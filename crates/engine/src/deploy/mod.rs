@@ -10,10 +10,12 @@ mod rollback;
 mod sleep;
 mod source;
 mod switch;
+mod upload;
 
 use std::collections::BTreeMap;
 
 use podnest_actions::{
+    LOCAL_SERVER,
     areas::{
         deploys::{DeployEnv, RUNNING, open_env},
         services::{AppSettings, BuildMethod, Found, SourceSpec},
@@ -36,7 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Method},
+    build::{BuildRequest, Commit, Method},
     engine::BUILDS,
     network,
     work::Handler,
@@ -48,6 +50,7 @@ pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
 pub use switch::switch_to;
+pub use upload::remove_old as remove_old_uploads;
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -168,13 +171,24 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, row).await?;
-    // Only that team may use Git servers in the server's own network.
-    let first_team = instance_team(engine.cx.db.read()).await? == found.place.project.team_id;
-    let reach = Reach::new(first_team);
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
-    let commit = until(stop, get).await?;
+    // A person may have changed the source since then, but these files were sent for this deploy.
+    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+        if row.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        log.say("Unpacking the files").await;
+        // They are unpacked on Podnest's own server, wherever the app runs.
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        Commit { message: upload::get(engine, row, code.path()).await?, ..Default::default() }
+    } else {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, row).await?;
+        // Only that team may use Git servers in the server's own network.
+        let first_team = instance_team(engine.cx.db.read()).await? == found.place.project.team_id;
+        let reach = Reach::new(first_team);
+        let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
+        until(stop, get).await?
+    };
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
@@ -182,7 +196,9 @@ async fn build(
     if !commit.branch.is_empty() {
         change.branch = Set(Some(commit.branch));
     }
-    change.commit_sha = Set(Some(commit.id));
+    if !commit.id.is_empty() {
+        change.commit_sha = Set(Some(commit.id));
+    }
     advance(engine, &row.id, DeployState::Building, change).await?;
 
     let settings = AppSettings::read(&row.settings.0)?;
