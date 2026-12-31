@@ -805,6 +805,9 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
         let logs = all.connection(&all.team.id, ConnectionKind::Logs).await;
         let export = format!("log_export:{}", all.app);
         all.setting(export.clone(), json!({ logs: 1 })).await;
+        // It would deploy by itself, with the shared env vars of the new team.
+        let updates = format!("image_updates:{}", all.app);
+        all.setting(updates.clone(), json!({ "at": 3 })).await;
 
         // Backups, with the plan that makes them and a version that has one.
         let (store, plan, backup) = (all.store().await, new_id("bpl"), new_id("bak"));
@@ -899,8 +902,16 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
         let look = all.look().await;
         assert!(look.blockers.is_empty(), "{look:?}");
         let said = look.stays.join("\n");
-        for text in ["agency login", "backup", "agency bucket", "retainer", "people", "key", "hook"]
-        {
+        for text in [
+            "agency login",
+            "backup",
+            "agency bucket",
+            "retainer",
+            "people",
+            "key",
+            "hook",
+            "newer",
+        ] {
             assert!(said.contains(text), "{text} is missing in {said}");
         }
         // Looking changes nothing.
@@ -917,7 +928,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
                 .all(|row| row.connection_id.is_none())
         );
         assert_eq!(all.service(&all.app).await.settings.0, json!({ "memory_mb": 300 }));
-        assert!(!all.has_setting(&export).await);
+        assert!(!all.has_setting(&export).await && !all.has_setting(&updates).await);
         assert!(backup_plans::Entity::find().all(read).await.unwrap().is_empty());
         let kept = &backups::Entity::find().all(read).await.unwrap()[0];
         assert_eq!((&kept.id, &kept.service_id, &kept.plan_id), (&backup, &None, &None));

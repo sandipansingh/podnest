@@ -28,9 +28,10 @@ use crate::{
     instance_team,
 };
 
-/// Settings of a service, a volume or a domain that `cut` deletes, because they name connections.
-/// Each is followed by the ID of what it is about.
-pub(super) const CUT_SETTINGS: [&str; 2] = ["log_export", "domain_records"];
+/// Settings of a service, a volume or a domain that `cut` deletes, because they name connections, or
+/// make it deploy by itself. Each is followed by the ID of what it is about.
+pub(super) const CUT_SETTINGS: [&str; 3] = ["log_export", "domain_records", IMAGE_UPDATES];
+const IMAGE_UPDATES: &str = "image_updates";
 
 /// Sealed settings that hold only what the project has itself. Nobody can look into another one
 /// here, so that stops the move.
@@ -448,11 +449,12 @@ impl Found {
             }
         }
         for (name, id) in &self.elsewhere {
-            all.push(format!(
-                "The setting \"{name}\", which is not part of the project, still names {}. Take it \
-                 off there first.",
-                self.name_of(id)
-            ));
+            let what = match &**name {
+                "status_page" => "A status page".to_owned(),
+                "notifications.only" => "A place for alerts".to_owned(),
+                name => format!("The setting \"{name}\", which is not part of the project,"),
+            };
+            all.push(format!("{what} still names {}. Take it off there first.", self.name_of(id)));
         }
         for service in &self.services {
             let Some(settings) = service.settings.0.as_object() else { continue };
@@ -582,6 +584,9 @@ impl Found {
             api_keys::Entity::find().filter(api_keys::Column::ProjectId.eq(&self.project.id));
         if let Some(keys) = count(keys.all(db).await?.len(), "API key") {
             all.push(format!("{keys} that is only for this project is deleted."));
+        }
+        if self.settings.iter().any(|(name, ..)| name == IMAGE_UPDATES) {
+            all.push("Its apps no longer look for newer versions of their images.".to_owned());
         }
         let crons = crons::Entity::find().filter(crons::Column::ServiceId.is_in(ids()));
         if crons.one(db).await?.is_some() {
