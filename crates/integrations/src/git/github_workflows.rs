@@ -130,7 +130,8 @@ impl GitHub {
         }
         // GitHub names the run, but an older Enterprise Server does not. Then the list of all runs is
         // right.
-        let run = answer.json::<Value>().await.ok();
+        let run = self.http.body(answer).await.ok();
+        let run = run.and_then(|run| serde_json::from_slice::<Value>(&run).ok());
         let run = run.and_then(|run| Some(run["workflow_run_id"].as_u64()?.to_string()));
         let path = ["actions", "workflows", &start.file];
         let url = match &run {
