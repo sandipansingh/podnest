@@ -512,7 +512,7 @@ impl Drop for Server {
 }
 
 #[test]
-#[ignore = "needs a privileged container and SERVER_JOBS, which waits for a decision"]
+#[ignore = "needs a privileged container"]
 fn a_job_runs_on_the_server_itself() {
     run(async {
         let mut world = World::new().await;

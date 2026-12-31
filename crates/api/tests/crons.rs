@@ -4,10 +4,14 @@ use common::Web;
 use podnest_actions::{LOCAL_SERVER, testing::Team};
 use podnest_db::{
     Db,
-    entities::{cron_runs, crons},
+    entities::{cron_runs, crons, members, roles},
     kinds::CronState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
+    },
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 
@@ -15,7 +19,7 @@ fn id(answer: &Value) -> String {
     answer["id"].as_str().unwrap().to_owned()
 }
 
-/// A job on the server itself. The API refuses to make one for now.
+/// A job on the server itself.
 async fn on_server(db: &Db) -> String {
     let tx = db.begin_write().await.unwrap();
     let row = crons::Model {
@@ -128,9 +132,35 @@ async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
             }
         }
         web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
-        for line in [format!("POST {crons}"), format!("POST {one}/run")] {
-            web.call(&owner, &line, new.clone()).await.fails(501, "not_built_yet");
-        }
+        let made = web.call(&owner, &format!("POST {crons}"), new).await.is(200);
+        let one = format!("{crons}/{}", id(&made));
+        web.call(&owner, &format!("POST {one}/run"), Value::Null).await.is(200);
+        let runs = web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
+        assert_eq!(runs["items"][0]["state"], "waiting");
+
+        // A role for the other servers sees the jobs here, so that it can stop them, but not what
+        // root wrote.
+        let tx = db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_servers".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Servers".into()),
+            permissions: Set(Json(json!(["servers.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value("role_servers"))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let member = web.session(&team.member).await;
+        web.call(&member, &format!("GET {crons}"), Value::Null).await.is(200);
+        web.call(&member, &format!("GET {one}/runs"), Value::Null).await.fails(403, "forbidden");
     })
     .await;
 }

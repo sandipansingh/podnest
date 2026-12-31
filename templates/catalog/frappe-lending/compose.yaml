@@ -336,7 +336,6 @@ services:
     volumes:
       - sites:/home/frappe/frappe-bench/sites
       - apps:/home/frappe/frappe-bench/apps
-    restart: unless-stopped
   create-site:
     image: ${IMAGE_NAME:-frappe/erpnext}:${VERSION:-v15}
     pull_policy: ${PULL_POLICY:-always}
@@ -418,7 +417,6 @@ services:
       DB_PORT: ${DB_PORT:-3306}
       DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
       INSTALL_APP_ARGS: ${INSTALL_APP_ARGS}
-    restart: unless-stopped
   migration:
     image: ${IMAGE_NAME:-frappe/erpnext}:${VERSION:-v15}
     pull_policy: ${PULL_POLICY:-always}

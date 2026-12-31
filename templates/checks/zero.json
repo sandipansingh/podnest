@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.12.0",
+  "checked_at": "2026-12-31T05:22:59.260Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for ZERO_QUERY_URL, ZERO_MUTATE_URL"
+}

@@ -194,6 +194,11 @@ pub trait Host: Send + Sync {
     async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)
     }
+    /// The names of the running containers that have a volume, whoever made them, each with the ID of
+    /// its service if it has one.
+    async fn users_of(&self, _volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Every version of an image that is on the server, such as `shop:1` and `shop:2` for `shop`.
     async fn images(&self, _name: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)

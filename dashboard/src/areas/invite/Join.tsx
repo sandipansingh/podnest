@@ -2,10 +2,10 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api, client, codeOf } from '../../api/client'
 import type { InviteDetails } from '../../api/schema'
-import { Button, buttonLook, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem, Submit } from '../../ui'
 import { openLoginPage } from '../sign-in/leave'
 import { keepNext } from '../sign-in/next'
-import { SignedOutFrame } from '../../ui/SignedOutFrame'
+import { SignedOutFrame, welcome } from '../../ui/SignedOutFrame'
 
 export default function Join() {
   const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
@@ -16,7 +16,7 @@ export default function Join() {
     queryFn: async () => (await client.POST('/sign-in/invite/check', { body: { token } })).data!,
   })
   return (
-    <SignedOutFrame title="Join a team">
+    <SignedOutFrame title="Join a team" word="COME IN" welcomes>
       {token === '' || codeOf(invite.error) === 'not_found' ? (
         <p>
           This invite does not work. It may be too old, used already or taken back. Ask for a new
@@ -44,7 +44,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
   })
   const join = api.useMutation('post', '/sign-in/invite', {
     // A full load, so that nothing of the time before stays in memory.
-    onSuccess: () => window.location.replace('/teams'),
+    onSuccess: () => welcome(() => window.location.replace('/teams')),
   })
   // The browser sends the token back to this page after signing in.
   const signIn = `/sign-in?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`
@@ -61,7 +61,10 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
               <>
                 <p className="text-muted">You are signed in as {person.name}.</p>
                 <Problem error={join.error} />
-                <Button disabled={join.isPending} onClick={() => join.mutate({ body: { token } })}>
+                <Button
+                  disabled={join.isPending || join.isSuccess}
+                  onClick={() => join.mutate({ body: { token } })}
+                >
                   Join
                 </Button>
               </>
@@ -84,6 +87,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
                 token={token}
                 email={invite.email}
                 pending={join.isPending}
+                done={join.isSuccess}
                 error={join.error}
                 send={(name, password) => join.mutate({ body: { token, name, password } })}
               />
@@ -134,6 +138,7 @@ function NewAccount(props: {
   token: string
   email: string
   pending: boolean
+  done: boolean
   error: unknown
   send: (name: string, password: string) => void
 }) {
@@ -171,12 +176,12 @@ function NewAccount(props: {
         error={wrong}
       />
       <Problem error={wrong} fields={['name', 'password']} />
-      <Button type="submit" disabled={props.pending}>
+      <Submit pending={props.pending} done={props.done}>
         Create account and join
-      </Button>
+      </Submit>
       <OtherAccounts
         token={props.token}
-        disabled={props.pending}
+        disabled={props.pending || props.done}
         failed={setError}
         name={() => {
           const field = element.current?.elements.namedItem('name')

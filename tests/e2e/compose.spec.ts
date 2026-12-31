@@ -20,6 +20,7 @@ async function newProject(page: Page, podnest: Podnest) {
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name', { exact: true }).fill('My Shop')
   await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('button', { name: 'More' }).click()
   await page.getByRole('link', { name: 'New Compose project' }).click()
   await expect(page.getByRole('heading', { name: 'New Compose project' })).toBeVisible()
 }

@@ -205,6 +205,8 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await page.goto(`${podnest.url}/domains/tunnel`)
   await expect(page.getByText('Off', { exact: true })).toBeVisible()
 
+  await expect(page.getByText('only one level below your domain')).toBeVisible()
+
   const direct = page.getByLabel('If the tunnel is lost, let visitors reach the server directly')
   await expect(direct).not.toBeChecked()
   await direct.click()

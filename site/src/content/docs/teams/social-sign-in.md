@@ -9,7 +9,7 @@ sidebar:
 Experimental. No real provider was tried yet.
 :::
 
-The owner of the install sets up each provider under **Settings**, then **Settings** again, on the
+The owner of the install sets up each provider under **Settings**, then **General**, on the
 **Sign-in** tab. This needs a domain for the dashboard. The providers are Google, GitHub, GitLab, Microsoft,
 Bitbucket, Discord and Infomaniak.
 

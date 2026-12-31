@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "0.9-rc-020",
+  "checked_at": "2026-12-31T08:38:06.884Z",
+  "seconds": 333,
+  "reason": "snapp keeps restarting",
+  "log": "snapp-1  | → Use the replacement: prisma db migrate\nsnapp-1  | → Read its help: prisma db migrate --help\nsnapp-1  | -------------------------------------------\nsnapp-1  |              Welcome to Snapp!\nsnapp-1  | -------------------------------------------\nsnapp-1  | \nsnapp-1  |       Thank you for choosing this app.\nsnapp-1  | \nsnapp-1  |       Have a great day and enjoy your\nsnapp-1  |             experience with us!\nsnapp-1  | \nsnapp-1  | -------------------------------------------\nsnapp-1  | 38 | var clientVersion = version;\nsnapp-1  | 39 | \nsnapp-1  | 40 | // src/scripts/default-index.ts\nsnapp-1  | 41 | var PrismaClient = class {\nsnapp-1  | 42 |   constructor() {\nsnapp-1  | 43 |     throw new Error('@prisma/client did not initialize yet. Please run \"prisma generate\" and try to import it again.');\nsnapp-1  |                ^\nsnapp-1  | error: @prisma/client did not initialize yet. Please run \"prisma generate\" and try to import it again.\nsnapp-1  |       at new PrismaClient (/app/node_modules/.prisma/client/default.js:43:11)\nsnapp-1  |       at /app/build/server/chunks/index4.js:4:16\nsnapp-1  |       at requestImportModule (2:1)\nsnapp-1  | \nsnapp-1  | Bun v1.2.16 (Linux x64 baseline)\n"
+}

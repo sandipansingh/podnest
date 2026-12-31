@@ -2,6 +2,16 @@ import type { CronRun, EditCron, NewCron } from '../../api/schema'
 
 export type { Cron, CronRun } from '../../api/schema'
 
+/** Whose jobs they are. Both have the same addresses below `crons`. */
+export type At = {
+  crons: '/services/{id}/crons' | '/servers/{id}/crons'
+  id: string
+  /** A Compose project, where each job belongs to one of the services. */
+  isProject?: boolean
+}
+
+export const isServer = (at: At) => at.crons === '/servers/{id}/crons'
+
 /** What the form holds. */
 type Always = Omit<NewCron, 'part'>
 export type Filled = Required<{ [Key in keyof Always]: NonNullable<NewCron[Key]> }> & {

@@ -94,6 +94,32 @@ impl Dns {
         true
     }
 
+    /// Whether all servers of the domain have this TXT record. They do not learn it at once.
+    pub async fn says_everywhere(&self, host: &str, text: &str) -> bool {
+        let says = |found: Found<RData>| {
+            let same = |data: &RData| match data {
+                RData::TXT(data) => data.txt_data.concat() == text.as_bytes(),
+                _ => false,
+            };
+            found.is_ok_and(|all| all.iter().any(same))
+        };
+        let look = async {
+            let usual = self.usual()?;
+            let own = self.servers_of(&usual, host).await;
+            if own.is_empty() {
+                return Ok(says(ask(&usual, host, RecordType::TXT).await));
+            }
+            for server in own {
+                let server = build(self.at(&[server]))?;
+                if !says(ask(&server, host, RecordType::TXT).await) {
+                    return Ok(false);
+                }
+            }
+            Ok::<_, Silent>(true)
+        };
+        matches!(timeout(ALL_TIMEOUT, look).await, Ok(Ok(true)))
+    }
+
     /// Whether one of its TXT records is this text.
     pub async fn says(&self, host: &str, text: &str) -> bool {
         let same = |data: &RData| match data {

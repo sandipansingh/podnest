@@ -8,9 +8,10 @@ import Go from '../components/site/Go.astro';
 import Mark from '../components/site/Mark.astro';
 import Pod from '../components/site/Pod.astro';
 import Bay from '../components/site/Bay.astro';
+import Moved from '../components/site/Moved.astro';
 import Crowd from '../components/site/Crowd.astro';
 import { colors } from '../data/pods';
-import { BETA, RELEASED, REPO } from '../data/site';
+import { BETA, INSTALL, INSTALLS, RELEASED, REPO } from '../data/site';
 import { services as tested } from '../data/services';
 import { features } from '../data/features';
 import project from '../assets/shots/project.webp';
@@ -22,7 +23,11 @@ import database from '../assets/shots/database.webp';
 import server from '../assets/shots/server.webp';
 
 const SERVICES = tested.length;
-const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bash' : `git clone ${REPO}`;
+// The kinds on the landing page. Those with a mark of their own stand in front.
+const shelves = Object.entries({ ai: 'AI apps', cms: 'Websites', media: 'Photos and film', files: 'Files', database: 'Databases', productivity: 'Office work', automation: 'Automation', monitoring: 'Monitoring' }).map(([kind, text]) => {
+  const all = tested.filter((service) => service.kind === kind && !/ with(out)? /i.test(service.name));
+  return { kind, text, count: tested.filter((service) => service.kind === kind).length, services: all.toSorted((a, b) => Number(!a.mark) - Number(!b.mark)).slice(0, 12) };
+});
 
 
 // What stands in the cabinet, place by place. `phone` also shows on a phone.
@@ -81,7 +86,7 @@ const screens = [
 
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
-  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
+  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server, and nothing important yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
   ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. The goal is that its own parts stay under 150 MB of memory together, not counting Docker.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
@@ -97,11 +102,11 @@ const faq = [
       <div class="home-side fall">
         <p style="--n: 2">Push to Git, and Podnest builds your app, gives it HTTPS and puts it live. Free and open source, with nothing held back for a paid plan.</p>
         <div class="actions" style="--n: 3">
-          <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Get started' : 'Follow on GitHub'}<Go /></a>
+          <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Get started' : 'Follow on GitHub'}<Go /></a>
           <a class="btn text" href="#deploy">Watch one push go live</a>
         </div>
-        <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{command}</code><button type="button" data-copy={command} aria-label="Copy the command"><CopyIcon /></button></div>
-        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
+        {INSTALLS && <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{INSTALL}</code><button type="button" data-copy={INSTALL} aria-label="Copy the command"><CopyIcon /></button></div>}
+        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : INSTALLS ? <>Early preview, for a fresh server. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
       </div>
     </div>
     <div class="cabinet rack" data-rack>
@@ -158,22 +163,31 @@ const faq = [
         <figure><div class="cabinet">{copies.map(([name, size, , color], i) => <Bay class="locked" color={color} tag={size} data-at={500 + i * 450} />)}</div><figcaption><b>Somewhere else</b>Encrypted copies go to S3 storage, SFTP or WebDAV, on your schedule.</figcaption></figure>
         <figure><div class="cabinet">{copies.map(([, , ok, color], i) => <Bay class={ok ? 'good' : 'bad'} color={ok ? color : 'white'} asleep={!ok} tag={ok ? 'It works' : 'Broken'} data-wakes={ok ? '' : undefined} data-at={2600 + i * 900} />)}</div><figcaption><b>The test room</b>Podnest restores each copy, and tells you which one would not have helped you.</figcaption></figure>
       </div>
-      <p class="names"><a href="/features/databases/">{engines.map((name, i) => <><span style={`--c: var(--pod-${colors[i % colors.length]})`}>{name}</span>{i < engines.length - 1 ? ', ' : '.'}</>)}</a></p>
+      <p class="names" data-read><a href="/features/databases/">{engines.map((name, i) => <><span style={`--c: var(--pod-${colors[i % colors.length]})`}>{name}</span>{i < engines.length - 1 ? ', ' : '.'}</>)}</a></p>
     </div>
   </section>
 
   <section class="room" id="services">
     <div class="wrap">
-      <div class="wall-top"><h2 class="title words" data-fall>{`${SERVICES} services, each started in a test.`}</h2>
-        <label class="wall-find"><span class="sr">Find a service</span><Icon name="search" /><input type="search" placeholder="Try cms, chat or n8n" data-wall-find /></label></div>
+      <div class="shelf-top"><h2 class="title words" data-fall>{`${SERVICES} services, each started in a test.`}</h2>
+        <label class="wall-find"><span class="sr">Find a service</span><Icon name="search" /><input type="search" placeholder="Try cms, chat or n8n" autocomplete="off" data-shelf-find /></label></div>
+      <div class="shelf" data-shelf>
+        <ul class="shelf-kinds">{shelves.map(({ kind, text, count }, i) => <li><button type="button" class={i ? '' : 'on'} data-shelf-kind={kind} aria-pressed={i ? 'false' : 'true'}>{text}<small>{count}</small></button></li>)}</ul>
+        <div class="shelf-side"><div class="cabinet">
+          {shelves.map(({ kind, services }, i) => <div class="shelf-bays" data-shelf-bays={kind} hidden={i > 0}>
+            {services.map((service, n) => <Moved service={service} n={n} />)}{Array.from({ length: 12 - services.length }, () => <Bay class="empty" aria-hidden="true" />)}
+          </div>)}
+          <div class="shelf-bays" data-shelf-bays="found" hidden>{Array.from({ length: 12 }, (_, n) => <Moved n={n} />)}</div>
+          <p class="shelf-none" data-shelf-none hidden>Nobody here by that name yet.</p>
+        </div>
+        <p class="shelf-end"><span data-shelf-says aria-live="polite">From the lists of Dokploy and Coolify, with credit.</span><a class="more" href="/templates/" data-shelf-more>See all {SERVICES}<Go /></a></p></div>
+      </div>
     </div>
-    <div class="wall" data-wall>{tested.map(({ slug, name, kind }) => <a href={`/templates/${slug}/`} data-k={kind}>{name}</a>)}</div>
-    <div class="wrap wall-end"><p><span data-wall-says>Every one of them can move into your server.</span> Based on the lists of Dokploy and Coolify, with credit.</p><a class="more" href="/templates/">Browse them by kind<Go /></a></div>
   </section>
 
   <section class="room" id="code">
     <div class="wrap" data-tabs>
-      <h2 class="title said">Say it with <span role="tablist" aria-label="Tools">{tools.map((tool, i) => <><span class="keep"><button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{tool.name}</button>{i < tools.length - 2 ? ',' : i === tools.length - 1 ? '.' : ''}</span>{i === tools.length - 2 ? ' or ' : ' '}</>)}</span> The dashboard has no secret doors.</h2>
+      <h2 class="title said" data-in>Say it with <span role="tablist" aria-label="Tools">{tools.map((tool, i) => <><span class="keep"><button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{tool.name}</button>{i < tools.length - 2 ? ',' : i === tools.length - 1 ? '.' : ''}</span>{i === tools.length - 2 ? ' or ' : ' '}</>)}</span> The dashboard has no secret doors.</h2>
       {tools.map((tool, i) => (
         <div class="sheet" role="tabpanel" id={`tool-panel-${i}`} aria-labelledby={`tool-${i}`} hidden={i !== 0}>
           <div><p>{tool.about}</p><p class="sheet-run"><span>then</span><code>{tool.run}</code></p></div>
@@ -186,7 +200,7 @@ const faq = [
   <section class="room" id="security">
     <div class="wrap">
       <h2 class="title words" data-fall>A role opens only the doors it needs.</h2>
-      <div class="cut">
+      <div class="cut" data-in>
         <table data-role>
           <thead><tr><th scope="col"><span class="sr">Right</span></th><th scope="col">Admin</th><th scope="col">Member</th><th scope="col">Yours</th></tr></thead>
           <tbody>{rights.map(([name, admin, member, own]) => <tr><th scope="row">{name}</th>{[admin, member].map((may, i) => <td><Bay class={may ? '' : 'shut'} color={['blue', 'yellow'][i]} /><span class="sr">{may ? 'Yes' : 'No'}</span></td>)}<td><Bay as="button" type="button" class={own ? '' : 'shut'} color="green" aria-pressed={own ? 'true' : 'false'} aria-label={name} /></td></tr>)}</tbody>
@@ -201,29 +215,29 @@ const faq = [
 
   <section class="room" id="dashboard">
     <div class="wrap reel-top"><h2 class="title words" data-fall>Look around inside.</h2><div><button type="button" aria-label="Earlier page" data-reel="-1"><Go back /></button><button type="button" aria-label="Next page" data-reel="1"><Go /></button></div></div>
-    <div class="reel" role="region" aria-label="Pages of the dashboard, with sample data" tabindex="0">
+    <div class="reel" data-in role="region" aria-label="Pages of the dashboard, with sample data" tabindex="0">
       {screens.map((screen) => <figure><Image src={screen.shot} alt={`The page ${screen.name} of the dashboard`} widths={[720, 1440]} sizes="(max-width: 1200px) 84vw, 980px" /><figcaption><b>{screen.name}</b>{screen.about}</figcaption></figure>)}
     </div>
   </section>
 
   <section class="room" id="platform">
     <div class="wrap">
-      <p class="tally">Everything costs <b>$0</b>. We get <b>0 bytes</b> of data about your install. Podnest itself aims to stay under <b>150 MB</b> of memory, not counting Docker. There is <b>one edition</b>, and this is what is in it:</p>
-      <ul class="index">{features.map(({ slug, name, lead }, i) => <li><a href={`/features/${slug}/`}><b>{name}</b><span>{lead}</span><Go /><Pod color={colors[i % colors.length]} w={100} h={78} /></a></li>)}</ul>
+      <p class="tally" data-read>Everything costs <b>$0</b>. We get <b>0 bytes</b> of data about your install. Podnest itself aims to stay under <b>150 MB</b> of memory, not counting Docker. There is <b>one edition</b>, and this is what is in it:</p>
+      <ul class="index">{features.map(({ slug, name, lead }, i) => <li data-in><a href={`/features/${slug}/`}><b>{name}</b><span>{lead}</span><Go /><Pod color={colors[i % colors.length]} w={100} h={78} /></a></li>)}</ul>
       <p class="under">Each page says how far its parts are: planned, experimental or stable. You can also <a href="/compare/">compare Podnest</a> with the others, or bring your projects over from Dokploy or Coolify.</p>
     </div>
   </section>
 
   <section class="room" id="faq">
     <div class="wrap"><h2 class="title words" data-fall>Plain answers.</h2>
-      <dl class="answers-list">{faq.map(([question, answer]) => <div><dt>{question}</dt><dd>{answer}</dd></div>)}</dl></div>
+      <dl class="answers-list">{faq.map(([question, answer]) => <div data-in><dt>{question}</dt><dd>{answer}</dd></div>)}</dl></div>
   </section>
 
   <section class="last" data-mood="look" data-cheer>
     <div class="wrap last-in">
       <h2 class="title words" data-fall>There is a free place for your app.</h2>
-      <div><p>{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
-      <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
+      <div><p>{INSTALLS ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
+      <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
     </div>
     <Crowd of="Podnest" count={11} />
   </section>

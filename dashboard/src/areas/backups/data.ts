@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCan } from '../../api/access'
-import { api, client } from '../../api/client'
+import { api, client, codeOf } from '../../api/client'
 import type { Backup, BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
 import { isFile } from '../databases/data'
 import { readAll } from '../projects/data'
@@ -119,16 +119,77 @@ export function useRefresh() {
     )
 }
 
-/** What someone may back up: databases that run as a server, and Podnest itself. */
+/** Whether its backup holds files: all volumes of an app, a Compose project or a one-click service. */
+export const hasFiles = ({ kind }: Pick<Source, 'kind'>) => kind !== 'database' && kind !== PODNEST
+
+/** A database that is only a file cannot be copied yet. */
+const canBeCopied = ({ engine }: Source) => !isFile(engine ?? '')
+
+type Can = ReturnType<typeof useCan>
+/** Of a service that is gone only the team is known. */
+type At = Source | { team_id: string }
+
+/** Whether someone may make or plan backups of it. That takes what has files offline. */
+export const mayPlan = (can: Can, action: 'create' | 'update', at: At) =>
+  can(`backups.${action}`, at) && (!('kind' in at && hasFiles(at)) || can('services.restart', at))
+
+/**
+ * Whether data may go from here into something else, or the other way. It changes what is there, and
+ * can be read there. What a service was that is gone is not known, so it needs both rights.
+ */
+export function mayMove(can: Can, at: At) {
+  const needs =
+    'kind' in at
+      ? [hasFiles(at) ? 'services.update' : 'databases.update']
+      : ['services.update', 'databases.update']
+  return ['backups.restore', ...needs].every((permission) => can(permission, at))
+}
+
+/** What someone may back up. Only the server knows which apps have volumes, see `useAdvice`. */
 export function useMayCreate(sources: Map<string, Source> | undefined): Source[] {
   const can = useCan()
   const teams = api.useQuery('get', '/me').data?.teams ?? []
   const first = useRecovery().data !== undefined
-  const services = [...(sources?.values() ?? [])].filter(
-    ({ kind, engine }) => kind === 'database' && !isFile(engine ?? ''),
-  )
+  const services = [...(sources?.values() ?? [])].filter(canBeCopied)
   return [...services, ...(first ? [podnestOf(teams)] : [])].filter((source) =>
-    can('backups.create', source),
+    mayPlan(can, 'create', source),
+  )
+}
+
+/** What the server says about a backup before it is made: when to choose a quiet hour, for example. */
+export function useAdvice(source: Source | undefined, store_id: string | undefined) {
+  const query = api.useQuery(
+    'post',
+    '/backups',
+    {
+      params: { query: { plan: true } },
+      body: { service_id: source?.id ?? '', store_id: store_id ?? '' },
+    },
+    { enabled: source !== undefined && store_id !== undefined, retry: false },
+  )
+  const { data, error, isFetching } = query
+  return {
+    warnings: data && 'change' in data ? data.change.warnings : [],
+    error,
+    isFetching,
+    /** It has no volumes, so also a plan could never make a backup. */
+    nothing: source !== undefined && hasFiles(source) && codeOf(error) === 'conflict',
+  }
+}
+
+/** Where the data of a backup may go: into the same kind, in the same team. */
+export function targetsOf(
+  sources: Map<string, Source>,
+  from: Source | undefined,
+  team_id: string,
+): Source[] {
+  return [...sources.values()].filter(
+    (one) =>
+      one.team_id === team_id &&
+      one.id !== from?.id &&
+      canBeCopied(one) &&
+      // What a removed service was is not known here. The server tries the backup first.
+      (!from || (hasFiles(from) ? hasFiles(one) : one.engine === from.engine)),
   )
 }
 

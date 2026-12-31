@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "v1.30",
-  "checked_at": "2026-12-31T00:11:46.328Z",
-  "seconds": 306,
-  "reason": "did not start:  Container pn-fava-fava-init-1 Waiting"
+  "checked_at": "2026-12-31T09:28:56.538Z",
+  "seconds": 37
 }

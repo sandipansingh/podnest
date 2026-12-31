@@ -46,6 +46,37 @@ fn choose<'a>(webs: &'a [Web], host: &str, port: Option<i64>) -> Option<&'a Web>
     named.or_else(by_port).or(webs.first())
 }
 
+/// What is wrong if a domain leads to no page of the project, or to another than its port says.
+/// The first is true if visitors see nothing at all.
+pub(crate) fn wrong_page(
+    deploy: &deploys::Model,
+    domain: &domains::Model,
+) -> Option<(bool, String)> {
+    if domain.redirect_to.is_some() {
+        return None;
+    }
+    missing(&pages(deploy), &domain.host, domain.port)
+}
+
+fn missing(webs: &[Web], host: &str, port: Option<i64>) -> Option<(bool, String)> {
+    let Some(web) = choose(webs, host, port) else {
+        let text = format!(
+            "This project has no page that visitors can open, so {host} shows nothing. Add the \
+             port of a website to the Compose file, under `ports` or `expose`, and deploy again."
+        );
+        return Some((true, text));
+    };
+    let port = port.filter(|port| *port != i64::from(web.port))?;
+    let all: Vec<String> =
+        webs.iter().map(|web| format!("{} ({})", web.service, web.port)).collect();
+    let text = format!(
+        "No page of this project has the port {port}, so {host} shows {}. The pages are: {}.",
+        web.service,
+        all.join(", ")
+    );
+    Some((false, text))
+}
+
 /// The domains people added to their projects.
 pub(crate) async fn own_domains(
     engine: &Engine,

@@ -50,8 +50,13 @@ async fn only_the_team_of_an_app_sees_what_it_used() {
         assert_eq!(at, [&json!(2), &json!(1)]);
         assert_eq!(all["items"][0]["cpu_milli"], 200);
 
-        let refused = web.call(&stranger, &line, Value::Null).await;
-        assert!([403, 404].contains(&refused.status), "{}", refused.text);
+        let moves = format!("GET /services/{id}/move");
+        let last = web.call(&owner, &moves, Value::Null).await.is(200);
+        assert_eq!(last, json!({ "state": null, "server_id": null, "error": null }));
+        for line in [&line, &moves] {
+            let refused = web.call(&stranger, line, Value::Null).await;
+            assert!([403, 404].contains(&refused.status), "{}", refused.text);
+        }
         let gone = web.call(&owner, "GET /services/svc_other/usage", Value::Null).await;
         gone.fails(404, "not_found");
     })

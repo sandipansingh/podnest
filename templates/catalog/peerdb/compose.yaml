@@ -35,7 +35,7 @@ services:
       POSTGRES_DB: ${PEERDB_CATALOG_DATABASE}
       POSTGRES_INITDB_ARGS: --locale=C.UTF-8
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
       - ./files/postgresql.conf:/etc/postgresql.conf
       - ./files/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
     healthcheck:

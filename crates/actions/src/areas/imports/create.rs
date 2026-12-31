@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{domains, environments, projects, services},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind},
+    entities::{domains, environments, projects, services, volumes},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     values::Json,
 };
@@ -14,8 +14,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    FoundDomain, FoundEnvironment, FoundProject, FoundRules, FoundService, FoundVar, MountKind,
-    RunImport, What, asks_for_login,
+    FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundRules, FoundService, FoundVar,
+    MountKind, RunImport, What, asks_for_login,
 };
 use crate::{
     Action, Change, Cx,
@@ -32,6 +32,7 @@ use crate::{
         services::{CreateService, SourceSpec},
         site_rules::ChangeSiteRules,
         teams::limits,
+        volumes::CreateVolume,
     },
 };
 
@@ -333,7 +334,7 @@ impl Walk<'_> {
             Ok(Saved { id, address, shown, .. }) => {
                 item.address = Some(address);
                 self.domains(&id, found, &shown, &mut item).await?;
-                item.notes.extend(around(found));
+                self.mounts(&id, found, &mut item).await?;
                 let guarded = match &found.what {
                     What::Compose { stack, .. } => {
                         found.protected || asks_for_login(stack.compose.expose())
@@ -588,6 +589,50 @@ impl Walk<'_> {
             item.notes.push(format!(
                 "Its address {shown} is added, but it still leads to the old server. It starts to \
                  work here once you point the name to this server."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Only the folders of apps, and empty. The volumes of a stack are in its file.
+    async fn mounts(&self, id: &str, found: &FoundService, item: &mut Item) -> Result<()> {
+        let is_app = matches!(found.what, What::App { .. });
+        for mount in &found.mounts {
+            let path = &mount.path;
+            let MountKind::Volume { name } = &mount.what else {
+                item.notes.push(not_brought(mount));
+                continue;
+            };
+            if !is_app {
+                item.notes.push(not_brought(mount));
+                continue;
+            }
+            let create = CreateVolume::new(id, tidy(name), path);
+            let shown = match create.preview(self.tx).await {
+                Ok(change) => change.after,
+                Err(error) => {
+                    let reason = refusal(error)?;
+                    item.notes.push(format!("Its storage {name} at {path} is not added. {reason}"));
+                    continue;
+                }
+            };
+            if let Some(cx) = self.cx {
+                create.apply(cx, self.tx).await?;
+            } else {
+                volumes::Entity::insert(volumes::ActiveModel {
+                    id: Set(new_id("vol")),
+                    service_id: Set(id.to_owned()),
+                    name: Set(shown["name"].as_str().unwrap_or_default().to_owned()),
+                    mount_path: Set(shown["mount_path"].as_str().unwrap_or_default().to_owned()),
+                    kind: Set(VolumeKind::Volume),
+                    ..Default::default()
+                })
+                .exec_without_returning(&**self.tx)
+                .await?;
+            }
+            item.notes.push(format!(
+                "It gets a volume {name} at {path}. The volume is empty and belongs to this app \
+                 alone. What the old one holds is not brought over."
             ));
         }
         Ok(())
@@ -915,23 +960,17 @@ fn name_domains(pages: &mut [Web], found: &[FoundDomain]) {
     }
 }
 
-/// What the service had around it that Podnest cannot create here yet.
-fn around(found: &FoundService) -> Vec<String> {
-    let mut notes = Vec::new();
-    for mount in &found.mounts {
-        let path = &mount.path;
-        notes.push(match &mount.what {
-            MountKind::Volume { name } => {
-                format!("Its storage {name} at {path} is not brought over, nor what is in it.")
-            }
-            MountKind::File { .. } => format!("The file {path} is not brought over."),
-            MountKind::Folder { host_path } => format!(
-                "The folder {host_path} of the old server, which it had at {path}, is not brought \
-                 over."
-            ),
-        });
+/// Something the service had that Podnest cannot create here.
+fn not_brought(FoundMount { path, what }: &FoundMount) -> String {
+    match what {
+        MountKind::Volume { name } => {
+            format!("Its storage {name} at {path} is not brought over, nor what is in it.")
+        }
+        MountKind::File { .. } => format!("The file {path} is not brought over."),
+        MountKind::Folder { host_path } => format!(
+            "The folder {host_path} of the old server, which it had at {path}, is not brought over."
+        ),
     }
-    notes
 }
 
 fn with_new_hosts(vars: &[FoundVar], addresses: &HashMap<String, String>) -> Vec<FoundVar> {
