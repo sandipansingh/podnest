@@ -293,6 +293,10 @@ async fn what_must_not_be_shared_stays_with_the_original() {
             command: Set("send-bills".into()),
             run_if_missed: Set(true),
             enabled: Set(true),
+            part: Set(None),
+            overlap: Set(true),
+            limit_minutes: Set(5),
+            next_at: Set(Some(1)),
         })
         .await;
 
@@ -311,6 +315,7 @@ async fn what_must_not_be_shared_stays_with_the_original() {
         let cron = crons::Entity::find().filter(crons::Column::ServiceId.eq(&copy));
         let cron = cron.one(db.read()).await.unwrap().unwrap();
         assert_eq!((&*cron.command, cron.enabled), ("send-bills", false));
+        assert_eq!((cron.overlap, cron.limit_minutes, cron.next_at), (true, 5, None));
     })
     .await;
 }

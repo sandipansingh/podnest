@@ -133,6 +133,8 @@ struct FirstStep {
     user_id: String,
     /// So that a ticket ends when the password is changed.
     password: String,
+    /// How they passed it, such as "password".
+    with: String,
 }
 
 fn fingerprint(user: &users::Model) -> String {
@@ -140,8 +142,9 @@ fn fingerprint(user: &users::Model) -> String {
 }
 
 /// For someone whose first step was right, but who also needs a code.
-pub(super) fn first_step(state: &AppState, user: &users::Model) -> Result<String> {
-    let step = FirstStep { user_id: user.id.clone(), password: fingerprint(user) };
+pub(super) fn first_step(state: &AppState, user: &users::Model, with: &str) -> Result<String> {
+    let step =
+        FirstStep { user_id: user.id.clone(), password: fingerprint(user), with: with.to_owned() };
     ticket::seal(&state.cx, SIGN_IN, step, SIGN_IN_LASTS_MS)
 }
 
@@ -184,10 +187,10 @@ async fn sign_in(
         return Ok(refused("This code is wrong or was already used."));
     };
     let with = match used {
-        Used::App => "password and code",
-        Used::Recovery => "password and recovery code",
+        Used::App => format!("{} and code", step.with),
+        Used::Recovery => format!("{} and recovery code", step.with),
     };
-    let answer = sign_in_done(&tx, &user.id, &visitor, with, now).await?;
+    let answer = sign_in_done(&tx, &user.id, &visitor, &with, now).await?;
     tx.commit().await?;
     state.tries.clear(&account);
     names.iter().skip(1).for_each(|ip| state.tries.right(ip));

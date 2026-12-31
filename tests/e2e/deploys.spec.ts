@@ -120,11 +120,13 @@ test('a waiting deploy can be opened and stopped', async ({ page, podnest }) => 
   await expect(page.getByRole('heading', { name: 'my-shop, deploy 2' })).toBeVisible()
 })
 
-test('a log that the server cannot show yet says so', async ({ page, podnest }) => {
+test('the build log of a waiting deploy is empty', async ({ page, podnest }) => {
   const app = await addApp(page, podnest)
   const { id } = await call(page, 'POST', `/services/${app}/deploys`, {})
   await page.goto(`${podnest.url}/deploys/${id}`)
-  await expect(page.getByRole('region', { name: 'Build log' }).getByText('Planned')).toBeVisible()
+  const log = page.getByRole('region', { name: 'Build log' })
+  await expect(log.getByText('Nothing was written yet')).toBeVisible()
+  await expect(log.getByText('Planned')).toHaveCount(0)
 })
 
 test('a person sees why a deploy failed, and what visitors see now', async ({ page, podnest }) => {

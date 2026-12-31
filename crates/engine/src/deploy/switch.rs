@@ -11,7 +11,11 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
 
-use super::{deploy_id, rollback::wake, sleep_later};
+use super::{
+    deploy_id,
+    rollback::{is_stack, wake},
+    sleep_later,
+};
 use crate::{Engine, work::Handler};
 
 inventory::submit! {
@@ -20,7 +24,11 @@ inventory::submit! {
         kind: JobKind::Switch,
         name: "switch",
         run: |engine, job, _| Box::pin(async move {
-            let row = wake(&engine, deploy_id(&job)?).await?;
+            let row = super::find(&engine, deploy_id(&job)?).await?;
+            if is_stack(&engine, &row.service_id).await? {
+                return crate::compose::switch_to(&engine, &row, Who::Newer).await;
+            }
+            let row = wake(&engine, &row.id).await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),
     }
@@ -28,7 +36,7 @@ inventory::submit! {
 
 /// When a deploy may become the live one.
 #[derive(Clone, Copy, PartialEq)]
-enum Who {
+pub(crate) enum Who {
     /// A person chose it.
     Chosen,
     /// Not if the live one is newer.
@@ -51,7 +59,7 @@ pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     change(engine, row, Who::Automatic).await
 }
 
-async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> Result<bool> {
+pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> Result<bool> {
     let tx = engine.cx.db.begin_write().await?;
     let (live, server_id) = save(engine, &tx, &row.id, who).await?;
     tx.commit().await?;

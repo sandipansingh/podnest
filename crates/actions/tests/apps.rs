@@ -203,6 +203,7 @@ async fn wrong_settings_and_sources_are_refused() {
             ("port", json!(0)),
             ("port", json!("3000")),
             ("health_path", json!("health")),
+            ("before_live_command", json!(" ")),
             ("memory_mb", json!(1)),
             ("build", json!({ "method": "magic" })),
         ] {
@@ -229,6 +230,8 @@ async fn wrong_settings_and_sources_are_refused() {
             git("ext::sh -c id"),
             git("--upload-pack=x"),
             git("https://user:token@git.example/shop.git"),
+            git("ssh://git:token@git.example/shop.git"),
+            git("ssh://git:p@ss@git.example:22/shop.git"),
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),

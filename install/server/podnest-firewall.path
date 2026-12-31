@@ -1,0 +1,9 @@
+[Unit]
+Description=Notice when the server gets other DNS servers, which apps must reach
+
+[Path]
+PathChanged=/etc/resolv.conf
+PathChanged=/run/systemd/resolve/resolv.conf
+
+[Install]
+WantedBy=multi-user.target

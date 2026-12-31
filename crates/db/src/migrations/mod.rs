@@ -21,6 +21,8 @@ pub struct Step {
 pub const MAIN: &[Step] = &[
     Step { name: "m0001_base", sql: m0001_base::sql },
     Step { name: "m0002_invite_scope", sql: |_| include_str!("m0002_invite_scope.sql").to_owned() },
+    Step { name: "m0003_crons", sql: |_| include_str!("m0003_crons.sql").to_owned() },
+    Step { name: "m0004_failed_step", sql: |_| include_str!("m0004_failed_step.sql").to_owned() },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

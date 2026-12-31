@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import logo from '../../design/logo/logo-white.svg'
 import { api } from '../api/client'
 import { areas } from '../areas'
 import { Button, Load, Problem } from '.'
+import { Logo } from './branding'
 import { UndoNotice } from './changes'
 import { closeUndo } from './undo'
 
@@ -15,7 +15,7 @@ export function Frame({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh flex-col md:flex-row">
       <aside className="flex shrink-0 flex-col gap-6 border-line p-4 max-md:border-b md:w-56 md:border-r">
         <Link to="/projects" className="self-start">
-          <img src={logo} alt="Podnest" className="h-7" />
+          <Logo className="h-7" />
         </Link>
         <Links nav="main" label="Main" />
         <Links nav="settings" label="Settings" />
