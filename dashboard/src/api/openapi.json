@@ -6536,6 +6536,10 @@
           "on": {
             "type": "boolean"
           },
+          "open_when_away": {
+            "description": "Visitors may come to the server directly while the tunnel is away",
+            "type": "boolean"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/TunnelProblem"
@@ -6557,7 +6561,20 @@
         "required": [
           "on",
           "state",
-          "problems"
+          "problems",
+          "open_when_away"
+        ],
+        "type": "object"
+      },
+      "TunnelChange": {
+        "properties": {
+          "open_when_away": {
+            "description": "Let visitors come to the server directly while the tunnel is away. Off by default, because\nthe tunnel may be there to hide or close the server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open_when_away"
         ],
         "type": "object"
       },
@@ -15859,6 +15876,96 @@
           }
         },
         "summary": "The Cloudflare Tunnel of a server"
+      },
+      "patch": {
+        "operationId": "change_tunnel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose what happens while the Cloudflare Tunnel is away",
+        "x-podnest-action": "tunnel.open_when_away",
+        "x-podnest-permission": "servers.update"
       },
       "put": {
         "operationId": "switch_tunnel_on",
