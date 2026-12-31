@@ -13,7 +13,7 @@ use super::{
     Site, SiteTarget, StaticPage, Tls,
     targets::{Targets, file_name, placeholder},
 };
-use crate::network::network_name;
+use crate::{network::network_name, site_rules};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -118,11 +118,13 @@ fn nothing_here() -> Value {
 fn route(site: &Site, tls: &Tls) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
+    handle.extend(site_rules::addresses(&site.rules));
     // Before everything else, so that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
         handle.extend(gate(service_id, tls));
     }
+    handle.extend(site_rules::login(&site.rules));
     if !site.headers.is_empty() {
         handle.push(json!({
             "handler": "headers",
@@ -133,6 +135,7 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
     if let SiteTarget::App { .. } = site.to {
         handle.push(keep_apart());
     }
+    let maintenance = site_rules::maintenance(&site.rules);
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;
@@ -140,7 +143,8 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            proxy(&placeholder(&site.host), tls)
+            let app = proxy(&placeholder(&site.host), tls);
+            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app))
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(DASHBOARD, tls);
@@ -157,7 +161,12 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
                 "headers": { "Location": [format!("{scheme}://{to}{{http.request.uri}}")] }
             })
         }
-        SiteTarget::Page(page) => static_page(page)?,
+        SiteTarget::Page(page) => {
+            StatusCode::from_u16(page.status).map_err(|_| {
+                Error::invalid("status", format!("{} is not a status.", page.status))
+            })?;
+            maintenance.unwrap_or_else(|| static_page(page))
+        }
     });
     Ok(json!({ "match": [{ "host": [site.host] }], "handle": handle, "terminal": true }))
 }
@@ -215,17 +224,21 @@ fn gate(service_id: &str, tls: &Tls) -> [Value; 3] {
             "terminal": true
         }]}),
         check,
-        // A CDN in front of Podnest must not show a copy to people who did not sign in. Cloudflare
-        // and Fastly look at a name of their own first.
-        json!({
-            "handler": "headers",
-            "response": { "deferred": true, "set": {
-                "CDN-Cache-Control": ["no-store"],
-                "Cloudflare-CDN-Cache-Control": ["no-store"],
-                "Surrogate-Control": ["no-store"]
-            } }
-        }),
+        not_in_a_cdn(),
     ]
+}
+
+/// A CDN in front of Podnest must not show a copy to people who may not see the site. Cloudflare
+/// and Fastly look at a name of their own first.
+pub(crate) fn not_in_a_cdn() -> Value {
+    json!({
+        "handler": "headers",
+        "response": { "deferred": true, "set": {
+            "CDN-Cache-Control": ["no-store"],
+            "Cloudflare-CDN-Cache-Control": ["no-store"],
+            "Surrogate-Control": ["no-store"]
+        } }
+    })
 }
 
 /// An app neither gets nor sets Podnest's own cookies, with or without a gate, and never gets a
@@ -249,9 +262,7 @@ fn keep_apart() -> Value {
     })
 }
 
-fn static_page(page: &StaticPage) -> Result<Value> {
-    StatusCode::from_u16(page.status)
-        .map_err(|_| Error::invalid("status", format!("{} is not a status.", page.status)))?;
+pub(crate) fn static_page(page: &StaticPage) -> Value {
     let refresh = page.refresh_seconds.map_or_else(String::new, |seconds| {
         format!("<meta http-equiv=\"refresh\" content=\"{seconds}\">")
     });
@@ -263,7 +274,7 @@ fn static_page(page: &StaticPage) -> Result<Value> {
          <body style=\"font:16px system-ui;max-width:32rem;margin:20vh auto;padding:0 1rem\">\
          <h1>{title}</h1><p>{message}</p></body></html>"
     );
-    Ok(json!({
+    json!({
         "handler": "static_response",
         "status_code": page.status,
         "headers": {
@@ -271,7 +282,7 @@ fn static_page(page: &StaticPage) -> Result<Value> {
             "Cache-Control": ["no-store"]
         },
         "body": body
-    }))
+    })
 }
 
 /// Safe inside a page. The braces are for Caddy, which fills in `{env.NAME}` and `{file.PATH}`.
@@ -293,15 +304,15 @@ fn headers(headers: &BTreeMap<String, String>) -> Result<Value> {
         {
             return Err(Error::invalid("headers", format!("The header \"{name}\" is not valid.")));
         }
-        // Caddy fills in {…} here too. It only looks at backslashes if there is a brace.
-        let value = if value.contains('{') {
-            value.replace('{', "\\{").replace('}', "\\}")
-        } else {
-            value.clone()
-        };
-        set[name] = json!([value]);
+        set[name] = json!([literal(value)]);
     }
     Ok(set)
+}
+
+/// Text that Caddy passes on as it is, instead of filling in `{env.NAME}` and `{file.PATH}`. It
+/// only looks at backslashes if there is a brace that opens.
+pub(crate) fn literal(text: &str) -> String {
+    if text.contains('{') { text.replace('{', "\\{").replace('}', "\\}") } else { text.to_owned() }
 }
 
 fn check_host(host: &str) -> Result<()> {
@@ -328,10 +339,18 @@ fn check_name(name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use podnest_actions::areas::site_rules::Rules;
+
     use super::*;
 
     fn site(host: &str, to: SiteTarget) -> Site {
-        Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
+        Site {
+            host: host.into(),
+            to,
+            headers: BTreeMap::new(),
+            gate: None,
+            rules: Rules::default(),
+        }
     }
 
     #[test]

@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use podnest_actions::{LOCAL_SERVER, areas::gate};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{gate, site_rules},
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
@@ -21,9 +24,19 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
     let live = live(engine, server_id).await?;
-    // Every address of a service needs its gate, or that address is a way around it.
+    // Every address of a service needs its gate and rules, or that address is a way around them.
     let gated = gate::all_on(engine.cx.db.read()).await?;
-    let gate = |service: &services::Model| gated.get(&service.id).cloned();
+    let ruled = site_rules::all(&engine.cx).await?;
+    // An own header of the domain wins over the same one of its service.
+    let site = |service: &services::Model, host, to, mut headers: BTreeMap<String, String>| {
+        let rules = ruled.get(&service.id).cloned().unwrap_or_default();
+        for (name, value) in &rules.headers {
+            if !headers.keys().any(|own| own.eq_ignore_ascii_case(name)) {
+                headers.insert(name.clone(), value.clone());
+            }
+        }
+        Site { host, to, headers, gate: gated.get(&service.id).cloned(), rules }
+    };
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -39,7 +52,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             None => app(service, deploy, domain.port),
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        add(Site { host: domain.host, to, headers, gate: gate(service) });
+        add(site(service, domain.host, to, headers));
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
@@ -47,13 +60,14 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(Site { host, to, headers: BTreeMap::new(), gate: gate(service) });
+            add(site(service, host, to, BTreeMap::new()));
         }
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
-        add(Site { host, to: SiteTarget::Dashboard, headers: BTreeMap::new(), gate: None });
+        let (headers, rules) = Default::default();
+        add(Site { host, to: SiteTarget::Dashboard, headers, gate: None, rules });
     }
     Ok(sites.into_values().collect())
 }

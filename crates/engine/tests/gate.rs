@@ -165,8 +165,13 @@ impl World {
     /// What `engine` makes from the database, with the gate on or off.
     async fn route(&self, gate: bool) {
         let gate = gate.then(|| self.service_id.clone());
-        let site =
-            |host: &str, to, gate| Site { host: host.into(), to, headers: BTreeMap::new(), gate };
+        let site = |host: &str, to, gate| Site {
+            host: host.into(),
+            to,
+            headers: BTreeMap::new(),
+            gate,
+            rules: Default::default(),
+        };
         let app = || SiteTarget::App {
             environment_id: self.id.clone(),
             container: format!("{}-shop", self.id),

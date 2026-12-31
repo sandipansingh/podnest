@@ -225,16 +225,24 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
+        let answer = self.ask("GET", host, path).send().await?;
+        Ok((answer.status().as_u16(), answer.text().await?))
+    }
+
+    /// A request that is not sent yet. It does not follow redirects.
+    pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
         let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
         let address = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
             .timeout(Duration::from_secs(10))
-            .build()?;
-        let answer = client.get(format!("https://{host}:{}{path}", address.port())).send().await?;
-        Ok((answer.status().as_u16(), answer.text().await?))
+            .build()
+            .unwrap();
+        let url = format!("https://{host}:{}{path}", address.port());
+        client.request(method.parse().unwrap(), url)
     }
 }
 
