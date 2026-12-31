@@ -112,6 +112,23 @@ check "only packets from networks of apps go through them" is \
 check "says so when Docker does not answer" no env DOCKER_HOST=unix:///nowhere "$firewall" find-old
 check "and still knows the networks from before" test -s "$PODNEST_FIREWALL_OLD"
 
+# A network that is deleted after it was listed: this docker lists one more that is not there.
+mkdir "$work/race"
+cat >"$work/race/docker" <<EOF
+#!/bin/sh
+$(command -v docker) "\$@" || exit
+[ "\$1 \$2" != "network ls" ] || [ ! -s $work/race/times ] || { echo 0123456789ab; sed -i 1d $work/race/times; }
+EOF
+chmod +x "$work/race/docker"
+known=$(cat "$PODNEST_FIREWALL_OLD")
+echo 1 >"$work/race/times"; : >"$PODNEST_FIREWALL_OLD"
+check "a network that goes away meanwhile does not stop it" env PATH="$work/race:$PATH" "$firewall" find-old
+check "and hides none of the others" is "$(cat "$PODNEST_FIREWALL_OLD")" "$known"
+seq 9 >"$work/race/times"
+check "says so when it never gets an answer for all" no env PATH="$work/race:$PATH" "$firewall" find-old
+check "and leaves none out" is "$(cat "$PODNEST_FIREWALL_OLD")" "$known"
+check "nor changes the rules" is "$(iptables -t mangle -S)" "$before"
+
 echo "== another program throws them away"
 iptables -t mangle -F
 check "apps get through" from pn-app-other 10.50.0.2:9000

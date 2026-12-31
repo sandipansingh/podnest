@@ -2,6 +2,7 @@
 //!
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
+mod address;
 mod hide;
 mod power;
 
@@ -38,6 +39,7 @@ use crate::{
     register_action,
 };
 
+pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
@@ -60,6 +62,14 @@ pub struct EnvValue {
 
 fn yes() -> bool {
     true
+}
+
+/// Where an app listens if neither its settings nor its image say something else.
+pub const PORT: u16 = 8080;
+
+/// The port that a built deploy listens on.
+pub fn port(row: &deploys::Model) -> u16 {
+    row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.

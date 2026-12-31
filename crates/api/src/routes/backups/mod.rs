@@ -126,7 +126,12 @@ async fn add_jobs(db: &impl ConnectionTrait, backups: &mut [Backup]) -> Result<(
     groups.push(area::PODNEST.to_owned());
     let jobs = jobs::Entity::find()
         .filter(jobs::Column::Kind.is_in([JobKind::Backup, JobKind::Verify, JobKind::Restore]))
-        .filter(jobs::Column::GroupKey.is_in(groups))
+        // A restore can go into another service.
+        .filter(
+            Condition::any()
+                .add(jobs::Column::GroupKey.is_in(groups))
+                .add(jobs::Column::Kind.eq(JobKind::Restore)),
+        )
         .filter(jobs::Column::Id.gt(oldest))
         .order_by_asc(jobs::Column::Id)
         .all(db)
@@ -223,12 +228,15 @@ async fn read(
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewBackup {
-    /// `podnest` for Podnest's own data
+    /// A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data
     pub service_id: String,
     pub store_id: String,
 }
 
 /// Back up now
+///
+/// A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline
+/// while they are copied, and starts again by itself.
 #[utoipa::path(post, path = "/backups", operation_id = "create_backup",
     request_body = NewBackup, responses((status = 200, body = Changed<Id>)))]
 async fn create(
@@ -237,15 +245,20 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewBackup>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, CreateBackup::new(new.service_id, new.store_id)).await
+    let offline = area::goes_offline(state.cx.db.read(), &new.service_id).await?;
+    let action = CreateBackup::new(new.service_id, new.store_id).offline(offline);
+    caller.change(&state, plan, action).await
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct RestoreOptions {
-    /// Do not save the data that is there now first. Only for a database that is too broken to be
-    /// copied, because this restore cannot be undone.
+    /// Do not save the data that is there now first. Only for one that is too broken to be copied,
+    /// because this restore cannot be undone.
     without_copy: Option<bool>,
+    /// Put the data into this service instead of the one it was made from, which may be gone. It must
+    /// be of the same kind. The backup is tried first, and nothing changes if it does not fit
+    into: Option<String>,
 }
 
 /// Restore a backup
@@ -262,7 +275,7 @@ async fn restore(
     Query(options): Query<RestoreOptions>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let without_copy = options.without_copy.unwrap_or(false);
-    caller.change(&state, plan, RestoreData::new(id, without_copy)).await
+    caller.change(&state, plan, RestoreData::new(id, without_copy).into_service(options.into)).await
 }
 
 /// Delete a backup for good

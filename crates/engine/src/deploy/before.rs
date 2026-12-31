@@ -74,7 +74,10 @@ pub(super) async fn run(
     if let Some(other) = old.take_if(|old| !belongs(old, &row.id) || !has_started(old)) {
         end(host, &other).await?;
     }
+    // The command can change the files of the app, so no backup may copy them meanwhile.
+    let _held;
     if old.is_some() {
+        _held = super::hold(found, log, stop).await?;
         log.say(
             "Podnest was interrupted after the command before going live had started. It was not \
              started again. This is all it has written:",
@@ -89,6 +92,9 @@ pub(super) async fn run(
             }
         }
         network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
+        // Not before the copy of the database: that is a job, and could wait behind a backup of this
+        // app that waits for the lock.
+        _held = super::hold(found, log, stop).await?;
         // Much can have happened during a long copy.
         may_start(engine, row).await?;
         log.say("Running the command before going live").await;

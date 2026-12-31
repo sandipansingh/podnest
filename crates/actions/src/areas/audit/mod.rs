@@ -327,6 +327,23 @@ const WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 struct Looked {
     looked_at: i64,
     wait_until: i64,
+    /// Never a gap since Podnest was installed.
+    #[serde(default)]
+    always: bool,
+}
+
+/// Whether the database can be trusted to be the newest one, by the same rule as for the bin. Ask
+/// this before you remove data because the database says that it is not needed. An older copy does
+/// not know what happened since.
+pub async fn is_newest(cx: &Cx) -> Result<bool> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(LOOKED));
+    let row = row.one(cx.db.read()).await?;
+    let looked = row.and_then(|row| serde_json::from_value::<Looked>(row.value?.0).ok());
+    let now = cx.clock.now_ms();
+    Ok(looked.is_some_and(|looked| {
+        (0..=GAP_MS).contains(&(now - looked.looked_at))
+            && (looked.always || now >= looked.wait_until)
+    }))
 }
 
 /// Whether what is in the bin can be trusted. In an older copy of the database, an app that was
@@ -340,13 +357,13 @@ async fn may_empty(cx: &Cx) -> Result<bool> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(LOOKED)).one(&*tx).await?;
     let old = row.as_ref().and_then(|row| row.value.as_ref());
     let old = old.and_then(|value| serde_json::from_value::<Looked>(value.0.clone()).ok());
-    let wait_until = old
-        .filter(|old| (0..=GAP_MS).contains(&(now - old.looked_at)))
-        .map_or(now + WAIT_MS, |old| old.wait_until);
+    let old = old.filter(|old| (0..=GAP_MS).contains(&(now - old.looked_at)));
+    let always = old.as_ref().map_or(row.is_none(), |old| old.always);
+    let wait_until = old.map_or(now + WAIT_MS, |old| old.wait_until);
     let new = settings::ActiveModel {
         id: Set(row.as_ref().map_or_else(|| new_id("set"), |row| row.id.clone())),
         key: Set(LOOKED.to_owned()),
-        value: Set(Some(Json(json!(Looked { looked_at: now, wait_until })))),
+        value: Set(Some(Json(json!(Looked { looked_at: now, wait_until, always })))),
         value_sealed: Set(None),
     };
     if row.is_some() {

@@ -1,8 +1,9 @@
-import type { LucideIcon } from 'lucide-react'
-import { type ComponentProps, type FormEvent, type ReactNode, useId, useState } from 'react'
+import { ChevronDown, type LucideIcon } from 'lucide-react'
+import { type ComponentProps, type FormEvent, type ReactNode, useId } from 'react'
 import type { Team } from '../../api/schema'
 import { Button, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
+import { CopyButton } from '../../ui/Copy'
 import { useNow } from '../../ui/now'
 import { List } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
@@ -75,11 +76,18 @@ export function IconButton({
 /** A small choice in the row above a table. */
 export function Filter({ label, ...props }: ComponentProps<'select'> & { label: string }) {
   return (
-    <select
-      aria-label={label}
-      className="h-9 max-w-full rounded-sm border border-line bg-panel px-2.5"
-      {...props}
-    />
+    <div className="relative max-w-full">
+      <select
+        aria-label={label}
+        className="h-9 max-w-full appearance-none truncate rounded-sm border border-line bg-panel pr-8 pl-2.5"
+        {...props}
+      />
+      <ChevronDown
+        size={14}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-2.75 right-2.5 text-muted"
+      />
+    </div>
   )
 }
 
@@ -167,17 +175,7 @@ export function Rights(props: { title: string; permissions: string[]; close: () 
 
 /** Text to take along, such as an address for somebody else's settings page. */
 export function Copy({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState<boolean>()
   const id = useId()
-  // The browser refuses without https, and then people select the text themselves.
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id} className="font-medium">
@@ -191,14 +189,8 @@ export function Copy({ label, text }: { label: string; text: string }) {
           onFocus={(event) => event.currentTarget.select()}
           className="h-10 min-w-0 flex-1 rounded-md border border-line-strong/80 bg-page px-3 font-mono"
         />
-        <Button look="plain" aria-label={`Copy: ${label}`} onClick={copy}>
-          Copy
-        </Button>
+        <CopyButton text={text} label={label} />
       </div>
-      <output className="text-muted empty:hidden">
-        {copied === true && 'Copied.'}
-        {copied === false && 'Your browser did not allow it. Select the text and copy it.'}
-      </output>
     </div>
   )
 }

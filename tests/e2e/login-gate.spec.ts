@@ -416,9 +416,11 @@ async function theWholeStory() {
     }
   }
   await closed()
-  // A deploy has no address of its own yet, not even a certificate. It must never be a way in.
-  const ofDeploy = await open(`https://shop-${first.url_id}.apps.test/`).catch(() => null)
-  expect(ofDeploy?.text ?? '').not.toContain('<h1>')
+  // The address of a single version is no way around the gate.
+  expect(first.url).toMatch(/^https:\/\/shop-[^.]+\.apps\.test$/)
+  const ofDeploy = await open(first.url)
+  expect(ofDeploy.status).toBe(302)
+  expect(ofDeploy.text).not.toContain('<h1>')
 
   // A member signs in on the way, and comes out where they wanted to go.
   const member = await podnest.person()

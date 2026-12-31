@@ -1,0 +1,80 @@
+//! Choosing the servers of an app. Whole deploys are tested in `crates/engine/tests/spread.rs`.
+
+mod common;
+
+use common::Web;
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{deploys::set_stopped, spread},
+    testing::Team,
+};
+use podnest_db::{
+    entities::{environments, servers},
+    kinds::ServerKind,
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    testing::both,
+};
+use serde_json::json;
+
+#[tokio::test]
+async fn the_servers_of_an_app_are_chosen_and_listed() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let db = &web.cx.db;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let new = json!({ "environment_id": environment, "kind": "app", "name": "Web" });
+        let made = web.call(&owner, "POST /services", new).await.is(200);
+        let app = made["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let tx = db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_b".into()),
+            name: Set("Second".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            status: Set("online".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let (list, change) =
+            (format!("GET /services/{app}/servers"), format!("PUT /services/{app}/servers"));
+        let own = web.call(&owner, &list, json!(null)).await.is(200);
+        assert_eq!(own["items"].as_array().unwrap().len(), 1, "{own}");
+        assert_eq!((&own["items"][0]["own"], &own["items"][0]["server_id"]), (&json!(true), &json!(LOCAL_SERVER)));
+
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        web.call(&stranger, &change, json!({ "server_ids": ["srv_b"] })).await.is(404);
+        web.call(&stranger, &list, json!(null)).await.is(404);
+        web.call(&owner, &change, json!({ "server_ids": ["srv_b"] })).await.is(200);
+        let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
+        assert_eq!(
+            *copy,
+            json!({ "server_id": "srv_b", "name": "Second", "own": false, "state": "starting", "problem": null })
+        );
+
+        let seen = spread::CopyState { state: spread::State::Failed, problem: Some("Why".into()), deploy_id: String::new(), seen_at: 0 };
+        let tx = db.begin_write().await.unwrap();
+        spread::save_states(&tx, &app, &[("srv_b".to_owned(), seen)].into()).await.unwrap();
+        tx.commit().await.unwrap();
+        let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
+        assert_eq!((&copy["state"], &copy["problem"]), (&json!("failed"), &json!("Why")));
+
+        let tx = db.begin_write().await.unwrap();
+        set_stopped(&tx, &app, true).await.unwrap();
+        tx.commit().await.unwrap();
+        let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
+        assert_eq!((&copy["state"], &copy["problem"]), (&json!("stopped"), &json!(null)));
+    })
+    .await;
+}
