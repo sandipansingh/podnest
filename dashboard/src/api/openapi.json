@@ -83,6 +83,10 @@
               "null"
             ]
           },
+          "for_ai": {
+            "description": "Risky changes with this key wait until a person approves them.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -103,6 +107,7 @@
             "type": "array"
           },
           "project_id": {
+            "description": "Empty means every project of the team.",
             "type": [
               "string",
               "null"
@@ -112,6 +117,7 @@
             "type": "string"
           },
           "user_id": {
+            "description": "Whose key it is. It can never do more than this person.",
             "type": "string"
           }
         },
@@ -120,7 +126,8 @@
           "team_id",
           "user_id",
           "name",
-          "permissions"
+          "permissions",
+          "for_ai"
         ],
         "type": "object"
       },
@@ -182,6 +189,32 @@
         },
         "type": "object"
       },
+      "AuditCheck": {
+        "properties": {
+          "first_broken": {
+            "description": "The `sequence` of the first record that someone changed, or that follows a missing one.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "records": {
+            "description": "How many records the whole install has.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "records"
+        ],
+        "type": "object"
+      },
       "AuditEvent": {
         "properties": {
           "action": {
@@ -189,6 +222,13 @@
             "type": "string"
           },
           "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_name": {
+            "description": "The name of the person or the key today. Empty once they are gone.",
             "type": [
               "string",
               "null"
@@ -227,6 +267,24 @@
             "type": "string"
           },
           "team_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "undo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UndoState",
+                "description": "Empty if nothing was changed, such as for a sign-in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "undo_of": {
+            "description": "The record that this change took back, if it was an undo.",
             "type": [
               "string",
               "null"
@@ -443,6 +501,38 @@
         ],
         "type": "object"
       },
+      "Branding": {
+        "description": "The own name, logo and colors. Whatever is missing is Podnest's own.",
+        "properties": {
+          "colors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Names from the dashboard's design, such as `button`, with colors such as `#ff5500`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "logo": {
+            "description": "The address of the picture. It changes with the picture.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "colors"
+        ],
+        "type": "object"
+      },
       "BuildMethod": {
         "description": "How the code becomes an image.",
         "oneOf": [
@@ -540,6 +630,68 @@
             },
             "required": [
               "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_LoginGate": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "description": "Only signed-in people who may see the service can open it.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_MadeApiKey": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "token": {
+                "description": "Shown only this once",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "token"
             ],
             "type": "object"
           },
@@ -883,6 +1035,7 @@
         "type": "object"
       },
       "EditApiKey": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": [
@@ -1748,6 +1901,18 @@
         ],
         "type": "object"
       },
+      "LoginGate": {
+        "properties": {
+          "on": {
+            "description": "Only signed-in people who may see the service can open it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "MadeApiKey": {
         "properties": {
           "id": {
@@ -1940,24 +2105,32 @@
         "type": "object"
       },
       "NewApiKey": {
+        "additionalProperties": false,
         "properties": {
           "expires_at": {
+            "description": "Leave it out for a key that does not expire.",
             "format": "int64",
             "type": [
               "integer",
               "null"
             ]
           },
+          "for_ai": {
+            "description": "For an AI: its risky changes wait until a person approves them. It cannot be changed later.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
           "permissions": {
+            "description": "Such as `deploys.create`, `projects.*` or `*.read`. Only what you may do yourself.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "project_id": {
+            "description": "Leave it out for every project of the team.",
             "type": [
               "string",
               "null"
@@ -2675,6 +2848,81 @@
         ],
         "type": "object"
       },
+      "Page_ApiKey": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "expires_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "for_ai": {
+                  "description": "Risky changes with this key wait until a person approves them.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "permissions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "project_id": {
+                  "description": "Empty means every project of the team.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "team_id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "description": "Whose key it is. It can never do more than this person.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "user_id",
+                "name",
+                "permissions",
+                "for_ai"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_AuditEvent": {
         "properties": {
           "items": {
@@ -2685,6 +2933,13 @@
                   "type": "string"
                 },
                 "actor_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "actor_name": {
+                  "description": "The name of the person or the key today. Empty once they are gone.",
                   "type": [
                     "string",
                     "null"
@@ -2723,6 +2978,24 @@
                   "type": "string"
                 },
                 "team_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "undo": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UndoState",
+                      "description": "Empty if nothing was changed, such as for a sign-in."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "undo_of": {
+                  "description": "The record that this change took back, if it was an undo.",
                   "type": [
                     "string",
                     "null"
@@ -2986,9 +3259,25 @@
                     "null"
                   ]
                 },
+                "environment_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environment_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "expires_at": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "hidden_value": {
+                  "description": "Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.",
+                  "type": "boolean"
                 },
                 "id": {
                   "type": "string"
@@ -2996,16 +3285,61 @@
                 "preview": {
                   "description": "`before`, `after` and `warnings`."
                 },
+                "project_id": {
+                  "description": "Empty if the change is not about one project.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "project_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "scope_name": {
+                  "description": "What the item is a part of, such as the app of an env var.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "$ref": "#/components/schemas/PlanState"
                 },
+                "target_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target_type": {
+                  "description": "The one item that changes, such as a `project`. Names are those from when the plan was made.",
+                  "type": "string"
+                },
                 "team_id": {
                   "type": "string"
+                },
+                "undo_of": {
+                  "description": "The audit record that it takes back, if it is an undo. It may bring back an older value,\nwhich nothing shows.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "id",
                 "team_id",
+                "target_type",
+                "hidden_value",
                 "actor_type",
                 "actor_id",
                 "action",
@@ -3389,9 +3723,25 @@
               "null"
             ]
           },
+          "environment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_at": {
             "format": "int64",
             "type": "integer"
+          },
+          "hidden_value": {
+            "description": "Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.",
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -3399,16 +3749,61 @@
           "preview": {
             "description": "`before`, `after` and `warnings`."
           },
+          "project_id": {
+            "description": "Empty if the change is not about one project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope_name": {
+            "description": "What the item is a part of, such as the app of an env var.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/PlanState"
           },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_type": {
+            "description": "The one item that changes, such as a `project`. Names are those from when the plan was made.",
+            "type": "string"
+          },
           "team_id": {
             "type": "string"
+          },
+          "undo_of": {
+            "description": "The audit record that it takes back, if it is an undo. It may bring back an older value,\nwhich nothing shows.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "team_id",
+          "target_type",
+          "hidden_value",
           "actor_type",
           "actor_id",
           "action",
@@ -3642,6 +4037,24 @@
         },
         "required": [
           "publish_newest"
+        ],
+        "type": "object"
+      },
+      "Revealed": {
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "By name. An env var has only `value`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
         ],
         "type": "object"
       },
@@ -4452,6 +4865,33 @@
         ],
         "type": "object"
       },
+      "UndoState": {
+        "description": "Whether a change can be taken back.",
+        "properties": {
+          "by": {
+            "description": "The record of the change that took it back.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why it is impossible.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`possible`, `undone` or `impossible`. It is still refused if something newer is in the way,\nor if the person may not make the opposite change.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "Usage": {
         "properties": {
           "at": {
@@ -4611,17 +5051,21 @@
     },
     "/api-keys": {
       "get": {
-        "operationId": "get_api_keys",
+        "operationId": "list_api_keys",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -4635,39 +5079,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/ApiKey"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_ApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "API keys",
-        "x-podnest-planned": true
+        "summary": "API keys of your teams"
       },
       "post": {
-        "operationId": "post_api_keys",
+        "description": "Only a signed-in person can do this, not a key.",
+        "operationId": "create_api_key",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -4694,26 +5116,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeApiKey"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4761,12 +5167,31 @@
           }
         },
         "summary": "Create an API key",
-        "x-podnest-planned": true
+        "x-podnest-action": "api_keys.create",
+        "x-podnest-permission": "me.api_keys"
+      }
+    },
+    "/api-keys/current": {
+      "get": {
+        "operationId": "read_current_api_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The API key that sends this request"
       }
     },
     "/api-keys/{id}": {
       "delete": {
-        "operationId": "delete_api_keys_id",
+        "description": "It stops working at once. Your own needs no permission.",
+        "operationId": "delete_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4791,26 +5216,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4858,10 +5267,11 @@
           }
         },
         "summary": "Delete an API key",
-        "x-podnest-planned": true
+        "x-podnest-action": "api_keys.delete",
+        "x-podnest-permission": "api_keys.delete"
       },
       "get": {
-        "operationId": "get_api_keys_id",
+        "operationId": "read_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4880,15 +5290,14 @@
                   "$ref": "#/components/schemas/ApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "One API key",
-        "x-podnest-planned": true
+        "summary": "One API key"
       },
       "patch": {
-        "operationId": "patch_api_keys_id",
+        "description": "Only a signed-in person can do this, not a key.",
+        "operationId": "change_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4923,26 +5332,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4989,8 +5382,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change an API key",
-        "x-podnest-planned": true
+        "summary": "Change your own API key",
+        "x-podnest-action": "api_keys.change",
+        "x-podnest-permission": "me.api_keys"
       }
     },
     "/audit-events": {
@@ -5016,6 +5410,86 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Text to find in the action, the target, the values, the address, or the name or email of\nwhoever did it.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of one action, such as `projects.rename`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`person`, `api_key`, `mcp` or `system`.",
+            "in": "query",
+            "name": "actor_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Such as `project`.",
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The earliest time, in milliseconds since 1970.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The latest time, in milliseconds since 1970.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -5032,23 +5506,139 @@
         "summary": "The audit log, newest first"
       }
     },
-    "/audit-events/export": {
+    "/audit-events/check": {
       "get": {
-        "operationId": "get_audit_events_export",
+        "description": "The records of all teams form one chain, so this checks the whole install. Only the first team may do it.",
+        "operationId": "check_audit_events",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/AuditCheck"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Check that nobody changed or removed a record"
+      }
+    },
+    "/audit-events/export": {
+      "get": {
+        "operationId": "export_audit_events",
+        "parameters": [
+          {
+            "description": "`csv`, which is the default, or `json` with one record in each line.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text to find in the action, the target, the values, the address, or the name or email of\nwhoever did it.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of one action, such as `projects.rename`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`person`, `api_key`, `mcp` or `system`.",
+            "in": "query",
+            "name": "actor_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Such as `project`.",
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The earliest time, in milliseconds since 1970.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The latest time, in milliseconds since 1970.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
                   "type": "string"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "The audit log as a file",
-        "x-podnest-planned": true
+        "summary": "The audit log as a file, oldest first"
       }
     },
     "/audit-events/{id}/undo": {
@@ -6348,6 +6938,47 @@
         },
         "summary": "Take something out of the bin",
         "x-podnest-planned": true
+      }
+    },
+    "/branding": {
+      "get": {
+        "description": "The sign-in page shows them, so this needs no session. It must never show another setting.",
+        "operationId": "read_branding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The name, logo and colors, for everyone"
+      }
+    },
+    "/branding/logo": {
+      "get": {
+        "operationId": "read_logo",
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "A PNG, JPEG or WebP picture"
+          }
+        },
+        "summary": "The own logo, for everyone"
       }
     },
     "/connections": {
@@ -7710,6 +8341,68 @@
         "summary": "Rename an environment",
         "x-podnest-action": "environments.rename",
         "x-podnest-permission": "environments.update"
+      }
+    },
+    "/gate/check": {
+      "get": {
+        "operationId": "check_gate",
+        "responses": {
+          "204": {
+            "description": "Yes"
+          },
+          "302": {
+            "description": "Sign in first"
+          },
+          "401": {
+            "description": "Sign in first"
+          },
+          "403": {
+            "description": "No"
+          }
+        },
+        "summary": "Whether a visitor may open an app. Caddy asks this before every request"
+      }
+    },
+    "/gate/enter": {
+      "get": {
+        "operationId": "enter_gate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "On to the page the visitor wanted"
+          }
+        },
+        "summary": "Get the pass for an app. Caddy sends `/.podnest/gate` of every gated app here"
+      }
+    },
+    "/gate/start": {
+      "get": {
+        "operationId": "start_gate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "On to the app, or to the sign-in page"
+          }
+        },
+        "summary": "Go back to an app after signing in"
       }
     },
     "/hooks/build/{deploy}": {
@@ -10730,6 +11423,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only plans in this state, such as `waiting`.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "waiting",
+                "approved",
+                "rejected",
+                "expired",
+                "failed"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10744,6 +11453,33 @@
           }
         },
         "summary": "Plans, newest first"
+      }
+    },
+    "/plans/{id}": {
+      "get": {
+        "operationId": "read_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One plan, such as to see whether it was approved"
       }
     },
     "/plans/{id}/approve": {
@@ -10798,6 +11534,34 @@
           }
         },
         "summary": "Turn a plan down"
+      }
+    },
+    "/plans/{id}/reveal": {
+      "post": {
+        "description": "Only for a signed-in person who may approve it, and only while it waits. It is written to the\nhistory, without the values.",
+        "operationId": "reveal_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revealed"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Show the new values that a plan hides"
       }
     },
     "/previews/{id}/close": {
@@ -16174,6 +16938,123 @@
         },
         "summary": "Upload a file",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/login-gate": {
+      "get": {
+        "operationId": "read_login_gate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginGate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether visitors of a service have to sign in"
+      },
+      "put": {
+        "operationId": "change_login_gate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginGate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_LoginGate"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make visitors of a service sign in, or stop it",
+        "x-podnest-action": "gate.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/logs": {
