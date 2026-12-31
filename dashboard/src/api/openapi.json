@@ -850,6 +850,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeDeployHook": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "url": {
+                "description": "Shown only this once. Without a domain for Podnest it starts with `/`",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_MadeInvite": {
         "allOf": [
           {
@@ -2944,7 +2977,7 @@
             "type": "string"
           },
           "url": {
-            "description": "Shown only this once",
+            "description": "Shown only this once. Without a domain for Podnest it starts with `/`",
             "type": "string"
           }
         },
@@ -5233,6 +5266,46 @@
                 "live",
                 "trigger",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_DeployHook": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
               ],
               "type": "object"
             },
@@ -12894,7 +12967,7 @@
     },
     "/hooks/deploy/{token}": {
       "post": {
-        "operationId": "post_hooks_deploy_token",
+        "operationId": "deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -12903,15 +12976,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -12919,74 +12983,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Start a deploy",
-        "x-podnest-planned": true
+        "summary": "Start a deploy of the newest commit. The secret address is the only thing it needs"
       }
     },
     "/hooks/git/{connection}": {
@@ -20458,28 +20461,12 @@
     },
     "/services/{id}/deploy-hooks": {
       "get": {
-        "operationId": "get_services_id_deploy_hooks",
+        "operationId": "list_deploy_hooks",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -20490,39 +20477,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/DeployHook"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_DeployHook"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Addresses that start a deploy",
-        "x-podnest-planned": true
+        "summary": "Addresses that start a deploy"
       },
       "post": {
-        "operationId": "post_services_id_deploy_hooks",
+        "operationId": "create_deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -20557,26 +20521,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeDeployHook"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeDeployHook"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20623,13 +20571,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create a deploy hook",
-        "x-podnest-planned": true
+        "summary": "Create a deploy hook. An AI cannot do this, because the address is shown only once",
+        "x-podnest-action": "deploy_hooks.create",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/deploy-hooks/{item}": {
       "delete": {
-        "operationId": "delete_services_id_deploy_hooks_item",
+        "operationId": "delete_deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -20662,26 +20611,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20728,8 +20661,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete a deploy hook",
-        "x-podnest-planned": true
+        "summary": "Delete a deploy hook. Its address stops working at once",
+        "x-podnest-action": "deploy_hooks.delete",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/deploys": {
