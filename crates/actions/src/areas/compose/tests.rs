@@ -380,3 +380,46 @@ fn a_folder_inside_one_that_may_be_written_is_refused() {
         check(fine).unwrap();
     }
 }
+
+#[test]
+fn the_larger_of_two_versions_counts() {
+    let of = |total_memory_mb, total_cpu_milli| StackSettings {
+        total_memory_mb,
+        total_cpu_milli,
+        ..Default::default()
+    };
+    let both = |mut new: StackSettings, live: StackSettings| {
+        new.count_at_least(&live);
+        (new.total_memory_mb, new.total_cpu_milli)
+    };
+    assert_eq!(both(of(Some(1), Some(5)), of(Some(9), Some(2))), (Some(9), Some(5)));
+    // No processor limit is more than any limit.
+    assert_eq!(both(of(Some(1), None), of(Some(9), Some(2))), (Some(9), None));
+    assert_eq!(both(of(Some(1), Some(5)), of(Some(9), None)), (Some(9), None));
+    // Nothing is known of a new file from Git.
+    assert_eq!(both(of(None, None), of(Some(9), Some(2))), (Some(9), Some(2)));
+    assert_eq!(both(of(Some(1), Some(5)), of(None, None)), (Some(1), Some(5)));
+}
+
+/// Whoever takes code through a connection can read that code.
+#[tokio::test]
+async fn a_git_connection_needs_the_right_to_use_it() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.connection_id = Some("con_1".into());
+        source.repo = Some("shop/secret".into());
+        let names = |needs: Vec<(String, Target)>| {
+            needs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        let mut stack = Stack::new("");
+        stack.server_folders = vec!["/mnt/films".into()];
+        let create = CreateCompose { source: Some(source.clone()), ..shop.create(stack) };
+        let mut change = ChangeCompose::new(shop.made().await);
+        change.source = Some(source);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        assert_eq!(names(create.needs(&tx).await.unwrap()), ["connections.read", "servers.mount"]);
+        assert_eq!(names(change.needs(&tx).await.unwrap()), ["connections.read"]);
+    })
+    .await;
+}

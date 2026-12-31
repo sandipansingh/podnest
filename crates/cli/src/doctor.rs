@@ -1,9 +1,12 @@
 //! `podnest doctor`: finds problems with the server, and fixes what Podnest can fix by itself.
 
+use std::time::Duration;
+
 use anyhow::Result;
 use clap::Args;
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::time::{Instant, sleep};
 
 use crate::{
     api::{Client, has_code, part},
@@ -41,7 +44,13 @@ struct Finding {
     fix: Option<String>,
     #[serde(default)]
     can_fix: bool,
+    #[serde(default)]
+    fixing: bool,
 }
+
+const ASK_AGAIN: Duration = Duration::from_secs(1);
+/// Deleting a large build cache takes a while.
+const LONGEST_FIX: Duration = Duration::from_secs(15 * 60);
 
 pub async fn doctor(args: Doctor) -> Result<u8> {
     let client = target::client()?;
@@ -50,6 +59,7 @@ pub async fn doctor(args: Doctor) -> Result<u8> {
         None => {}
         Some(mut found) => {
             if args.fix && fix(&client, &found, args.yes).await? {
+                wait(&client).await;
                 say("\nLooking again …");
                 found = findings(&client).await?.unwrap_or_default();
             }
@@ -124,7 +134,21 @@ async fn findings(client: &Client) -> Result<Option<Vec<Finding>>> {
     Ok(Some(found))
 }
 
-/// Whether anything was changed.
+/// Until the server has finished all fixes. It is no problem if it does not answer for a moment.
+async fn wait(client: &Client) {
+    let start = Instant::now();
+    while start.elapsed() < LONGEST_FIX {
+        if let Ok(found) = client.get::<Vec<Finding>>("/system/doctor").await
+            && !found.iter().any(|one| one.fixing)
+        {
+            return;
+        }
+        sleep(ASK_AGAIN).await;
+    }
+    say("  - This takes long. The server goes on with it, so look again later.");
+}
+
+/// Whether the server started to fix anything.
 async fn fix(client: &Client, found: &[Finding], yes: bool) -> Result<bool> {
     let mut changed = false;
     for one in found.iter().filter(|one| !one.ok && one.can_fix) {
@@ -137,7 +161,7 @@ async fn fix(client: &Client, found: &[Finding], yes: bool) -> Result<bool> {
         match done {
             Ok(_) => {
                 changed = true;
-                good(&format!("Done: {what}"));
+                say("  - The server works on it.");
             }
             // The other fixes may still work.
             Err(error) => bad(&error.to_string()),

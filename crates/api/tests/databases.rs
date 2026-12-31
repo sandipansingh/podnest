@@ -18,6 +18,7 @@ use podnest_api::guard;
 use podnest_db::{
     Db,
     entities::*,
+    kinds::JobState,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -72,6 +73,9 @@ async fn the_connection_shows_everything_but_the_password() {
                 "port": 5432,
                 "public_host": null,
                 "public_port": null,
+                "tls": false,
+                "tls_only": false,
+                "certificate": null,
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
             })
         );
@@ -95,7 +99,10 @@ async fn only_a_random_password_is_shown_and_only_once() {
 
         let done = web.call(&admin, &line, json!({})).await.is(200);
         assert_eq!(done["id"], json!(id));
-        assert_eq!(done["password"].as_str().unwrap().len(), 48);
+        let password = done["password"].as_str().unwrap();
+        assert_eq!(password.len(), 48);
+        let url = format!("postgres://app:{password}@shop-db:5432/app");
+        assert_eq!(done["connection_url"], json!(url));
 
         // Taking it back must not show the older one.
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
@@ -147,6 +154,28 @@ async fn a_database_is_a_service() {
         assert_eq!(service["kind"], "database");
         assert_eq!(service["settings"]["memory_mb"], 512);
         assert_eq!(service["url"], Value::Null);
+        let shown = |state: &str, problem: Value| {
+            json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17",
+                "state": state, "problem": problem })
+        };
+        assert_eq!(service["database"], shown("starting", Value::Null));
+        let end = async |state, error: Option<&str>| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let all = jobs::Entity::find().all(&*tx).await.unwrap();
+            for job in all.into_iter().filter(|job| job.group_key.as_deref() == Some(id)) {
+                let mut job = job.into_active_model();
+                job.state = Set(state);
+                job.error = Set(error.map(Into::into));
+                job.update(&*tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+        };
+        end(JobState::Failed, Some("It ran out of memory.")).await;
+        let failed = shown("failed", json!("It ran out of memory."));
+        assert_eq!(read().await.is(200)["database"], failed);
+        end(JobState::Done, None).await;
+        let list = web.call(&owner, "GET /services", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["database"], shown("running", Value::Null));
         let connection = format!("GET /databases/{id}/connection");
         let connection = web.call(&owner, &connection, Value::Null).await.is(200);
         assert_eq!(connection["url_without_password"], "postgres://app:PASSWORD@shop-db:5432/shop");
@@ -163,7 +192,9 @@ async fn a_database_is_a_service() {
 
         web.call(&owner, &line("POST", "/restart"), Value::Null).await.is(200);
         web.call(&owner, &line("POST", "/stop"), Value::Null).await.is(200);
-        assert_eq!(read().await.is(200)["settings"]["stopped"], true);
+        let service = read().await.is(200);
+        assert_eq!(service["settings"]["stopped"], true);
+        assert_eq!(service["database"]["state"], "stopped");
         web.call(&owner, &line("POST", "/restart"), Value::Null).await.fails(409, "conflict");
         web.call(&owner, &line("POST", "/start"), Value::Null).await.is(200);
 
@@ -459,6 +490,80 @@ async fn a_tunnel_says_why_it_cannot_connect() {
         assert_eq!(status, 409, "{text}");
         assert!(text.contains("This database is not running."), "{text}");
         assert!(opened(&web).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("POST /databases/{id}/public-access");
+        web.call(&owner, &line, json!({ "enabled": true, "port": 80 })).await.fails(400, "invalid");
+        let answer = web.call(&owner, &line, json!({ "enabled": true, "port": 15432 })).await;
+        assert!(!answer.text.contains("PRIVATE KEY"));
+        answer.is(200);
+        let connection = format!("GET /databases/{id}/connection");
+        let open = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!(open["public_port"], 15432);
+        let certificate = open["certificate"].as_str().unwrap();
+        assert!(certificate.contains("BEGIN CERTIFICATE") && !certificate.contains("PRIVATE"));
+
+        web.call(&owner, &line, json!({ "enabled": false })).await.is(200);
+        let closed = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!((&closed["public_port"], &closed["certificate"]), (&Value::Null, &Value::Null));
+
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_form_knows_every_kind_of_database() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let member = web.session(&team.member).await;
+        let all = web.call(&member, "GET /databases/engines", Value::Null).await.is(200);
+        let kind = |id: &str| {
+            let all = all["items"].as_array().unwrap();
+            all.iter().find(|kind| kind["id"] == id).unwrap().clone()
+        };
+        let postgres = kind("postgres");
+        assert_eq!(postgres["name"], "PostgreSQL");
+        assert!(postgres["versions"][0].is_string());
+        for field in ["tls", "has_username", "has_database_name"] {
+            assert_eq!(postgres[field], true, "{field}");
+        }
+        assert_eq!((&kind("dragonfly")["least_memory_mb"]), &json!(320));
+        assert_eq!(kind("libsql")["has_username"], false);
+        assert_eq!(
+            (&postgres["tls_only"], &kind("redis")["tls_only"]),
+            (&json!(false), &json!(true))
+        );
+        assert_eq!(kind("redis")["has_database_name"], false);
+        web.call("", "GET /databases/engines", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+/// Its address holds a token that only the server can make, so it is shown once.
+#[tokio::test]
+async fn a_database_with_a_token_shows_its_address_once() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let own = json!({ "engine": "libsql", "password": "correct horse" });
+        let new = json!({ "kind": "database", "name": "Edge", "database": own });
+        let made = new_service(&web, &owner, &team, new).await;
+        assert!(!made.text.contains("correct horse"));
+        let made = made.is(200);
+        let url = made["connection_url"].as_str().unwrap();
+        assert!(url.starts_with("http://edge:8080/?authToken="), "{url}");
+        let line = format!("GET /databases/{}/connection", made["id"].as_str().unwrap());
+        let shown = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(shown["url_without_password"], "http://edge:8080/");
     })
     .await;
 }

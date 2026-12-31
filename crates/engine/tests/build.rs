@@ -465,16 +465,17 @@ fn builds_with_a_local_railpack() {
     run(async {
         let program = std::env::var("PODNEST_TEST_RAILPACK").unwrap();
         let mut bench = Bench::new(IDLE);
+        // First, because the container is made for one image of Railpack.
+        let image = "localhost:5000/railpack:test";
+        bench.builder.railpack_image = image.into();
         bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
 
         let _registry = Registry::beside(&bench);
-        let image = "localhost:5000/railpack:test";
         let dir = with_dockerfile(
             "FROM node:22-slim\nCOPY railpack /railpack\nENTRYPOINT [\"/railpack\", \"frontend\"]\n",
         );
         fs::copy(program, dir.path().join("railpack")).unwrap();
         push(&bench, dir.path(), image);
-        bench.builder.railpack_image = image.into();
 
         let mut request = bench.request(&app("own-steps"), Method::Auto);
         request.env = values();
@@ -536,14 +537,12 @@ async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
         return (bench, None);
     };
     bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
-    let config = tempfile::NamedTempFile::new().unwrap();
-    fs::write(
-        config.path(),
-        "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
+    let own = docker_text(&["exec", &bench.name, "cat", "/etc/buildkit/buildkitd.toml"]);
+    let mirrors = "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
          [registry.\"docker.io\"]\nmirrors = [\"localhost:5000\"]\n\
-         [registry.\"localhost:5000\"]\nhttp = true\n",
-    )
-    .unwrap();
+         [registry.\"localhost:5000\"]\nhttp = true\n";
+    let config = tempfile::NamedTempFile::new().unwrap();
+    fs::write(config.path(), format!("{own}\n{mirrors}")).unwrap();
     let to = format!("{}:/etc/buildkit/buildkitd.toml", bench.name);
     docker_ok(&["cp", config.path().to_str().unwrap(), &to]);
     docker_ok(&["restart", &bench.name]);
@@ -774,6 +773,121 @@ fn a_build_left_over_from_a_crash_is_stopped() {
         assert!(!bench.running());
         // Without a container there is nothing to do.
         Builder::new("podnest-test-none", IDLE).unwrap().stop_leftovers().await.unwrap();
+    });
+}
+
+/// An older Podnest made it on Docker's own network, where the firewall does not hold.
+#[test]
+fn the_builder_moves_to_its_own_network() {
+    run(async {
+        let bench = Bench::new(IDLE);
+        let network = || {
+            let format = "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}";
+            docker_text(&["inspect", "-f", format, &bench.name])
+        };
+        let request = bench.request(&app("dockerfile"), Method::Auto);
+        bench.build_ok(&request).await;
+        assert_eq!(network(), "podnest-builds");
+        let image = docker_text(&["inspect", "-f", "{{.Config.Image}}", &bench.name]);
+        docker_ok(&["rm", "-f", &bench.name]);
+        docker_ok(&["create", "--name", &bench.name, &image]);
+        let next = Builder::new(&bench.name, IDLE).unwrap();
+        let (log, _lines) = mpsc::channel(1000);
+        let host = TestHost { free_bytes: 50 * GB };
+        next.build(&host, &request, log, CancellationToken::new()).await.unwrap();
+        assert_eq!(network(), "podnest-builds");
+    });
+}
+
+#[test]
+fn a_build_that_tries_a_private_address_is_explained() {
+    run(async {
+        let bench = Bench::shared();
+        for line in [
+            "echo 'connect ETIMEDOUT 10.0.0.5:4873' >&2; exit 1",
+            "echo 'wget: download timed out' >&2; false http://10.0.0.5/",
+        ] {
+            let source = with_dockerfile(&format!("FROM busybox:1.37\nRUN {line}\n"));
+            let (built, _) = bench.build(&bench.request(source.path(), Method::Auto)).await;
+            let message = message(built);
+            assert!(message.contains("10.0.0.5") && message.contains("private"), "{message}");
+        }
+    });
+}
+
+/// As if `engine` stopped between making the container and writing its settings.
+#[test]
+fn a_builder_without_its_settings_gets_them() {
+    run(async {
+        let bench = Bench::new(IDLE);
+        bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+        let get = |what: &str| docker_text(&["inspect", "-f", what, &bench.name]);
+        let image = get("{{.Config.Image}}");
+        let settings = get(r#"{{index .Config.Labels "dev.podnest.settings"}}"#);
+        docker_ok(&["rm", "-f", &bench.name]);
+        // The text that Docker prints has lost the last line break of the label.
+        let label = format!("dev.podnest.settings={settings}\n");
+        let network = "--network=podnest-builds";
+        docker_ok(&[
+            "create",
+            "--name",
+            &bench.name,
+            "--privileged",
+            network,
+            "--label",
+            &label,
+            &image,
+        ]);
+        let made = get("{{.Id}}");
+
+        let next = Builder::new(&bench.name, IDLE).unwrap();
+        let source = with_dockerfile("# syntax=busybox:1.37\nFROM busybox:1.37\n");
+        let (log, _lines) = mpsc::channel(1000);
+        let host = TestHost { free_bytes: 50 * GB };
+        let request = bench.request(source.path(), Method::Auto);
+        let built = next.build(&host, &request, log, CancellationToken::new()).await;
+        let message = message(built);
+        assert!(message.contains("# syntax"), "{message}");
+        assert_eq!(get("{{.Id}}"), made, "this test needs the container it made");
+    });
+}
+
+/// A reader decides by itself which cache folders a step gets.
+#[test]
+fn only_the_official_reader_reads_a_dockerfile() {
+    run(async {
+        let bench = Bench::shared();
+        let with = async |syntax: &str| {
+            let source = with_dockerfile(&format!("# syntax={syntax}\nFROM busybox:1.37\n"));
+            bench.build(&bench.request(source.path(), Method::Auto)).await.0
+        };
+        with("docker/dockerfile:1").await.unwrap();
+        for other in ["busybox:1.37", "docker/dockerfile-upstream", "ghcr.io/docker/dockerfile"] {
+            let message = message(with(other).await);
+            assert!(message.contains("# syntax"), "{other}: {message}");
+        }
+    });
+}
+
+#[test]
+fn an_app_cannot_name_the_cache_folder_of_another() {
+    run(async {
+        let bench = Bench::shared();
+        let mount = |id: &str, run: &str| {
+            let line = format!("RUN --mount=type=cache,id={id},target=/cache {run}");
+            with_dockerfile(&format!("FROM busybox:1.37\n{line}\n"))
+        };
+        let first = mount("npm", "echo secret > /cache/file");
+        let first = bench.request(first.path(), Method::Auto);
+        bench.build_ok(&first).await;
+        let app = first.image.split(':').next().unwrap();
+        // Were its name easy to guess, any reader that Podnest lets in by mistake could use it.
+        let folders = docker_text(&["exec", &bench.name, "buildctl", "du", "--verbose"]);
+        assert!(folders.contains("exec.cachemount") && !folders.contains(app), "{folders}");
+        for id in ["npm".to_owned(), format!("{app}/npm"), format!("../{app}/npm")] {
+            let other = mount(&id, "test ! -e /cache/file");
+            bench.build_ok(&bench.request(other.path(), Method::Auto)).await;
+        }
     });
 }
 
