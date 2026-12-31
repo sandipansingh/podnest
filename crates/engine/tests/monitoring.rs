@@ -7,10 +7,11 @@ use std::{sync::atomic::Ordering, time::Duration};
 use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::notifications;
 use podnest_db::{
-    entities::{alerts, domains, environments, jobs, projects, services, uptime_checks},
+    entities::{alerts, domains, environments, jobs, projects, services, settings, uptime_checks},
     kinds::AlertState,
     sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
+    values::Json,
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use serde_json::json;
@@ -280,6 +281,39 @@ async fn an_app_that_is_known_to_crash_is_not_also_reported_as_down() {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        install.minute().await;
+        assert_eq!(install.work().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_site_in_maintenance_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 503).await;
+        let tx = install.db.begin_write().await.unwrap();
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set("set_rules".into()),
+            key: Set(format!("site_rules:{}", install.service_id)),
+            value: Set(Some(Json(json!({
+                "maintenance": true, "pages": {}, "allow_ips": [], "block_ips": [],
+                "headers": {}, "login": null
+            })))),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+
+        let tx = install.db.begin_write().await.unwrap();
+        settings::Entity::delete_by_id("set_rules").exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
         install.minute().await;
         assert_eq!(install.work().await, 1);
     })

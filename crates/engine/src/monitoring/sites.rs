@@ -7,7 +7,10 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
-use podnest_actions::{areas::gate, instance_team};
+use podnest_actions::{
+    areas::{gate, site_rules},
+    instance_team,
+};
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
     entities::{
@@ -50,9 +53,9 @@ struct Site {
     /// Podnest asks from inside the server, past its firewall. So an address that a person of
     /// another team typed is not asked in a private network.
     first_team: bool,
-    /// With a login gate, visitors who are not signed in only see the way to the sign-in, also when
+    /// A login gate, a password or an IP rule answers visitors who may not come in itself, also when
     /// the app behind it is broken. So the app itself is asked too.
-    behind_gate: Option<Inside>,
+    behind_guard: Option<Inside>,
 }
 
 /// Where an app answers inside its network.
@@ -168,8 +171,22 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .into_iter()
         .collect();
     let owner = instance_team(db).await?;
-    let gated = gate::all_on(db).await?;
-    let live = services.iter().filter(|service| gated.contains(&service.id));
+    let mut guarded: HashSet<String> = gate::all_on(db).await?.into_iter().collect();
+    let mut open = Vec::new();
+    for service in services {
+        let rules = site_rules::read(db, &service.id).await?;
+        // It answers with an error on purpose.
+        if rules.maintenance {
+            continue;
+        }
+        let ips = !rules.allow_ips.is_empty() || !rules.block_ips.is_empty();
+        if ips || rules.login.is_some() {
+            guarded.insert(service.id.clone());
+        }
+        open.push(service);
+    }
+    let services = open;
+    let live = services.iter().filter(|service| guarded.contains(&service.id));
     let live: Vec<_> = live.filter_map(|service| service.live_deploy_id.clone()).collect();
     let deploys = deploys::Entity::find().filter(deploys::Column::Id.is_in(live)).all(db).await?;
     let mut deploys: HashMap<_, _> =
@@ -192,12 +209,12 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         };
         let url = format!("{scheme}://{host}{path}");
         let deploy = service.live_deploy_id.as_ref().and_then(|id| deploys.remove(id));
-        let behind_gate = deploy.filter(|_| is_app).map(|deploy| Inside {
+        let behind_guard = deploy.filter(|_| is_app).map(|deploy| Inside {
             port: port.and_then(|port| port.try_into().ok()).unwrap_or(deploy::port(&deploy)),
             container: deploy.id,
             path,
         });
-        Some(Site { team_id: team_id.clone(), url, first_team, behind_gate, service })
+        Some(Site { team_id: team_id.clone(), url, first_team, behind_guard, service })
     };
     Ok(services.into_iter().filter_map(site).collect())
 }
@@ -239,7 +256,7 @@ async fn ask(watch: &Watch<'_>, inside: &Semaphore, client: &Client, site: Site)
             Some("cannot be reached".to_owned())
         }
     };
-    let problem = match (&problem, &site.behind_gate) {
+    let problem = match (&problem, &site.behind_guard) {
         (None, Some(app)) => {
             let _turn = inside.acquire().await.internal();
             ask_inside(watch, &site.service.server_id, app).await
@@ -281,15 +298,18 @@ timeout 10 wget -S -O /dev/null "http://$ip:$1$2" 2>&1 |
   sed -n 's|^ *HTTP/[0-9.]* \([0-9][0-9]*\).*|\1|p' | head -n 1
 "#;
 
-/// What is wrong with an app behind a login gate. If Docker cannot tell, nothing is: a lost server
-/// has an alert of its own.
+/// What is wrong with an app that not everyone may visit. If Docker cannot tell, nothing is: a lost
+/// server has an alert of its own.
 async fn ask_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Option<String> {
     let error = match timeout(INSIDE_TIMEOUT, answer_inside(watch, server_id, app)).await {
         Ok(Ok(problem)) => return problem,
         Ok(Err(error)) => error.to_string(),
         Err(_) => "it takes too long".to_owned(),
     };
-    tracing::warn!("the app {} could not be asked behind its login gate: {error}", app.container);
+    tracing::warn!(
+        "the app {} could not be asked behind its login or IP rules: {error}",
+        app.container
+    );
     None
 }
 
@@ -303,7 +323,7 @@ async fn answer_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Resu
     Ok(match String::from_utf8_lossy(&output.out).trim().parse::<u16>() {
         Ok(status) if status >= 500 => Some(format!("answers with the error {status}")),
         Ok(_) => None,
-        Err(_) => Some("does not answer behind its login gate".to_owned()),
+        Err(_) => Some("does not answer behind its login or IP rules".to_owned()),
     })
 }
 
