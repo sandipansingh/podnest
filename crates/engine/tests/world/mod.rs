@@ -22,7 +22,7 @@ use std::{
 use podnest_actions::{
     Action, Cx, LOCAL_SERVER, Outcome,
     areas::{
-        deploys::CreateDeploy,
+        deploys::{CreateDeploy, UploadDeploy, upload_file},
         env_vars::{ChangeEnvVar, CreateEnvVar},
         projects::CreateProject,
         services::{ChangeService, CreateService, SourceSpec},
@@ -80,7 +80,9 @@ impl Bench {
         static SHARED: Mutex<Weak<Bench>> = Mutex::new(Weak::new());
         let mut shared = SHARED.lock().unwrap();
         shared.upgrade().unwrap_or_else(|| {
-            let name = new_id("podnest-test-buildkit");
+            // A builder that was prepared by hand, for networks with their own certificate.
+            let own = std::env::var("PODNEST_TEST_BUILDER").ok();
+            let name = own.unwrap_or_else(|| new_id("podnest-test-buildkit"));
             let builder = Builder::new(&name, IDLE).unwrap();
             let bench = Arc::new(Self(name, Arc::new(builder)));
             *shared = Arc::downgrade(&bench);
@@ -91,6 +93,9 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        if std::env::var("PODNEST_TEST_BUILDER").is_ok() {
+            return;
+        }
         let _ = Command::new("docker").args(["rm", "-f", "-v", &self.0]).output();
         let _ = Command::new("docker").args(["volume", "rm", &self.0]).output();
     }
@@ -217,18 +222,29 @@ impl World {
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
         let repo = format!("http://{}/{name}/.git", self.git);
-        App { folder, ..self.app_from(server_id, name, SourceKind::Git, &repo).await }
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, Some(&repo)).await }
     }
 
     /// An app from a ready-made image.
     pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
-        self.app_from(LOCAL_SERVER, name, SourceKind::Image, image).await
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, Some(image)).await
     }
 
-    async fn app_from(&self, server_id: &str, name: &str, kind: SourceKind, from: &str) -> App<'_> {
+    /// An app that gets its files from a computer.
+    pub async fn upload_app(&self, name: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Upload, None).await
+    }
+
+    async fn app_from(
+        &self,
+        server_id: &str,
+        name: &str,
+        kind: SourceKind,
+        repo: Option<&str>,
+    ) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
         let mut source = SourceSpec::of(kind);
-        source.repo = Some(from.into());
+        source.repo = repo.map(Into::into);
         new.source = Some(source);
         new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
@@ -295,19 +311,25 @@ impl World {
 
     /// A request that is not sent yet. It does not follow redirects.
     pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
+        let (browser, site) = self.browser(host).unwrap();
+        browser.request(method.parse().unwrap(), format!("{site}{path}"))
+    }
+
+    /// A browser that knows where this site is, and the start of its address.
+    pub fn browser(&self, host: &str) -> Result<(reqwest::Client, String), reqwest::Error> {
         let port = docker(&["port", &self.caddy(), "443/tcp"]);
-        let address = port.lines().next().unwrap().parse().unwrap();
+        let address: std::net::SocketAddr = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
             .tls_info(true)
+            // The version of HTTP that loses requests most easily.
+            .http1_only()
             .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap();
-        let url = format!("https://{host}:{}{path}", address.port());
-        client.request(method.parse().unwrap(), url)
+            .build()?;
+        Ok((client, format!("https://{host}:{}", address.port())))
     }
 }
 
@@ -375,6 +397,18 @@ impl App<'_> {
     async fn queue_commit(&self, commit: Option<String>) -> String {
         self.world.remember_images(&self.id);
         self.world.act(CreateDeploy::new(&self.id, commit)).await.id
+    }
+
+    /// Deploys this archive, as `web` does after it has received one.
+    pub async fn upload(&self, archive: &[u8]) -> deploys::Model {
+        let action = UploadDeploy::new(&self.id);
+        let file = upload_file(&self.world.config.data_dir, &self.id, action.id());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, archive).unwrap();
+        fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
+        let id = self.world.act(action).await.id;
+        self.world.finish().await;
+        self.world.deploy(&id).await
     }
 
     pub async fn deploy_commit(&self, commit: &str) -> deploys::Model {
