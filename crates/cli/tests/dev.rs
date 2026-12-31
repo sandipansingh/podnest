@@ -16,6 +16,14 @@ fn var(name: &str, value: Option<&str>, scope: &str) -> Value {
 }
 
 async fn server(kind: &str, vars: Value) -> Server {
+    let postgres = json!({
+        "engine": "postgres", "version": "17", "username": "shop", "database_name": "shop",
+        "host": "main-db", "port": 5432, "url_without_password": "postgres://shop@main-db:5432/shop"
+    });
+    server_with(kind, vars, postgres).await
+}
+
+async fn server_with(kind: &str, vars: Value, connection: Value) -> Server {
     let server = Server::start().await;
     let mut service = app("svc_1", "shop");
     service["settings"]["port"] = json!(4000);
@@ -29,14 +37,7 @@ async fn server(kind: &str, vars: Value) -> Server {
         json!({ "id": "env_1", "project_id": "prj_1", "name": kind, "kind": kind }),
     );
     server.list("GET /services/svc_1/env-vars", vars);
-    server.on(
-        "GET /databases/svc_db/connection",
-        200,
-        json!({
-            "engine": "postgres", "version": "17", "username": "shop", "database_name": "shop",
-            "host": "main-db", "port": 5432, "url_without_password": "postgres://shop@main-db:5432/shop"
-        }),
-    );
+    server.on("GET /databases/svc_db/connection", 200, connection);
     server
 }
 
@@ -80,6 +81,31 @@ async fn the_database_is_reached_through_the_tunnel() {
     let out = server.run(folder.path(), &["dev", "--", "bash", "-c", ask]).await.ok();
     assert!(out.contains("postgres://shop:pw@127.0.0.1:"), "{out}");
     assert!(out.contains("pong from the database"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_that_is_a_file_gets_no_tunnel() {
+    let vars = json!([
+        var("DATABASE_URL", Some("sqlite:///data/app.db"), "service"),
+        var("SMTP_HOST", Some(""), "service"),
+    ]);
+    let sqlite = json!({
+        "engine": "sqlite", "version": "3", "username": null, "database_name": "app",
+        "host": "", "port": 0, "url_without_password": "", "is_file": true,
+        "folders": [{ "service_id": "svc_1", "file": "/data/app.db" }]
+    });
+    let server = server_with("production", vars, sqlite).await;
+    let folder = tempfile::tempdir().unwrap();
+    link(&server, folder.path());
+    let show = r#"echo "[$DATABASE_URL] [$SMTP_HOST]""#;
+    let ran = server.run(folder.path(), &["dev", "--", "sh", "-c", show]).await;
+    assert!(
+        ran.err.contains("main-db is a file, so there is no tunnel")
+            && ran.err.contains("/data/app.db"),
+        "{}",
+        ran.err
+    );
+    assert!(ran.ok().contains("[sqlite:///data/app.db] []"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
