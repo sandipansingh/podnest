@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Everything here is under **Your account**.
+Everything here is under **Your account**, at the bottom of the menu.
 
 ## Password
 
@@ -13,7 +13,7 @@ A password has at least 10 characters. Changing it signs you out everywhere else
 
 ## Two-factor codes
 
-Choose **Switch two-factor codes on** and scan the QR code with an authenticator app on your phone.
+Under **Two-factor codes**, choose **Switch on** and scan the QR code with an authenticator app on your phone.
 After your password, Podnest then asks for a code. You also get 10 recovery codes for a lost phone.
 Keep them somewhere safe.
 
