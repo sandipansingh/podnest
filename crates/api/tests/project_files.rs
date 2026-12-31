@@ -43,6 +43,9 @@ async fn an_exported_project_can_be_imported() {
             "command": "node bills.js", "limit_minutes": 5 });
         web.call(&owner, &format!("POST /services/{app}/crons"), new).await.is(200);
 
+        let new = json!({ "name": "uploads", "mount_path": "/app/uploads" });
+        web.call(&owner, &format!("POST /services/{app}/volumes"), new).await.is(200);
+
         let line = format!("GET /projects/{project}/export");
         let mut file = web.call(&owner, &line, Value::Null).await.is(200);
         let text = file.to_string();
@@ -93,6 +96,7 @@ async fn an_exported_project_can_be_imported() {
         assert_eq!(services[0]["login_gate"], true);
         assert_eq!(services[0]["settings"]["memory_mb"], 300);
         assert_eq!(services[0]["cron_jobs"], first["cron_jobs"]);
+        assert_eq!(services[0]["volumes"], json!([{ "name": "uploads", "path": "/app/uploads" }]));
         let line = format!("GET /environments?project_id={second}");
         let list = web.call(&owner, &line, Value::Null).await.is(200);
         let line =
