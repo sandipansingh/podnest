@@ -3290,6 +3290,7 @@ dependencies = [
  "podnest-core",
  "podnest-db",
  "podnest-integrations",
+ "podnest-mcp",
  "rcgen",
  "regex",
  "reqwest",
