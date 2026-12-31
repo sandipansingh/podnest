@@ -474,3 +474,81 @@ async fn finishing_saves_the_app_of_github() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = follow(&web, &team, None).await;
+        let owner = web.session(&team.owner).await;
+        let hooks = format!("/services/{service}/deploy-hooks");
+        let new = json!({ "name": "Our CMS" });
+        // Nothing is made for a plan, so there is no address to show.
+        let plan = web.call(&owner, &format!("POST {hooks}?plan=true"), new.clone()).await;
+        assert!(!plan.text.contains("/hooks/deploy/"), "{}", plan.text);
+        let made = web.call(&owner, &format!("POST {hooks}"), new).await.is(200);
+        let url = made["url"].as_str().unwrap();
+        let token = url.strip_prefix("https://deploy.example.com/api/v1/hooks/deploy/").unwrap();
+        assert!(token.len() > 40);
+
+        let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await;
+        assert!(!list.text.contains(token));
+        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null });
+        assert_eq!(list.is(200)["items"], json!([hook]));
+
+        // Two calls at once are one deploy, because the first has not started.
+        let call = format!("POST /hooks/deploy/{token}");
+        for _ in 0..2 {
+            let answer = web.call("", &call, Value::Null).await.is(200);
+            assert_eq!(answer, json!({ "accepted": true }));
+        }
+        let deploys = format!("GET /deploys?service_id={service}");
+        let all = web.call(&owner, &deploys, Value::Null).await.is(200)["items"].clone();
+        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+        assert_eq!((&all[0]["trigger"], &all[0]["commit_sha"]), (&json!("api"), &Value::Null));
+        let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await.is(200);
+        assert!(list["items"][0]["last_used_at"].is_i64());
+
+        let one = format!("DELETE {hooks}/{}", made["id"].as_str().unwrap());
+        let gone = web.call(&owner, &one, Value::Null).await.is(200);
+        let wrong = web.call("", "POST /hooks/deploy/guess", Value::Null).await;
+        let dead = web.call("", &call, Value::Null).await;
+        assert_eq!(dead.text, wrong.text);
+        dead.fails(404, "not_found");
+
+        // Undo brings the same address back.
+        let undo = format!("POST /audit-events/{}/undo", gone["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &undo, Value::Null).await.is(200);
+        web.call("", &call, Value::Null).await.is(200);
+        let history = web.call(&owner, "GET /audit-events", Value::Null).await;
+        assert!(!history.text.contains(token));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deploy_hooks_belong_to_the_people_who_may_change_the_service() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = follow(&web, &team, None).await;
+        let other = Team::add(&web.cx, "other").await;
+        let theirs = follow(&web, &other, None).await;
+        let owner = web.session(&team.owner).await;
+        let line = |service: &str| format!("POST /services/{service}/deploy-hooks");
+        let new = json!({ "name": "CMS" });
+        let made = web.call(&owner, &line(&service), new.clone()).await.is(200);
+        let id = made["id"].as_str().unwrap();
+
+        let member = web.session(&team.member).await;
+        web.call(&member, &line(&service), new.clone()).await.fails(403, "forbidden");
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &line(&service), new.clone()).await.fails(404, "not_found");
+        let list = format!("GET /services/{service}/deploy-hooks");
+        web.call(&stranger, &list, Value::Null).await.fails(404, "not_found");
+        // The hook of one service under the address of another.
+        let delete = format!("DELETE /services/{theirs}/deploy-hooks/{id}");
+        web.call(&stranger, &delete, Value::Null).await.fails(404, "not_found");
+        web.call(&owner, &line(&service), json!({ "name": " " })).await.fails(400, "invalid");
+    })
+    .await;
+}
