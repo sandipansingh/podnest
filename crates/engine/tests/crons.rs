@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::crons::{ChangeCron, CreateCron, CronSpec, DeleteCron, RunCron},
+    areas::crons::{
+        ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron, RunCron,
+        RunServerCron,
+    },
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
@@ -39,7 +42,7 @@ fn hourly(command: &str) -> CronSpec {
 
 impl World {
     async fn cron(&self, service: &str, spec: CronSpec) -> String {
-        self.act(CreateCron::in_service(service, spec)).await.id
+        self.act(CreateCron::new(service, spec)).await.id
     }
 
     /// Goes to this much after the time when the job is due.
@@ -71,6 +74,12 @@ impl World {
 
     async fn run_now(&self, cron: &str) -> cron_runs::Model {
         self.act(RunCron::new(cron)).await;
+        self.finish().await;
+        self.last(cron).await
+    }
+
+    async fn run_on_server_now(&self, cron: &str) -> cron_runs::Model {
+        self.act(RunServerCron::new(cron)).await;
         self.finish().await;
         self.last(cron).await
     }
@@ -269,7 +278,7 @@ fn a_command_is_not_started_again_after_a_restart() {
         let service = app.id.clone();
         let command = "echo x >> /tmp/ran; while ! [ -e /tmp/go ]; do sleep 0.2; done";
         let spec = CronSpec { run_if_missed: true, limit_minutes: 600, ..hourly(command) };
-        let cron = world.act(CreateCron::in_service(&service, spec)).await.id;
+        let cron = world.act(CreateCron::new(&service, spec)).await.id;
         world.start_now(&cron, &live).await;
 
         world.work.kill();
@@ -306,7 +315,7 @@ fn a_command_that_takes_too_long_is_stopped() {
         let service = app.id.clone();
         // It does not want to end, and neither does what it started.
         let command = "trap '' TERM; echo x >> /tmp/ran; sh -c 'sleep 300; true' & sleep 300; wait";
-        let cron = world.act(CreateCron::in_service(&service, hourly(command))).await.id;
+        let cron = world.act(CreateCron::new(&service, hourly(command))).await.id;
         world.start_now(&cron, &live).await;
         assert!(sleeps(&live));
         world.work.kill();
@@ -346,7 +355,7 @@ fn deleting_a_job_stops_its_command() {
         let live = deploy(&app).await;
         let cron = world.cron(&app.id, hourly("echo x >> /tmp/ran; sleep 300")).await;
         world.start_now(&cron, &live).await;
-        world.act(DeleteCron { id: cron }).await;
+        world.act(DeleteCron::new(cron)).await;
         until("the end", || !sleeps(&live)).await;
     });
 }
@@ -487,20 +496,20 @@ fn a_job_runs_on_the_server_itself() {
     run(async {
         let mut world = World::new().await;
         let server = Server::start(&mut world);
-        let on_server = |command: &str| CreateCron::on_server(LOCAL_SERVER, hourly(command));
+        let on_server = |command: &str| CreateServerCron::new(LOCAL_SERVER, hourly(command));
         let command = "hostname; pwd; id -u; echo $HOME >> /tmp/ran; echo bad >&2; exit 4";
         let cron = world.act(on_server(command)).await.id;
-        let run = world.run_now(&cron).await;
+        let run = world.run_on_server_now(&cron).await;
         assert_eq!(run.output.as_deref(), Some("machine\n/root\n0\nbad"), "{run:?}");
         assert_eq!((run.state, run.exit_code), (CronState::Failed, Some(4)));
         assert_eq!(docker(&["exec", &server.0, "cat", "/tmp/ran"]), "/root");
 
         // It ends with its job, and nothing of it is left behind.
         let cron = world.act(on_server("echo x >> /tmp/ran; sleep 300")).await.id;
-        world.act(RunCron::new(&cron)).await;
+        world.act(RunServerCron::new(&cron)).await;
         world.work.look().await.unwrap();
         until("the start", || sleeps(&server.0)).await;
-        world.act(DeleteCron { id: cron }).await;
+        world.act(DeleteServerCron::new(cron)).await;
         until("the end", || !sleeps(&server.0)).await;
         until("the container goes", || {
             docker(&["ps", "-aq", "--filter", "label=dev.podnest.part=on-server"]).is_empty()
@@ -510,7 +519,7 @@ fn a_job_runs_on_the_server_itself() {
         // A server that does not let us in says so, and is not asked again and again.
         docker(&["kill", &server.0]);
         let cron = world.act(on_server("true")).await.id;
-        let run = world.run_now(&cron).await;
+        let run = world.run_on_server_now(&cron).await;
         assert!(run.message.unwrap().contains("cannot run commands"));
     });
 }

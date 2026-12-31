@@ -12,7 +12,10 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{ChangeCron, CreateCron, CronSpec, DeleteCron, RUN, RunCron};
+use super::{
+    ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
+    DeleteServerCron, RUN, RunCron, RunServerCron,
+};
 use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome, Risk,
     areas::{
@@ -71,8 +74,7 @@ async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
 async fn a_new_job_knows_when_it_is_due() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
-        let (made, event) =
-            done(run(&cx, &team.admin, CreateCron::in_service(&service, hourly())).await);
+        let (made, event) = done(run(&cx, &team.admin, CreateCron::new(&service, hourly())).await);
         let cron = find(&cx, &made.id).await.unwrap();
         let hour = 60 * MINUTE;
         assert_eq!(cron.next_at, Some((cx.clock.now_ms() / hour + 1) * hour));
@@ -101,7 +103,7 @@ async fn wrong_input_is_refused() {
             (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
             (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
         ] {
-            let result = run(&cx, &team.owner, CreateCron::in_service(&service, spec)).await;
+            let result = run(&cx, &team.owner, CreateCron::new(&service, spec)).await;
             assert_eq!(field(result), wrong);
         }
 
@@ -112,10 +114,10 @@ async fn wrong_input_is_refused() {
         row.kind = Set(ServiceKind::Compose);
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        let result = run(&cx, &team.owner, CreateCron::in_service(&service, base.clone())).await;
+        let result = run(&cx, &team.owner, CreateCron::new(&service, base.clone())).await;
         assert_eq!(field(result), "part");
         let spec = CronSpec { part: Some("web".into()), ..base };
-        done(run(&cx, &team.owner, CreateCron::in_service(&service, spec)).await);
+        done(run(&cx, &team.owner, CreateCron::new(&service, spec)).await);
     })
     .await;
 }
@@ -124,8 +126,7 @@ async fn wrong_input_is_refused() {
 async fn a_change_can_be_undone_and_moves_the_next_run() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
-        let (made, _) =
-            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
         let before = find(&cx, &made.id).await.unwrap();
 
         let mut change = ChangeCron::new(&made.id);
@@ -155,8 +156,7 @@ async fn a_change_can_be_undone_and_moves_the_next_run() {
 async fn a_person_can_start_it_but_not_twice_at_once() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
-        let (made, _) =
-            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
         let (started, _) = done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
         let all = runs(&cx).await;
         let [first] = &*all else { panic!("{all:?}") };
@@ -183,11 +183,10 @@ async fn a_person_can_start_it_but_not_twice_at_once() {
 async fn deleting_it_stops_its_runs_and_can_be_undone() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
-        let (made, _) =
-            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
         done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
         let before = find(&cx, &made.id).await;
-        let (_, event) = done(run(&cx, &team.owner, DeleteCron { id: made.id.clone() }).await);
+        let (_, event) = done(run(&cx, &team.owner, DeleteCron::new(&made.id)).await);
         assert_eq!(find(&cx, &made.id).await, None);
         assert!(runs(&cx).await.is_empty());
         let all = jobs::Entity::find().all(cx.db.read()).await.unwrap();
@@ -204,7 +203,7 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
     both(|db| async move {
         let (cx, team) = Team::new(db).await;
         let other = Team::add(&cx, "other").await;
-        let new = || CreateCron::on_server(LOCAL_SERVER, hourly());
+        let new = || CreateServerCron::new(LOCAL_SERVER, hourly());
         for who in [&team.admin, &team.member] {
             let refused = run(&cx, who, new()).await;
             assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
@@ -213,14 +212,31 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
 
         let (made, _) = done(run(&cx, &team.owner, new()).await);
-        assert!(run(&cx, &team.admin, RunCron::new(&made.id)).await.is_err());
-        assert!(run(&cx, &team.admin, ChangeCron::new(&made.id)).await.is_err());
-        assert!(run(&cx, &team.admin, DeleteCron { id: made.id.clone() }).await.is_err());
-        done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
+        let id = &made.id;
+        // An Admin may do this in services. Those actions must not reach a job on a server.
+        for refused in [
+            run(&cx, &team.admin, RunCron::new(id)).await,
+            run(&cx, &team.admin, ChangeCron::new(id)).await,
+            run(&cx, &team.admin, DeleteCron::new(id)).await,
+        ] {
+            assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
+        }
+        for refused in [
+            run(&cx, &team.admin, RunServerCron::new(id)).await,
+            run(&cx, &team.admin, ChangeServerCron::new(id)).await,
+            run(&cx, &team.admin, DeleteServerCron::new(id)).await,
+        ] {
+            assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        }
+        done(run(&cx, &team.owner, RunServerCron::new(id)).await);
+        let before = find(&cx, id).await;
+        let (_, event) = done(run(&cx, &team.owner, DeleteServerCron::new(id)).await);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(find(&cx, id).await, before);
         let part = CronSpec { part: Some("web".into()), ..hourly() };
-        let result = run(&cx, &team.owner, CreateCron::on_server(LOCAL_SERVER, part)).await;
+        let result = run(&cx, &team.owner, CreateServerCron::new(LOCAL_SERVER, part)).await;
         assert_eq!(field(result), "part");
-        let result = run(&cx, &team.owner, CreateCron::on_server("srv_none", hourly())).await;
+        let result = run(&cx, &team.owner, CreateServerCron::new("srv_none", hourly())).await;
         assert!(matches!(result, Err(Error::NotFound { .. })));
     })
     .await;
@@ -231,10 +247,9 @@ async fn members_and_other_teams_cannot_change_a_job() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
         let other = Team::add(&cx, "other").await;
-        let refused = run(&cx, &team.member, CreateCron::in_service(&service, hourly())).await;
+        let refused = run(&cx, &team.member, CreateCron::new(&service, hourly())).await;
         assert!(matches!(refused, Err(Error::Forbidden { .. })));
-        let (made, _) =
-            done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
         assert!(matches!(
             run(&cx, &team.member, RunCron::new(&made.id)).await,
             Err(Error::Forbidden { .. })
@@ -260,7 +275,7 @@ async fn an_ai_needs_approval_for_everything_here() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
-        let asked = run(&cx, &ai, CreateCron::in_service(&service, hourly())).await.unwrap();
+        let asked = run(&cx, &ai, CreateCron::new(&service, hourly())).await.unwrap();
         let Outcome::Waiting { change, .. } = asked else { panic!("it ran") };
         assert_eq!(change.after["command"], "npm run mails");
     })

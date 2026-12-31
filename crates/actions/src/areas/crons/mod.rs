@@ -6,6 +6,8 @@ mod schedule;
 #[cfg(test)]
 mod tests;
 
+use std::marker::PhantomData;
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
@@ -30,6 +32,8 @@ pub use schedule::Schedule;
 
 /// The handler of the job in `engine`. Its payload holds the `run_id`.
 pub const RUN: &str = "crons.run";
+/// Changes a job in a service, or runs it.
+pub const IN_SERVICE: &str = "services.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
 /// The states of a run that has not ended.
@@ -133,6 +137,54 @@ impl CronSpec {
     }
 }
 
+/// Makes two actions out of each one below, because a server needs another permission than a service.
+/// Each finds only the jobs of its own kind.
+pub trait Place: Send + Sync + 'static {
+    const PERMISSION: &'static str;
+    const CREATE: &'static str;
+    const CHANGE: &'static str;
+    const DELETE: &'static str;
+    const RUN: &'static str;
+    /// The service and the server that a new job gets.
+    fn ids(id: &str) -> (Option<&str>, Option<&str>);
+    fn has(owner: &Owner) -> bool;
+}
+
+pub struct InService;
+pub struct OnServer;
+
+impl Place for InService {
+    const PERMISSION: &'static str = IN_SERVICE;
+    const CREATE: &'static str = "crons.create";
+    const CHANGE: &'static str = "crons.change";
+    const DELETE: &'static str = "crons.delete";
+    const RUN: &'static str = "crons.run";
+
+    fn ids(id: &str) -> (Option<&str>, Option<&str>) {
+        (Some(id), None)
+    }
+
+    fn has(owner: &Owner) -> bool {
+        matches!(owner, Owner::Service(_))
+    }
+}
+
+impl Place for OnServer {
+    const PERMISSION: &'static str = ON_SERVER;
+    const CREATE: &'static str = "servers.crons.create";
+    const CHANGE: &'static str = "servers.crons.change";
+    const DELETE: &'static str = "servers.crons.delete";
+    const RUN: &'static str = "servers.crons.run";
+
+    fn ids(id: &str) -> (Option<&str>, Option<&str>) {
+        (None, Some(id))
+    }
+
+    fn has(owner: &Owner) -> bool {
+        matches!(owner, Owner::Server { .. })
+    }
+}
+
 /// Where a command runs.
 pub enum Owner {
     Service(Box<Found>),
@@ -186,44 +238,41 @@ impl Owner {
         matches!(self, Self::Service(found)
             if matches!(found.service.kind, ServiceKind::Compose | ServiceKind::Template))
     }
-
-    fn needs(&self, cron_id: &str) -> Vec<(String, Target)> {
-        match self {
-            Self::Service(_) => Vec::new(),
-            Self::Server { .. } => vec![(ON_SERVER.to_owned(), self.target(cron_id))],
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct CreateCron {
+#[serde(bound = "")]
+pub struct CreateAt<P> {
     id: String,
-    service_id: Option<String>,
-    server_id: Option<String>,
+    /// The service or the server.
+    at: String,
     pub spec: CronSpec,
+    #[serde(skip)]
+    place: PhantomData<P>,
 }
 
-impl CreateCron {
-    pub fn in_service(service_id: impl Into<String>, spec: CronSpec) -> Self {
-        Self { id: new_id("cron"), service_id: Some(service_id.into()), server_id: None, spec }
-    }
+pub type CreateCron = CreateAt<InService>;
+/// Its command runs on the server itself, outside of every container.
+pub type CreateServerCron = CreateAt<OnServer>;
 
-    /// Runs on the server itself, outside of every container.
-    pub fn on_server(server_id: impl Into<String>, spec: CronSpec) -> Self {
-        Self { id: new_id("cron"), service_id: None, server_id: Some(server_id.into()), spec }
+impl<P: Place> CreateAt<P> {
+    pub fn new(at: impl Into<String>, spec: CronSpec) -> Self {
+        Self { id: new_id("cron"), at: at.into(), spec, place: PhantomData }
     }
 
     async fn owner(&self, tx: &WriteTx) -> Result<Owner> {
-        Owner::find(&**tx, self.service_id.as_deref(), self.server_id.as_deref()).await
+        let (service_id, server_id) = P::ids(&self.at);
+        Owner::find(&**tx, service_id, server_id).await
     }
 }
 
 register_action!(CreateCron);
+register_action!(CreateServerCron);
 
 #[async_trait]
-impl Action for CreateCron {
-    const NAME: &'static str = "crons.create";
-    const PERMISSION: &'static str = "services.update";
+impl<P: Place> Action for CreateAt<P> {
+    const NAME: &'static str = P::CREATE;
+    const PERMISSION: &'static str = P::PERMISSION;
     /// It decides what runs beside the secrets of an app.
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
@@ -232,24 +281,22 @@ impl Action for CreateCron {
         Ok(self.owner(tx).await?.target(&self.id))
     }
 
-    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(self.owner(tx).await?.needs(&self.id))
-    }
-
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let owner = self.owner(tx).await?;
         let spec = self.spec.check(&owner)?;
-        let after = describe(&spec, self.service_id.as_deref(), self.server_id.as_deref());
+        let (service_id, server_id) = P::ids(&self.at);
+        let after = describe(&spec, service_id, server_id);
         Ok(Change { after, warnings: on_server(&owner), ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let spec = self.spec.check(&self.owner(tx).await?)?;
         let next_at = spec.next(cx.clock.now_ms())?;
+        let (service_id, server_id) = P::ids(&self.at);
         let row = crons::Model {
             id: self.id.clone(),
-            service_id: self.service_id.clone(),
-            server_id: self.server_id.clone(),
+            service_id: service_id.map(str::to_owned),
+            server_id: server_id.map(str::to_owned),
             name: spec.name,
             schedule: spec.schedule,
             time_zone: spec.time_zone,
@@ -264,14 +311,15 @@ impl Action for CreateCron {
         let expects = describe_row(&row);
         crons::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
         let args = json!({ "id": self.id });
-        let undo = Undo::Run { action: DeleteCron::NAME, args, expects };
+        let undo = Undo::Run { action: P::DELETE, args, expects };
         Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
 /// Changes only the fields that are given.
-#[derive(Default, Serialize, Deserialize)]
-pub struct ChangeCron {
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct ChangeAt<P> {
     id: String,
     pub name: Option<String>,
     pub schedule: Option<String>,
@@ -282,11 +330,28 @@ pub struct ChangeCron {
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
     pub enabled: Option<bool>,
+    #[serde(skip)]
+    place: PhantomData<P>,
 }
 
-impl ChangeCron {
+pub type ChangeCron = ChangeAt<InService>;
+pub type ChangeServerCron = ChangeAt<OnServer>;
+
+impl<P: Place> ChangeAt<P> {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), ..Default::default() }
+        Self {
+            id: id.into(),
+            name: None,
+            schedule: None,
+            time_zone: None,
+            command: None,
+            part: None,
+            overlap: None,
+            run_if_missed: None,
+            limit_minutes: None,
+            enabled: None,
+            place: PhantomData,
+        }
     }
 
     fn new_spec(&self, old: CronSpec) -> CronSpec {
@@ -305,25 +370,21 @@ impl ChangeCron {
 }
 
 register_action!(ChangeCron);
+register_action!(ChangeServerCron);
 
 #[async_trait]
-impl Action for ChangeCron {
-    const NAME: &'static str = "crons.change";
-    const PERMISSION: &'static str = "services.update";
+impl<P: Place> Action for ChangeAt<P> {
+    const NAME: &'static str = P::CHANGE;
+    const PERMISSION: &'static str = P::PERMISSION;
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        target(tx, &self.id).await
-    }
-
-    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        needs(tx, &self.id).await
+        Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let row = find(tx, &self.id).await?;
-        let owner = Owner::of(&**tx, &row).await?;
+        let (row, owner) = find::<P>(tx, &self.id).await?;
         let spec = self.new_spec(CronSpec::of(&row)).check(&owner)?;
         Ok(Change {
             before: describe_row(&row),
@@ -333,9 +394,9 @@ impl Action for ChangeCron {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let old = find(tx, &self.id).await?;
+        let (old, owner) = find::<P>(tx, &self.id).await?;
         let before = CronSpec::of(&old);
-        let spec = self.new_spec(before.clone()).check(&Owner::of(&**tx, &old).await?)?;
+        let spec = self.new_spec(before.clone()).check(&owner)?;
         // Another name must not make a run disappear that is due right now.
         let same_times = spec.enabled == before.enabled
             && spec.schedule == before.schedule
@@ -360,25 +421,34 @@ impl Action for ChangeCron {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct DeleteCron {
-    pub id: String,
+#[serde(bound = "")]
+pub struct DeleteAt<P> {
+    id: String,
+    #[serde(skip)]
+    place: PhantomData<P>,
+}
+
+pub type DeleteCron = DeleteAt<InService>;
+pub type DeleteServerCron = DeleteAt<OnServer>;
+
+impl<P: Place> DeleteAt<P> {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into(), place: PhantomData }
+    }
 }
 
 register_action!(DeleteCron);
+register_action!(DeleteServerCron);
 
 #[async_trait]
-impl Action for DeleteCron {
-    const NAME: &'static str = "crons.delete";
-    const PERMISSION: &'static str = "services.update";
+impl<P: Place> Action for DeleteAt<P> {
+    const NAME: &'static str = P::DELETE;
+    const PERMISSION: &'static str = P::PERMISSION;
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        target(tx, &self.id).await
-    }
-
-    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        needs(tx, &self.id).await
+        Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -390,12 +460,12 @@ impl Action for DeleteCron {
         if is_busy(tx, &self.id).await? {
             warnings.push("It is running now, and is stopped.".to_owned());
         }
-        let before = describe_row(&find(tx, &self.id).await?);
+        let before = describe_row(&find::<P>(tx, &self.id).await?.0);
         Ok(Change { before, warnings, ..Default::default() })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let row = find(tx, &self.id).await?;
+        let (row, _) = find::<P>(tx, &self.id).await?;
         // `engine` stops the command when it sees that its job was canceled.
         let open = cron_runs::Entity::find()
             .filter(cron_runs::Column::CronId.eq(&self.id))
@@ -411,46 +481,48 @@ impl Action for DeleteCron {
         crons::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let args = json!({
             "id": row.id,
-            "service_id": row.service_id,
-            "server_id": row.server_id,
+            "at": row.service_id.as_ref().or(row.server_id.as_ref()),
             "spec": CronSpec::of(&row),
         });
-        let undo = Undo::Run { action: CreateCron::NAME, args, expects: Value::Null };
+        let undo = Undo::Run { action: P::CREATE, args, expects: Value::Null };
         Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
 /// Runs a job now, beside its schedule. Also one that is switched off. Gives back the ID of the run.
 #[derive(Serialize, Deserialize)]
-pub struct RunCron {
-    pub id: String,
+#[serde(bound = "")]
+pub struct RunAt<P> {
+    id: String,
+    #[serde(skip)]
+    place: PhantomData<P>,
 }
 
-impl RunCron {
+pub type RunCron = RunAt<InService>;
+pub type RunServerCron = RunAt<OnServer>;
+
+impl<P: Place> RunAt<P> {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into() }
+        Self { id: id.into(), place: PhantomData }
     }
 }
 
 register_action!(RunCron);
+register_action!(RunServerCron);
 
 #[async_trait]
-impl Action for RunCron {
-    const NAME: &'static str = "crons.run";
-    const PERMISSION: &'static str = "services.update";
+impl<P: Place> Action for RunAt<P> {
+    const NAME: &'static str = P::RUN;
+    const PERMISSION: &'static str = P::PERMISSION;
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        target(tx, &self.id).await
-    }
-
-    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        needs(tx, &self.id).await
+        Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let row = find(tx, &self.id).await?;
+        let (row, _) = find::<P>(tx, &self.id).await?;
         if !row.overlap && is_busy(tx, &row.id).await? {
             return Err(Error::conflict("It is running already. Wait until it is done."));
         }
@@ -459,8 +531,7 @@ impl Action for RunCron {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let row = find(tx, &self.id).await?;
-        let owner = Owner::of(&**tx, &row).await?;
+        let (row, owner) = find::<P>(tx, &self.id).await?;
         let now = cx.clock.now_ms();
         let id = enqueue(tx, &row, &owner, CronReason::Manual, now, now).await?;
         let reason = "A command that ran cannot be taken back.".to_owned();
@@ -511,17 +582,12 @@ pub async fn is_busy(tx: &WriteTx, cron_id: &str) -> Result<bool> {
     Ok(open > 0)
 }
 
-async fn find(tx: &WriteTx, id: &str) -> Result<crons::Model> {
+/// A job of the other kind is not found, or the weaker permission would do for a server.
+async fn find<P: Place>(tx: &WriteTx, id: &str) -> Result<(crons::Model, Owner)> {
     let row = crons::Entity::find_by_id(id).one(&**tx).await?;
-    row.ok_or_else(|| Error::not_found(KIND))
-}
-
-async fn target(tx: &WriteTx, id: &str) -> Result<Target> {
-    Ok(Owner::of(&**tx, &find(tx, id).await?).await?.target(id))
-}
-
-async fn needs(tx: &WriteTx, id: &str) -> Result<Vec<(String, Target)>> {
-    Ok(Owner::of(&**tx, &find(tx, id).await?).await?.needs(id))
+    let row = row.ok_or_else(|| Error::not_found(KIND))?;
+    let owner = Owner::of(&**tx, &row).await?;
+    if P::has(&owner) { Ok((row, owner)) } else { Err(Error::not_found(KIND)) }
 }
 
 fn on_server(owner: &Owner) -> Vec<String> {

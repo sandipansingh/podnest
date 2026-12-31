@@ -6,7 +6,10 @@ use axum::{
 };
 use podnest_actions::{
     Ref,
-    areas::crons::{ChangeCron, CreateCron, CronSpec, DeleteCron, ON_SERVER, Owner, RunCron},
+    areas::crons::{
+        ChangeAt, ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
+        DeleteServerCron, InService, ON_SERVER, OnServer, Owner, Place, RunCron, RunServerCron,
+    },
 };
 use podnest_core::Error;
 use podnest_db::{
@@ -36,10 +39,10 @@ pub fn routes() -> Routes {
         .read(routes!(list_on_server))
         .read(routes!(read_on_server))
         .read(routes!(runs_on_server))
-        .change::<CreateCron>(routes!(create_on_server))
-        .change::<ChangeCron>(routes!(change_on_server))
-        .change::<DeleteCron>(routes!(delete_on_server))
-        .change::<RunCron>(routes!(run_on_server))
+        .change::<CreateServerCron>(routes!(create_on_server))
+        .change::<ChangeServerCron>(routes!(change_on_server))
+        .change::<DeleteServerCron>(routes!(delete_on_server))
+        .change::<RunServerCron>(routes!(run_on_server))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -132,8 +135,8 @@ pub struct EditCron {
 }
 
 impl EditCron {
-    fn into_action(self, id: String) -> ChangeCron {
-        let mut action = ChangeCron::new(id);
+    fn into_action<P: Place>(self, id: String) -> ChangeAt<P> {
+        let mut action = ChangeAt::new(id);
         action.name = self.name;
         action.schedule = self.schedule;
         action.time_zone = self.time_zone;
@@ -290,7 +293,7 @@ async fn create_in_service(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewCron>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, CreateCron::in_service(id, new.into())).await
+    caller.change(&state, plan, CreateCron::new(id, new.into())).await
 }
 
 /// Change a scheduled job of a service
@@ -305,7 +308,7 @@ async fn change_in_service(
     Body(edit): Body<EditCron>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Service(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, edit.into_action(id)).await
+    caller.change(&state, plan, edit.into_action::<InService>(id)).await
 }
 
 /// Delete a scheduled job of a service. If it runs now, it is stopped
@@ -319,7 +322,7 @@ async fn delete_in_service(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Service(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, DeleteCron { id }).await
+    caller.change(&state, plan, DeleteCron::new(id)).await
 }
 
 /// Run a scheduled job of a service now. Gives back the ID of the run
@@ -333,7 +336,7 @@ async fn run_in_service(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Service(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, RunCron { id }).await
+    caller.change(&state, plan, RunCron::new(id)).await
 }
 
 /// Scheduled jobs on the server itself. Only for the owner of the first team
@@ -387,7 +390,7 @@ async fn create_on_server(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewCron>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, CreateCron::on_server(id, new.into())).await
+    caller.change(&state, plan, CreateServerCron::new(id, new.into())).await
 }
 
 /// Change a scheduled job on the server itself
@@ -402,7 +405,7 @@ async fn change_on_server(
     Body(edit): Body<EditCron>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Server(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, edit.into_action(id)).await
+    caller.change(&state, plan, edit.into_action::<OnServer>(id)).await
 }
 
 /// Delete a scheduled job on the server itself. If it runs now, it is stopped
@@ -416,7 +419,7 @@ async fn delete_on_server(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Server(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, DeleteCron { id }).await
+    caller.change(&state, plan, DeleteServerCron::new(id)).await
 }
 
 /// Run a scheduled job on the server itself now. Gives back the ID of the run
@@ -430,5 +433,5 @@ async fn run_on_server(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Server(&id).cron(&state, &item).await?.id;
-    caller.change(&state, plan, RunCron { id }).await
+    caller.change(&state, plan, RunServerCron::new(id)).await
 }

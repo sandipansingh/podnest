@@ -15576,8 +15576,8 @@
           }
         },
         "summary": "Run a command on the server itself at fixed times, as root",
-        "x-podnest-action": "crons.create",
-        "x-podnest-permission": "services.update"
+        "x-podnest-action": "servers.crons.create",
+        "x-podnest-permission": "servers.run"
       }
     },
     "/servers/{id}/crons/{item}": {
@@ -15666,8 +15666,8 @@
           }
         },
         "summary": "Delete a scheduled job on the server itself. If it runs now, it is stopped",
-        "x-podnest-action": "crons.delete",
-        "x-podnest-permission": "services.update"
+        "x-podnest-action": "servers.crons.delete",
+        "x-podnest-permission": "servers.run"
       },
       "get": {
         "operationId": "read_server_cron",
@@ -15797,8 +15797,8 @@
           }
         },
         "summary": "Change a scheduled job on the server itself",
-        "x-podnest-action": "crons.change",
-        "x-podnest-permission": "services.update"
+        "x-podnest-action": "servers.crons.change",
+        "x-podnest-permission": "servers.run"
       }
     },
     "/servers/{id}/crons/{item}/run": {
@@ -15887,8 +15887,8 @@
           }
         },
         "summary": "Run a scheduled job on the server itself now. Gives back the ID of the run",
-        "x-podnest-action": "crons.run",
-        "x-podnest-permission": "services.update"
+        "x-podnest-action": "servers.crons.run",
+        "x-podnest-permission": "servers.run"
       }
     },
     "/servers/{id}/crons/{item}/runs": {
