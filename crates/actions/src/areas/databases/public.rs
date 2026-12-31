@@ -36,6 +36,7 @@ struct Access {
 
 impl SetPublicAccess {
     async fn access(&self, tx: &WriteTx, found: &Found) -> Result<Access> {
+        folder::must_be_a_server(&found.database, "opened to the internet")?;
         let engine = input::engine(&found.database.engine)?;
         let (can_tls, tls_only) = (engine.supports_tls(), engine.refuses_plain());
         if !self.enabled {

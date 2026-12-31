@@ -1,8 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "2.8.1",
-  "checked_at": "2026-12-30T23:58:10.252Z",
-  "seconds": 315,
-  "reason": "palworld is starting",
-  "log": "palworld-1  | [2026-12-31 01:57:08] [  0%] Checking for available updates...\npalworld-1  | [2026-12-31 01:57:08] [----] Verifying installation...\npalworld-1  | [2026-12-31 01:57:08] [  0%] Downloading update...\npalworld-1  | [2026-12-31 01:57:08] [  0%] Checking for available updates...\npalworld-1  | UpdateUI: skip show logo\npalworld-1  | [2026-12-31 01:57:08] [----] !!! Fatal Error: Steamcmd needs to be online to update. Please confirm your network connection and try again.\npalworld-1  | src/tier0/threadtools.cpp (3745) : Assertion Failed: Illegal termination of worker thread 'Thread(0x0x57260370/0x0xf7679b'\npalworld-1  | \u001b[1;33mSteamCMD failed, falling back to DepotDownloader\u001b[0m\npalworld-1  | No username given. Using anonymous account with dedicated server subscription.\npalworld-1  | Connecting to Steam3...Connection to Steam failed. Trying again (#1)...\npalworld-1  | Connection to Steam failed. Trying again (#2)...\npalworld-1  | Connection to Steam failed. Trying again (#3)...\npalworld-1  | Connection to Steam failed. Trying again (#4)...\npalworld-1  | Connection to Steam failed. Trying again (#5)...\npalworld-1  | Connection to Steam failed. Trying again (#6)...\npalworld-1  | Connection to Steam failed. Trying again (#7)...\npalworld-1  | Connection to Steam failed. Trying again (#8)...\npalworld-1  | Connection to Steam failed. Trying again (#9)...\npalworld-1  | Connection to Steam failed. Trying again (#10)...\npalworld-1  | Could not connect to Steam after 10 tries\npalworld-1  | Unable to get steam3 credentials.\npalworld-1  | Error: InitializeSteam failed\npalworld-1  | No username given. Using anonymous account with dedicated server subscription.\npalworld-1  | Connecting to Steam3...Connection to Steam failed. Trying again (#1)...\npalworld-1  | Connection to Steam failed. Trying again (#2)...\n"
+  "checked_at": "2026-12-31T09:43:41.405Z",
+  "seconds": 97
 }

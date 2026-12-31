@@ -10,6 +10,7 @@ use podnest_actions::{
 };
 use podnest_core::{Config, Error, Result};
 use podnest_db::Db;
+use podnest_engine::backups;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -31,9 +32,21 @@ pub enum Command {
     /// Switch the Cloudflare Tunnel off. While a lost one is on, the server lets no visitor in,
     /// so nobody could do it in the dashboard.
     TunnelOff,
+    /// Print what brings Podnest back on another server. It opens every backup: keep it secret,
+    /// and not on this server.
+    RecoveryFile,
+    /// Fill this new, empty Podnest from its backups. Reads the recovery file from standard input.
+    /// Stop `web` and `engine` first.
+    RestoreServer,
 }
 
 pub async fn main(config: &Config, command: Command) -> Result<()> {
+    // Before anything opens the database and the key, because it replaces both.
+    if let Command::RestoreServer = command {
+        let file = std::io::read_to_string(std::io::stdin())?;
+        println!("{}", backups::restore_server(config, &file).await?);
+        return Ok(());
+    }
     let cx = crate::cx(config, Db::connect(&config.database_url).await?)?;
     match command {
         Command::ResetPassword { email } => recover::reset_password(&cx, email).await,
@@ -41,6 +54,11 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
         Command::ChangeEmail { old, new } => recover::change_email(&cx, &old, &new).await,
         Command::CopyDatabase => copy_database::run(config, &cx).await,
         Command::TunnelOff => tunnel_off(config, &cx).await,
+        Command::RecoveryFile => {
+            print!("{}", backups::recovery_file(config, &cx).await?);
+            Ok(())
+        }
+        Command::RestoreServer => unreachable!("handled above"),
     }
 }
 

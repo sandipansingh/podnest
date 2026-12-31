@@ -1,13 +1,13 @@
 use podnest_core::Result;
 use podnest_db::{
-    entities::jobs,
-    sea_orm::{EntityTrait, PaginatorTrait},
+    entities::{jobs, members, roles},
+    sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
 };
 use serde_json::json;
 
 use super::*;
-use crate::{Actor, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
+use crate::{Actor, ActorKind, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
 
 const SECOND: &str = "srv_second";
 
@@ -31,15 +31,52 @@ async fn install(db: podnest_db::Db) -> (Cx, Team) {
 }
 
 #[tokio::test]
-async fn podnests_own_server_is_refused_for_now() {
+async fn on_podnests_own_server_an_ai_does_not_even_look_alone() {
     both(|db| async move {
         let (cx, team) = install(db).await;
-        let look = LookAtServer { server_id: LOCAL_SERVER.into(), refresh: false };
-        assert!(refused(run(&cx, &team.owner, look).await).contains("only on other servers"));
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let look = |server_id: &str| LookAtServer { server_id: server_id.into(), refresh: false };
+        assert!(matches!(run(&cx, &ai, look(SECOND)).await.unwrap(), Outcome::Done { .. }));
+        let Outcome::Waiting { change, .. } = run(&cx, &ai, look(LOCAL_SERVER)).await.unwrap()
+        else {
+            panic!("an AI looked alone")
+        };
+        // Whoever approves it must know.
+        assert!(change.warnings[0].contains("full rights"), "{change:?}");
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 1);
+        // A role that an Owner made for looking after the other servers.
+        let tx = cx.db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_servers".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Servers".into()),
+            permissions: Set(Json(json!(["servers.*", "server_safety.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value("role_servers"))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        for other in [&team.admin, &team.member] {
+            assert!(run(&cx, other, look(LOCAL_SERVER)).await.is_err());
+        }
+        preview(&cx, &team.member, look(SECOND)).await.unwrap();
+        run(&cx, &team.owner, look(LOCAL_SERVER)).await.unwrap();
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 2);
+
+        let tx = cx.db.begin_write().await.unwrap();
+        save(&tx, LOCAL_SERVER, &report()).await.unwrap();
+        tx.commit().await.unwrap();
         let step = Step::Guard { on: true };
         let change = ChangeServerSafety { server_id: LOCAL_SERVER.into(), step };
-        assert!(refused(run(&cx, &team.owner, change).await).contains("only on other servers"));
-        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 0);
+        let shown = preview(&cx, &team.owner, change).await.unwrap();
+        assert!(shown.warnings.iter().any(|one| one.contains("full rights")), "{shown:?}");
     })
     .await;
 }

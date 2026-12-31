@@ -160,7 +160,10 @@ test('an installation shows its passwords once', async ({ page, podnest }) => {
   })
   expect(Object.keys((sent[1] as { variables: object }).variables)).toEqual(['SMTP_HOST'])
 
-  await expect(page.getByRole('button', { name: 'Copy all' })).toBeVisible()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copy all of them' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('=made-1')
   await page.getByRole('button', { name: 'I saved them' }).click()
   await expect(page.getByRole('heading', { name: 'Our blog' })).toBeVisible()
   await expect(page.getByText('made-1')).toHaveCount(0)
@@ -202,7 +205,10 @@ test('an installation that did not work can be tried again', async ({ page, podn
 test('a service is stopped after a question, and started again', async ({ page, podnest }) => {
   const { service } = await installed(page, await start(page, podnest))
   await page.route(/\/api\/v1\/services\/svc_1\/(stop|start)$/, (route) => {
-    service.settings = { template: 'blog', stopped: route.request().url().endsWith('/stop') }
+    service.settings = {
+      template: 'blog',
+      stopped: route.request().url().endsWith('/stop'),
+    }
     return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'evt_3' } })
   })
   await page.goto(`${podnest.url}/templates/installed/svc_1`)

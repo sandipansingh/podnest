@@ -2,7 +2,7 @@ import { useParams } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
 import type { SafetyChange, SafetyReport } from '../../api/schema'
-import { Button, Empty, Load, Problem, Screen } from '../../ui'
+import { Button, Load, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
@@ -32,10 +32,7 @@ export default function ServerSafety() {
   return (
     <Screen title={server.data ? `Safety of ${server.data.name}` : 'Server safety'}>
       <Load query={safety}>
-        {({ available, report, working, problem }) => {
-          if (!available) {
-            return <Empty>Planned: for now, this works only on other servers.</Empty>
-          }
+        {({ report, working, problem }) => {
           const busy = working || look.isPending
           return (
             <>

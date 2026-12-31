@@ -12,6 +12,7 @@ pub mod domains;
 mod engine;
 pub mod git;
 mod github_builds;
+pub mod gpu;
 pub mod hide;
 pub mod host;
 pub mod inspect;

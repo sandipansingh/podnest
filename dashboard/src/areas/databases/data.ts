@@ -17,7 +17,7 @@ export type Database = Service & { database: DatabaseOverview }
 
 const limit = 100
 
-/** SQLite is a file and not a server: no address, no password, no limits. */
+/** SQLite is a file and not a server. For lists that do not have `is_file`. */
 export const isFile = (engine: string) => engine === 'sqlite'
 
 /** While something starts, a person waits for it. */
@@ -35,6 +35,21 @@ export const useDatabases = () =>
       return services.filter((service) => service.kind === 'database') as Database[]
     },
     refetchInterval: ({ state }) => pace((state.data ?? []).map((one) => one.database.state)),
+  })
+
+/** The apps that can have the file of a database: next to it, on the same server. */
+export const useApps = ({ environment_id, server_id }: Database) =>
+  useQuery({
+    queryKey: ['get', '/services', 'beside', environment_id, server_id],
+    queryFn: async () => {
+      const services = await readAll(async (after) => {
+        const { data } = await client.GET('/services', {
+          params: { query: { environment_id, limit, after } },
+        })
+        return data!
+      })
+      return services.filter((one) => one.kind === 'app' && one.server_id === server_id)
+    },
   })
 
 export const useDatabase = (id: string) =>

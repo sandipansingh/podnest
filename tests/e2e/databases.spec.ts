@@ -184,43 +184,60 @@ test('the list is searched, and a project opens the form with its place', async 
   expect(added.ok(), await added.text()).toBe(true)
   await page.goto(`${podnest.url}/projects/${project}`)
   await page.getByRole('link', { name: 'staging' }).click()
+  await page.getByRole('button', { name: 'More' }).click()
   await page.getByRole('link', { name: 'New database' }).click()
   await expect(page.getByLabel('Project').locator('option:checked')).toHaveText('Shop / staging')
 })
 
-test('SQLite is a file, so its page has no address, password or limits', async ({
-  page,
-  podnest,
-}) => {
+test('an app gets the file of a SQLite database', async ({ page, podnest }) => {
   await start(page, podnest)
-  await create(page)
-  await expect(page.getByRole('link', { name: 'Open the database' })).toBeVisible()
-  let asked = 0
-  await page.route(/\/connection$/, async (route) => {
-    asked += 1
-    await route.abort()
-  })
-  await page.route(/\/api\/v1\/services(\/svc_\w+)?(\?|$)/, async (route) => {
-    if (route.request().method() !== 'GET') return route.continue()
-    const response = await route.fetch()
-    const json = await response.json()
-    for (const { database } of json.items ?? [json]) {
-      Object.assign(database, { engine: 'sqlite', engine_name: 'SQLite', version: '3' })
-    }
-    return route.fulfill({ response, json })
-  })
-  await page.goto(`${podnest.url}/databases`)
-  await page.getByRole('link', { name: 'Shop DB' }).click()
+  await page.getByRole('link', { name: 'New database' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Orders')
+  await page.getByRole('radio', { name: 'SQLite' }).check({ force: true })
+  await expect(page.getByText('More choices')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Create database' }).click()
+  // It has no secret, so nothing is shown "only once".
+  await expect(page.getByText('Next, give it to an app.')).toBeVisible()
+  await expect(page.getByText('Copy this now')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+
   await expect(page.getByText('SQLite is a file, not a server.')).toBeVisible()
   await expect(page.getByText('podnest dev')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0)
-  await expect(parts(page).getByRole('link')).toHaveText(['Connect', 'Settings'])
+  await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0)
+  await expect(parts(page).getByRole('link', { name: 'Internet access' })).toHaveCount(0)
+
+  const environments = await page.request.get(`${podnest.url}/api/v1/environments`)
+  const app = await page.request.post(`${podnest.url}/api/v1/services`, {
+    data: {
+      environment_id: (await environments.json()).items[0].id,
+      kind: 'app',
+      name: 'Web',
+    },
+  })
+  expect(app.ok(), await app.text()).toBe(true)
+  const question = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Give it to an app' }).click()
+  await question.getByLabel('App', { exact: true }).selectOption('Web')
+  const folder = question.getByLabel('Folder in the app')
+  await folder.fill('/etc')
+  await question.getByRole('button', { name: 'Give it' }).click()
+  await expect(folder).toHaveAttribute('aria-invalid', 'true')
+  await folder.fill('/srv/db')
+  await question.getByRole('button', { name: 'Give it' }).click()
+  await expect(page.getByRole('row', { name: /Web/ })).toContainText('/srv/db/app.db')
+  await expect(page.getByText('with its next deploy or restart')).toBeVisible()
+
+  // The database stays while an app has its file.
   await parts(page).getByRole('link', { name: 'Settings' }).click()
   await expect(page.getByLabel('Memory limit in MB')).toHaveCount(0)
-  // Only the name goes to the server, and no limit.
-  await page.getByLabel('Name', { exact: true }).fill('Notes')
-  const sent = page.waitForRequest((request) => request.method() === 'PATCH')
-  await page.getByRole('button', { name: 'Save' }).click()
-  expect((await sent).postDataJSON()).toEqual({ name: 'Notes' })
-  expect(asked).toBe(0)
+  await page.getByRole('button', { name: 'Delete' }).click()
+  await question.getByRole('button', { name: 'Delete' }).click()
+  await expect(question).toContainText('These apps still have the folder of this database: Web')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+
+  await parts(page).getByRole('link', { name: 'Connect' }).click()
+  await page.getByRole('button', { name: 'Take it away from Web' }).click()
+  await question.getByRole('button', { name: 'Take away' }).click()
+  await expect(page.getByText('No app has this file yet.')).toBeVisible()
 })

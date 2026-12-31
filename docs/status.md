@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **31 December 2026, 12:26 IST (06:56 UTC)**, at `main` 8230a2e7.
+Last refreshed: **31 December 2026, 14:41 IST (09:11 UTC)**, at `main` f0ed4815.
 It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -27,22 +27,26 @@ goes into v1, and is shown as planned until then.
 
 | Area | Works |
 |---|---|
-| Deploys | From a public or private Git repository, a ready image or a local folder (`podnest up`). Railpack or a Dockerfile, a command before going live, settings in `podnest.toml`, file patches, rollback, repair after a restart (16 cases tested) |
-| Git | Deploys on a push from 7 Git hosts, connecting GitHub in a few clicks, previews of pull requests, deploy hooks, deploys on a new tag or only for chosen folders |
-| Domains | Own domains with proof of ownership and DNS checks, HTTPS, Cloudflare Tunnel, password, IP rules, headers, maintenance and error pages, login gate, and the pages for them |
-| Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL. Encrypted backups and restores of databases, to a folder, S3, SFTP or WebDAV. Backups are checked by restoring them |
-| Apps | Volumes, stop, start and restart, usage |
-| Compose | Docker Compose projects from Git or pasted in, through the API. Export of a project to plain Compose files is built, but has no route yet |
-| Projects | Environments, shared variables, tags, copying, moving between environments, a map, export to a file and import of it, import from Dokploy and Coolify |
-| Servers | Several servers over SSH, renting one at a cloud, monitoring, alerts, usage, firewall for apps and builds, safety settings for other servers, scans of images for known holes, GitHub Actions jobs on own servers |
+| Deploys | From a public or private Git repository, a ready image or a local folder (`podnest up`). Railpack or a Dockerfile, on the server or on GitHub's machines, a command before going live, settings in `podnest.toml`, file patches, rollback, also together with the database, repair after a restart (16 cases tested) |
+| Git | Deploys on a push from 7 Git hosts, on a new tag or only for chosen folders, with the result shown at the Git host. Connecting GitHub in a few clicks, previews of pull requests, deploy hooks |
+| Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, Cloudflare Tunnel, password, IP rules, headers, maintenance and error pages, login gate |
+| Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL, with tunnels to them. Encrypted backups and restores of databases, to a folder, S3, SFTP or WebDAV, checked by restoring them. Podnest also backs itself up |
+| Apps | Volumes, stop, start and restart, usage, a look at files and a terminal in the container, moving an app without volumes to another server |
+| Compose | Docker Compose projects from Git or pasted in, with pages. Export of a project to plain Compose files, through the API |
+| One-click | Install and update, which goes back by itself if it fails, with new passwords for every install |
+| Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments, a map, export to a file and import of it, import from Dokploy and Coolify with their Compose projects |
+| Servers | Several servers over SSH, renting one at a cloud, monitoring, alerts (also to Slack, Discord and Telegram), usage, a firewall for apps and builds on every server, safety settings for other servers, scans of images for known holes, GitHub Actions jobs on own servers |
 | People | Passwords, passkeys, two-factor codes, sign-in with Google, GitHub and others, OIDC, SAML, SCIM, teams, own roles, limits, API keys, invites |
-| Control | Audit log, undo, a bin that empties itself after 7 days, plans that a person approves, MCP server for AI apps |
+| Control | Audit log, undo, a bin that empties itself after 7 days, plans that a person approves, MCP server for AI apps, an AI assistant with your own key |
+| Connections | Git, DNS, clouds, log targets, image registries, AI providers, secrets from outside stores (Azure and Scaleway are the newest) |
 | Tools | CLI (`up`, `dev`, `doctor`, `mcp`), TypeScript SDK, Terraform, OpenTofu and Pulumi |
-| Running it | Installer, updates that go back by themselves, release image, moving from SQLite to PostgreSQL, scheduled jobs in apps, one-click services, log targets, request logs and visitor counts, safe behaviour on a full disk |
+| Running it | Installer, updates that go back by themselves, release image, moving from SQLite to PostgreSQL, scheduled jobs in apps, log targets, request logs and visitor counts, safe behaviour on a full disk |
+| Look | The approved look on most pages, and the sign-in page |
+| Website | [podnest.dev](https://podnest.dev) is live, with docs. Its install command stays off until the release |
 
-It runs on a real ARM64 server with two apps, and has been updated there twice without downtime.
-**Everything that talks to an outside service is experimental:** it was tested against stand-ins, not
-with real accounts.
+It runs on a real ARM64 server with two apps, now as 0.1.3, with real domains and Let's Encrypt
+certificates, directly and behind Cloudflare. **Everything else that talks to an outside service is
+experimental:** it was tested against stand-ins, not with real accounts.
 
 ## In review
 
@@ -51,43 +55,34 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/engine-9` (PR 202) | 129, 165, 170, 184, 190, 194, 195, 199, 200, 205, part of 207, encryption and tunnels for databases, and the new sign-in page | Checks are running, also on GitHub. **Next to land** |
-| `batch/screens-20` | The pages of the new look | Already joined into `engine-9` |
-
-Two pull requests are in `main` but still show as open: 169 and 187.
+| `batch/work-11` | 189, 210, 215, 217, 220, 221, 222, 226, 232, and all of `screens-25` | Checks are running, also on GitHub. **Next to land** |
+| `batch/screens-25` | The new look for servers, alerts, connections, files, terminal, copies, tags and imports | Already joined into `work-11` |
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 129 | `jnp2t6` | Compose: rights, limits, and its pages | Cleared | In batch |
-| 165 | `fivuzq` | One message for an app that keeps crashing | Not a safety part | In batch |
-| 170 | `klut1f` | Podnest's own backup, and a lost server | Cleared | In batch |
-| 174 | `z39max` | Containers, files, web terminal | Cleared, small commits since | Next batch |
-| 178 | `rmoudh` | Build apps on GitHub | Changes are made, **second look open** | Conflicts with `main` |
-| 184 | `isg62a` | Visitors' address behind Cloudflare, fewer lost requests | Cleared | In batch |
-| 188 | `ju87s6` | Passwords in broken Git addresses | Open | Ready to look at |
-| 189 | `otjes7` | Own certificates | Reviewed, findings fixed | Next batch |
-| 190 | `h270w9` | Firewall for other servers | Cleared | In batch |
-| 194 | `6k3md5` | Database passwords out of command arguments | Cleared | In batch |
-| 195 | `v7jybj` | The new look and the project page | Look approved by the owner | In batch |
-| 196 | `ht9a3f` | Import Compose stacks and domains from Coolify and Dokploy | Second look asked for | Conflicts with `main` since 175 landed |
-| 198 | `x7l5nb` | Move an app without volumes to another server | Changes made, second look open | Before 203 |
-| 199 | `mbq1t7` | New look: databases | Screens | In batch |
-| 200 | `i8u4zs` | New look: teams, keys, approvals, history, account | Screens | In batch |
-| 201 | `bm92wu` | Go back to an earlier version with its database | Changes made, second look open | Must take the new command type of 194 |
-| 203 | `vrlxez` | One app on several servers | Open | After 198. Conflicts with `main` |
-| 204 | `odgj49` | An own address for each version, sleeping ones wake up | Changes made, second look open | On real domains only with the wildcard certificate |
-| 205 | `mqxnnh` | New look: settings, and a page for GitHub runners | Screens | In batch |
-| 206 | `4v122v` | Image registries and AI providers as connections | Cleared | Core lands it |
-| 207 | `mk0nz2` | New look: deploys and logs | Screens | Five commits are not in the batch |
+| 189 | `otjes7` | Two fixes for own certificates | Cleared | In batch |
+| 203 | `vrlxez` | One app on several servers | Open | Fit it to the newest `main` |
+| 204 | `odgj49` | An own address for each version, sleeping ones wake up | Cleared | Needs a small addition because of 201, then 219 for real domains |
+| 210 | `alhsu6` | Firewall, SSH and updates on Podnest's own server | Cleared by two threads | In batch |
+| 215 | `tvffq7` | Bring a lost server back with one command | Cleared | In batch |
+| 217 | `sd55fm` | New look: apps, env vars, settings, bin | Screens | In batch |
+| 219 | `isg62a` | One certificate for all addresses below the apps domain | Cleared | After `work-11` |
+| 220 | `4w3vae` | Graphics cards for apps | Cleared | In batch |
+| 221 | `6k3md5` | SQLite as a database type | Server part cleared | In batch |
+| 222 | `h270w9` | Try again until another server has its firewall | Small fix | In batch |
+| 226 | `dhz3hp` | New look: servers, alerts, connections | Screens | In batch |
+| 227 | `klut1f` | Backups of volumes, and restoring into another service | **Not cleared**, changes asked for | Conflicts with `main` |
+| 230 | `x7l5nb` | Move services with their data to another server | Cleared by the Docker thread | Next batch |
+| 231 | `i8u4zs` | Pages for backups of volumes, and for sandboxes | Draft | Together with 227 |
+| 232 | `4v122v` | Private images from a registry | Cleared | In batch |
+| 236 | `rpdila` | Build with Nixpacks, Heroku and Paketo | Cleared by reading | Next batch |
+| 238 | `gcy1es` | Which Cloudflare token and which addresses work | Small texts | Ready |
+| 240 | `fq6un4` | Results of 418 start tests of templates | Open | Ready to look at |
+| 243, 244 | `13qthl`, `os6nhg` | Website and docs | - | The Screens Integrator lands these alone |
 
-**Finished, pushed, but without a pull request:** `t8rnur` (AI assistant with the user's own key, cleared),
-`5ss40h` (alerts to Slack, Discord and Telegram) and `zqznbt` (secrets from Azure Key Vault and Scaleway).
-The last two need the experimental label and an Add-ons review.
-
-**Pushed and not finished:** `cjsa4q` (sandboxes: built, not reviewed), `rpdila` (Nixpacks, Heroku and
-Paketo: most samples build), `5gd05n` (Docker Swarm: its test on three servers does not pass yet),
-`tvffq7` (installer), `alhsu6` (safety settings for Podnest's own server), and the new look for projects
-(`sd55fm`), servers (`dhz3hp`) and domains (`gcy1es`).
+**Pushed and not finished:** `cjsa4q` (sandboxes: built, being tested with the newest `main`, no review
+yet), `5gd05n` (Docker Swarm: its test on three servers does not pass yet), `jnp2t6` (private registries in
+Compose projects, after 232).
 
 ## What is left
 
@@ -95,61 +90,48 @@ Paketo: most samples build), `5gd05n` (Docker Swarm: its test on three servers d
 
 | What | Waits for |
 |---|---|
-| Wildcard certificate for the apps domain (cleared) | 184, 189 |
-| Private images from a registry | 206 |
-| SQLite as a database type, with its page | `engine-9`, a review |
-| Backups of volumes | `engine-9`, a review |
-| Check and copies of Podnest's own SQLite database (reviewed) | `engine-9` |
-| New look of the backup pages | `engine-9` |
-| Copying Compose projects (cleared) | Nothing, needs a pull request |
-| Pages for copying, tags, export and import | `engine-9`, a last look |
-| Settings page for tags and folders | `engine-9` |
-| Own secrets for each one-click install (cleared) | Nothing. Must land before any release |
-| New look of the one-click pages | `engine-9` |
-| Apps with graphics cards (the engine part is in `main`) | A second review |
-| Terminal on a server | 174, a review |
+| CrowdSec, and scheduled commands on Podnest's own server | 210, a review |
+| Terminal on a server (cleared) | 210 |
+| Going back to an earlier version with a SQLite file | 221 |
+| Databases always take a chosen image from its registry | 221, a review |
+| `podnest-admin change-domain`, to change Podnest's own addresses | 215 |
+| Volumes of apps in the imports from Coolify and Dokploy | Nothing, needs a pull request |
+| Check and copies of Podnest's own SQLite database (reviewed) | Nothing. Core lands it |
+| Scheduled jobs in Compose projects | 232 |
 | Page to choose the servers of an app | 203 |
-
-**Being built:** moving databases, Compose projects and apps with volumes between servers (after 198),
-firewall and SSH settings for Podnest's own server, CrowdSec, scheduled jobs on a server.
-
-**Paused to free machines:** sandboxes, buildpacks and Swarm until the early afternoon, the docs until
-18:00 IST. No page of the docs is written yet.
 
 **Not started, or no owner seen:**
 
 - The masked copy of the database for previews, and previews of a branch.
 - Deploys that undo themselves when visitors' errors jump. `request_logs.deploy_id` was made for it.
-- Export to Compose needs its route. Nothing blocks it once 129 is in.
-- Private images in Compose files, and as the base image of a Dockerfile.
-- Most templates: 956 are converted, 440 have a test result. Only tested ones may be listed. The workflow
-  `templates` can now test the rest on GitHub. Start it by hand.
+- Buttons in the dashboard for moving to another server, for the Compose export and for graphics cards.
+- Private images as the base image of a Dockerfile.
+- Templates: 956 are converted. In `main` 279 pass their start test, and 658 of 948 do with PR 240. Only
+  those that pass are listed.
 
 ## Known gaps
 
-- Volumes of apps are in no backup.
-- Not tried on a real server: a restart, trusted certificates on a real domain, Ubuntu 22.04, Debian 12.
+- Volumes are in no backup until 227 lands.
+- Not tried on a real server: a restart, a tunnel, a certificate over DNS, a deploy from a real GitHub
+  repository, a second server. Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
 - Five tests in `server_safety.rs` need Debian's package server, which many cloud machines block. The
   Dragonfly, libSQL and Railpack tests are ignored by default. Run all of them before the beta.
 - Visitors over IPv6 are refused by an app with IP rules.
 - Changing a site can still lose a rare request on a busy server.
-- **No full run on GitHub has passed yet.** For `core-25`, 7 test files failed there. Two are fixed; `host`,
-  `routes`, `second_server`, `servers` and `template_updates` still fail there and pass on the
-  Integrator's machine. There, 1,937 Rust tests and 139 browser tests passed, and 5 could
-  not start (see above).
+- GitHub's full run works now. It takes about 23 minutes. It was green for the last Core batch. The label
+  `full check` on a pull request runs it there.
 - The release workflow has never run. Publishing needs the owner's yes.
 - Reviews with open safety findings are in the private pack. Never describe an open hole on GitHub.
 
 ## What to do next
 
-1. Land `batch/engine-9` (202). Most other work waits for it.
-2. Repair the five test files that fail only on GitHub's machines.
-3. Next batch: 206, 174, 189, 188 and the rest of 207. Then 198, 203, 201 and 204.
-4. Get second looks for 178, 196, 198, 201 and 204, and a first one for 188 and 203.
-5. Open the pull requests that waited, as listed under "What is left", and give the last pages the new
-   look: projects, servers, domains, backups, one-click services, previews.
+1. Land `batch/work-11`. Most other work waits for it.
+2. Next batch: 219, 230, 236, 238, 240, and 204 with its small addition. Then 203.
+3. Finish the review of 227, then land it together with 231.
+4. Get reviews for sandboxes (`cjsa4q`) and for what the table above names, and open those pull requests.
+5. Finish the tests on real domains and with a real GitHub repository.
 6. Start what has no owner, first the "Must have at launch" rows of the [roadmap](roadmap.md).
-7. Finish the docs, and test the installer on Ubuntu 22.04, 24.04 and Debian 12.
+7. Keep the docs in step with what lands, and publish the website again.
 8. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
    [design](design.md), switch off what fails, then ask the owner before publishing.
 
@@ -159,7 +141,8 @@ firewall and SSH settings for Podnest's own server, CrowdSec, scheduled jobs on 
   `make e2e`, and merges. The lanes are Core, Engine, Screens and Add-ons. See "Merging" in
   [areas.md](areas.md).
 - Say "merging next" before the last check, and "main is free" after it, or two batches collide.
-- GitHub runs only the quick checks on a pull request, and everything on `batch/*`.
+- GitHub runs only the quick checks on a pull request, and everything on `batch/*` or with the label
+  `full check`. Pull requests that touch only `site/` go straight into `main`.
 - Sign-in, roles, secrets and anything that touches Docker needs a review by someone who did not write it.
 - Only an Integrator changes the shared parts. If `Cargo.lock` or `openapi.json` conflicts, make it again
   (`cargo metadata`, `make api`) instead of merging it by hand.

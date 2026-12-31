@@ -389,13 +389,35 @@ async fn a_larger_version_needs_room_in_the_limits() {
             .unwrap();
             tx.commit().await.unwrap();
         };
-        // The database may use its 512 MB as well.
-        set(true, Some(612)).await;
+        // The database may use its 1024 MB as well.
+        set(true, Some(1124)).await;
         let error = shop.fails(GoBackWithDatabase::new(&one)).await;
         assert!(error.public_message().contains("MB"), "{error}");
         assert!(!is_going_back(shop.cx.db.read(), &site.id).await.unwrap());
         set(false, Some(2000)).await;
         shop.run(GoBackWithDatabase::new(&one)).await;
+
+        // Until it is over, the larger version counts for everything else.
+        set(false, Some(1600)).await;
+        let app = services::Entity::find_by_id(&site.id).one(shop.cx.db.read()).await;
+        let environment = app.unwrap().unwrap().environment_id;
+        let another = || CreateService::new(&environment, ServiceKind::App, "Another");
+        assert_eq!(shop.fails(another()).await.code(), "conflict");
+        let end = async |ended: bool| {
+            let job = shop.job().await;
+            let mut payload = job.payload.clone();
+            payload.0["ended"] = json!(ended);
+            let mut job = job.into_active_model();
+            (job.state, job.payload) = (Set(JobState::Failed), Set(payload));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        // engine has not decided yet which version runs.
+        end(false).await;
+        assert_eq!(shop.fails(another()).await.code(), "conflict");
+        end(true).await;
+        shop.run(another()).await;
     })
     .await;
 }

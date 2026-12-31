@@ -43,18 +43,26 @@ test('the pages exist', () => {
   }
 });
 
-test('the home and status pages say there is nothing to install', () => {
+const installer = join(root, 'public/install.sh');
+
+test('the pages say the truth about installing', () => {
+  const home = text(page(''));
+  if (existsSync(installer)) {
+    assert.ok(home.includes('curl -sSL https://podnest.dev/install.sh | sh'));
+    assert.match(home, /early preview/i);
+    assert.doesNotMatch(home, /nothing to install/i);
+    assert.equal(readFileSync(join(dist, 'install.sh'), 'utf8'), readFileSync(installer, 'utf8'));
+    assert.match(readFileSync(installer, 'utf8'), /^#!/);
+    return;
+  }
   for (const path of ['', 'docs/status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+  assert.doesNotMatch(home, /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('the features page shows every feature with its status', () => {
   const html = unescape(page('docs/features'));
   const rows = [...html.matchAll(/<tr data-status="(\w+)"><td>([\s\S]*?)<\/td>/g)].map((m) => [m[2].trim(), m[1]]);
   assert.deepEqual(rows, all.map((f) => [f.name, f.status]));
-});
-
-test('the home page does not tell people to run an installer before a release', () => {
-  assert.doesNotMatch(text(page('')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('pages load nothing from other servers', () => {
@@ -112,7 +120,7 @@ test('pages show the logo and browser icons', () => {
 
 test('the fonts and their licenses are served by the site', () => {
   const files = walk(dist);
-  for (const font of ['inter', 'jetbrains-mono']) {
+  for (const font of ['inter-tight', 'jetbrains-mono']) {
     assert.ok(files.some((f) => f.includes(font) && f.endsWith('.woff2')), `${font} is missing`);
     assert.match(readFileSync(join(dist, `licenses/${font}-OFL.txt`), 'utf8'), /SIL OPEN FONT LICENSE/i);
   }
@@ -172,4 +180,29 @@ test('every page has one main title and a description', () => {
     assert.equal((html.match(/<h1\b/g) ?? []).length, 1, relative(dist, file));
     if (!file.endsWith('404.html')) assert.match(html, /<meta name="description" content="[^"]+"/, relative(dist, file));
   }
+});
+
+test('every page has the icons, a picture for links and one address', () => {
+  for (const name of ['favicon.ico', 'favicon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-maskable.png', 'link.png', 'robots.txt', 'site.webmanifest', 'sitemap-index.xml']) {
+    assert.ok(existsSync(join(dist, name)), `${name} is missing`);
+  }
+  for (const icon of JSON.parse(readFileSync(join(dist, 'site.webmanifest'), 'utf8')).icons) assert.ok(existsSync(join(dist, icon.src)), icon.src);
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    const name = relative(dist, file);
+    for (const what of [/href="\/favicon\.ico"/, /href="\/favicon\.svg"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
+      assert.equal((html.match(new RegExp(what, 'g')) ?? []).length, 1, `${name}: ${what}`);
+    }
+    assert.match(html, name === '404.html' ? /name="robots" content="noindex"/ : /rel="canonical" href="https:\/\/podnest\.dev\//, name);
+  }
+});
+
+test('titles are not used twice', () => {
+  const titles = htmlFiles().map((file) => readFileSync(file, 'utf8').match(/<title>([^<]*)/)[1]);
+  assert.deepEqual(titles.filter((title, i) => titles.indexOf(title) !== i), []);
+});
+
+test('no bar at the side of notes, cards and menu entries', () => {
+  const css = readFileSync(join(root, 'src/styles/theme.css'), 'utf8');
+  assert.doesNotMatch(css, /border-(left|inline-start)/);
 });

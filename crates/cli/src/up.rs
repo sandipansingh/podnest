@@ -261,6 +261,15 @@ pub async fn follow(client: &Client, service: &Service, deploy_id: &str) -> Resu
             }
             "ready" if deploy.live => {
                 drain(&mut logs).await;
+                // Somebody may have stopped it before or meanwhile. The deploy is fine either way.
+                let now = client.get::<Service>(&format!("/services/{}", service.id)).await;
+                if now.is_ok_and(|now| now.stopped) {
+                    say(format!(
+                        "Deploy {} is ready, but {} is stopped. podnest start shows it to visitors.",
+                        deploy.number, service.name
+                    ));
+                    return Ok(());
+                }
                 let url = service.url.as_deref().unwrap_or(&service.name);
                 say(format!("Live: {url}"));
                 return Ok(());
