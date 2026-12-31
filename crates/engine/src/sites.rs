@@ -11,7 +11,7 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, deploy,
+    Engine, compose, deploy,
     routes::{Site, SiteTarget},
 };
 
@@ -38,6 +38,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         add(Site { host: domain.host, to, headers });
     }
+    for site in compose::own_domains(engine, server_id).await? {
+        add(site);
+    }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
     if let Some(domain) = &engine.config.apps_domain {
@@ -45,6 +48,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             let host = format!("{}.{domain}", service.slug);
             add(Site { host, to: app(service, deploy, None), headers: BTreeMap::new() });
         }
+    }
+    for site in compose::addresses(engine, server_id).await? {
+        add(site);
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
@@ -59,10 +65,19 @@ pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
+    live_of(engine, server_id, &[ServiceKind::App]).await
+}
+
+/// The same for other kinds of services.
+pub(crate) async fn live_of(
+    engine: &Engine,
+    server_id: &str,
+    kinds: &[ServiceKind],
+) -> Result<Vec<(services::Model, deploys::Model)>> {
     let db = engine.cx.db.read();
     let services = services::Entity::find()
         .filter(services::Column::ServerId.eq(server_id))
-        .filter(services::Column::Kind.eq(ServiceKind::App))
+        .filter(services::Column::Kind.is_in(kinds.iter().copied()))
         .filter(services::Column::DeletedAt.is_null())
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)

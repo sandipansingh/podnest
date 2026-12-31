@@ -3,9 +3,17 @@
 
 use podnest_actions::areas::{deploys::open_env, services::Found};
 use podnest_core::{Error, Result};
-use podnest_db::{entities::deploys, kinds::DeployState, queue::JobKind};
+use podnest_db::{
+    entities::deploys,
+    kinds::{DeployState, ServiceKind},
+    queue::JobKind,
+};
 
-use super::{check, deploy_id, find, log, start, switch::switch_to, values};
+use super::{
+    check, deploy_id, find, log, start,
+    switch::{Who, switch_to},
+    values,
+};
 use crate::{Engine, work::Handler};
 
 inventory::submit! {
@@ -22,8 +30,18 @@ inventory::submit! {
 
 /// Makes an earlier deploy live, once it runs and answers. Otherwise the live one stays.
 pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
+    let row = find(engine, deploy_id).await?;
+    if row.service_id == service_id && is_stack(engine, service_id).await? {
+        return crate::compose::switch_to(engine, &row, Who::Chosen).await;
+    }
     wake(engine, deploy_id).await?;
     switch_to(engine, service_id, deploy_id).await
+}
+
+/// Whether a service is made of several containers.
+pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> {
+    let service = Found::find(engine.cx.db.read(), service_id).await?.service;
+    Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
 /// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.

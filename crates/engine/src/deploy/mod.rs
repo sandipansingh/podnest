@@ -4,11 +4,11 @@
 //! the new version has passed its check.
 
 pub mod check;
-mod log;
+pub(crate) mod log;
 mod rollback;
 mod sleep;
-mod source;
-mod switch;
+pub(crate) mod source;
+pub(crate) mod switch;
 
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::DeployState,
+    kinds::{DeployState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -106,6 +106,9 @@ async fn steps(
     change.tries = Set(row.tries + 1);
     change.started_at = Set(Some(engine.cx.clock.now_ms()));
     advance(engine, id, DeployState::Building, change).await?;
+    if found.service.kind != ServiceKind::App {
+        return crate::compose::steps(engine, found, row, env, log, stop).await;
+    }
 
     // Kept next to the database, because `/tmp` is small in engine's container.
     let folder = engine.config.data_dir.join(BUILDS);
@@ -132,6 +135,7 @@ async fn steps(
         source: code.path().to_owned(),
         root_dir: source.root_dir,
         method: method(&settings.build),
+        args: BTreeMap::new(),
         env: env
             .iter()
             .filter(|(_, value)| value.build_time)
@@ -167,7 +171,7 @@ async fn steps(
 }
 
 /// Whether the service had a ready deploy of the same commit.
-async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+pub(crate) async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let Some(commit) = &row.commit_sha else { return Ok(false) };
     let found = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&row.service_id))
@@ -232,7 +236,7 @@ pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {
     row.ok_or_else(|| Error::not_found("deploy"))
 }
 
-fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
+pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
@@ -240,7 +244,10 @@ fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 
-async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn until<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         biased;
         () = stop.cancelled() => Err(stopped()),
@@ -249,7 +256,7 @@ async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>
 }
 
 /// Saves a step, unless the deploy was stopped in the meantime.
-async fn advance(
+pub(crate) async fn advance(
     engine: &Engine,
     id: &str,
     state: DeployState,
@@ -319,7 +326,7 @@ fn method(method: &BuildMethod) -> Method {
 }
 
 /// Half of the server's memory, so that live sites keep the other half.
-fn build_memory_mb() -> u64 {
+pub(crate) fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info
         .lines()

@@ -15,6 +15,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
 

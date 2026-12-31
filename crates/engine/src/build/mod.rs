@@ -26,6 +26,7 @@ mod source;
 mod static_site;
 
 pub use source::{Commit, fetch, is_on, newest};
+pub(crate) use source::{file, folder};
 
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);
@@ -52,6 +53,8 @@ pub struct BuildRequest {
     /// The app's folder inside `source`. Empty means all of it. Other paths start from here.
     pub root_dir: String,
     pub method: Method,
+    /// The arguments of a Dockerfile.
+    pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
     /// The name and tag of the new image.
@@ -185,6 +188,9 @@ impl Builder {
         // Cache folders, such as npm's, are never shared between apps.
         let app = req.app();
         recipe.args.push(format!("--opt=build-arg:BUILDKIT_CACHE_MOUNT_NS={app}"));
+
+        let args = req.args.iter();
+        recipe.args.extend(args.map(|(name, value)| format!("--opt=build-arg:{name}={value}")));
 
         // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
         // with the old one. The values are remembered only after a build that worked, because one
