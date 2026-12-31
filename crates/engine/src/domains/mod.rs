@@ -293,7 +293,7 @@ impl<'a> Server<'a> {
             Tls::Public { .. } | Tls::Internal => {
                 let mut own = certificates::of(engine, &sites::of(engine, id).await?).await?;
                 if let Some(refused) = engine.refused.lock().await.get(id) {
-                    own.retain(|own| !refused.contains(&own.id));
+                    own.retain(|own| !refused.iter().any(|(id, _)| *id == own.id));
                 }
                 (Some(caddy.certificates().await?), own)
             }

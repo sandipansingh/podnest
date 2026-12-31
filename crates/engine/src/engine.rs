@@ -12,7 +12,7 @@ use crate::{
     domains::{self, Outside},
     host::Host,
     repair::Memory,
-    routes::{Caddy, Site, Tls},
+    routes::{Caddy, Certificate, Site, Tls},
     servers::{Places, Servers},
     site_rules::certificates,
     sites,
@@ -45,8 +45,8 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// The certificates that the Caddy of a server refused.
-    pub(crate) refused: Mutex<HashMap<String, Vec<String>>>,
+    /// The certificates that the Caddy of a server refused: the ID and the chain.
+    pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl Engine {
@@ -108,15 +108,25 @@ impl Engine {
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
-        let mut certificates = certificates::of(self, &sites).await?;
-        let caddy = self.caddy(server_id).await?;
+        let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
+        // Trying again what Caddy refused would end busy connections each time, for nothing.
+        let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
+        let mut all = certificates::of(self, &sites).await?;
         // The one for the apps domain is not from a person, but Caddy gets it the same way.
         let wildcard = domains::certificate(self, server_id).await?;
-        certificates.extend(wildcard.filter(|_| self.uses_wildcard(&sites)));
-        let caddy = caddy.with_cloudflare(domains::cloudflare(), behind);
-        let refused = caddy.apply_with(&sites, &tls, certificates).await?;
+        all.extend(wildcard.filter(|_| self.uses_wildcard(&sites)));
+        refused.retain(|(id, chain)| all.iter().any(|one| one.id == *id && one.chain == *chain));
+        let new: Vec<_> = all
+            .iter()
+            .filter(|one| !refused.iter().any(|(id, _)| *id == one.id))
+            .cloned()
+            .collect();
+        let result = caddy.apply_with(&sites, &tls, new).await;
+        let left_out = result.as_deref().unwrap_or_default();
+        let left_out = all.into_iter().filter(|one| left_out.contains(&one.id));
+        refused.extend(left_out.map(|one| (one.id, one.chain)));
         self.refused.lock().await.insert(server_id.to_owned(), refused);
-        Ok(())
+        result.map(drop)
     }
 
     /// The private key goes to no server that does not need it.
@@ -134,7 +144,11 @@ impl Engine {
         }
         let refused = self.refused.lock().await.get(server_id).cloned().unwrap_or_default();
         let got = domains::certificate(self, server_id).await?;
-        Ok(got.is_some_and(|got| !refused.contains(&got.id)))
+        // A renewed one counts again.
+        let same = |got: &Certificate| {
+            refused.iter().any(|(id, chain)| *id == got.id && *chain == got.chain)
+        };
+        Ok(got.is_some_and(|got| !same(&got)))
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
