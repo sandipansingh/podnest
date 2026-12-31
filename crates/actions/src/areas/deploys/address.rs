@@ -212,7 +212,8 @@ pub async fn may_wake(
     if ids.is_empty() {
         return Ok(true);
     }
-    let of_these = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
+    let of_these =
+        services::Entity::find().filter(services::Column::Id.is_in(ids.clone())).all(db).await?;
     let mut places: Vec<&str> = of_these.iter().map(|one| &*one.environment_id).collect();
     places.push(&service.environment_id);
     let environments =
@@ -228,7 +229,10 @@ pub async fn may_wake(
         projects.iter().find(|row| row.id == *project).map(|row| &*row.team_id)
     };
     let Some(team) = team_of(service) else { return Ok(false) };
-    let theirs = of_these.iter().filter(|one| team_of(one) == Some(team)).count();
+    // Every job counts, also several old versions of one app.
+    let is_theirs =
+        |id: &&&str| of_these.iter().any(|one| one.id == **id && team_of(one) == Some(team));
+    let theirs = ids.iter().filter(is_theirs).count();
     Ok(theirs < MOST_WAKES_OF_A_TEAM)
 }
 
