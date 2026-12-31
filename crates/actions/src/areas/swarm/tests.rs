@@ -157,3 +157,27 @@ async fn only_who_may_do_everything_switches_it_on() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn servers_that_were_told_are_apart_from_projects() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let db = &shop.cx.db;
+        let mut told = Told { cluster: "one".into(), node: "n1".into(), ..Default::default() };
+        told.addresses = ["10.0.0.1".parse().unwrap(), "2001:db8::1".parse().unwrap()].into();
+        let tx = db.begin_write().await.unwrap();
+        place(&tx, &shop.id, &Placed::default()).await.unwrap();
+        tell(&tx, "srv_1", Some(&Told::default())).await.unwrap();
+        tell(&tx, "srv_1", Some(&told)).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(all_told(db.read()).await.unwrap(), [("srv_1".to_owned(), told)]);
+        assert_eq!(all(db.read()).await.unwrap(), [(shop.id.clone(), Placed::default())]);
+
+        let tx = db.begin_write().await.unwrap();
+        tell(&tx, "srv_1", None).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(all_told(db.read()).await.unwrap().is_empty());
+        assert_eq!(all(db.read()).await.unwrap().len(), 1);
+    })
+    .await;
+}

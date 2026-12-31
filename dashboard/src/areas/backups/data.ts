@@ -149,6 +149,25 @@ export function mayMove(can: Can, at: At) {
   return ['backups.restore', ...needs].every((permission) => can(permission, at))
 }
 
+/**
+ * Whether someone may have the data as a file, which is not encrypted any more. They could read it
+ * anyway: with the password of the database, or in the files of the volumes.
+ */
+export function mayDownload(can: Can, at: At) {
+  const needs =
+    'kind' in at
+      ? [hasFiles(at) ? 'volumes.update' : 'databases.update']
+      : ['databases.update', 'volumes.update']
+  return ['backups.restore', ...needs].every((permission) => can(permission, at))
+}
+
+/** Whether someone may make a backup out of a file from somewhere else. */
+export const mayLoad = (can: Can, at: Source) =>
+  at.kind === 'database' &&
+  canBeCopied(at) &&
+  can('backups.create', at) &&
+  can('databases.update', at)
+
 /** What someone may back up. Only the server knows which apps have volumes, see `useAdvice`. */
 export function useMayCreate(sources: Map<string, Source> | undefined): Source[] {
   const can = useCan()

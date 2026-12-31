@@ -7,7 +7,10 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
@@ -21,7 +24,7 @@ use podnest_db::{
     },
     values::Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 
 use crate::{
@@ -60,12 +63,30 @@ pub async fn placed(db: &impl ConnectionTrait, service_id: &str) -> Result<Optio
 
 /// All projects that may have something on a Swarm, by the ID of their service.
 pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, Placed)>> {
-    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
-    let rows = rows.all(db).await?;
-    let one = |row: &settings::Model| {
-        Ok((row.key.strip_prefix(KEY).unwrap_or_default().to_owned(), read(row)?))
-    };
-    rows.iter().map(one).collect()
+    rows(db, KEY).await
+}
+
+/// The same for a server whose own firewall was told to let the others of its Swarm in. The row is
+/// there before the server hears of it, and until it heard that it is over.
+const TOLD: &str = "swarm-firewall:";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub cluster: String,
+    /// Its own ID in that Swarm.
+    pub node: String,
+    pub addresses: BTreeSet<IpAddr>,
+    /// The server has done it.
+    pub done: bool,
+}
+
+pub async fn all_told(db: &impl ConnectionTrait) -> Result<Vec<(String, Told)>> {
+    rows(db, TOLD).await
+}
+
+/// `None` when the server has closed it again.
+pub async fn tell(tx: &WriteTx, server_id: &str, told: Option<&Told>) -> Result<()> {
+    write(tx, format!("{TOLD}{server_id}"), told).await
 }
 
 /// What `engine` tells `web` about one server of a project.
@@ -98,10 +119,20 @@ pub fn together(servers: &[OnServer]) -> Vec<PartNow> {
 
 /// Remembers where a project is.
 pub async fn place(tx: &WriteTx, service_id: &str, new: &Placed) -> Result<()> {
-    forget(tx, service_id).await?;
+    write(tx, key(service_id), Some(new)).await
+}
+
+/// Only after everything of the project is gone from the Swarm.
+pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
+    write(tx, key(service_id), None::<&Placed>).await
+}
+
+async fn write(tx: &WriteTx, key: String, new: Option<&impl Serialize>) -> Result<()> {
+    settings::Entity::delete_many().filter(settings::Column::Key.eq(&key)).exec(&**tx).await?;
+    let Some(new) = new else { return Ok(()) };
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set(key(service_id)),
+        key: Set(key),
         value: Set(Some(Json(json!(new)))),
         ..Default::default()
     })
@@ -110,16 +141,19 @@ pub async fn place(tx: &WriteTx, service_id: &str, new: &Placed) -> Result<()> {
     Ok(())
 }
 
-/// Only after everything of the project is gone from the Swarm.
-pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
-    settings::Entity::delete_many()
-        .filter(settings::Column::Key.eq(key(service_id)))
-        .exec(&**tx)
-        .await?;
-    Ok(())
+async fn rows<T: DeserializeOwned>(
+    db: &impl ConnectionTrait,
+    prefix: &str,
+) -> Result<Vec<(String, T)>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(prefix));
+    let rows = rows.all(db).await?;
+    let one = |row: &settings::Model| {
+        Ok((row.key.strip_prefix(prefix).unwrap_or_default().to_owned(), read(row)?))
+    };
+    rows.iter().map(one).collect()
 }
 
-fn read(row: &settings::Model) -> Result<Placed> {
+fn read<T: DeserializeOwned>(row: &settings::Model) -> Result<T> {
     let value = row.value.as_ref().map(|value| value.0.clone()).unwrap_or_default();
     serde_json::from_value(value).map_err(|error| Error::Internal(error.into()))
 }
