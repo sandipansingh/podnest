@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     build::Builder,
+    domains::{self, Outside},
     host::Host,
     repair::Memory,
     routes::{Caddy, Tls},
@@ -24,6 +25,8 @@ pub struct Engine {
     pub builder: Arc<Builder>,
     /// This run of the program, in the job queue.
     pub worker: String,
+    /// How the domains of apps are checked. Tests put a stand-in here.
+    pub outside: Outside,
     pub(crate) tunnel: Follower,
     /// Podnest's own server and all others.
     pub servers: Servers,
@@ -54,6 +57,7 @@ impl Engine {
             config,
             builder,
             worker,
+            outside: Outside::default(),
             servers,
             tunnel,
             memory: Memory::default(),
@@ -80,7 +84,7 @@ impl Engine {
     }
 
     pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        self.servers.caddy(server_id).await
+        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config, server_id)))
     }
 
     /// Makes Caddy send visitors where the database says.
@@ -94,7 +98,7 @@ impl Engine {
         self.caddy(server_id).await?.apply(&sites, &tls).await
     }
 
-    async fn tls(&self, server_id: &str) -> Result<Tls> {
+    pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
         let direct =
             if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } };
         // Only this server can have a tunnel.
