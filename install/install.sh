@@ -311,7 +311,8 @@ finish() {
   fi
   if [[ $domain == *.sslip.io ]]; then
     say
-    say "This is a free address. To use your own domain later, run: podnest-admin change-domain"
+    say "This free address from sslip.io is for trying Podnest out. If $server_ip is not this server, install with --server-ip."
+    say "Use your own domain before you put anything important here: podnest-admin change-domain"
   fi
   if [[ $found == *-preview* ]]; then
     say
