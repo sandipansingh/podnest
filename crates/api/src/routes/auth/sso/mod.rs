@@ -318,7 +318,7 @@ async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Re
             }
             let mut settings = old;
             settings.extend(filled_in);
-            oidc(&settings)?;
+            oidc(&settings, false)?;
             Ok(settings)
         }
         SsoKind::Saml => saml::merge(state, old, filled_in).await,
@@ -326,6 +326,12 @@ async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Re
 }
 
 /// Opening it checks the settings, but does not connect.
-fn oidc(settings: &Settings) -> Result<Box<dyn SignInProvider>> {
-    podnest_integrations::open::<dyn SignInProvider>("oidc", settings.clone())
+///
+/// Only the team that owns the install may have a login page in a private network.
+fn oidc(settings: &Settings, first_team: bool) -> Result<Box<dyn SignInProvider>> {
+    podnest_integrations::open_with::<dyn SignInProvider>(
+        "oidc",
+        settings.clone().into(),
+        first_team,
+    )
 }

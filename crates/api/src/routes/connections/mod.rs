@@ -139,7 +139,7 @@ async fn list(
 }
 
 /// One connection
-#[utoipa::path(get, path = "/connections/{id}", operation_id = "read_connection",
+#[utoipa::path(get, path = "/connections/{id}", operation_id = "read_saved_connection",
     params(("id" = String, Path)), responses((status = 200, body = Connection)))]
 async fn read(
     State(state): State<AppState>,

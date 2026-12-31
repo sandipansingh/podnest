@@ -225,8 +225,9 @@ async fn begin(
         SsoKind::Oidc => {
             let redirect = super::address(&state.config, &row.id, "callback")
                 .ok_or_else(|| Error::conflict("Podnest has no domain of its own."))?;
-            let start =
-                oidc(&settings)?.start(&redirect).await.map_err(|error| away(&row, error))?;
+            let first_team = instance_team(state.cx.db.read()).await? == row.team_id;
+            let provider = oidc(&settings, first_team)?;
+            let start = provider.start(&redirect).await.map_err(|error| away(&row, error))?;
             (start.url, Step::Oidc(Box::new(start.kept)))
         }
         SsoKind::Saml => {
@@ -373,7 +374,7 @@ async fn ask_provider(
 ) -> Result<Who, (Problem, Option<String>)> {
     match (step, said) {
         (Step::Oidc(kept), Said::Oidc(answer)) => {
-            ask_oidc(row, settings, *kept, answer).await.map_err(|problem| (problem, None))
+            ask_oidc(state, row, settings, *kept, answer).await.map_err(|problem| (problem, None))
         }
         (Step::Saml { request_id }, Said::Saml(response)) => {
             let person = saml::finish(&state.config, row, settings, &request_id, &response);
@@ -395,6 +396,7 @@ async fn ask_provider(
 }
 
 async fn ask_oidc(
+    state: &AppState,
     row: &sso_connections::Model,
     settings: &Settings,
     kept: Kept,
@@ -404,7 +406,8 @@ async fn ask_oidc(
         return Err(Problem::Refused);
     };
     let callback = Callback::new(code, &returned, kept).map_err(|_| Problem::Refused)?;
-    let profile = oidc(settings)?.finish(&callback).await.map_err(|error| {
+    let first_team = instance_team(state.cx.db.read()).await? == row.team_id;
+    let profile = oidc(settings, first_team)?.finish(&callback).await.map_err(|error| {
         away(row, error);
         Problem::Refused
     })?;
