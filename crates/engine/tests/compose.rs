@@ -35,7 +35,12 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, compose, host::Host, monitoring::Hosts, repair::repair, routes::Caddy, sites,
+    Engine, compose,
+    host::Host,
+    monitoring::Hosts,
+    repair::repair,
+    routes::{Caddy, Site},
+    sites,
     work::Work,
 };
 use serde_json::json;
@@ -430,7 +435,9 @@ fn repair_follows_the_database() {
         // The login gate is in front of every address of the project, and only while it is on.
         let gates = async || {
             let sites = sites::of(&world.engine, LOCAL_SERVER).await.unwrap();
-            let sites = sites.into_iter().filter(|site| site.host != "deploy.example.com");
+            // `web` finds the gate of single deploys at each request.
+            let own = |site: &Site| !["deploy.example.com", "*.apps.test"].contains(&&*site.host);
+            let sites = sites.into_iter().filter(own);
             sites.map(|site| site.gate).collect::<Vec<_>>()
         };
         assert_eq!(gates().await, vec![None; 4]);

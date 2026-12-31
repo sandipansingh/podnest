@@ -15,6 +15,7 @@ import {
   sourceName,
   useMayCreate,
   usePlans,
+  mayPlan,
   useRefresh,
   useSources,
   useStores,
@@ -151,7 +152,7 @@ function PlanTable(props: {
           const [name, path] = [nameOf(plan), { id: plan.id }]
           return (
             <>
-              {can('backups.update', placeOf(plan)) && (
+              {mayPlan(can, 'update', placeOf(plan)) && (
                 <>
                   <IconButton
                     icon={Pencil}

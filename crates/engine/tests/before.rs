@@ -7,9 +7,9 @@ use std::{collections::HashSet, sync::Mutex, time::Duration};
 use podnest_actions::areas::deploys::{CancelDeploy, ResumeDeploys, Rollback};
 use podnest_core::Error;
 use podnest_db::{kinds::DeployState, testing::both};
-use podnest_engine::{deploy::BeforeCommand, repair::repair};
+use podnest_engine::{compose, deploy::BeforeCommand, repair::repair};
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use world::{World, run, runs};
 
 const COMMAND: &str = "before_live_command";
@@ -25,6 +25,9 @@ inventory::submit! {
         name: "test",
         run: |_, deploy, _| Box::pin(async move {
             CALLS.lock().unwrap().push(deploy.id.clone());
+            // A copy is a job, and can wait behind a backup of the app itself, which wants this lock.
+            let lock = timeout(Duration::from_secs(5), compose::lock(&deploy.service_id)).await;
+            lock.map(drop).map_err(|_| Error::conflict("The deploy holds the lock."))?;
             let slow = SLOW.lock().unwrap().as_mut().is_some_and(|slow| slow.remove(&deploy.id));
             if slow {
                 sleep(Duration::from_secs(6)).await;

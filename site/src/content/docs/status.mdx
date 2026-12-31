@@ -3,8 +3,20 @@ title: Status
 description: What works today and what comes next.
 ---
 
-**As of 31 December 2026 there is nothing to install yet** as a download: no release is published.
-Much of Podnest works, and you can [build it from its code](/docs/get-started/install/) to try it.
+**There is a public early preview.** You can [install it](/docs/get-started/install/) with one line.
+It is not the beta yet, and much of it is experimental.
+
+## The preview
+
+The newest one is 0.1.5-preview.1, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+
+- **Known fault:** Podnest's own parts should stay under 150 MB of memory together. After some use they
+  can reach about 170 MB. The next preview fixes this.
+- Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
+  Use your own domain before you put anything important on it.
+- Ports 80 and 443 must be open in your provider's firewall too. Otherwise your browser warns about
+  the certificate.
+- `sudo podnest-admin update` brings the next preview.
 
 ## What works
 

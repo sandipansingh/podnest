@@ -1,18 +1,19 @@
-import { RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
+import { CornerUpRight, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Backup, BackupStore } from '../../api/schema'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
-import { Check } from '../../ui/fields'
+import { Check, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { List } from '../../ui/Table'
 import { time, When } from '../teams/parts'
-import { backupName, type Source, type useBackups, useRefresh } from './data'
-import { More, MoreItem, SourceTile } from './parts'
+import { backupName, type Source, mayMove, targetsOf, type useBackups, useRefresh } from './data'
+import { More, MoreItem, SourceOptions, SourceTile } from './parts'
 import {
   canBeChecked,
+  checkLines,
   checkWarning,
   failures,
   mainStatus,
@@ -82,7 +83,7 @@ function Copy(props: {
   ofOne: boolean | undefined
 }) {
   const { backup, sources, store, ofOne } = props
-  const [asks, setAsks] = useState<'restore' | 'delete'>()
+  const [asks, setAsks] = useState<'restore' | 'elsewhere' | 'delete'>()
   const can = useCan()
   const refresh = useRefresh()
   const check = api.useMutation('post', '/backups/{id}/verify', {
@@ -94,7 +95,6 @@ function Copy(props: {
   const at = timeText(backup.created_at)
   const name = backupName(backup, sources)
   const status = mainStatus(backup)
-  const problem = own ? undefined : restoreProblem(backup, source)
   const warning = checkWarning(backup)
   const about = [
     reasons[backup.reason],
@@ -103,9 +103,11 @@ function Copy(props: {
   ]
     .filter(Boolean)
     .join(', ')
-  const mayRestore = source !== undefined && can('backups.restore', place) && !problem
+  const mayRestore = !own && can('backups.restore', place) && !restoreProblem(backup)
+  const mayElsewhere = mayRestore && mayMove(can, place)
   // One that failed its check is not offered like a good one.
-  const restoreFirst = mayRestore && !warning
+  const mayStart = source ? mayRestore : mayElsewhere
+  const restoreFirst = mayStart && !warning
   // In line with the name, which stands after the picture.
   const under = ofOne ? '' : 'pl-11'
   const mayCheck = can('backups.verify', place) && canBeChecked(backup, source)
@@ -144,13 +146,13 @@ function Copy(props: {
             <Button
               look="warn-soft"
               aria-label={`Restore the backup of ${name} from ${at}`}
-              onClick={() => setAsks('restore')}
+              onClick={() => setAsks(source ? 'restore' : 'elsewhere')}
             >
               <RotateCcw size={14} />
               Restore
             </Button>
           )}
-          {(mayCheck || mayDelete || (mayRestore && !restoreFirst)) && (
+          {(mayCheck || mayDelete || (source && mayElsewhere) || (mayStart && !restoreFirst)) && (
             <More label={`More for the backup of ${name} from ${at}`}>
               {mayCheck && (
                 <MoreItem
@@ -161,10 +163,16 @@ function Copy(props: {
                   Check now
                 </MoreItem>
               )}
-              {mayRestore && !restoreFirst && (
+              {mayRestore && !restoreFirst && source && (
                 <MoreItem look="warn" onClick={() => setAsks('restore')}>
                   <RotateCcw size={16} />
                   Restore anyway
+                </MoreItem>
+              )}
+              {mayElsewhere && (source || !restoreFirst) && (
+                <MoreItem onClick={() => setAsks('elsewhere')}>
+                  <CornerUpRight size={16} className="text-muted" />
+                  Restore into another service
                 </MoreItem>
               )}
               {mayDelete && (
@@ -188,10 +196,16 @@ function Copy(props: {
         </p>
       )}
       <Problem error={check.error} />
-      {backup.state === 'done' && !source && problem && (
-        <p className={`text-muted ${under}`}>{problem}</p>
-      )}
       {asks === 'restore' && source && <Restore backup={backup} source={source} close={close} />}
+      {asks === 'elsewhere' && (
+        <RestoreElsewhere
+          backup={backup}
+          name={name}
+          from={at}
+          targets={targetsOf(sources, source, place.team_id).filter((one) => mayMove(can, one))}
+          close={close}
+        />
+      )}
       {asks === 'delete' && <Delete backup={backup} name={name} from={at} close={close} />}
     </li>
   )
@@ -229,11 +243,82 @@ function Restore(props: { backup: Backup; source: Source; close: () => void }) {
       {backup.restore?.state === 'failed' && (
         <Check
           label="Do not save the data of now first"
-          hint="Only if the database is too broken to be copied. Nobody can take this back."
+          hint="Only if it is too broken to be copied. Nobody can take this back."
           checked={!copy}
           onChange={(event) => setCopy(!event.target.checked)}
         />
       )}
+    </Confirm>
+  )
+}
+
+/** Puts the data into another service, such as a new one after the first was removed. */
+function RestoreElsewhere(props: {
+  backup: Backup
+  name: string
+  from: string
+  targets: Source[]
+  close: () => void
+}) {
+  const { backup, name, from, targets, close } = props
+  const refresh = useRefresh()
+  // Nothing is chosen at first, because what is chosen gets replaced.
+  const [into, setInto] = useState('')
+  const target = targets.find(({ id }) => id === into)
+  const params = { path: { id: backup.id }, query: { into } }
+  const plan = api.useQuery(
+    'post',
+    '/backups/{id}/restore',
+    { params: { ...params, query: { into, plan: true } } },
+    { enabled: into !== '', retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false },
+  )
+  const seen =
+    into !== '' && !plan.isFetching && plan.data && 'change' in plan.data
+      ? plan.data.change
+      : undefined
+  const restore = api.useMutation('post', '/backups/{id}/restore', {
+    onSuccess: async () => {
+      await refresh('/backups')
+      close()
+    },
+  })
+  return (
+    <Confirm
+      look="warn"
+      title="Restore into another service?"
+      action={target ? `Restore into ${target.name}` : 'Restore'}
+      // Nobody may replace data without having seen what is lost.
+      pending={!seen || restore.isPending}
+      error={restore.error}
+      onConfirm={() => restore.mutate({ params })}
+      close={close}
+    >
+      <p>
+        This is the backup of {name} from {from}.
+      </p>
+      {targets.length === 0 ? (
+        <p>There is nothing else of this kind in the team. Make a new one first, then come back.</p>
+      ) : (
+        <Select
+          label="Where the data goes"
+          value={into}
+          onChange={(event) => {
+            restore.reset()
+            setInto(event.target.value)
+          }}
+        >
+          <option value="">Choose one</option>
+          <SourceOptions sources={targets} />
+        </Select>
+      )}
+      <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
+        {into !== '' && plan.isFetching && <p className="text-muted">Looking at it…</p>}
+        {into !== '' && !plan.isFetching && <Problem error={plan.error} />}
+        {seen &&
+          [...seen.warnings, ...(backup.verified_at ? [] : checkLines(backup))].map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+      </div>
     </Confirm>
   )
 }

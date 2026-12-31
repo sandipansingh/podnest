@@ -4,19 +4,16 @@
 mod world;
 
 use std::{
-    collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use hickory_resolver::proto::{
-    op::{Message, ResponseCode},
-    rr::{Name, RData, Record, RecordType, rdata},
-};
+use hickory_resolver::proto::rr::{Name, RData, RecordType, rdata};
 use podnest_actions::{
     Actor, Outcome,
     areas::{
+        compose::{CreateCompose, Stack},
+        deploys::CreateDeploy,
         domains::{
             ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
             proof_value, save,
@@ -36,86 +33,13 @@ use podnest_db::{
 use podnest_engine::domains::{Dns, Outside, Silent, look};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{TcpListener, TcpStream},
     time::sleep,
 };
-use world::{App, World, run};
+use world::{App, Names, World, run};
 
 /// The public address of the server in these tests. Nobody can reach it.
 const SERVER: &str = "203.0.113.7";
-
-/// A DNS server that knows what a test tells it, for the usual server and the ones of a domain.
-#[derive(Clone, Default)]
-struct Names(Arc<Mutex<Known>>);
-
-type Known = HashMap<(String, RecordType), Vec<RData>>;
-
-impl Names {
-    async fn start() -> (Self, SocketAddr) {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let address = socket.local_addr().unwrap();
-        let names = Self::default();
-        let known = names.clone();
-        tokio::spawn(async move {
-            let mut buffer = [0; 4096];
-            while let Ok((size, from)) = socket.recv_from(&mut buffer).await {
-                if let Some(answer) = known.answer(&buffer[..size]) {
-                    socket.send_to(&answer, from).await.ok();
-                }
-            }
-        });
-        (names, address)
-    }
-
-    fn set(&self, name: &str, kind: RecordType, data: Vec<RData>) {
-        self.0.lock().unwrap().insert((name.to_owned(), kind), data);
-    }
-
-    /// Its A and AAAA records.
-    fn leads(&self, name: &str, to: &[&str]) {
-        let all: Vec<IpAddr> = to.iter().map(|ip| ip.parse().unwrap()).collect();
-        let four =
-            |ip: &IpAddr| if let IpAddr::V4(ip) = ip { Some(RData::A((*ip).into())) } else { None };
-        let six = |ip: &IpAddr| {
-            if let IpAddr::V6(ip) = ip { Some(RData::AAAA((*ip).into())) } else { None }
-        };
-        self.set(name, RecordType::A, all.iter().filter_map(four).collect());
-        self.set(name, RecordType::AAAA, all.iter().filter_map(six).collect());
-    }
-
-    fn text(&self, name: &str, text: &str) {
-        let data = RData::TXT(rdata::TXT::try_new([text.as_bytes()].into_iter()).unwrap());
-        self.set(name, RecordType::TXT, vec![data]);
-    }
-
-    fn answer(&self, question: &[u8]) -> Option<Vec<u8>> {
-        let question = Message::from_vec(question).ok()?;
-        let query = question.queries.first()?.clone();
-        let name = query.name().to_ascii().trim_end_matches('.').to_lowercase();
-        let known = self.0.lock().unwrap();
-        // A name that a test calls broken.
-        if name.starts_with("silent") {
-            return None;
-        }
-        let mut answer = question.into_response();
-        let mut add = |name: &Name, data: &[RData]| {
-            for data in data {
-                answer.add_answer(Record::from_rdata(name.clone(), 60, data.clone()));
-            }
-        };
-        match known.get(&(name.clone(), query.query_type())) {
-            Some(data) => add(query.name(), data),
-            None => {
-                if let Some(alias) = known.get(&(name.clone(), RecordType::CNAME)) {
-                    add(query.name(), alias);
-                } else if !known.keys().any(|(there, _)| *there == name) {
-                    answer.metadata.response_code = ResponseCode::NXDomain;
-                }
-            }
-        }
-        answer.to_vec().ok()
-    }
-}
 
 /// A small install at `SERVER`, whose Caddy answers on this computer.
 async fn world() -> (World, Names) {
@@ -124,7 +48,13 @@ async fn world() -> (World, Names) {
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
     let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
-    world.see(Outside { dns: Dns::only(address), port, secure_port, anywhere: true });
+    world.see(Outside {
+        dns: Dns::only(address),
+        port,
+        secure_port,
+        anywhere: true,
+        ..Outside::default()
+    });
     world.engine.apply_routes("srv_local").await.unwrap();
     (world, names)
 }
@@ -286,7 +216,7 @@ fn a_team_that_waits_for_a_name_brings_no_certificate_for_it() {
         choose(&world, &waits, &certificate).await;
 
         names.leads("shop.test", &[SERVER]);
-        names.text("_podnest.shop.test", &proof_value(&team));
+        names.only_text("_podnest.shop.test", &proof_value(&team));
         look(&world.engine, None).await.unwrap();
         look(&world.engine, Some(&owner.id)).await.unwrap();
         assert_eq!(row(&world, &waits).await.0, WAITING);
@@ -319,7 +249,7 @@ fn a_name_belongs_to_the_team_that_proves_it() {
             assert!(check.problem.unwrap().contains(&proof_value(team)));
         }
 
-        names.text("_podnest.shop.test", &proof_value(&team));
+        names.only_text("_podnest.shop.test", &proof_value(&team));
         for app in [&squatter, &owner, &squatter] {
             look(&world.engine, Some(&app.id)).await.unwrap();
         }
@@ -339,7 +269,7 @@ fn a_name_belongs_to_the_team_that_proves_it() {
         }
 
         // Whoever comes later with a proof does not take it away.
-        names.text("_podnest.shop.test", &proof_value(&world.team.id));
+        names.only_text("_podnest.shop.test", &proof_value(&world.team.id));
         look(&world.engine, Some(&squatter.id)).await.unwrap();
         let (status, check) = row(&world, &first).await;
         assert_eq!(status, WAITING);
@@ -563,6 +493,48 @@ fn a_domain_without_a_live_deploy_says_so() {
         let (status, check) = row(&world, &id).await;
         assert_eq!((&*status, check.ready), (ACTIVE, false));
         assert!(check.problem.unwrap().contains("no live deploy"));
+    });
+}
+
+/// Compose projects say themselves which pages they have.
+#[test]
+fn a_domain_of_a_project_says_which_page_is_missing() {
+    run(async {
+        let (world, names) = world().await;
+        let deployed = async |name: &str, more: &str| {
+            let file = format!(
+                "services:\n  web:\n    image: busybox:1.37\n    init: true\n    \
+                 command: httpd -f -h /etc\n{more}"
+            );
+            let new = CreateCompose::new(&world.environment, name, Stack::new(file));
+            let id = world.act(new).await.id;
+            world.remember_images(&id);
+            world.act(CreateDeploy::new(&id, None)).await;
+            world.finish().await;
+            id
+        };
+        let added = async |domain: CreateDomain| {
+            names.leads(&domain.host.clone(), &[SERVER]);
+            let id = world.act(domain).await.id;
+            world.finish().await;
+            row(&world, &id).await.1
+        };
+
+        let hidden = deployed("hidden", "").await;
+        let check = added(CreateDomain::new(&hidden, "hidden.test")).await;
+        assert!(!check.ready);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("no page that visitors can open"), "{problem}");
+
+        let shop = deployed("shop", "    expose: [80]\n").await;
+        let mut wrong = CreateDomain::new(&shop, "wrong.test");
+        wrong.port = Some(90);
+        let problem = added(wrong).await.problem.unwrap();
+        assert!(problem.contains("port 90") && problem.contains("web (80)"), "{problem}");
+        let mut right = CreateDomain::new(&shop, "right.test");
+        right.port = Some(80);
+        assert_eq!(added(right).await.problem, None);
+        assert_eq!(added(CreateDomain::new(&shop, "any.test")).await.problem, None);
     });
 }
 

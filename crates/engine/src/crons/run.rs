@@ -20,6 +20,8 @@ use super::{Ended, ON_TIME_MS, end, output::Output, place::Place};
 use crate::{Engine, work::Handler};
 
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// Each look on a server itself starts a container with full rights.
+const LOOK_EVERY_ON_SERVER: Duration = Duration::from_secs(30);
 /// After a restart of the server, an app needs a moment to be there again.
 const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
@@ -209,6 +211,10 @@ async fn wait(
     limit: Duration,
     stop: &CancellationToken,
 ) -> Result<Option<bool>> {
+    let every = match owner {
+        Owner::Service(_) => LOOK_EVERY,
+        Owner::Server { .. } => LOOK_EVERY_ON_SERVER,
+    };
     let look = async {
         loop {
             match goes_on(engine, owner, &run.id).await {
@@ -216,7 +222,7 @@ async fn wait(
                 Ok(Some(_)) => {}
                 Err(error) => tracing::warn!("looking for the scheduled job {}: {error}", cron.id),
             }
-            sleep(LOOK_EVERY).await;
+            sleep(every).await;
         }
     };
     tokio::select! {
