@@ -2,8 +2,8 @@ import { type ReactNode, useId } from 'react'
 import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
 import { Empty, Load, Screen } from '../../ui'
-import { About } from './About'
 import { OwnLook } from './OwnLook'
+import { Updates } from './Updates'
 
 export default function Settings() {
   const can = useCan()
@@ -37,8 +37,8 @@ export default function Settings() {
           )}
         </Load>
       )}
-      <Section title="Version">
-        <About />
+      <Section title="Version and updates">
+        <Updates automatic={settings.data && settings.data.values['updates.automatic'] === true} />
       </Section>
     </Screen>
   )
