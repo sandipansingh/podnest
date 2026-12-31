@@ -36,10 +36,11 @@ export default function SignIn() {
       <SignInForm
         search={window.location.search}
         ticket={ticket}
-        done={async () => {
-          await welcome()
-          window.location.replace(ticket ? takeNext() : nextPage(window.location.search))
-        }}
+        done={() =>
+          welcome(() =>
+            window.location.replace(ticket ? takeNext() : nextPage(window.location.search)),
+          )
+        }
       />
     </SignedOutFrame>
   )

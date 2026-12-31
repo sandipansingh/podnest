@@ -1,4 +1,4 @@
-import { expect, openSettings, setUp, test } from './podnest.ts'
+import { expect, openSettings, owner, setUp, test } from './podnest.ts'
 
 test('the settings have their own menu, with a way back', async ({ page, podnest }) => {
   await setUp(page, podnest)
@@ -49,9 +49,21 @@ test('the pods beside the sign-in hide from a password and react to the answer',
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(cabinet).toHaveAttribute('data-text', 'TRY AGAIN')
   await expect(page.getByRole('alert')).toBeVisible()
-  // Typing again closes the shutters again.
+  // Typing again closes the shutters again, and the display does not tell how much was typed.
   await password.fill('n')
   await expect(cabinet).toHaveAttribute('data-mood', 'hide')
+  await expect(cabinet).toHaveAttribute('data-text', '**********')
+})
+
+test('the pods welcome someone before the next page opens', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  await page.goto(`${podnest.url}/sign-in`)
+  await page.getByLabel('Email').fill(owner.email)
+  await page.getByLabel('Password', { exact: true }).fill(owner.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.locator('[data-mood]')).toHaveAttribute('data-text', 'WELCOME')
+  await expect(page).toHaveURL(/\/projects$/)
 })
 
 test('the pods stand still for people who want less motion', async ({ page, podnest }) => {

@@ -14,17 +14,17 @@ type Seen = {
   word: string
   /** The name of the field in use. */
   field: string
-  /** How long the password is. The field shows that too. */
-  length: number
+  /** Whether a password is typed in. Not how long it is: people can read the display from afar. */
+  typed: boolean
   status?: 'pending' | 'error' | 'success'
 }
 
-export function reaction({ word, field, length, status }: Seen): Reaction {
+export function reaction({ word, field, typed, status }: Seen): Reaction {
   if (status === 'success') return { mood: 'glad', text: 'WELCOME', tone: 'live' }
   if (status === 'error') return { mood: 'no', text: 'TRY AGAIN', tone: 'failed' }
   if (status === 'pending') return { mood: 'look', text: '. . .', tone: 'plain' }
   if (field === 'password') {
-    return { mood: 'hide', text: '*'.repeat(Math.min(10, length)) || 'EYES SHUT', tone: 'plain' }
+    return { mood: 'hide', text: typed ? '*'.repeat(10) : 'EYES SHUT', tone: 'plain' }
   }
   return { mood: 'look', text: QUESTIONS[field] ?? word, tone: 'plain' }
 }

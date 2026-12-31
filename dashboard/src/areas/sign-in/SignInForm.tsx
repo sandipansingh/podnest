@@ -46,6 +46,7 @@ function FirstStep({
     onSuccess: done,
   })
   const pending = signIn.isPending || passkey.isPending
+  const isIn = passkey.isSuccess || (signIn.isSuccess && 'user_id' in signIn.data)
   return (
     <form
       className="flex flex-col gap-4"
@@ -76,10 +77,7 @@ function FirstStep({
         required
       />
       <Problem error={signIn.error ?? passkey.error} />
-      <Submit
-        pending={pending}
-        done={passkey.isSuccess || (signIn.isSuccess && 'user_id' in signIn.data)}
-      >
+      <Submit pending={pending} done={isIn}>
         Sign in
       </Submit>
       {company === undefined ? (
@@ -88,7 +86,7 @@ function FirstStep({
             <Button
               look="plain"
               className="h-10"
-              disabled={pending}
+              disabled={pending || isIn}
               onClick={() => passkey.mutate()}
             >
               <Fingerprint size={16} />
@@ -98,7 +96,7 @@ function FirstStep({
           <Button
             look="plain"
             className="h-10 whitespace-nowrap"
-            disabled={pending}
+            disabled={pending || isIn}
             onClick={(event) => {
               const field = event.currentTarget.form?.elements.namedItem('email')
               if (field instanceof HTMLInputElement && field.reportValidity())
@@ -192,7 +190,7 @@ function Code(props: { ticket: string; done: (userId: string) => void; again: ()
       <Submit pending={check.isPending} done={check.isSuccess}>
         Continue
       </Submit>
-      <Button look="plain" onClick={props.again}>
+      <Button look="plain" disabled={check.isSuccess} onClick={props.again}>
         Start again
       </Button>
     </form>

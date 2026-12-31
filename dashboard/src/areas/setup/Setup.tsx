@@ -9,10 +9,7 @@ export default function Setup() {
   const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
   const navigate = useNavigate()
   const setup = api.useMutation('post', '/setup', {
-    onSuccess: async () => {
-      await welcome()
-      await navigate({ to: '/projects', replace: true })
-    },
+    onSuccess: () => welcome(() => void navigate({ to: '/projects', replace: true })),
   })
 
   const send = (form: FormData) => {
@@ -57,7 +54,9 @@ export default function Setup() {
             Sign in
           </Link>
         )}
-        <Submit pending={setup.isPending}>Create account</Submit>
+        <Submit pending={setup.isPending} done={setup.isSuccess}>
+          Create account
+        </Submit>
       </form>
     </SignedOutFrame>
   )
