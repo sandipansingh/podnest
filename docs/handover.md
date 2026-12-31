@@ -61,10 +61,11 @@ Not tested: a restart of the whole server, trusted certificates on a real domain
   commit from a stranger's fork could run with the app's secrets.
 - The check of a new version runs in a small container inside the app's network, because `engine` is
   in none of them. While it runs, both versions answer to the service's name inside that network.
-- The command before going live runs once for each new version, also while automatic deploys are paused.
-  So every ready version has had it, and going back never runs it. Its container is
-  `<deploy>-before`. After a crash of `engine`, the next try waits for that container instead of
-  starting the command again. To do something right before it, register a `BeforeCommand`.
+- The command before going live runs once for each new version, and never when going back. While
+  automatic deploys are paused, a deploy with such a command stops before it, because the old version
+  still uses the database. Its container is `<service>-before`. After a crash of `engine`, the next
+  try waits for that container instead of starting the command again. To do something right before
+  it, register a `BeforeCommand`.
 - BuildKit compares files by path, size and date. `build::pack` therefore gives each file a date made
   from its content. A fixed date brings old files back.
 

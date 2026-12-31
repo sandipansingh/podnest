@@ -34,7 +34,7 @@ export function AppFields({ settings = {}, error, builds }: Props) {
         label="Command before going live"
         name="before_live_command"
         defaultValue={settings.before_live_command ?? ''}
-        hint="Runs once in each new version, such as database migrations, also while automatic deploys are paused. If it fails, the old version stays."
+        hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
         error={error}
       />
       <Field
