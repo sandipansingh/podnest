@@ -25,10 +25,11 @@ The two rows were measured in different ways, so do not compare them with each o
 | Missing | What happens now |
 |---|---|
 | Private repositories and private images | A deploy fails with "planned, but not built yet". `deploy/source.rs` is the one place |
-| Sources `upload` and `inline` | The same |
+| The source `inline` | The same |
 | Deploys to other servers | `Engine::host` and `Engine::caddy` find them, but no whole deploy to a second server was tested |
 | Monitoring and the tunnel | Their code is in `crates/engine`, but nothing in `work.rs` starts it yet. Each area registers its own part |
-| Deploy URLs, previews, waking pages | There are none. Whoever adds one must set `Site.gate` |
+| Previews | There are none. Whoever adds one must set `Site.gate` |
+| Addresses of single deploys | They work with certificates from Caddy itself, on Podnest's own server. On a real domain they stay off until the certificate for `*.<apps domain>` is there |
 | Deploys by a push | A person or the API must start them |
 | Limits on which image registries a team may use | Any team member can name any address, and Docker on the server connects to it |
 

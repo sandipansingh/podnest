@@ -62,6 +62,7 @@ pub struct Service {
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
     /// A person stopped it
+    #[serde(default)]
     pub stopped: bool,
     /// Set after going back to an earlier deploy: new ones do not go live by themselves.
     pub auto_deploy_paused_at: Option<i64>,

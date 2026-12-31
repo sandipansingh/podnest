@@ -74,6 +74,11 @@ form by itself. Adding an integration needs no dashboard work.
 **For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
 browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.
 
+**For the address of one deploy** (`url` of a deploy): Caddy also asks `GET /gate/check`, which says
+where the deploy runs. If it does not answer there, Caddy asks `GET /gate/waking`, which wakes it up
+and sends the page that a visitor sees meanwhile. While an app has a password, IP rules or maintenance
+in its site rules, or is stopped, nobody gets to its deploys this way.
+
 ## Signing in
 
 - **Password:** `POST /sign-in` answers 200 with the session cookie. If the person uses two-factor

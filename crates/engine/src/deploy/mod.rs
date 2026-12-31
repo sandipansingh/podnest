@@ -12,13 +12,14 @@ mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
 mod upload;
+mod visit;
 
 use std::collections::BTreeMap;
 
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::{DeployEnv, RUNNING, open_env},
+        deploys::{DeployEnv, PORT, RUNNING, open_env},
         services::{AppSettings, BuildMethod, Found, SourceSpec},
     },
 };
@@ -45,6 +46,7 @@ use crate::{
 
 pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
+pub(crate) use podnest_actions::areas::deploys::port;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -55,9 +57,6 @@ pub use upload::remove_old as remove_old_uploads;
 pub const DEPLOY: &str = "dev.podnest.deploy";
 /// The label with a service's ID on each of its containers.
 pub const SERVICE: &str = "dev.podnest.service";
-
-/// Where an app listens if neither its settings nor its image say something else.
-const PORT: u16 = 8080;
 
 inventory::submit! {
     Handler {
@@ -289,11 +288,6 @@ pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) 
         error => error,
     })?;
     Ok(())
-}
-
-/// The port that a built deploy listens on.
-pub(crate) fn port(row: &deploys::Model) -> u16 {
-    row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
 }
 
 pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {

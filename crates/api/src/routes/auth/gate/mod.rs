@@ -16,6 +16,10 @@
 //!
 //! Caddy names the service in the header [`SERVICE`]. It replaces what a visitor sends under that
 //! name, and removes it from requests to the dashboard.
+//!
+//! All addresses of single deploys share one route in Caddy, because each change to its config can
+//! cost a visitor a request. There Caddy names no service but [`BY_ADDRESS`]. `check` finds the
+//! deploy, and tells Caddy where it runs. If it does not answer there, Caddy asks [`waking`].
 
 use axum::{
     Json,
@@ -26,13 +30,15 @@ use axum::{
 use podnest_actions::{
     Access, Actor,
     areas::{
+        deploys::{Addresses, Waking, can_open, is_stopped, port, wake},
         gate::{self, GateState, SetLoginGate},
         services::Found,
     },
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
-    entities::sessions,
+    entities::{deploys, sessions},
+    kinds::DeployState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -46,6 +52,8 @@ use crate::{
 
 /// The header in which Caddy names the service that a visitor wants.
 const SERVICE: &str = "x-podnest-service";
+/// Stands for the service in [`SERVICE`] at the addresses of single deploys.
+const BY_ADDRESS: &str = "by-address";
 /// The path that Caddy sends to [`enter`] at every gated address, instead of to the app.
 const ENTER: &str = "/.podnest/gate";
 
@@ -64,6 +72,7 @@ pub fn routes() -> Routes {
         .read(routes!(check))
         .read(routes!(start))
         .read(routes!(enter))
+        .read(routes!(waking))
         .read(routes!(read))
         .change::<SetLoginGate>(routes!(change))
 }
@@ -128,20 +137,22 @@ impl Token for Pass {
 /// Whether a visitor may open an app. Caddy asks this before every request
 #[utoipa::path(get, path = "/gate/check", operation_id = "check_gate",
     responses((status = 204, description = "Yes"), (status = 302, description = "Sign in first"),
-        (status = 401, description = "Sign in first"), (status = 403, description = "No")))]
+        (status = 401, description = "Sign in first"), (status = 403, description = "No"),
+        (status = 404, description = "There is no deploy at this address"),
+        (status = 410, description = "This deploy is expired")))]
 async fn check(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
-    let door = door(&state, &headers)?;
+    let Some((door, deploy)) = place(&state, &headers).await? else { return Ok(nothing_here()) };
     let db = state.cx.db.read();
     let target = Found::find_active(db, &door.service_id).await?.target();
     if !gate::is_on(db, &door.service_id).await? {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return Ok(go_on(deploy));
     }
     let pass = guard::cookie(&headers, PASS_COOKIE).and_then(|pass| Pass::open(&state, pass));
     if let Some(pass) = pass.filter(|pass| pass.door == door)
         && let Some((_, access)) = session(&state, &pass.session_id).await?
     {
         return Ok(if access.allows(gate::PERMISSION, &target) {
-            StatusCode::NO_CONTENT.into_response()
+            go_on(deploy)
         } else {
             not_yours()
         });
@@ -220,7 +231,7 @@ async fn enter(
     headers: HeaderMap,
     Query(query): Query<EnterQuery>,
 ) -> Result<Response, ApiError> {
-    let door = door(&state, &headers)?;
+    let Some((door, _)) = place(&state, &headers).await? else { return Ok(nothing_here()) };
     let now = state.cx.clock.now_ms();
     let browser = guard::cookie(&headers, BROWSER_COOKIE).map(guard::hash_token);
     let code = Code::open(&state, &query.code).filter(|code| {
@@ -232,6 +243,38 @@ async fn enter(
     let pass = Pass { door, session_id }.seal(&state)?;
     let to = format!("https://{}{}", ticket.door.host, ticket.path);
     redirect(&to, Some(cookie(PASS_COOKIE, &pass, session.expires_at - now)))
+}
+
+/// Wake up a deploy that sleeps. Caddy asks this when the deploy at an address does not answer
+///
+/// Always after `check` let the same request through, so it does not ask who the visitor is.
+#[utoipa::path(get, path = "/gate/waking", operation_id = "wake_deploy",
+    responses((status = 503, description = "It wakes up, or it cannot start"),
+        (status = 502, description = "It is live and does not answer"),
+        (status = 404, description = "There is no deploy at this address")))]
+async fn waking(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let Some((_, Some(deploy))) = place(&state, &headers).await? else {
+        return Ok(nothing_here());
+    };
+    let (service, row) = (&deploy.found.service, &deploy.row);
+    if deploy.stopped || !can_open(row) {
+        return Ok(go_on(Some(deploy)));
+    }
+    if service.live_deploy_id.as_ref() == Some(&row.id) {
+        let message = "This app does not answer right now. Please try again in a moment.";
+        return Ok(page(StatusCode::BAD_GATEWAY, "No answer", message));
+    }
+    if wake(&state.cx, service, &row.id).await? == Waking::Failed {
+        let message = "This version did not start. Its log in Podnest says why.";
+        return Ok(page(StatusCode::SERVICE_UNAVAILABLE, "It could not start", message));
+    }
+    state.engine.wake();
+    let message = "This version was asleep. The page opens by itself in a few seconds.";
+    let mut answer = page(StatusCode::SERVICE_UNAVAILABLE, "Waking up", message);
+    // Browsers load the page again after this time, and programs know when to try again.
+    answer.headers_mut().insert("refresh", HeaderValue::from_static("2"));
+    answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+    Ok(answer)
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -271,6 +314,55 @@ fn text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
     headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default()
 }
 
+/// The deploy at its own address.
+struct AtAddress {
+    found: Found,
+    /// A person stopped the app, and so all its versions.
+    stopped: bool,
+    row: deploys::Model,
+}
+
+/// Which app the visitor is at, and which deploy if it has the address for itself. `None` if there
+/// is no deploy at the address.
+async fn place(state: &AppState, headers: &HeaderMap) -> Result<Option<(Door, Option<AtAddress>)>> {
+    let door = door(state, headers)?;
+    if door.service_id != BY_ADDRESS {
+        return Ok(Some((door, None)));
+    }
+    let name = door.host.split(':').next().unwrap_or_default();
+    let db = state.cx.db.read();
+    let found = Addresses::load(db, &state.config, []).await?.find(db, name).await?;
+    let Some((found, row)) = found else { return Ok(None) };
+    let door = Door { service_id: found.service.id.clone(), ..door };
+    let stopped = is_stopped(db, &door.service_id).await?;
+    Ok(Some((door, Some(AtAddress { found, stopped, row }))))
+}
+
+/// The visitor may go on. Caddy knows by itself where, or it is told which deploy.
+fn go_on(deploy: Option<AtAddress>) -> Response {
+    let Some(AtAddress { found, stopped, row }) = deploy else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    if stopped {
+        let message = "Its owner can start it again.";
+        return page(StatusCode::SERVICE_UNAVAILABLE, "This site is stopped", message);
+    }
+    if can_open(&row) {
+        let port = port(&row).to_string();
+        let to = [
+            ("x-podnest-deploy", row.id),
+            ("x-podnest-environment", found.service.environment_id),
+            ("x-podnest-port", port),
+        ];
+        return (StatusCode::NO_CONTENT, to).into_response();
+    }
+    if row.state == DeployState::Ready {
+        let message = "This version is too old to open. It can be deployed again in Podnest.";
+        return page(StatusCode::GONE, "Expired", message);
+    }
+    page(StatusCode::NOT_FOUND, "Not ready", "This version is not ready, or it never was.")
+}
+
 /// Which app the visitor is at. Only Caddy may ask, and only for an app: what comes in through the
 /// dashboard's own address is from a visitor.
 fn door(state: &AppState, headers: &HeaderMap) -> Result<Door> {
@@ -278,8 +370,9 @@ fn door(state: &AppState, headers: &HeaderMap) -> Result<Door> {
     let host = text(headers, "host").to_ascii_lowercase();
     let odd = |b: u8| !b.is_ascii_alphanumeric() && !b"-.:".contains(&b);
     let name = host.split(':').next().unwrap_or_default().trim_end_matches('.');
-    let own = dashboard(state)?.to_ascii_lowercase();
-    if name.is_empty() || host.bytes().any(odd) || name == own {
+    let own = state.config.dashboard_domain.as_deref();
+    let is_own = own.is_some_and(|own| own.eq_ignore_ascii_case(name));
+    if name.is_empty() || host.bytes().any(odd) || is_own {
         return Err(missing());
     }
     let service_id = text(headers, SERVICE).to_owned();
@@ -363,6 +456,10 @@ fn too_old() -> Response {
     let message = "This link is no longer valid, or it was made for another browser. Open the \
                    app again.";
     page(StatusCode::BAD_REQUEST, "Please try again", message)
+}
+
+fn nothing_here() -> Response {
+    page(StatusCode::NOT_FOUND, "Nothing here", "There is no site at this address.")
 }
 
 /// Like the pages that Caddy shows by itself.

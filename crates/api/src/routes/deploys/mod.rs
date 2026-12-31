@@ -3,6 +3,8 @@
 mod logs;
 mod upload;
 
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -10,7 +12,7 @@ use axum::{
 use podnest_actions::{
     ActorKind, Ref,
     areas::{
-        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
+        deploys::{Addresses, CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
         services::Found,
     },
 };
@@ -18,7 +20,7 @@ use podnest_core::{Error, created_at_ms};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, DeployTrigger},
-    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -52,6 +54,9 @@ pub struct Deploy {
     pub started_at: Option<i64>,
     pub ready_at: Option<i64>,
     pub live_at: Option<i64>,
+    /// Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a
+    /// certificate for all addresses of the apps domain, and once its image is removed
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -85,14 +90,15 @@ pub fn routes() -> Routes {
 }
 
 impl Deploy {
-    fn new(row: deploys::Model, live: bool) -> Self {
+    fn new(addresses: &Addresses, row: deploys::Model, service: &services::Model) -> Self {
         Self {
+            live: service.live_deploy_id.as_ref() == Some(&row.id),
+            url: addresses.of(service, &row).map(|host| format!("https://{host}")),
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             id: row.id,
             service_id: row.service_id,
             number: row.number,
             state: row.state,
-            live,
             reason: row.reason,
             failed_step: row.failed_step,
             commit_sha: row.commit_sha,
@@ -105,18 +111,6 @@ impl Deploy {
             live_at: row.live_at,
         }
     }
-}
-
-/// Which of these deploys are live.
-async fn live_ones(
-    db: &impl ConnectionTrait,
-    ids: impl IntoIterator<Item = &str>,
-) -> podnest_core::Result<Vec<String>> {
-    let live = services::Entity::find()
-        .select_only()
-        .column(services::Column::LiveDeployId)
-        .filter(services::Column::LiveDeployId.is_in(ids));
-    Ok(live.into_tuple().all(db).await?)
 }
 
 /// Only the deploys of one service.
@@ -144,10 +138,14 @@ async fn list(
     }
     let id_of = |row: &deploys::Model| row.id.clone();
     let page = page.read(db, rows, deploys::Column::Id, Order::NewestFirst, id_of, Some).await?;
-    let live = live_ones(db, page.items.iter().map(|row| &*row.id)).await?;
-    let items = page.items.into_iter().map(|row| {
-        let live = live.contains(&row.id);
-        Deploy::new(row, live)
+    let ids = page.items.iter().map(|row| &*row.service_id);
+    let services = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
+    let services: HashMap<&str, _> = services.iter().map(|row| (&*row.id, row)).collect();
+    let addresses = Addresses::load(db, &state.config, services.keys().copied()).await?;
+    // One that is gone since the first question is left out.
+    let items = page.items.into_iter().filter_map(|row| {
+        let service = services.get(&*row.service_id)?;
+        Some(Deploy::new(&addresses, row, service))
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -165,8 +163,8 @@ async fn read(
     let deploy = deploys::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
     let found = Found::find_active(db, &deploy.service_id).await.map_err(|_| missing())?;
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
-    let live = found.service.live_deploy_id == Some(id);
-    Ok(Json(Deploy::new(deploy, live)))
+    let addresses = Addresses::load(db, &state.config, [&*deploy.service_id]).await?;
+    Ok(Json(Deploy::new(&addresses, deploy, &found.service)))
 }
 
 /// Deploy a service

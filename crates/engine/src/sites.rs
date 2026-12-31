@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::stopped_apps,
+        deploys::{Addresses, stopped_apps},
         gate,
         site_rules::{self, Rules},
     },
@@ -62,6 +62,18 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             let to = app(service, deploy, None);
             add(guards.site(&service.id, host, to, BTreeMap::new()));
         }
+    }
+    let addresses = Addresses::load(engine.cx.db.read(), &engine.config, []).await?;
+    if let Some(domain) = addresses.domain(server_id) {
+        let headers = BTreeMap::from([("X-Robots-Tag".to_owned(), "noindex".to_owned())]);
+        add(Site {
+            host: format!("*.{domain}"),
+            path: None,
+            to: SiteTarget::Deploys,
+            headers,
+            gate: None,
+            rules: Rules::default(),
+        });
     }
     for site in compose::addresses(engine, server_id, &guards).await? {
         add(site);

@@ -328,6 +328,10 @@ impl World {
         deploys::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
     }
 
+    pub async fn service(&self, id: &str) -> services::Model {
+        services::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
     pub async fn log(&self, deploy_id: &str) -> Vec<String> {
         build_logs::Entity::find()
             .filter(build_logs::Column::DeployId.eq(deploy_id))
@@ -357,11 +361,6 @@ impl World {
     pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
         let (browser, site) = self.browser(host).unwrap();
         browser.request(method.parse().unwrap(), format!("{site}{path}"))
-    }
-
-    async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
-        let (browser, site) = self.browser(host)?;
-        browser.get(format!("{site}{path}")).send().await
     }
 
     /// A browser that knows where this site is, and the start of its address.
@@ -514,7 +513,8 @@ impl App<'_> {
     /// Whether the address leads nowhere.
     pub async fn visit_error(&self) -> bool {
         let answer = self.world.visit(&format!("{}.apps.test", self.name), "/").await;
-        answer.map_or(true, |(status, _)| status == 404)
+        // `web` knows all names below the apps domain, and is not there in these tests.
+        answer.map_or(true, |(status, _)| matches!(status, 404 | 502))
     }
 
     pub async fn live(&self) -> Option<String> {
