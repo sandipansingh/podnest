@@ -2,7 +2,7 @@
 //! different here or cannot come over. A note never holds a value of an env var, a password or a
 //! command, because commands can hold one too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use podnest_actions::areas::{
     databases::Limits,
@@ -20,27 +20,49 @@ use super::{
     client::{Install, Row},
     env,
 };
+use crate::routes::imports::dokploy::without_login;
+
+/// One long text could otherwise be copied into hundreds of services or domains.
+const LONGEST_ADDRESS: usize = 2_000;
+const LONGEST_NAME: usize = 200;
+const LONGEST_JSON: usize = 256 * 1024;
+const MOST_ADDRESSES: usize = 100;
+const MOST_PATHS: usize = 1_000;
+
+fn by_environment(rows: &[Row]) -> HashMap<i64, Vec<&Row>> {
+    let mut found: HashMap<_, Vec<_>> = HashMap::new();
+    for row in rows {
+        if let Some(id) = row.number("environment_id") {
+            found.entry(id).or_default().push(row);
+        }
+    }
+    found
+}
 
 pub fn describe(install: &Install) -> Found {
     let mut projects = Vec::new();
     let mut empty = 0;
+    let [apps, databases, stacks] = [&install.applications, &install.databases, &install.services]
+        .map(|all| by_environment(all));
+    // Each one counts once, or a wrong answer could multiply everything in it.
+    let mut seen = HashSet::new();
     for row in &install.projects {
         let mut shared = false;
         let mut environments = Vec::new();
         for environment in row.rows("environments").unwrap_or_default() {
-            let id = environment.number("id");
-            let here = |one: &&Row| id.is_some() && one.number("environment_id") == id;
+            let Some(id) = environment.number("id").filter(|id| seen.insert(*id)) else { continue };
             let name = environment.owned("name").unwrap_or_default();
             let mut found = FoundEnvironment {
                 production: name.eq_ignore_ascii_case("production"),
                 name,
                 ..Default::default()
             };
-            let apps = install.applications.iter().filter(here);
-            found.services.extend(apps.map(|row| app(row, &install.git, &mut shared)));
-            found.services.extend(install.databases.iter().filter(here).map(database));
-            let stacks = install.services.iter().filter(here);
-            found.services.extend(stacks.map(|row| stack(row, &mut shared)));
+            let here = apps.get(&id).into_iter().flatten();
+            found.services.extend(here.map(|row| app(row, &install.git, &mut shared)));
+            let here = databases.get(&id).into_iter().flatten();
+            found.services.extend(here.map(|row| database(row)));
+            let here = stacks.get(&id).into_iter().flatten();
+            found.services.extend(here.map(|row| stack(row, &mut shared)));
             environments.push(found);
         }
         if environments.iter().all(|environment| environment.services.is_empty()) {
@@ -269,6 +291,7 @@ fn around(row: &Row, settings: &Row, notes: &mut Vec<String>) {
         (
             settings.yes("is_git_submodules_enabled")
                 && there("git_repository")
+                && !there("dockerfile")
                 && row.text("build_pack") != Some("dockerimage"),
             "Coolify also fetched the Git submodules of its code, if it has any. Check that it \
              builds here.",
@@ -320,13 +343,18 @@ fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option
         .find(|one| one.text("kind") == source_type && one.number("id") == row.number("source_id"));
     // Without a scheme it is only the path on the Git server that it is connected to.
     let path_only = !repo.contains("://") && !repo.contains('@');
-    let mut had_login = false;
+    let (repo, mut had_login) = without_login(&repo);
     let (source_kind, address) = if path_only {
         let path = repo.trim_matches('/').trim_end_matches(".git").to_owned();
         let web = host.and_then(|host| host.text("html_url"));
+        let web = web.filter(|web| web.len() <= LONGEST_ADDRESS);
         let web = match web {
-            Some(web) => web.trim_end_matches('/'),
-            None if source_type == Some("GitlabApp") => "https://gitlab.com",
+            Some(web) => {
+                let (web, login) = without_login(web);
+                had_login |= login;
+                web.trim_end_matches('/').to_owned()
+            }
+            None if source_type == Some("GitlabApp") => "https://gitlab.com".to_owned(),
             None if source_type == Some("GiteaApp") => {
                 notes.push(
                     "Coolify does not say on which Gitea server its code is. Choose its source \
@@ -335,7 +363,7 @@ fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option
                 );
                 return None;
             }
-            None => "https://github.com",
+            None => "https://github.com".to_owned(),
         };
         if web == "https://github.com" && short(&path) {
             (SourceKind::Github, path)
@@ -343,13 +371,11 @@ fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option
             (SourceKind::Git, format!("{web}/{path}.git"))
         }
     } else {
-        let (address, login) = without_login(&repo);
-        had_login = login;
-        let github = address.strip_prefix("https://github.com/");
+        let github = repo.strip_prefix("https://github.com/");
         let github = github.map(|path| path.trim_end_matches('/').trim_end_matches(".git"));
         match github.filter(|path| short(path)) {
             Some(path) => (SourceKind::Github, path.to_owned()),
-            None => (SourceKind::Git, address),
+            None => (SourceKind::Git, repo),
         }
     };
     let connected = host
@@ -378,27 +404,13 @@ fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option
         repo: Some(address),
         branch: row.owned("git_branch"),
         root_dir: folder_in_repo(row.text("base_directory")),
-        watch_paths: watch.filter(|path| !path.is_empty()).map(str::to_owned).collect(),
+        watch_paths: watch
+            .filter(|path| !path.is_empty())
+            .take(MOST_PATHS)
+            .map(str::to_owned)
+            .collect(),
         ..SourceSpec::of(source_kind)
     })
-}
-
-/// `https://name:token@host/…` without the login, and whether there was one. An SSH address keeps
-/// its user name, which is needed and no secret.
-fn without_login(address: &str) -> (String, bool) {
-    let Some((scheme, rest)) = address.split_once("://") else {
-        return (address.to_owned(), false);
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let Some((login, _)) = rest[..end].rsplit_once('@') else {
-        return (address.to_owned(), false);
-    };
-    let host = &rest[login.len() + 1..];
-    match (scheme, login.split_once(':')) {
-        ("ssh", None) => (address.to_owned(), false),
-        ("ssh", Some((user, _))) => (format!("ssh://{user}@{host}"), true),
-        _ => (format!("{scheme}://{host}"), true),
-    }
 }
 
 /// Coolify writes the whole repo as `/`. Here it is empty. `..` stays, so that Podnest refuses it.
@@ -410,7 +422,7 @@ fn folder_in_repo(path: Option<&str>) -> String {
 /// Memory in MB and processor in thousandths of a core. Coolify has texts such as `512m` and `1.5`.
 fn limits(row: &Row, least_mb: u64, notes: &mut Vec<String>) -> (Option<u64>, Option<u64>) {
     let mut read = |field: &str, what: &str, least: u64, read: fn(&str) -> Option<f64>| {
-        let text = match row.0.get(field)? {
+        let text = match row.get(field)? {
             Value::Number(number) => number.to_string(),
             other => other.as_str()?.trim().to_lowercase(),
         };
@@ -448,7 +460,9 @@ fn limits(row: &Row, least_mb: u64, notes: &mut Vec<String>) -> (Option<u64>, Op
 /// inside the container.
 fn domains(text: Option<&str>, service: Option<&str>, notes: &mut Vec<String>) -> Vec<FoundDomain> {
     let mut found = Vec::new();
-    for address in text.unwrap_or_default().split(',') {
+    let service = service.filter(|name| name.len() <= LONGEST_NAME);
+    let mut all = text.unwrap_or_default().split(',');
+    for address in all.by_ref().take(MOST_ADDRESSES) {
         let Ok(url) = Url::parse(address.trim()) else { continue };
         let Some(host) = url.host_str() else { continue };
         // Free addresses that hold the IP address of the old server.
@@ -463,15 +477,22 @@ fn domains(text: Option<&str>, service: Option<&str>, notes: &mut Vec<String>) -
             service: service.map(str::to_owned),
         });
     }
+    if all.next().is_some() {
+        notes.push(format!("Only its first {MOST_ADDRESSES} addresses are looked at."));
+    }
     found
 }
 
 /// One text of JSON such as `{"web": {"domain": "https://a.example.com"}}`.
 fn compose_domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
     let text = row.text("docker_compose_domains").unwrap_or_default();
+    if text.len() > LONGEST_JSON {
+        notes.push("It has too many addresses. They are not brought over.".into());
+        return Vec::new();
+    }
     let all: Value = serde_json::from_str(text).unwrap_or_default();
     let mut found = Vec::new();
-    for (service, entry) in all.as_object().into_iter().flatten() {
+    for (service, entry) in all.as_object().into_iter().flatten().take(MOST_ADDRESSES) {
         let address = entry.as_str().or_else(|| entry["domain"].as_str());
         found.extend(domains(address, Some(service), notes));
     }
@@ -499,7 +520,7 @@ fn mounts(row: &Row, notes: &mut Vec<String>) -> Vec<FoundMount> {
     }
     for file in files {
         let Some(path) = file.owned("mount_path") else { continue };
-        let content = file.0.get("content").and_then(Value::as_str);
+        let content = file.get("content").and_then(Value::as_str);
         let what = match (content, file.owned("fs_path")) {
             (Some(content), _) if !file.yes("is_directory") => {
                 MountKind::File { content: content.to_owned().into() }

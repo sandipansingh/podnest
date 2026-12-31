@@ -236,3 +236,89 @@ fn every_kind_of_database_has_its_login() {
         assert_eq!(username.as_deref(), Some(expected), "{engine}");
     }
 }
+
+#[test]
+fn only_code_from_git_gets_the_note_about_submodules() {
+    let settings = json!({ "is_git_submodules_enabled": true });
+    for (kind, dockerfile, expected) in [
+        ("dockerfile", Value::Null, true),
+        ("dockerfile", "FROM scratch".into(), false),
+        ("dockerimage", Value::Null, false),
+    ] {
+        let app = app_with(json!({
+            "git_repository": "a/b", "build_pack": kind, "dockerfile": dockerfile,
+            "docker_registry_image_name": "nginx", "settings": settings,
+        }));
+        assert_eq!(noted(&app, "submodules"), expected, "{kind}");
+    }
+}
+
+#[test]
+fn no_token_stays_in_a_git_address() {
+    let clean = "https://git.example.com/o/shop.git";
+    for (address, expected) in [
+        ("https://me:s3cr3t@git.example.com/o/shop.git", clean),
+        ("https://git.example.com/o/shop.git?private_token=s3cr3t", clean),
+        ("https://me:s3/cr3t@git.example.com/o/shop.git", clean),
+        ("me:s3cr3t@git.example.com/o/shop.git", "git.example.com/o/shop.git"),
+        ("o/shop?private_token=s3cr3t", "o/shop"),
+    ] {
+        let found = app_with(json!({ "git_repository": address }));
+        assert_eq!(source_of(&found).unwrap().repo.as_deref(), Some(expected), "{address}");
+        assert!(noted(&found, "password or token"), "{address}");
+    }
+    let found = one(|install, base| {
+        install.git.push(row(json!({
+            "kind": "GitlabApp", "id": 4, "html_url": "https://me:s3cr3t@git.example.com/",
+        })));
+        let fields = json!({
+            "git_repository": "o/shop", "source_type": "App\\Models\\GitlabApp", "source_id": 4,
+        });
+        install.applications.push(with(base, fields));
+    });
+    assert_eq!(source_of(&found).unwrap().repo.as_deref(), Some(clean));
+    assert!(noted(&found, "password or token"));
+}
+
+#[test]
+fn an_environment_that_is_listed_twice_counts_once() {
+    let environments = vec![json!({ "id": 1, "name": "e" }); 1000];
+    let project = json!({ "name": "Shop", "environments": environments });
+    let other = json!({ "name": "Other", "environments": [{ "id": 1, "name": "e" }] });
+    let mut install = Install { projects: vec![row(project), row(other)], ..Default::default() };
+    install.services.push(row(json!({ "uuid": "a", "environment_id": 1 })));
+    let found = describe(&install);
+    assert_eq!(found.projects.len(), 1);
+    assert_eq!(found.projects[0].environments.len(), 1);
+    assert_eq!(found.projects[0].environments[0].services.len(), 1);
+}
+
+#[test]
+fn a_long_text_is_not_copied_many_times() {
+    let long = "x".repeat(100_000);
+    let addresses = vec!["https://a.example.com"; 1000].join(",");
+    let stacks = json!({ &long: { "domain": addresses } }).to_string();
+    let found = app_with(json!({
+        "build_pack": "dockercompose", "docker_compose_domains": stacks, "git_repository": "a/b",
+        "watch_paths": "a\n".repeat(100_000),
+    }));
+    assert_eq!(found.domains.len(), MOST_ADDRESSES);
+    assert!(found.domains.iter().all(|domain| domain.service.is_none()));
+    assert!(noted(&found, "first 100 addresses"));
+    assert_eq!(source_of(&found).unwrap().watch_paths.len(), MOST_PATHS);
+
+    let stacks = json!({ "web": { "domain": "x".repeat(LONGEST_JSON) } }).to_string();
+    let found =
+        app_with(json!({ "build_pack": "dockercompose", "docker_compose_domains": stacks }));
+    assert!(found.domains.is_empty() && noted(&found, "too many addresses"));
+
+    let found = one(|install, base| {
+        let web = format!("https://{long}.example.com");
+        install.git.push(row(json!({ "kind": "GithubApp", "id": 4, "html_url": web })));
+        let fields = json!({
+            "git_repository": "o/shop", "source_type": "App\\Models\\GithubApp", "source_id": 4,
+        });
+        install.applications.push(with(base, fields));
+    });
+    assert!(source_of(&found).unwrap().repo.as_ref().unwrap().len() < 100);
+}

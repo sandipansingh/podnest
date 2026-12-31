@@ -2,7 +2,10 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
@@ -287,6 +290,119 @@ async fn nobody_else_can_make_podnest_connect() {
         inside["url"] = "http://10.0.0.5".into();
         let text = web.call(&stranger, line, inside).await.fails(400, "invalid");
         assert!(text.contains("private network"), "{text}");
+    })
+    .await;
+}
+
+/// Answers each path with a body, or never answers.
+async fn answers(paths: Option<Value>) -> String {
+    podnest_integrations::network::allow_this_machine();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().fallback(move |request: Request| {
+        let paths = paths.clone();
+        async move {
+            let Some(paths) = paths else { return std::future::pending().await };
+            match paths.get(request.uri().path().trim_start_matches("/api/v1/")) {
+                Some(found) => Json(found.clone()).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+/// An install with one app and one database.
+fn small(git_repository: &str, database: Value) -> Value {
+    let project = json!({
+        "uuid": "p", "name": "Shop", "environments": [{ "id": 1, "name": "production" }],
+    });
+    let app = json!({
+        "uuid": "a", "name": "Web", "environment_id": 1, "dockerfile": null,
+        "build_pack": "railpack", "ports_exposes": "3000", "git_repository": git_repository,
+    });
+    json!({
+        "projects": [project], "projects/p": project, "applications": [app], "applications/a": app,
+        "applications/a/envs": [{ "key": "DB_PASSWORD", "value": "abc$SuperS3cretTail" }],
+        "databases": [database], "databases/d/envs": [], "services": [],
+    })
+}
+
+#[tokio::test]
+async fn no_part_of_a_secret_is_shown_or_recorded() {
+    both(|db| async move {
+        let database = json!({
+            "uuid": "d", "name": "DB", "environment_id": 1, "internal_db_url": "",
+            "database_type": "standalone-postgresql", "postgres_password": "abcS3cret",
+        });
+        let address = "https://git.example.com/o/shop.git?private_token=glpat-S3cret";
+        let url = answers(Some(small(address, database))).await;
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let body = json!({ "team_id": team.id, "url": url, "token": "t" });
+        let shown = web.call(&owner, "POST /imports/coolify?plan=true", body.clone()).await;
+        let done = web.call(&owner, "POST /imports/coolify", body).await.is(200);
+        let line = format!("GET /imports/{}", done["id"].as_str().unwrap());
+        let read = web.call(&owner, &line, Value::Null).await;
+        let events = format!("{:?}", audit_events::Entity::find().all(db.read()).await.unwrap());
+        for text in [&shown.text, &read.text, &events] {
+            assert!(text.contains("DB_PASSWORD") && !text.contains("S3cret"), "{text}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_odd_database_does_not_stop_the_rest() {
+    both(|db| async move {
+        let database = json!({
+            "uuid": "d", "name": "DB", "environment_id": 1, "internal_db_url": "",
+            "database_type": "standalone-postgresql", "postgres_user": "a b;'\"",
+            "postgres_db": "-x y", "postgres_password": "new\nline '\"$(id)",
+            "image": "evil image:$(id)",
+        });
+        let url = answers(Some(small("o/shop", database))).await;
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let body = json!({ "team_id": team.id, "url": url, "token": "t" });
+        let shown = web.call(&owner, "POST /imports/coolify?plan=true", body).await.is(200);
+        let items = &shown["change"]["after"]["items"];
+        assert_eq!(item(items, "production", "Web")["state"], "new");
+        assert_eq!(item(items, "production", "DB")["state"], "left_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_team_does_not_hold_everybody_up() {
+    both(|db| async move {
+        let (slow, coolify) = (answers(None).await, Coolify::start().await);
+        let (web, team) = Web::with_team(db.clone()).await;
+        let web = Arc::new(web);
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.admin).await;
+        let line = "POST /imports/coolify?plan=true";
+        let body = json!({ "team_id": other.id, "url": slow, "token": "t" });
+        let first = tokio::spawn({
+            let (web, stranger, body) = (web.clone(), stranger.clone(), body.clone());
+            async move { web.call(&stranger, line, body).await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for _ in 0..4 {
+            let text = web.call(&stranger, line, body.clone()).await.fails(409, "conflict");
+            assert!(text.contains("already reading"), "{text}");
+        }
+        let owner = web.session(&team.owner).await;
+        let answer = web.call(&owner, line, coolify.body(&team));
+        tokio::time::timeout(Duration::from_secs(10), answer).await.unwrap().is(200);
+
+        // Whoever hangs up makes room again.
+        first.abort();
+        assert!(first.await.is_err());
+        let mut again = body;
+        again["url"] = answers(Some(json!({}))).await.into();
+        web.call(&stranger, line, again).await.is(400);
     })
     .await;
 }

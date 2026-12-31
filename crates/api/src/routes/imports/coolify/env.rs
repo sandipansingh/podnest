@@ -50,26 +50,33 @@ pub fn read(rows: &[Row]) -> Env {
     for row in rows.iter().filter(|row| !row.yes("is_preview")) {
         let Some(name) = row.owned("key") else { continue };
         if name.starts_with("NIXPACKS_") {
-            env.notes.push(format!("{name} is left out, because Nixpacks does not build it here."));
-            continue;
-        }
-        let whole = |field: &str| row.0.get(field).and_then(|value| value.as_str());
-        if row.yes("is_shown_once") && whole("value").is_none() {
             env.notes.push(format!(
-                "The env var {name} is locked in Coolify, which never shows it again. Add it here \
-                 by hand."
+                "{} is left out, because Nixpacks does not build it here.",
+                short(&name)
             ));
             continue;
         }
-        let literal = row.yes("is_literal") || row.yes("is_multiline");
+        let whole = |field: &str| row.get(field).and_then(|value| value.as_str());
+        if row.yes("is_shown_once") && whole("value").is_none() {
+            env.notes.push(format!(
+                "The env var {} is locked in Coolify, which never shows it again. Add it here by \
+                 hand.",
+                short(&name)
+            ));
+            continue;
+        }
         let mut value = whole("value").unwrap_or_default().to_owned();
+        // Looking through a very long one takes seconds, and nobody writes one with names in it.
+        let long = value.len() > LONGEST;
+        let literal = long || row.yes("is_literal") || row.yes("is_multiline");
         if SHARED.is_match(&value) {
             // Coolify already knows what it stands for.
             value = plain(whole("real_value").unwrap_or(&value), literal);
             if SHARED.is_match(&value) {
                 env.notes.push(format!(
-                    "The env var {name} is left out, because the shared one it refers to does not \
-                     exist or is locked."
+                    "The env var {} is left out, because the shared one it refers to does not \
+                     exist or is locked.",
+                    short(&name)
                 ));
                 continue;
             }
@@ -87,11 +94,12 @@ pub fn read(rows: &[Row]) -> Env {
     let values = fill(&all);
     for (raw, value) in all.iter().zip(values) {
         if !raw.literal {
-            for other in names(&raw.value).filter(|name| !seen.contains(*name)) {
+            // What stands after the `$` can be a part of a password, so it is not repeated.
+            if names(&raw.value).any(|name| !seen.contains(name)) {
                 env.notes.push(format!(
-                    "The env var {} names ${other}, which is not one of its env vars. It stays as \
-                     text.",
-                    raw.name
+                    "The env var {} has a $ in front of something that is not one of its env \
+                     vars. It stays as text.",
+                    short(&raw.name)
                 ));
             }
         }
@@ -105,6 +113,11 @@ pub fn read(rows: &[Row]) -> Env {
         );
     }
     env
+}
+
+/// A name for a note.
+fn short(name: &str) -> &str {
+    name.char_indices().nth(100).map_or(name, |(end, _)| &name[..end])
 }
 
 fn names(text: &str) -> impl Iterator<Item = &str> {
@@ -137,7 +150,11 @@ fn fill(all: &[Raw]) -> Vec<String> {
             left -= start - room;
             filled
         });
-        values = next.collect();
+        let next: Vec<_> = next.collect();
+        if next == values {
+            break;
+        }
+        values = next;
     }
     values
 }
@@ -202,7 +219,15 @@ mod tests {
                 ("ODD", "pa$sword"),
             ]
         );
-        assert!(env.notes[0].contains("ODD") && env.notes[0].contains("$sword"));
+        assert!(env.notes[0].contains("ODD") && !env.notes[0].contains("sword"));
+    }
+
+    #[test]
+    fn one_env_var_gives_one_short_note() {
+        let (key, value) = ("K".repeat(20_000), "$a".repeat(20_000));
+        let env = read_all(json!([{ "key": key, "value": value }]));
+        assert_eq!(env.notes.len(), 1);
+        assert!(env.notes[0].len() < 300);
     }
 
     #[test]

@@ -7,8 +7,9 @@
 mod client;
 mod describe;
 mod env;
+mod fields;
 
-use std::time::Duration;
+use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 use axum::extract::State;
 use podnest_actions::{
@@ -27,6 +28,27 @@ use crate::{ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Q
 /// An install can be large and slow, and all of it is in memory while it is read.
 static AT_ONCE: Semaphore = Semaphore::const_new(4);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// Teams with an import that is being read. One each, so that no team takes all the places.
+static READING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+struct Turn(String);
+
+impl Turn {
+    fn take(team_id: &str) -> Result<Self> {
+        let mut reading = READING.lock().unwrap_or_else(|broken| broken.into_inner());
+        if reading.get_or_insert_default().insert(team_id.to_owned()) {
+            return Ok(Self(team_id.to_owned()));
+        }
+        Err(Error::conflict("This team is already reading an install. Wait until that is done."))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut reading = READING.lock().unwrap_or_else(|broken| broken.into_inner());
+        reading.get_or_insert_default().remove(&self.0);
+    }
+}
 
 #[derive(Deserialize, ToSchema)]
 pub struct CoolifyInstall {
@@ -59,16 +81,21 @@ pub async fn from_coolify(
     // Before connecting, so that nobody else can make Podnest do it.
     caller.require("projects.create", &team_target(&new.team_id))?;
     let first_team = new.team_id == instance_team(state.cx.db.read()).await?;
-    let install = {
-        let turn = tokio::time::timeout(LONGEST_WAIT, AT_ONCE.acquire()).await;
-        let _turn = turn
-            .map_err(|_| {
-                Error::conflict("Other imports are being read right now. Try again in a minute.")
-            })?
-            .internal()?;
-        client::read(&new.url, &new.token, &new.projects, Reach::new(first_team)).await?
-    };
-    let mut run = RunImport::new(new.team_id, describe::describe(&install));
+    let team_turn = Turn::take(&new.team_id)?;
+    let turn = tokio::time::timeout(LONGEST_WAIT, AT_ONCE.acquire()).await;
+    let turn = turn
+        .map_err(|_| {
+            Error::conflict("Other imports are being read right now. Try again in a minute.")
+        })?
+        .internal()?;
+    let reach = Reach::new(first_team);
+    let install = client::read(&new.url, &new.token, &new.projects, reach).await?;
+    let found = tokio::task::spawn_blocking(move || {
+        // Held by the work itself, which goes on if the caller hangs up.
+        let _turns = (team_turn, turn);
+        describe::describe(&install)
+    });
+    let mut run = RunImport::new(new.team_id, found.await.internal()?);
     if let Some(server_id) = new.server_id {
         run.server_id = server_id;
     }

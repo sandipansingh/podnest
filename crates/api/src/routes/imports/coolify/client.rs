@@ -4,8 +4,11 @@
 //! repeats what it said.
 
 use std::{
-    collections::BTreeSet,
-    sync::atomic::{AtomicUsize, Ordering},
+    collections::{BTreeSet, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -17,8 +20,12 @@ use reqwest::{Client, StatusCode, header, redirect::Policy};
 use serde_json::{Map, Value};
 use url::Url;
 
-/// Every answer together, while it is read.
-const MOST_BYTES: usize = 32 * 1024 * 1024;
+use super::fields::{self, FIELDS};
+
+/// Every answer together, and one of them. Coolify repeats the whole server in each service, so a
+/// large install does need megabytes.
+const MOST_BYTES: usize = 24 * 1024 * 1024;
+const MOST_IN_ONE: usize = 12 * 1024 * 1024;
 const AT_ONCE: usize = 6;
 const LONGEST: Duration = Duration::from_secs(180);
 
@@ -31,13 +38,18 @@ impl Row {
         if let Value::Object(fields) = value { Some(Self(fields)) } else { None }
     }
 
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        debug_assert!(name.is_empty() || FIELDS.contains(&name), "{name} is never read");
+        self.0.get(name)
+    }
+
     pub fn has(&self, name: &str) -> bool {
-        self.0.contains_key(name)
+        self.get(name).is_some()
     }
 
     /// Empty texts count as missing.
     pub fn text(&self, name: &str) -> Option<&str> {
-        self.0.get(name)?.as_str().map(str::trim).filter(|text| !text.is_empty())
+        self.get(name)?.as_str().map(str::trim).filter(|text| !text.is_empty())
     }
 
     pub fn owned(&self, name: &str) -> Option<String> {
@@ -46,7 +58,7 @@ impl Row {
 
     /// `None` if it is not there. Some versions write 0 and 1.
     pub fn flag(&self, name: &str) -> Option<bool> {
-        match self.0.get(name)? {
+        match self.get(name)? {
             Value::Bool(yes) => Some(*yes),
             Value::Number(number) => Some(number.as_u64() != Some(0)),
             _ => None,
@@ -58,17 +70,17 @@ impl Row {
     }
 
     pub fn number(&self, name: &str) -> Option<i64> {
-        let value = self.0.get(name)?;
+        let value = self.get(name)?;
         value.as_i64().or_else(|| value.as_str()?.trim().parse().ok())
     }
 
     pub fn row(&self, name: &str) -> Self {
-        self.0.get(name).cloned().and_then(Self::of).unwrap_or_default()
+        self.get(name).cloned().and_then(Self::of).unwrap_or_default()
     }
 
     /// `None` if there is no such list.
     pub fn rows(&self, name: &str) -> Option<Vec<Self>> {
-        self.0.get(name).and_then(rows)
+        self.get(name).and_then(rows)
     }
 }
 
@@ -80,6 +92,15 @@ fn rows(value: &Value) -> Option<Vec<Row>> {
             Some(all.values().cloned().filter_map(Row::of).collect())
         }
         _ => None,
+    }
+}
+
+/// How many rows `rows` gives, without a copy of them.
+fn count(value: &Value) -> usize {
+    match value {
+        Value::Array(all) => all.len(),
+        Value::Object(all) => all.len(),
+        _ => 0,
     }
 }
 
@@ -111,6 +132,8 @@ struct Coolify {
     reach: Reach,
     base: Url,
     bytes: AtomicUsize,
+    /// What is left of `fields::MOST`.
+    room: Arc<AtomicUsize>,
 }
 
 impl Coolify {
@@ -146,7 +169,7 @@ impl Coolify {
             // Following one could hand the token to somebody else.
             .redirect(Policy::none());
         let client = reach.guard(client).build().internal()?;
-        Ok(Self { client, reach, base, bytes: AtomicUsize::new(0) })
+        Ok(Self { client, reach, base, bytes: AtomicUsize::new(0), room: fields::room() })
     }
 
     async fn install(&self, wanted: &[String]) -> Result<Install> {
@@ -159,7 +182,12 @@ impl Coolify {
             }
         }
         projects.retain(|one| wanted.is_empty() || wanted.iter().any(|name| is(one, name)));
-        let projects: Vec<_> = projects.iter().filter_map(id).collect();
+        let mut seen = HashSet::new();
+        let mut projects: Vec<_> = projects.iter().filter_map(id).collect();
+        projects.retain(|id| seen.insert(id.clone()));
+        if projects.len() > MOST_PLACES {
+            return Err(too_much());
+        }
         let projects: Vec<Row> = stream::iter(projects)
             .map(|id| async move { self.one(&format!("projects/{id}")).await })
             .buffered(AT_ONCE)
@@ -170,6 +198,9 @@ impl Coolify {
             .flat_map(|project| project.rows("environments").unwrap_or_default())
             .filter_map(|environment| environment.number("id"))
             .collect();
+        if environments.len() > MOST_PLACES {
+            return Err(too_much());
+        }
 
         let mut lists = Vec::new();
         for list in ["applications", "databases", "services"] {
@@ -191,9 +222,9 @@ impl Coolify {
                 .await?;
             full.push(all);
         }
-        let vars = full.iter().flatten().filter_map(|one| one.0.get("envs")?.as_array());
+        let vars = full.iter().flatten().filter_map(|one| one.get("envs")).map(count);
         // Every env var has a copy for previews, which stays there.
-        if vars.map(Vec::len).sum::<usize>() > 2 * MOST_VARS {
+        if vars.sum::<usize>() > 2 * MOST_VARS {
             return Err(too_much());
         }
         let [applications, databases, services] =
@@ -294,15 +325,21 @@ impl Coolify {
 
     async fn json(&self, mut answer: reqwest::Response) -> Result<Value> {
         let mut body = Vec::new();
+        let too_long =
+            || Error::conflict("Coolify sent too much. Bring over a few projects at a time.");
         while let Some(piece) = answer.chunk().await.map_err(|error| failed(&error))? {
-            if self.bytes.fetch_add(piece.len(), Ordering::Relaxed) + piece.len() > MOST_BYTES {
-                let message = "Coolify sent too much. Bring over a few projects at a time.";
-                return Err(Error::conflict(message));
+            let all = self.bytes.fetch_add(piece.len(), Ordering::Relaxed) + piece.len();
+            if all > MOST_BYTES || body.len() + piece.len() > MOST_IN_ONE {
+                return Err(too_long());
             }
             body.extend_from_slice(&piece);
         }
+        let room = self.room.clone();
+        let read = tokio::task::spawn_blocking(move || fields::read(&body, &room)).await;
         // The error of serde can quote the answer, so it is left out.
-        serde_json::from_slice(&body).map_err(|_| not_coolify())
+        read.internal()?.map_err(|_| {
+            if self.room.load(Ordering::Relaxed) == 0 { too_long() } else { not_coolify() }
+        })
     }
 }
 
