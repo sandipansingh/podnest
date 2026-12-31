@@ -309,7 +309,7 @@ impl Backups<'_> {
         // One that crashes again and again is not slow: it cannot live with the data.
         if state.running
             && state.restarts < MOST_CRASHES
-            && !host.exec(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0)
+            && !host.exec_with(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0)
         {
             return Err(Error::conflict(
                 "The copy did not answer in time. The server may be too busy to check this backup.",
@@ -380,7 +380,7 @@ impl Source {
             let state = state.ok_or_else(gone)?;
             // It may stop between the two questions, so an error here only means "not yet".
             if state.running
-                && host.exec(&state.id, &ready).await.is_ok_and(|out| out.exit_code == 0)
+                && host.exec_with(&state.id, &ready).await.is_ok_and(|out| out.exit_code == 0)
             {
                 return Ok(());
             }

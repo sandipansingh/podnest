@@ -6,11 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Error, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Result, Secret};
 
 use super::{
     DatabaseEngine, DbSpec,
-    redis::{self, script},
+    redis::{self, signed_in},
 };
 use crate::{Label, Provider};
 
@@ -72,7 +72,6 @@ copy() {
 
 const DUMP: &str = r#"
 set -e
-export REDISCLI_AUTH="$1"
 name=podnest-copy-$$
 trap 'rm -f "/data/$name.rdb"' EXIT
 copy "$name"
@@ -81,7 +80,6 @@ cat "/data/$name.rdb"
 
 const CHECK: &str = r#"
 set -e
-export REDISCLI_AUTH="$1"
 name=podnest-copy-$$
 trap 'rm -f "/data/$name.rdb"' EXIT
 copy "$name"
@@ -92,7 +90,6 @@ whole "/data/$name.rdb"
 /// saving over it.
 const RESTORE: &str = r#"
 set -e
-export REDISCLI_AUTH="$1"
 cat > /data/podnest-restore.tmp
 if ! whole /data/podnest-restore.tmp; then
     rm -f /data/podnest-restore.tmp
@@ -107,15 +104,13 @@ fn max_memory_mb(db: &DbSpec) -> u64 {
     db.memory_mb * 4 / 5
 }
 
-/// Runs `body` as the database's user, never as root, because it writes into the volume. In `body`,
-/// `$1` is the password.
-fn as_its_user(body: &str, db: &DbSpec) -> Vec<String> {
-    let inner = format!("memory=$2\n{WHOLE}{COPY}{body}");
-    let outer =
-        r#"exec setpriv --reuid=dfly --regid=dfly --clear-groups sh -c "$1" podnest "$2" "$3""#;
+/// Runs `body` as the database's user, never as root, because it writes into the volume.
+fn as_its_user(body: &str, db: &DbSpec) -> ContainerCommand {
+    let inner = format!("memory=$1\n{WHOLE}{COPY}{body}");
+    let outer = r#"exec setpriv --reuid=dfly --regid=dfly --clear-groups sh -c "$1" podnest "$2""#;
     // The second Dragonfly of `whole` needs at least one thread's share.
     let memory = max_memory_mb(db).max(MB_PER_THREAD).to_string();
-    script(outer, &[&inner, db.password.expose(), &memory])
+    signed_in(outer, db, &[&inner, &memory])
 }
 
 impl DatabaseEngine for Dragonfly {
@@ -166,23 +161,23 @@ impl DatabaseEngine for Dragonfly {
         Ok(redis::container(db, image, "dfly", "dump.rdb", command, files))
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
-        script(redis::READY, &[db.password.expose()])
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
+        signed_in(redis::READY, db, &[])
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         as_its_user(DUMP, db)
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         as_its_user(RESTORE, db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         as_its_user(CHECK, db)
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         redis::set_password(db, new)
     }
 

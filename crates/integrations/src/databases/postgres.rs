@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec};
@@ -41,6 +41,9 @@ ALTER DATABASE :"new" RENAME TO :"database";
 SQL
 "#;
 
+const SET_PASSWORD: &str =
+    r#"printf '%s' "$PODNEST_SQL" | psql -Xq -U "$1" -d template1 -v ON_ERROR_STOP=1"#;
+
 /// Reads every row, and throws the result away.
 const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 
@@ -63,8 +66,8 @@ exec docker-entrypoint.sh postgres -c ssl=on \
 "#;
 
 impl Postgres {
-    fn script(script: &str, name: &str, db: &DbSpec) -> Vec<String> {
-        ["sh", "-c", script, name, &db.username, &db.database].map(String::from).into()
+    fn script(script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new(["sh", "-c", script, name, &db.username, &db.database])
     }
 }
 
@@ -119,34 +122,46 @@ impl DatabaseEngine for Postgres {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         // While the image sets itself up, it answers on its socket only, so this asks over TCP.
-        ["pg_isready", "-q", "-h", "127.0.0.1", "-U", &db.username, "-d", &db.database]
-            .map(String::from)
-            .into()
+        ContainerCommand::new([
+            "pg_isready",
+            "-q",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            &db.username,
+            "-d",
+            &db.database,
+        ])
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
-        ["pg_dump", "--format=custom", "-U", &db.username, "-d", &db.database]
-            .map(String::from)
-            .into()
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new([
+            "pg_dump",
+            "--format=custom",
+            "-U",
+            &db.username,
+            "-d",
+            &db.database,
+        ])
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         Self::script(RESTORE, "restore", db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         Self::script(CHECK, "check", db)
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         let sql = format!(
             "ALTER ROLE \"{}\" PASSWORD '{}'",
             db.username.replace('"', "\"\""),
             new.expose().replace('\'', "''")
         );
-        ["psql", "-Xq", "-U", &db.username, "-d", "template1", "-c", &sql].map(String::from).into()
+        Self::script(SET_PASSWORD, "password", db).env("PODNEST_SQL", sql)
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -222,10 +237,14 @@ mod tests {
             panic!("PostgreSQL did not start");
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.0])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.0)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -236,7 +255,7 @@ mod tests {
             child.wait_with_output().unwrap()
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             out.stdout
@@ -360,7 +379,7 @@ mod tests {
 
             // Only the database's user can read the key, and the database does not keep it around.
             let show = |script: &str| {
-                let command = ["sh", "-c", script].map(String::from);
+                let command = ContainerCommand::new(["sh", "-c", script]);
                 String::from_utf8(container.ok(&command, b"")).unwrap().trim().to_owned()
             };
             assert_eq!(show("stat -c '%U %a' /etc/podnest-tls/key.pem"), "postgres 600");

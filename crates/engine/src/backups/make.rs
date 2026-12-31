@@ -148,7 +148,7 @@ impl Source {
     /// A full copy of the data. It must be read to the end.
     pub async fn dump(&self) -> Result<BoxRead> {
         let command = self.database.engine.dump(&self.database.spec);
-        self.host.exec_stream(&self.database.spec.name, &command, None).await
+        self.host.exec_stream_with(&self.database.spec.name, &command, None).await
     }
 }
 
