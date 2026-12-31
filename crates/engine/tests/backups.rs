@@ -894,10 +894,7 @@ async fn goes_into_another(db: Db, sample: &'static Sample) {
     let count = shop.rows().await.len();
     shop.run(restore()).await;
     let error = shop.work().await.unwrap();
-    assert!(
-        error.contains("does not fit into") && error.contains("nothing was changed"),
-        "{error}"
-    );
+    assert!(error.contains("does not fit.") && error.contains("nothing was changed"), "{error}");
     shop.holds("third");
     let rows = shop.rows().await;
     assert_eq!(rows.len(), count + 1);
