@@ -13,7 +13,7 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{network::network_name, site_rules};
+use crate::{network::network_name, request_logs, site_rules};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -44,6 +44,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
+    let logs = request_logs::server_logs(&sites);
     let mut routes =
         sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
@@ -61,7 +62,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
         "admin": { "listen": "unix//run/caddy/admin.sock" },
-        "logging": logging(),
+        "logging": request_logs::logging(logs.is_some()),
         "apps": {}
     });
     match tls {
@@ -107,26 +108,12 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         let pairs: Vec<Value> = places.certificates.iter().map(pair).collect();
         config["apps"]["tls"]["certificates"] = json!({ "load_pem": pairs });
     }
+    // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
+    if let Some(logs) = logs {
+        servers["main"]["logs"] = logs;
+    }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     Ok(config)
-}
-
-/// When an app does not answer, Caddy writes a message that names the request: its whole address,
-/// also what comes after the `?`, such as the token of a deploy hook, and its headers. Both are
-/// taken out. The host, the method and the fault stay.
-fn logging() -> Value {
-    let delete = || json!({ "filter": "delete" });
-    let mask = || json!({ "filter": "ip_mask", "ipv4_cidr": 24, "ipv6_cidr": 48 });
-    json!({ "logs": { "default": { "encoder": {
-        "format": "filter",
-        "wrap": { "format": "json" },
-        "fields": {
-            "request>uri": delete(),
-            "request>headers": delete(),
-            "request>remote_ip": mask(),
-            "request>client_ip": mask()
-        }
-    } } } })
 }
 
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
@@ -226,8 +213,15 @@ fn nothing_here() -> Value {
 fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
+    // Who may not visit is not logged either, or they could fill the log.
+    handle.extend(site.log.is_some().then(request_logs::skip));
+    // Before everything else that answers.
     handle.extend(site_rules::addresses(&site.rules, places.unknown));
-    // Before everything else, so that nothing about the site shows without a sign-in.
+    if let Some(service_id) = &site.log {
+        check_name(service_id)?;
+        handle.extend(request_logs::steps(service_id, GATE));
+    }
+    // So that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
         handle.extend(gate(service_id, tls, places.web));
@@ -504,6 +498,7 @@ mod tests {
             to,
             headers: BTreeMap::new(),
             gate: None,
+            log: None,
             rules: Rules::default(),
         }
     }
@@ -587,6 +582,31 @@ mod tests {
         assert_eq!(*paths, json!(["/blog", "/blog/*", "/.podnest/gate"]));
         site.gate = Some("{env.HOME}".into());
         assert!(config(&[site], &Tls::Off).is_err());
+    }
+
+    #[test]
+    fn only_a_site_with_a_log_is_logged_and_only_once() {
+        let plain = site("a.test", SiteTarget::Dashboard);
+        let off = config(std::slice::from_ref(&plain), &Tls::Internal).unwrap();
+        assert!(!off.to_string().contains("log_append"));
+        assert!(off["apps"]["http"]["servers"]["main"]["logs"].is_null());
+        // Caddy's own messages never name what comes after the `?`.
+        let own = &off["logging"]["logs"]["default"]["encoder"]["fields"];
+        assert_eq!(own["request>uri"]["filter"], "delete");
+
+        let logged = Site { log: Some("svc_1".into()), ..site("b.test", SiteTarget::Dashboard) };
+        let made = config(&[plain, logged.clone()], &Tls::Internal).unwrap();
+        let servers = &made["apps"]["http"]["servers"];
+        let logs = json!({
+            "logger_names": { "b.test": ["podnest_requests"] }, "skip_unmapped_hosts": true
+        });
+        assert_eq!(servers["main"]["logs"], logs);
+        assert!(servers["plain"]["logs"].is_null());
+        // The first one is Podnest's own answer.
+        assert!(!servers["main"]["routes"][1].to_string().contains("log_append"));
+        assert!(servers["main"]["routes"][2].to_string().contains("svc_1"));
+        let odd = Site { log: Some("{env.HOME}".into()), ..logged };
+        assert!(config(&[odd], &Tls::Off).is_err());
     }
 
     #[test]

@@ -296,6 +296,7 @@ fn site(host: &str, to: SiteTarget) -> Site {
         to,
         headers: BTreeMap::new(),
         gate: None,
+        log: None,
         rules: Default::default(),
     }
 }
@@ -642,6 +643,7 @@ async fn text_from_people_stays_text() {
         to: page(text),
         headers,
         gate: None,
+        log: None,
         rules: Default::default(),
     }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();

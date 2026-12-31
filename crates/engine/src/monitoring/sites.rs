@@ -7,11 +7,16 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
-use podnest_actions::{areas::gate, instance_team};
+use podnest_actions::{
+    areas::{deploys::stopped_apps, gate},
+    instance_team,
+};
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
-    entities::{deploys, domains, environments, projects, servers, services, uptime_checks},
-    kinds::ServiceKind,
+    entities::{
+        alerts, deploys, domains, environments, projects, servers, services, uptime_checks,
+    },
+    kinds::{AlertState, ServiceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use podnest_integrations::{
@@ -19,7 +24,7 @@ use podnest_integrations::{
     notifications::Level,
 };
 use reqwest::{Client, Response, redirect::Policy};
-use tokio::time::timeout;
+use tokio::{sync::Semaphore, time::timeout};
 use url::Url;
 
 use super::{
@@ -32,6 +37,8 @@ use crate::{deploy, routes::Tls};
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer than the script, because Docker has to start it.
 const INSIDE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Each of these is a container of up to 32 MB.
+const INSIDE_AT_ONCE: usize = 4;
 const AT_ONCE: usize = 16;
 /// Two failed checks in a row are needed. Older ones do not count, because there was a break.
 const IN_A_ROW: Duration = Duration::from_secs(5 * 60);
@@ -83,12 +90,14 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
     let clients = [true, false].map(|first_team| client(&watch.tls, Reach::new(first_team)));
     let [ours, others] = clients;
     let (ours, others) = (ours?, others?);
+    let inside = Semaphore::new(INSIDE_AT_ONCE);
     let answers: Vec<_> = stream::iter(sites)
-        .map(|site| ask(watch, if site.first_team { &ours } else { &others }, site))
+        .map(|site| ask(watch, &inside, if site.first_team { &ours } else { &others }, site))
         .buffer_unordered(AT_ONCE)
         .collect()
         .await;
 
+    let crashing = crashing(watch).await?;
     let now = watch.clock.now_ms();
     for answer in &answers {
         let service = &answer.site.service;
@@ -100,6 +109,8 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
                 let notice = notice(watch, "site.back", Level::Success, title, text);
                 known.close(watch, &subject, notice).await?;
             }
+            // The team knows already, and with the reason.
+            Some(_) if crashing.contains(&service.id) => {}
             Some(problem) if failed_before(watch, &service.id, now).await? => {
                 let title = format!("{name} is down");
                 let text = format!("{} {problem}.", answer.site.url);
@@ -112,8 +123,18 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
     save(watch, &answers, now).await
 }
 
+/// The apps that `repair` has reported because they crash again and again.
+async fn crashing(watch: &Watch<'_>) -> Result<HashSet<String>> {
+    let open = alerts::Entity::find()
+        .filter(alerts::Column::Rule.eq("app.crashing"))
+        .filter(alerts::Column::State.eq(AlertState::Open))
+        .all(watch.db.read())
+        .await?;
+    Ok(open.into_iter().filter_map(|alert| alert.service_id).collect())
+}
+
 /// Every service that visitors can reach. One in a project or environment in the bin has no team
-/// here, so it is left out.
+/// here, so it is left out, and so is an app that a person stopped.
 async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let db = watch.db.read();
     let services = services::Entity::find()
@@ -121,6 +142,9 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)
         .await?;
+    let stopped = stopped_apps(db).await?;
+    let services: Vec<_> =
+        services.into_iter().filter(|service| !stopped.contains(&service.id)).collect();
     let mut addresses: HashMap<String, domains::Model> = HashMap::new();
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
@@ -197,7 +221,7 @@ fn client(tls: &Tls, reach: Reach) -> Result<Client> {
     reach.guard(client).build().internal()
 }
 
-async fn ask(watch: &Watch<'_>, client: &Client, site: Site) -> Answer {
+async fn ask(watch: &Watch<'_>, inside: &Semaphore, client: &Client, site: Site) -> Answer {
     let start = Instant::now();
     let result = send(client, &site).await;
     let duration_ms = start.elapsed().as_millis() as i64;
@@ -222,7 +246,10 @@ async fn ask(watch: &Watch<'_>, client: &Client, site: Site) -> Answer {
         }
     };
     let problem = match (&problem, &site.behind_gate) {
-        (None, Some(app)) => ask_inside(watch, &site.service.server_id, app).await,
+        (None, Some(app)) => {
+            let _turn = inside.acquire().await.internal();
+            ask_inside(watch, &site.service.server_id, app).await
+        }
         _ => problem,
     };
     Answer { site, duration_ms, problem }

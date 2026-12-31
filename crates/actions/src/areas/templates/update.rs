@@ -1,0 +1,224 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use async_trait::async_trait;
+use podnest_core::{Error, Result, Secret, secret::for_sealing};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, env_vars},
+    kinds::ScopeType,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{
+    Definition, TemplateSettings, Values,
+    bin::find,
+    install::{count, is_busy, new_seed, start},
+    stack::{Filled, Own, fill, is_secret, newest},
+};
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{
+        compose::save_version,
+        deploys::open_env,
+        env_vars::{CreateEnvVar, open, place},
+        services::Found,
+    },
+    register_action,
+};
+
+/// Brings a one-click service to the newest tested version, with the env vars it has now. If the
+/// new version does not work, `engine` goes back to the old one and its data.
+#[derive(Serialize, Deserialize)]
+pub struct UpdateTemplateService {
+    pub id: String,
+    #[serde(with = "for_sealing")]
+    seed: Secret,
+    now_ms: i64,
+    /// `Config::apps_domain`, which only the caller knows.
+    pub apps_domain: Option<String>,
+}
+
+impl UpdateTemplateService {
+    pub fn new(cx: &Cx, id: impl Into<String>) -> Self {
+        Self { id: id.into(), seed: new_seed(), now_ms: cx.clock.now_ms(), apps_domain: None }
+    }
+}
+
+register_action!(UpdateTemplateService);
+
+async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
+    let slug = TemplateSettings::of(&found.service)?.template;
+    newest(tx, &slug).await.map_err(|error| match error {
+        Error::NotFound { .. } => Error::conflict(
+            "This service is no longer in Podnest's list, so there are no updates for it. It keeps \
+             running as it is.",
+        ),
+        error => error,
+    })
+}
+
+async fn rows(tx: &WriteTx, id: &str) -> Result<Vec<env_vars::Model>> {
+    Ok(env_vars::Entity::find()
+        .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
+        .filter(env_vars::Column::ScopeId.eq(id))
+        .all(&**tx)
+        .await?)
+}
+
+async fn last_version(tx: &WriteTx, id: &str) -> Result<Option<deploys::Model>> {
+    Ok(deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(id))
+        .order_by_desc(deploys::Column::Number)
+        .one(&**tx)
+        .await?)
+}
+
+#[async_trait]
+impl Action for UpdateTemplateService {
+    const NAME: &'static str = "templates.update";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find(tx, &self.id, false).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = find(tx, &self.id, false).await?;
+        let template = template_of(tx, &found).await?;
+        if is_busy(&**tx, &self.id).await? || TemplateSettings::of(&found.service)?.update.is_some()
+        {
+            return Err(Error::conflict("It is still being installed or updated."));
+        }
+        let there: BTreeSet<_> =
+            rows(tx, &self.id).await?.into_iter().map(|row| row.name).collect();
+        let missing: Vec<_> = template
+            .variables
+            .iter()
+            .filter(|v| v.is_input() && v.required && v.value.is_none() && !there.contains(&v.name))
+            .map(|v| v.name.as_str())
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::conflict(format!(
+                "The new version needs more information. Please add these env vars first: {}.",
+                missing.join(", ")
+            )));
+        }
+        let before = json!({
+            "name": found.service.name,
+            "version": found.service.version,
+            "live_deploy_id": found.service.live_deploy_id,
+        });
+        let mut after = before.clone();
+        after["version"] = json!(template.version);
+        after.as_object_mut().unwrap().remove("live_deploy_id");
+        let mut warnings = Vec::new();
+        if found.service.live_deploy_id.is_some() {
+            warnings.push(
+                "It is offline while its data is copied and the new version starts. If the new \
+                 version does not work, the old one comes back with that data."
+                    .to_owned(),
+            );
+        }
+        Ok(Change { before, after, warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = find(tx, &self.id, false).await?;
+        let service = &found.service;
+        let template = template_of(tx, &found).await?;
+        let last = last_version(tx, &self.id).await?;
+        // The env vars were saved together with the last version, so others are from a person.
+        let was: Values = match &last {
+            Some(last) => {
+                let env = open_env(cx, last)?.into_iter();
+                env.map(|(name, value)| (name, value.value)).collect()
+            }
+            None => Values::new(),
+        };
+        let mut rows: BTreeMap<_, _> =
+            rows(tx, &self.id).await?.into_iter().map(|row| (row.name.clone(), row)).collect();
+        let mut now = Values::new();
+        for (name, row) in &rows {
+            now.insert(name.clone(), open(cx, row)?);
+        }
+        let mut settings = TemplateSettings::of(service)?;
+        settings.own.retain(|name| now.contains_key(name));
+        let changed = now.iter().filter(|(name, value)| was.get(*name) != Some(*value));
+        let changed: Vec<_> = changed.map(|(name, _)| name.clone()).collect();
+        settings.own.extend(changed.iter().cloned());
+
+        let is_live = last.as_ref().is_some_and(|l| Some(&l.id) == service.live_deploy_id.as_ref());
+        let newest = service.version.as_ref() == Some(&template.version);
+        if newest && is_live && changed.is_empty() {
+            return Err(Error::conflict("It already has the newest version."));
+        }
+
+        let mut kept = Values::new();
+        for variable in &template.variables {
+            let name = &variable.name;
+            // A password that was deleted here is still the one in the service's data.
+            let old = || was.get(name).filter(|_| !variable.is_input());
+            let fixed = variable.make.is_some() || settings.own.contains(name);
+            if let Some(value) = now.get(name).or_else(old).filter(|_| fixed) {
+                kept.insert(name.clone(), value.clone());
+            }
+        }
+        let Filled { mut stack, .. } = fill(
+            &template,
+            &Own {
+                slug: &service.slug,
+                apps_domain: self.apps_domain.as_deref(),
+                seed: &self.seed,
+                now_ms: self.now_ms,
+                given: &Values::new(),
+                kept: &kept,
+            },
+        )?;
+        // Env vars a person added. The Compose file may know them.
+        for name in &settings.own {
+            stack.env.entry(name.clone()).or_insert_with(|| now[name].clone());
+        }
+
+        for (name, value) in &stack.env {
+            match rows.remove(name) {
+                Some(_) if now.get(name) == Some(value) => {}
+                Some(row) => {
+                    let sealed = cx.secrets.seal(value.expose().as_bytes(), &place(&row.id))?;
+                    let mut row = row.into_active_model();
+                    row.value_sealed = Set(sealed.into());
+                    row.update(&**tx).await?;
+                }
+                None => {
+                    let scope = ScopeType::Service;
+                    let mut new = CreateEnvVar::new(scope, &self.id, name, value.clone());
+                    let variable = template.variables.iter().find(|v| v.name == *name);
+                    new.secret = variable.is_none_or(is_secret);
+                    new.apply(cx, tx).await?;
+                }
+            }
+        }
+        // The new version does not know them any more.
+        for row in rows.into_values() {
+            env_vars::Entity::delete_by_id(row.id).exec(&**tx).await?;
+        }
+
+        let mut row = service.clone().into_active_model();
+        row.settings = Set(Json(settings.to_json()));
+        row.update(&**tx).await?;
+        let version_id = save_version(cx, tx, &self.id, &stack).await?;
+        count(tx, &self.id, &version_id).await?;
+        start(cx, tx, service, &version_id, &template.version).await?;
+        let reason = "The new version may have changed the service's data. One that does not work \
+                      goes back by itself."
+            .to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
