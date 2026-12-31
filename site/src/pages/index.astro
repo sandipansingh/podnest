@@ -11,7 +11,7 @@ import Bay from '../components/site/Bay.astro';
 import Moved from '../components/site/Moved.astro';
 import Crowd from '../components/site/Crowd.astro';
 import { colors } from '../data/pods';
-import { BETA, RELEASED, REPO } from '../data/site';
+import { BETA, INSTALL, INSTALLS, RELEASED, REPO } from '../data/site';
 import { services as tested } from '../data/services';
 import { features } from '../data/features';
 import project from '../assets/shots/project.webp';
@@ -28,7 +28,6 @@ const shelves = Object.entries({ ai: 'AI apps', cms: 'Websites', media: 'Photos 
   const all = tested.filter((service) => service.kind === kind && !/ with(out)? /i.test(service.name));
   return { kind, text, count: tested.filter((service) => service.kind === kind).length, services: all.toSorted((a, b) => Number(!a.mark) - Number(!b.mark)).slice(0, 12) };
 });
-const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bash' : '';
 
 
 // What stands in the cabinet, place by place. `phone` also shows on a phone.
@@ -87,7 +86,7 @@ const screens = [
 
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
-  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
+  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server, and nothing important yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
   ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. The goal is that its own parts stay under 150 MB of memory together, not counting Docker.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
@@ -103,11 +102,11 @@ const faq = [
       <div class="home-side fall">
         <p style="--n: 2">Push to Git, and Podnest builds your app, gives it HTTPS and puts it live. Free and open source, with nothing held back for a paid plan.</p>
         <div class="actions" style="--n: 3">
-          <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Get started' : 'Follow on GitHub'}<Go /></a>
+          <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Get started' : 'Follow on GitHub'}<Go /></a>
           <a class="btn text" href="#deploy">Watch one push go live</a>
         </div>
-        {command && <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{command}</code><button type="button" data-copy={command} aria-label="Copy the command"><CopyIcon /></button></div>}
-        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
+        {INSTALLS && <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{INSTALL}</code><button type="button" data-copy={INSTALL} aria-label="Copy the command"><CopyIcon /></button></div>}
+        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : INSTALLS ? <>Early preview, for a fresh server. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
       </div>
     </div>
     <div class="cabinet rack" data-rack>
@@ -237,8 +236,8 @@ const faq = [
   <section class="last" data-mood="look" data-cheer>
     <div class="wrap last-in">
       <h2 class="title words" data-fall>There is a free place for your app.</h2>
-      <div><p>{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
-      <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
+      <div><p>{INSTALLS ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
+      <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
     </div>
     <Crowd of="Podnest" count={11} />
   </section>
