@@ -12,6 +12,7 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     Db, WriteTx,
     entities::{environments, projects},
+    kinds::EnvironmentKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 
@@ -37,7 +38,8 @@ pub const BUILDS_SUBNET: &str = "10.211.127.192/26";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Internet,
-    /// Also other machines in the server's private network. Only for the team of the install.
+    /// Also other machines in the server's private network. Only for the team of the install, and not
+    /// for its previews.
     PrivateNetwork,
 }
 
@@ -136,15 +138,19 @@ async fn range(db: &Db, id: &str, in_use: &[String]) -> Result<(String, bool)> {
         .await?;
     let mut taken: Vec<String> = others.into_iter().filter_map(|row| row.network_subnet).collect();
     taken.extend_from_slice(in_use);
-    let subnet = next_subnet(&taken, reach(&tx, &environment.project_id).await?)?;
+    let subnet = next_subnet(&taken, reach(&tx, &environment).await?)?;
     save(&tx, id, Some(subnet.clone())).await?;
     tx.commit().await?;
     Ok((subnet, true))
 }
 
 /// A range is chosen once, so a project must not move to another team.
-async fn reach(tx: &WriteTx, project_id: &str) -> Result<Reach> {
-    let project = projects::Entity::find_by_id(project_id).one(&**tx).await?;
+async fn reach(tx: &WriteTx, environment: &environments::Model) -> Result<Reach> {
+    // It may run code from a stranger's pull request.
+    if environment.kind == EnvironmentKind::Preview {
+        return Ok(Reach::Internet);
+    }
+    let project = projects::Entity::find_by_id(&environment.project_id).one(&**tx).await?;
     let team = project.ok_or_else(|| Error::not_found("project"))?.team_id;
     // Before setup there is no such team, and nobody gets more than the internet.
     let first = podnest_actions::instance_team(&**tx).await;
@@ -203,7 +209,6 @@ fn ends(range: &str) -> Result<(u32, u32)> {
 mod tests {
     use podnest_actions::{Cx, testing::Team};
     use podnest_core::new_id;
-    use podnest_db::kinds::EnvironmentKind;
 
     use super::*;
 
@@ -246,7 +251,7 @@ mod tests {
         }
     }
 
-    async fn new_range(cx: &Cx, team: &Team) -> String {
+    async fn new_range(cx: &Cx, team: &Team, kind: EnvironmentKind) -> String {
         let (project, id) = (new_id("prj"), new_id("env"));
         let tx = cx.db.begin_write().await.unwrap();
         projects::Entity::insert(projects::ActiveModel {
@@ -263,7 +268,7 @@ mod tests {
             id: Set(id.clone()),
             project_id: Set(project),
             name: Set("production".into()),
-            kind: Set(EnvironmentKind::Production),
+            kind: Set(kind),
             locked: Set(false),
             ..Default::default()
         })
@@ -281,11 +286,14 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_team_of_the_install_reaches_the_private_network() {
+        use EnvironmentKind::{Preview, Production};
         podnest_db::testing::both(|db| async move {
             let (cx, first) = Team::new(db).await;
             let other = Team::add(&cx, "other").await;
-            assert_eq!(new_range(&cx, &first).await, "10.211.128.0/26");
-            assert_eq!(new_range(&cx, &other).await, "10.211.0.0/26");
+            assert_eq!(new_range(&cx, &first, Production).await, "10.211.128.0/26");
+            assert_eq!(new_range(&cx, &other, Production).await, "10.211.0.0/26");
+            // A preview may run code from a stranger's pull request.
+            assert_eq!(new_range(&cx, &first, Preview).await, "10.211.0.64/26");
         })
         .await;
     }
