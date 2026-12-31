@@ -7,7 +7,10 @@ type Result = 'running' | 'works' | 'slow' | { problem: string }
 const LOOKS = {
   running: ['building', 'Podnest writes a small file there, reads it and removes it.'],
   works: ['live', 'It works.'],
-  slow: ['building', 'No answer after 15 seconds. Check it again in a minute.'],
+  slow: [
+    'building',
+    'No answer after 15 seconds. Podnest tries one place at a time, so check it again in a minute.',
+  ],
 } as const
 
 /** Tries places, and remembers what came out until the page is left. */
