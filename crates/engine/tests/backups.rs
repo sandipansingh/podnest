@@ -519,34 +519,104 @@ async fn a_damaged_backup_changes_nothing() {
 #[tokio::test]
 async fn a_restore_that_waits_for_nothing_ends() {
     both(|db| async move {
-        let shop = Shop::new(db, &MARIADB).await;
+        let shop = Shop::new(db, &POSTGRES).await;
         shop.write("first");
+        let waits = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION waits(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            BEGIN IF current_setting('app.quick', true) IS NULL THEN PERFORM pg_sleep(3000); END IF;
+            RETURN v; END $$;
+            SET app.quick = 'yes';
+            CREATE INDEX waits_index ON t (waits(v));
+SQL"#;
+        shop.client(waits, "").unwrap();
         let made = shop.backup().await;
+        shop.client(r#"psql -XqU "$1" -d "$3" -c "DROP INDEX waits_index""#, "").unwrap();
         shop.write("second");
-        let holds = r#"MYSQL_PWD="$2" mariadb -u"$1" "$3" -e "
-            START TRANSACTION; SELECT * FROM t; SELECT SLEEP(3000)""#;
-        let [user, database] = &shop.login;
-        let command = ["exec", "-d", &shop.name, "sh", "-c", holds, "app", user, PASSWORD];
-        docker(&[&command[..], &[database]].concat()).unwrap();
-        let sleeps = r#"MYSQL_PWD="$2" mariadb -u"$1" -Ne "SHOW PROCESSLIST" | grep -c SLEEP"#;
-        while shop.client(&format!("{sleeps}; true"), "").unwrap() == "0" {
-            sleep(Duration::from_millis(100)).await;
-        }
 
         let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
         let backups = shop.backups().still_at_most(Duration::from_secs(5));
         let stop = CancellationToken::new();
         let restored = backups.try_restore(&made.id, Some(&before), None, false, &stop);
         let Err(failed) = timeout(Duration::from_secs(120), restored).await.unwrap() else {
-            panic!("it did not wait for the app");
+            panic!("it did not wait");
         };
         let error = failed.error.public_message();
         assert!(error.contains("Nothing moved"), "{error}");
         assert!(error.contains("has its data from right before again"), "{error}");
         assert!(failed.kept);
         shop.holds("second");
-        assert_eq!(shop.restore(&made.id).await, None);
-        shop.holds("first");
+    })
+    .await;
+}
+
+/// All teams share the places for backups on a server, so one that waits must not keep its place.
+#[tokio::test]
+async fn a_backup_that_waits_for_nothing_ends() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let holds = r#"psql -XqU "$1" -d "$2" -c "
+            BEGIN; LOCK TABLE t; SELECT pg_sleep(3000)""#;
+        let [user, database] = &shop.login;
+        docker(&["exec", "-d", &shop.name, "sh", "-c", holds, "app", user, database]).unwrap();
+        let sleeps = r#"psql -XAtU "$1" -d "$3" -c "
+            SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND relation = 't'::regclass""#;
+        while shop.client(sleeps, "").unwrap().trim() != "1" {
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        let id = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let backups = shop.backups().still_at_most(Duration::from_secs(5));
+        let stop = CancellationToken::new();
+        let made = timeout(Duration::from_secs(60), backups.make(&id, &stop)).await.unwrap();
+        let error = made.unwrap_err().public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+        let row = shop.rows().await.into_iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.state, BackupState::Failed);
+        assert!(backups.read(&id).await.is_err(), "a part of it is still there");
+
+        let ends = r#"psql -XAtU "$1" -d "$3" -c "
+            SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE query LIKE '%pg_sleep(3000)' AND pid <> pg_backend_pid()""#;
+        shop.client(ends, "").unwrap();
+        shop.backup().await;
+    })
+    .await;
+}
+
+/// Data can hold a program that never ends.
+#[tokio::test]
+async fn work_on_a_backup_ends_even_if_it_is_busy() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let busy = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION busy(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            BEGIN WHILE current_setting('app.quick', true) IS NULL LOOP END LOOP; RETURN v; END $$;
+            SET app.quick = 'yes';
+            CREATE INDEX busy_index ON t (busy(v));
+SQL"#;
+        shop.client(busy, "").unwrap();
+        let made = shop.backup().await;
+        shop.client(r#"psql -XqU "$1" -d "$3" -c "DROP INDEX busy_index""#, "").unwrap();
+        shop.write("second");
+        let backups = shop.backups().busy_at_most(Duration::from_secs(20));
+        let stop = CancellationToken::new();
+
+        let checked = timeout(Duration::from_secs(90), backups.verify(&made.id, &stop)).await;
+        let error = checked.unwrap().unwrap_err().public_message();
+        assert!(error.contains("It took more than"), "{error}");
+        let check = format!("name=check-{}", made.id);
+        assert_eq!(docker(&["ps", "-aq", "--filter", &check]).unwrap().trim(), "");
+
+        let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let Err(failed) = backups.try_restore(&made.id, Some(&before), None, false, &stop).await
+        else {
+            panic!("it did not run for ever");
+        };
+        let error = failed.error.public_message();
+        assert!(failed.kept && error.contains("It took more than"), "{error}");
+        shop.holds("second");
     })
     .await;
 }

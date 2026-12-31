@@ -1,6 +1,12 @@
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 
-use podnest_actions::areas::backups::{NewBackup, PODNEST, RESTORE, enqueue, hold_data, is_own};
+use podnest_actions::areas::backups::{
+    NewBackup, PODNEST, RESTORE, enqueue_later, hold_data, is_own,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
@@ -13,13 +19,13 @@ use podnest_db::{
 };
 use tokio::{
     io::{copy, sink},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
 use super::{
     Backups, BoxRead, Source,
-    feed::{Fed, feed},
+    feed::{Limits, Overdue, counted},
     make::check_room,
     project::{has_files, kind_name},
 };
@@ -27,6 +33,8 @@ use crate::databases;
 
 /// How long a backup of Podnest itself stays that was only made because of a restore.
 const KEEP_NOTE_MS: i64 = 7 * 24 * 3_600_000;
+/// So that one is enough for many restores.
+const NOTE_AFTER_MS: i64 = 5 * 60_000;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
@@ -68,13 +76,13 @@ pub struct Failed {
 /// Data that did not get into a database.
 pub(super) struct NotLoaded {
     pub error: Error,
-    /// Nothing moved any more, which says nothing about the data.
-    pub stuck: bool,
+    /// It was ended, which says nothing about the data.
+    pub overdue: bool,
 }
 
 impl From<Error> for NotLoaded {
     fn from(error: Error) -> Self {
-        Self { error, stuck: false }
+        Self { error, overdue: false }
     }
 }
 
@@ -248,7 +256,7 @@ impl Backups<'_> {
                 reason: BackupReason::Schedule,
                 expires_at: Some(cx.clock.now_ms() + KEEP_NOTE_MS),
             };
-            enqueue(cx, &tx, new).await?;
+            enqueue_later(cx, &tx, new, NOTE_AFTER_MS).await?;
         }
         tx.commit().await
     }
@@ -258,9 +266,9 @@ impl Backups<'_> {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
         let source = self.source(&service.id).await?;
-        let loaded = source.load(self.read(backup_id).await?, self.still_for).await;
-        let Err(NotLoaded { error, stuck }) = loaded else { return Ok(()) };
-        if stuck {
+        let loaded = source.load(self.read(backup_id).await?, self.limits).await;
+        let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
+        if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
             let databases = self.databases(&service.id).await?.0;
             let restarted = async {
@@ -293,7 +301,9 @@ impl Backups<'_> {
             |reason: String| Error::conflict(format!("The backup could not be read: {reason}"));
         let data = self.read(&backup.id).await;
         let mut data = data.map_err(|error| unread(error.public_message()))?;
-        copy(&mut data, &mut sink()).await.map_err(|error| unread(error.to_string()))?;
+        let mut nowhere = sink();
+        let read = timeout(self.limits.longest, copy(&mut data, &mut nowhere)).await;
+        read.map_err(|_| self.limits.too_long())?.map_err(|error| unread(error.to_string()))?;
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 let reason = sentence(&error);
@@ -347,7 +357,7 @@ impl Source {
     pub(super) async fn load(
         &self,
         mut data: BoxRead,
-        still_for: Duration,
+        limits: Limits,
     ) -> std::result::Result<(), NotLoaded> {
         let (engine, spec) = (&self.database.engine, &self.database.spec);
         // The first piece comes before the command starts, so that a store that does not answer
@@ -358,28 +368,33 @@ impl Source {
         first.truncate(count);
         let data = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), data);
         let command = engine.restore(spec);
-        match feed(&*self.host, &spec.name, &command, Box::pin(data), still_for).await? {
-            Fed::Done => {}
-            Fed::Failed(error) => {
-                return Err(Error::conflict(self.clean(&error.to_string())).into());
+        let moved = Arc::new(AtomicU64::new(0));
+        let work = async {
+            let data = counted(Box::pin(data), moved.clone());
+            let mut output = self.host.exec_stream_with(&spec.name, &command, Some(data)).await?;
+            let loaded = copy(&mut output, &mut sink()).await;
+            loaded.map_err(|error| Error::conflict(self.clean(&error.to_string())))?;
+            self.wait().await?;
+            let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
+            if out.exit_code != 0 {
+                let reason = self.clean(&String::from_utf8_lossy(&out.err));
+                let error = format!("The data cannot be read afterwards: {reason}");
+                return Err(Error::conflict(error));
             }
-            Fed::Stuck(error) => {
+            Ok(())
+        };
+        match limits.watch(&*self.host, &spec.name, &moved, work).await {
+            Ok(loaded) => Ok(loaded?),
+            Err(Overdue { error, still: false }) => Err(NotLoaded { error, overdue: true }),
+            Err(Overdue { error, still: true }) => {
                 let error = Error::conflict(format!(
                     "{} An app may keep a table locked. Stop the apps that use this database, and \
                      try again.",
                     error.public_message()
                 ));
-                return Err(NotLoaded { error, stuck: true });
+                Err(NotLoaded { error, overdue: true })
             }
         }
-        self.wait().await?;
-        let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
-        if out.exit_code != 0 {
-            let reason = self.clean(&String::from_utf8_lossy(&out.err));
-            let error = format!("The data cannot be read afterwards: {reason}");
-            return Err(Error::conflict(error).into());
-        }
-        Ok(())
     }
 
     /// Some databases restart to load a copy.

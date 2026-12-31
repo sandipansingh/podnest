@@ -3,7 +3,7 @@ mod common;
 use std::time::Duration;
 
 use common::Web;
-use podnest_actions::{LOCAL_SERVER, testing::Team};
+use podnest_actions::{LOCAL_SERVER, areas::backups::CheckStore, run, testing::Team};
 use podnest_db::{
     entities::{backups, environments, jobs, services},
     kinds::{BackupState, JobKind, JobState, ServiceKind},
@@ -278,6 +278,23 @@ async fn a_place_can_be_checked_and_says_what_is_wrong() {
         let stranger = Team::add(&web.cx, "other").await;
         let stranger = web.session(&stranger.owner).await;
         web.call(&stranger, &check, Value::Null).await.fails(404, "not_found");
+
+        // Places that hang must not take the room of other checks, however many there are.
+        let other = json!({
+            "team_id": team.id, "kind": "webdav", "name": "Other",
+            "settings": { "url": "https://other.example.com", "username": "me", "password": "x" },
+        });
+        let other = web.call(&owner, "POST /backup-stores", other).await.is(200);
+        for id in [store.as_str(), other["id"].as_str().unwrap(), store.as_str()] {
+            run(&web.cx, &team.owner, CheckStore { id: id.to_owned() }).await.unwrap();
+        }
+        let jobs = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Check));
+        let jobs = jobs.all(web.cx.db.read()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs[0].group_key.is_some() && jobs[0].group_key == jobs[1].group_key);
+        let tx = web.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
 
         for error in [None, Some("There is no bucket with this name.")] {
             // What engine does.

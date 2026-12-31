@@ -30,6 +30,7 @@ use podnest_db::{
 };
 use podnest_integrations::backup_stores::BackupStore;
 
+use self::feed::Limits;
 pub use crate::host::BoxRead;
 use crate::{
     Engine,
@@ -116,14 +117,15 @@ fn backup_id(job: &Job) -> Result<&str> {
 /// Then a backup of files fails, because an app that is offline for longer is worse.
 const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
 
-/// How long nothing may move while a backup is loaded, before that is ended.
-const STILL_FOR: Duration = Duration::from_secs(15 * 60);
+/// For making, checking or loading a backup.
+const LIMITS: Limits =
+    Limits { still: Duration::from_secs(15 * 60), longest: Duration::from_secs(12 * 3600) };
 
 /// Everything that is done with backups.
 pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
-    still_for: Duration,
+    limits: Limits,
 }
 
 /// A database that runs, with the server it is on.
@@ -134,7 +136,7 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST, still_for: STILL_FOR }
+        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS }
     }
 
     /// An app or project may be offline for this long while its files are copied.
@@ -142,9 +144,14 @@ impl<'a> Backups<'a> {
         Self { longest_rest, ..self }
     }
 
-    /// Loading a backup ends after nothing moved for this long.
-    pub fn still_at_most(self, still_for: Duration) -> Self {
-        Self { still_for, ..self }
+    /// Work on a backup ends after nothing moved for this long.
+    pub fn still_at_most(self, still: Duration) -> Self {
+        Self { limits: Limits { still, ..self.limits }, ..self }
+    }
+
+    /// Work on a backup ends after this long, even if it moves.
+    pub fn busy_at_most(self, longest: Duration) -> Self {
+        Self { limits: Limits { longest, ..self.limits }, ..self }
     }
 
     /// The data of a finished backup, opened again. **Read it to the end:** if the file was cut off
