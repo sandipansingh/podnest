@@ -72,7 +72,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
 | `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there). Unique per scope and name |
-| `volumes` **bin** | service_id, name, mount_path, kind (`volume`, `folder`, `file`, or `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
+| `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
 | `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
 | `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
@@ -83,7 +83,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 
 | Table | Main columns |
 |---|---|
-| `deploys` | service_id, number, state, reason, failed_step (the state it was in when it failed), commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
+| `deploys` | service_id, number, state, reason (why it failed, or why visitors' errors ended or did not end it), failed_step (the state it was in when it failed), commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
 | `build_logs` | deploy_id, sequence, at, stream, line. Unique per deploy and sequence |
 | `previews` | service_id, environment_id, pull_request, branch, closed_at |
 | `deploy_hooks` | service_id, name, token_hash, last_used_at |
@@ -118,7 +118,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
 | `plans` | team_id, project_id, project_name, environment_id, environment_name, target_type, target_id, target_name, scope_name, hidden_value, undo_of, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
-| `settings` | key (unique), value, value_sealed |
+| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume |
 
 ## Kept apart: usage and request logs
 

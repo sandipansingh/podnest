@@ -304,7 +304,10 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
                 if may(role, permission) {
                     let plan = format!("{line}?plan=true");
                     let answer = web.call(&cookie, &plan, body).await;
-                    if [401, 403].contains(&answer.status) {
+                    // It also needs `servers.mount`, which only the Owner of the install has.
+                    if route.path.ends_with("/server-folders") {
+                        assert!(answer.status == 403 && answer.text.contains("servers.mount"));
+                    } else if [401, 403].contains(&answer.status) {
                         wrong.push(format!("{role} may not {line}: {}", answer.text));
                     }
                     continue;

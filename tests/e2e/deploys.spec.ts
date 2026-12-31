@@ -357,3 +357,88 @@ test('a person switches on a copy of the database for each new version', async (
       .toBe(wanted)
   }
 })
+
+test('a new version may go back by itself, which needs the request log', async ({
+  page,
+  podnest,
+}) => {
+  const app = await addApp(page, podnest)
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  await call(page, 'PUT', `/services/${app}/request-logs`, { on: false })
+  await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/settings`)
+  const undo = page.getByRole('checkbox', {
+    name: 'Go back by itself when visitors get errors',
+  })
+  await expect(undo).not.toBeChecked()
+  const off = page.getByText('The request log of this app is off')
+  await expect(off).toHaveCount(0)
+  await undo.check()
+  await expect(off).toBeVisible()
+  await page.getByRole('button', { name: 'Switch the request log on' }).click()
+  await expect(off).toHaveCount(0)
+  expect((await call(page, 'GET', `/services/${app}/request-logs`)).on).toBe(true)
+
+  // Switching the log on kept what was not saved yet.
+  await expect(undo).toBeChecked()
+  const saved = async () => (await call(page, 'GET', `/services/${app}`)).settings.undo_on_errors
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect.poll(saved).toBe(true)
+  await page.reload()
+  await expect(undo).toBeChecked()
+  await undo.uncheck()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect.poll(saved).toBe(false)
+})
+
+test('the pause says why it is there', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  const why = [
+    ['went_back', 'dep_1', 'Someone went back to an earlier deploy.'],
+    ['from_the_start', 'dep_1', 'New versions are built, but visitors do not see them'],
+    ['from_the_start', null, 'The first one goes live when you press Deploy'],
+  ] as const
+  for (const [auto_deploy_paused_why, live, text] of why) {
+    await standIn(page, live ? [deploy(app, 1, { live: true })] : [])
+    await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
+      const response = await route.fetch()
+      const json = {
+        ...(await response.json()),
+        live_deploy_id: live,
+        auto_deploy_paused_at: Date.now(),
+        auto_deploy_paused_why,
+      }
+      return route.fulfill({ response, json })
+    })
+    await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/deploys`)
+    await expect(page.getByText('Automatic deploys are paused')).toBeVisible()
+    await expect(page.getByText(text)).toBeVisible()
+  }
+})
+
+test('a person sees that Podnest went back by itself, and why', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const why = '24 of 60 requests to this version ended in a server error.'
+  const reason = `${why} With the version before it was 1 of 410. So Podnest went back to deploy #2. The next deploy goes live as usual.`
+  const live_at = Date.now() - 540_000
+  await standIn(page, [
+    deploy(app, 3, { live_at, reason }),
+    deploy(app, 2, { live: true, live_at }),
+    deploy(app, 1, { live_at }),
+  ])
+  await page.goto(`${podnest.url}/deploys`)
+  const row = page.getByRole('row').filter({ hasText: 'Deploy 3' })
+  await expect(row).toContainText('Undone')
+  await expect(row).toContainText('Visitors got errors')
+
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/deploys`)
+  const undone = page.getByRole('region', { name: 'History' }).getByRole('listitem').first()
+  await expect(undone).toContainText('Undone')
+  await expect(undone).toContainText('Visitors got errors')
+  await undone.getByRole('link', { name: 'Open deploy 3' }).click()
+
+  await expect(state(page)).toHaveText('Undone')
+  await expect(page.getByRole('main').getByText(why)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Deploy 2' })).toBeVisible()
+})

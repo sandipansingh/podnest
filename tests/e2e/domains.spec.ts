@@ -306,3 +306,90 @@ test('the domains page says whether each deploy gets its own address', async ({
   await expect(part.getByText('2027')).toBeVisible()
   await expect(part.getByText('The token may not change this zone.')).toBeVisible()
 })
+
+test('Podnest creates the DNS records of a domain only after a click, and removes them again', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  const lead = 'A shop.example 203.0.113.7'
+  const proof = 'TXT _podnest.shop.example podnest-team=1f0c'
+  const dns = {
+    account: 'Our Cloudflare',
+    zone: 'shop.example',
+    state: 'possible',
+    missing: [lead, proof],
+    made: [] as string[],
+    problem: null as string | null,
+  }
+  const { domains } = await standIn(page, app.id, [
+    {
+      id: 'dom_a',
+      host: 'shop.example',
+      path: '/',
+      headers: {},
+      access_rules: {},
+      status: 'waiting_for_dns',
+      dns_record: lead,
+      proof_record: proof,
+      dns_account: dns,
+    },
+  ])
+  const sent: string[] = []
+  await page.route(`**/api/v1/services/${app.id}/domains/dom_a/records`, async (route) => {
+    sent.push(route.request().method())
+    dns.state = 'working'
+    dns.problem = null
+    await route.fulfill({ json: { id: 'dom_a', audit_event_id: 'aud_1' } })
+  })
+  await page.goto(podnest.url + app.path)
+  await page.getByRole('button', { name: 'What to do for shop.example' }).click()
+  const window = page.getByRole('dialog', { name: 'shop.example' })
+  const account = window.getByRole('region', { name: 'DNS account Our Cloudflare' })
+  await expect(account.getByText(lead)).toBeVisible()
+  await expect(account.getByText(proof)).toBeVisible()
+  await expect(window.getByText('Or add this record yourself')).toHaveCount(2)
+  expect(sent).toEqual([])
+
+  const create = account.getByRole('button', { name: 'Create the records at Our Cloudflare' })
+  await create.click()
+  await expect(account.getByText('Working', { exact: true })).toBeVisible()
+  await expect(create).toHaveCount(0)
+  expect(sent).toEqual(['POST'])
+
+  dns.problem = 'Our Cloudflare does not answer.'
+  await expect(account.getByText('Our Cloudflare does not answer.')).toBeVisible()
+  await expect(account.getByText('Podnest tries again by itself.')).toBeVisible()
+
+  // Another record is in the way, and a person can try again.
+  const problem = 'shop.example already leads to 198.51.100.7. Remove that A record first.'
+  Object.assign(dns, { state: 'failed', problem })
+  await expect(account.getByText(problem)).toBeVisible()
+  await create.click()
+  await expect(account.getByText(problem)).toHaveCount(0)
+  expect(sent).toEqual(['POST', 'POST'])
+
+  Object.assign(dns, { state: 'made', missing: [], made: [lead, proof] })
+  await expect(account.getByText('Created', { exact: true })).toBeVisible()
+  await expect(window.getByText('Podnest created the record at Our Cloudflare')).toHaveCount(2)
+  await expect(window.getByText('Add this record')).toHaveCount(0)
+  await expect(window.getByText('Or add this record yourself')).toHaveCount(0)
+
+  // A live domain still leads to its records, and removing it says what goes too.
+  Object.assign(domains[0] ?? {}, { status: 'live', proof_record: null })
+  await page.reload()
+  await page.getByRole('button', { name: 'Remove shop.example' }).click()
+  await expect(page.getByRole('dialog')).toContainText('removes what it created at Our Cloudflare')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Details for shop.example' }).click()
+  await account.getByRole('button', { name: 'Remove from Our Cloudflare' }).click()
+  const question = page.getByRole('dialog', { name: 'Remove the DNS records of shop.example?' })
+  await expect(question).toContainText(lead)
+  expect(sent).toEqual(['POST', 'POST'])
+  await question.getByRole('button', { name: 'Remove records' }).click()
+  await expect(account.getByText('Working', { exact: true })).toBeVisible()
+  expect(sent).toEqual(['POST', 'POST', 'DELETE'])
+  Object.assign(domains[0] ?? {}, { dns_account: null })
+  await expect(account).toHaveCount(0)
+})

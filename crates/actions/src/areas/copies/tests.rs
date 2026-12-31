@@ -21,6 +21,7 @@ use crate::{
         services::{CreateService, SourceSpec},
         site_rules,
         teams::limits::{Amounts, CreateLimit},
+        volumes::CreateFile,
     },
     preview, run,
     testing::Team,
@@ -518,6 +519,15 @@ async fn a_compose_project_is_copied_without_what_only_one_can_have() {
             ..Stack::new(WIKI)
         };
         let old = shop.go(CreateCompose::new(&shop.production, "wiki", stack)).await.0.id;
+        // It runs on a Docker Swarm.
+        let row = services::Entity::find_by_id(&old).one(db.read()).await.unwrap().unwrap();
+        let mut settings = row.settings.0.clone();
+        settings["swarm"] = json!(true);
+        let mut row = row.into_active_model();
+        row.settings = Set(podnest_db::values::Json(settings));
+        let tx = db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         let part = "postgres://a:b@wiki--db:5432/x";
         shop.var(ScopeType::Service, &shop.app, "WIKI", part).await;
 
@@ -532,6 +542,7 @@ async fn a_compose_project_is_copied_without_what_only_one_can_have() {
         assert_eq!((&*wiki.name, &*wiki.slug), ("wiki", "wiki-2"));
         let settings = StackSettings::read(&wiki.settings.0).unwrap();
         assert_eq!((settings.open_ports, &*settings.server_folders), (false, &[] as &[String]));
+        assert!(!settings.swarm);
         assert_eq!(settings.web, [page(None)]);
         settings.check().unwrap();
         // It is sealed for the copy, and only for that.
@@ -748,6 +759,14 @@ async fn secrets_need_a_permission_of_their_own() {
         assert_eq!(shop.refused(admin, copy(&shop.app)).await.0, "forbidden");
         assert_eq!(shop.refused(admin, move_to(&shop.app, &staging)).await.0, "forbidden");
         grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        // A config file can hold a password, and whoever may change it in the copy can read it.
+        let mail = shop.new_app(&shop.production, "Mail").await;
+        run(&shop.cx, admin, copy(&mail)).await.unwrap();
+        let text = Secret::from("hunter2");
+        shop.go(CreateFile::new(&mail, "Settings", "/etc/mail", text)).await;
+        assert_eq!(shop.refused(admin, copy(&mail)).await.0, "forbidden");
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*", "volumes.*"]).await;
+        run(&shop.cx, admin, copy(&mail)).await.unwrap();
         // The copy of a database has the password of its original.
         assert_eq!(shop.refused(admin, copy(&shop.database)).await.0, "forbidden");
         run(&shop.cx, admin, move_to(&shop.app, &staging)).await.unwrap();

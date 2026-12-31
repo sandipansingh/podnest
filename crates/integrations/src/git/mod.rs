@@ -40,6 +40,12 @@ pub trait GitHost: Send + Sync {
         Err(only_github())
     }
 
+    /// How a workflow ended, or `None` if it did not yet, or if the host cannot say. `url` is what
+    /// `start_workflow` returned.
+    async fn ended_workflow(&self, _repo: &str, _url: &str) -> Result<Option<WorkflowEnd>> {
+        Ok(None)
+    }
+
     /// Checks the signed token with which a running workflow says who it is. `audience` is what it
     /// must be made for. Whether it is the right repository is for the caller to check.
     async fn check_workflow(&self, _token: &Secret, _audience: &str) -> Result<Workflow> {
@@ -63,6 +69,15 @@ pub struct StartWorkflow {
     /// The name of the file in `.github/workflows`.
     pub file: String,
     pub inputs: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkflowEnd {
+    /// It got no machine, so none of its steps ran.
+    NotStarted,
+    Canceled,
+    /// It ran, well or not.
+    Ran,
 }
 
 /// Who a running workflow is, as GitHub signed it.

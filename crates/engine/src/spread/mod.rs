@@ -46,7 +46,6 @@ use crate::{
 };
 
 const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
-const STOP: Duration = Duration::from_secs(10);
 /// How long a server may take to say that it is there.
 const ANSWER: Duration = Duration::from_secs(20);
 /// A copy that does not work is not started again and again.
@@ -507,7 +506,7 @@ pub(crate) async fn sleep(engine: &Engine, row: &deploys::Model) -> Result<()> {
 async fn sleep_on(engine: &Engine, server: &servers::Model, row: &deploys::Model) -> Result<()> {
     let host = engine.host(&server.id).await?;
     if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        host.stop(&row.id, STOP).await?;
+        deploy::stop_version(&*host, row).await?;
     }
     Ok(())
 }

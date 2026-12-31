@@ -14,6 +14,9 @@ pub struct TemplateSettings {
     /// Env vars that a person changed. Updates keep them.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub own: BTreeSet<String>,
+    /// The connections to registries whose images it may use, by their IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub registries: Vec<String>,
     /// There from right before the data is copied until the update has ended, so a crash in between
     /// is noticed. While it is there and not `over`, only the update may start the service.
     #[serde(skip_serializing_if = "Option::is_none")]

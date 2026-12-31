@@ -7,6 +7,9 @@
 //!    deploy, gets the script and the env vars, builds, and sends the image.
 //! 3. `web` puts the image into the folder and wakes the job. `web` has no Docker, so `engine` looks
 //!    at the image and loads it.
+//!
+//! GitHub can also end a build without a word, such as when the free minutes are used up. So
+//! `engine` asks now and then how it goes.
 
 #[cfg(test)]
 mod tests;
@@ -62,6 +65,11 @@ impl Folder {
     /// Until when `engine` waits, in milliseconds. It is there once GitHub was asked.
     pub fn until(&self) -> PathBuf {
         self.0.join("until")
+    }
+
+    /// Where people can watch the build at GitHub.
+    pub fn run(&self) -> PathBuf {
+        self.0.join("run")
     }
 
     /// The finished image, a gzipped tar.

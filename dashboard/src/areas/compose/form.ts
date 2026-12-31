@@ -1,5 +1,5 @@
-import type { EditCompose, Service, SourceSpec, Web } from '../../api/schema'
-import { editOf as editOfApp, type Form } from '../projects/settings'
+import type { BaseImage, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
+import { baseImagesOf, editOf as editOfApp, type Form, inOrder } from '../projects/settings'
 
 /** What `Service.settings` holds for a Compose project. */
 export type ComposeSettings = {
@@ -9,6 +9,8 @@ export type ComposeSettings = {
   server_folders: string[]
   /** IDs of connections. Left out if there are none. */
   registries?: string[]
+  /** Left out if there are none. */
+  base_images?: BaseImage[]
   memory_mb: number
   timeout_seconds: number
   stopped: boolean
@@ -68,6 +70,8 @@ export const textOf = (form: HTMLFormElement, name: string) =>
 export const choicesOf = (form: Form, pages: PageRow[], registries: string[]) => ({
   web: pagesOf(pages),
   registries,
+  // Without their fields, naming them would delete the saved ones.
+  base_images: baseImagesOf(form),
   open_ports: form.open_ports === 'on',
   server_folders: linesOf(form.server_folders ?? ''),
   memory_mb: Number(form.memory_mb),
@@ -95,6 +99,9 @@ export function editOf(
   const next = choicesOf(form, pages, registries)
   if (!same(next.web, pagesOf(pageRows(saved.web)))) edit.web = next.web
   if (!same(next.registries, saved.registries ?? [])) edit.registries = next.registries
+  if (next.base_images && !same(next.base_images, inOrder(saved.base_images ?? []))) {
+    edit.base_images = next.base_images
+  }
   if (next.open_ports !== saved.open_ports) edit.open_ports = next.open_ports
   if (form.server_folders !== undefined && !same(next.server_folders, saved.server_folders)) {
     edit.server_folders = next.server_folders

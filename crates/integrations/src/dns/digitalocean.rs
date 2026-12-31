@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Method, RequestBuilder};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -147,6 +147,27 @@ fn is_same(found: &Found, zone: &Zone, record: &Record) -> bool {
     }
 }
 
+impl DigitalOcean {
+    /// What DigitalOcean is told about a record.
+    fn body(&self, zone: &Zone, record: &Record) -> Result<Value> {
+        let data = match record.kind {
+            // Without the dot DigitalOcean would add the domain to it.
+            RecordKind::Cname => format!("{}.", record.value),
+            _ => record.value.clone(),
+        };
+        let mut body = json!({
+            "type": record.kind.as_str(),
+            "name": self.short_name(zone, &record.name)?,
+            "data": data,
+        });
+        if let Some(ttl) = record.ttl_seconds {
+            // DigitalOcean refuses less.
+            body["ttl"] = ttl.max(30).into();
+        }
+        Ok(body)
+    }
+}
+
 #[async_trait]
 impl DnsProvider for DigitalOcean {
     async fn zones(&self) -> Result<Vec<Zone>> {
@@ -166,30 +187,35 @@ impl DnsProvider for DigitalOcean {
         Ok(zones)
     }
 
-    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
-        let mut existing = self.existing(zone, record).await?;
-        let same = existing.iter().position(|found| is_same(found, zone, record));
-        let data = match record.kind {
-            // Without the dot DigitalOcean would add the domain to it.
-            RecordKind::Cname => format!("{}.", record.value),
-            _ => record.value.clone(),
-        };
-        let mut body = json!({
-            "type": record.kind.as_str(),
-            "name": self.short_name(zone, &record.name)?,
-            "data": data,
-        });
-        if let Some(ttl) = record.ttl_seconds {
-            // DigitalOcean refuses less.
-            body["ttl"] = ttl.max(30).into();
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for record in Record::leading(name) {
+            let found = self.existing(zone, &record).await?;
+            all.extend(found.iter().map(|one| describe(record.kind.as_str(), name, &one.data)));
         }
-        let records = ["domains", &zone.id, "records"];
-        if record.kind == RecordKind::Txt {
-            if same.is_none() {
-                self.change(self.request(Method::POST, &records)?.json(&body)).await?;
-            }
+        Ok(all)
+    }
+
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
+        Ok(self.existing(zone, record).await?.iter().any(|found| is_same(found, zone, record)))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if self.has(zone, record).await? {
             return Ok(());
         }
+        let request = self.request(Method::POST, &["domains", &zone.id, "records"])?;
+        self.change(request.json(&self.body(zone, record)?)).await
+    }
+
+    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
+        let mut existing = self.existing(zone, record).await?;
+        let same = existing.iter().position(|found| is_same(found, zone, record));
+        let body = self.body(zone, record)?;
+        let records = ["domains", &zone.id, "records"];
         // The new value is there before an old one goes, so the name always leads somewhere.
         if let Some(same) = same {
             existing.remove(same);
@@ -381,5 +407,31 @@ mod tests {
         let error = digitalocean(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("DigitalOcean"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = MockServer::start().await;
+        let name = "x.example.com";
+        existing(&server, "A", name, json!([{ "id": 1, "data": "1.1.1.1" }])).await;
+        existing(&server, "AAAA", name, json!([])).await;
+        existing(&server, "CNAME", name, json!([{ "id": 2, "data": "a.test." }])).await;
+        let found = digitalocean(&server).found_at(&zone(), name).await.unwrap();
+        assert_eq!(found, ["A x.example.com 1.1.1.1", "CNAME x.example.com a.test"]);
+        assert!(changes(&server).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = MockServer::start().await;
+        let name = "x.example.com";
+        existing(&server, "A", name, json!([{ "id": 1, "data": "1.1.1.1" }])).await;
+        accept_changes(&server).await;
+        let [old, new] = ["1.1.1.1", "2.2.2.2"].map(|value| record(name, RecordKind::A, value));
+        assert!(digitalocean(&server).has(&zone(), &old).await.unwrap());
+        digitalocean(&server).add(&zone(), &old).await.unwrap();
+        digitalocean(&server).add(&zone(), &new).await.unwrap();
+        let body = json!({ "type": "A", "name": "x", "data": "2.2.2.2" });
+        assert_eq!(changes(&server).await, [change("POST", "", body)]);
     }
 }

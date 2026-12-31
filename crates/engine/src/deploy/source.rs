@@ -6,7 +6,7 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         git::fits,
-        services::{AppSettings, BaseImage, Found, SourceSpec},
+        services::{BaseImage, Found, SourceSpec},
     },
     instance_team,
 };
@@ -135,10 +135,10 @@ async fn take_from(
     }
 }
 
-/// The private images that the app's Dockerfile may use, with the login for each.
-pub async fn bases(engine: &Engine, found: &Found, settings: &AppSettings) -> Result<Vec<Access>> {
+/// The private images that a Dockerfile may use, with the login for each.
+pub async fn bases(engine: &Engine, found: &Found, images: &[BaseImage]) -> Result<Vec<Access>> {
     let mut bases = vec![];
-    for BaseImage { image, connection_id } in &settings.base_images {
+    for BaseImage { image, connection_id } in images {
         let login = login(engine, found, connection_id, image).await?;
         bases.push(Access { login, image: image.clone() });
     }
