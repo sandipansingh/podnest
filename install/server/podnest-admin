@@ -132,8 +132,8 @@ start() {
   if [ -d /run/systemd/system ]; then
     cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$app"/files/podnest-*.timer "$units/"
     systemctl daemon-reload
-    systemctl -q enable podnest-recover.service podnest-firewall.service
-    systemctl -q enable --now podnest-firewall.path podnest-firewall.timer
+    systemctl -q enable podnest-recover.service podnest-firewall.service podnest-room-boot.service
+    systemctl -q enable --now podnest-firewall.path podnest-firewall.timer podnest-room.timer
     systemctl -q enable --now podnest-update.path
   fi
 
@@ -317,12 +317,18 @@ update() {
 
 # Replacing Caddy cuts off visitors for a few seconds, so it never happens by itself.
 update_caddy() {
-  local wanted now network networks
+  local wanted now new networks
   wanted=$(sed -n 's/^CADDY_IMAGE=//p' "$app/files/versions.env")
   now=$(setting PODNEST_CADDY_IMAGE)
-  [ "$wanted" != "$now" ] || return 0
+  if [ "$wanted" != "$now" ]; then
+    new="A newer Caddy is ready ($now -> $wanted)."
+  elif [ "$(compose config --hash caddy | cut -d ' ' -f 2)" != "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' podnest-caddy)" ]; then
+    new="This version starts Caddy in a better way."
+  else
+    return 0
+  fi
   if [ "$1" = 0 ]; then
-    say "A newer Caddy is ready ($now -> $wanted). Installing it pauses all sites for a few seconds."
+    say "$new Installing it pauses all sites for a few seconds."
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
@@ -495,6 +501,8 @@ restore_database() {
   say "This puts Podnest's database back as it was at $(date -u -r "${from[0]}" '+%Y-%m-%d %H:%M') (UTC)."
   say "Deploys and settings made in Podnest since then are undone. Hosted sites keep running, and the"
   say "files and databases of your apps are not touched. The database of now is kept next to it."
+  # Before Podnest is stopped, because without space for it nothing can be put back.
+  [ "$(free_kb "$data")" -gt $(($(du -k "${from[0]}" | cut -f 1) * 2 + 65536)) ] || fail "The disk is full. Nothing was changed. Free some space, then run this again. \"docker system df\" shows what Docker uses."
   confirm "Continue?"
   trap '' HUP INT TERM
   aside=$data/data/damaged-$(date -u +%Y%m%dT%H%M%S)
@@ -646,11 +654,12 @@ uninstall() {
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
   if [ -d /run/systemd/system ]; then
-    systemctl -q disable --now podnest-update.path || true
-    systemctl -q disable podnest-recover.service || true
+    systemctl -q disable --now podnest-update.path podnest-room.timer || true
+    systemctl -q disable podnest-recover.service podnest-room-boot.service || true
     # Otherwise systemd keeps listing one that failed, even without its file.
-    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path 2>/dev/null || true
+    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path podnest-room.service 2>/dev/null || true
     rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
+    rm -f "$units"/podnest-room-boot.service "$units"/podnest-room.service "$units"/podnest-room.timer
     systemctl daemon-reload
   fi
   # The rules stay as long as an app may run.
@@ -672,6 +681,7 @@ uninstall() {
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
   [ $backups = 0 ] || rm -rf /var/lib/podnest/backups
+  rm -f /var/lib/podnest/spare-room
   # These two go only when they are empty.
   rmdir "$data/backups" "$data" 2>/dev/null || true
   # Written out, so that no empty variable can ever turn this into another folder.
