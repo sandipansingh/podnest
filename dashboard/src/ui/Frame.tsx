@@ -4,6 +4,7 @@ import { ArrowLeft, LogOut, type LucideIcon, Menu, Search, Settings, X } from 'l
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { type Area, areas } from '../areas'
+import { CodesNeeded } from '../areas/account/CodesNeeded'
 import { Load, Problem } from '.'
 import { Logo } from './branding'
 import { UndoNotice } from './changes'
@@ -87,7 +88,14 @@ export function Frame({ children }: { children: ReactNode }) {
         </div>
         <main className="mx-auto w-full max-w-[100rem] p-6 max-md:p-4">
           <Bar value={bar}>
-            <Load query={me}>{() => children}</Load>
+            <Load query={me}>
+              {(person) => (
+                <>
+                  <CodesNeeded me={person} />
+                  {children}
+                </>
+              )}
+            </Load>
           </Bar>
         </main>
       </div>

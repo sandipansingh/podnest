@@ -101,6 +101,7 @@ pub struct MyTeam {
     pub permissions: Vec<String>,
     /// The team requires two-factor codes, and you have none. You reach nothing of the team until
     /// you set them up.
+    #[schema(required = false)]
     pub needs_two_factor: bool,
     /// Empty means the whole team.
     pub project_id: Option<String>,

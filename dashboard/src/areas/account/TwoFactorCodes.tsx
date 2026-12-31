@@ -1,8 +1,8 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { encode } from 'uqr'
-import { client, codeOf } from '../../api/client'
-import type { TwoFactor } from '../../api/schema'
+import { api, client, codeOf } from '../../api/client'
+import type { Me, MyTeam, TwoFactor } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Status } from '../../ui/Status'
 import { Row } from '../../ui/Table'
@@ -13,7 +13,8 @@ import { useRefresh } from '../projects/data'
 import { FormWindow, OnlyOnce } from '../teams/parts'
 import { useAgain } from './again'
 
-export function TwoFactorCodes({ on, show }: { on: boolean } & Show) {
+export function TwoFactorCodes({ me, show }: { me: Me } & Show) {
+  const on = me.two_factor
   return (
     <Row
       title={
@@ -23,7 +24,7 @@ export function TwoFactorCodes({ on, show }: { on: boolean } & Show) {
       }
       about="After your password, Podnest also asks for a code from an app on your phone."
     >
-      {on ? <On show={show} /> : <Off show={show} />}
+      {on ? <On teams={me.teams} show={show} /> : <Off show={show} />}
     </Row>
   )
 }
@@ -134,7 +135,7 @@ function Picture({ text }: { text: string }) {
   )
 }
 
-function On({ show }: Show) {
+function On({ teams, show }: Show & { teams: MyTeam[] }) {
   const [asking, setAsking] = useState<'codes' | 'off'>()
   const again = useAgain()
   const refresh = useRefresh()
@@ -194,8 +195,23 @@ function On({ show }: Show) {
           close={close}
         >
           <p>Your password alone is then enough to sign in. Your recovery codes stop working.</p>
+          {[...new Map(teams.map((team) => [team.id, team.name]))].map(([id, name]) => (
+            <Loses key={id} id={id} name={name} />
+          ))}
         </Confirm>
       )}
     </>
+  )
+}
+
+/** What the person cannot reach without codes. */
+function Loses({ id, name }: { id: string; name: string }) {
+  const rule = api.useQuery('get', '/teams/{id}/two-factor', { params: { path: { id } } })
+  if (!rule.data?.required) return null
+  return (
+    <p>
+      The team {name} requires codes. You and your API keys cannot reach it until you set them up
+      again.
+    </p>
   )
 }

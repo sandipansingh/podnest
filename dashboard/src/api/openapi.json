@@ -6091,7 +6091,12 @@
           "name": {
             "type": "string"
           },
+          "needs_two_factor": {
+            "description": "The team requires two-factor codes, and you have none. You reach nothing of the team until\nyou set them up.",
+            "type": "boolean"
+          },
           "permissions": {
+            "description": "None while `needs_two_factor` is true.",
             "items": {
               "type": "string"
             },
@@ -13964,6 +13969,36 @@
         ],
         "type": "object"
       },
+      "TeamTwoFactor": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          },
+          "without_codes": {
+            "description": "Who has no codes and so could not reach the team. Only for those who may change the rule,\nempty for everyone else.",
+            "items": {
+              "$ref": "#/components/schemas/WithoutCodes"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "required",
+          "without_codes"
+        ],
+        "type": "object"
+      },
+      "TeamTwoFactorRule": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "Template": {
         "properties": {
           "category": {
@@ -14741,6 +14776,21 @@
         },
         "required": [
           "state"
+        ],
+        "type": "object"
+      },
+      "WithoutCodes": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -36252,6 +36302,124 @@
         },
         "summary": "Change a team",
         "x-podnest-action": "teams.change",
+        "x-podnest-permission": "teams.update"
+      }
+    },
+    "/teams/{id}/two-factor": {
+      "get": {
+        "operationId": "read_team_two_factor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTwoFactor"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether everyone in the team needs two-factor codes"
+      },
+      "put": {
+        "description": "Whoever has none can still sign in, but reaches nothing of the team until they set them up. That\ngoes for their API keys too.",
+        "operationId": "require_team_two_factor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTwoFactorRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Require two-factor codes of everyone in a team",
+        "x-podnest-action": "teams.require_two_factor",
         "x-podnest-permission": "teams.update"
       }
     },
