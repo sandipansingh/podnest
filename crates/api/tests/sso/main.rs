@@ -978,3 +978,34 @@ async fn whom_the_company_switched_off_stays_out() {
     })
     .await;
 }
+
+/// A strict team trusts its own company, not the one that another team chose.
+#[tokio::test]
+async fn another_teams_provider_does_not_open_a_team_with_forced_company_login() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let sign_in = async || {
+            let browser = Browser::default();
+            let page = browser.sign_in(&web, &oidc, &id, person("u1", MEMBER)).await;
+            (browser.me(&web).await, page)
+        };
+        sign_in().await.1.signed_in();
+
+        web.join_strict_team(&team.member.id, ROLE_MEMBER).await;
+        let (nobody, page) = sign_in().await;
+        assert_eq!(page.problem(), "company_login_needed");
+        assert_eq!(nobody, None);
+        assert_eq!(events(&db, "sign_in").await.len(), 1);
+        assert_eq!(events(&db, "sign_in.refused").await.len(), 1);
+
+        // The provider of a strict team does open it.
+        let tx = db.begin_write().await.unwrap();
+        let row = teams::Entity::find_by_id(&team.id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.require_sso = Set(true);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        sign_in().await.1.signed_in();
+    })
+    .await;
+}
