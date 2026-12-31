@@ -796,6 +796,38 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_LogTargets": {
+        "allOf": [
+          {
+            "properties": {
+              "connection_ids": {
+                "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "connection_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_LoginGate": {
         "allOf": [
           {
@@ -3175,6 +3207,45 @@
           "source",
           "stream",
           "text"
+        ],
+        "type": "object"
+      },
+      "LogTarget": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "provider",
+          "status"
+        ],
+        "type": "object"
+      },
+      "LogTargets": {
+        "properties": {
+          "connection_ids": {
+            "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_ids"
         ],
         "type": "object"
       },
@@ -5906,6 +5977,48 @@
                 "id",
                 "name",
                 "works"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_LogTarget": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "connection_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "connection_id",
+                "name",
+                "provider",
+                "status"
               ],
               "type": "object"
             },
@@ -22439,6 +22552,123 @@
         },
         "summary": "Upload a file",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/log-targets": {
+      "get": {
+        "operationId": "list_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LogTarget"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Where the log of a service is copied to"
+      },
+      "put": {
+        "operationId": "change_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogTargets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_LogTargets"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Copy the log of a service to other places, or stop it",
+        "x-podnest-action": "log_export.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/login-gate": {
