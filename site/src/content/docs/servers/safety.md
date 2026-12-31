@@ -39,6 +39,10 @@ Podnest can look for known holes in the images of your apps, and can block a new
 serious ones. Blocking is off until you switch it on. The list of holes needs about 2 GB of disk, and
 Java libraries are not checked.
 
+**A known fault in preview 4:** in 0.1.5-preview.4 this check may fail with **The list of known holes
+could not be downloaded**, as [the nightly check](/docs/servers/security-holes/) can. It was not tried
+here. A fix is being made for preview 5.
+
 ## What apps can reach
 
 Apps of the first team can reach the internet and other machines in the server's private network.
