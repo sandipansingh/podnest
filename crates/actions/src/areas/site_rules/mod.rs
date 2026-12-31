@@ -4,6 +4,7 @@
 //! They belong to the service and not to one of its domains, so that no address is a way around
 //! them.
 
+pub mod certificates;
 mod check;
 
 use std::collections::{BTreeMap, HashMap};
