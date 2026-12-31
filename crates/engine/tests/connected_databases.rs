@@ -270,7 +270,10 @@ fn all_copies_of_a_version_have_the_same_password() {
         site.set("copies", json!(2)).await;
         let url = [("DATABASE_URL", DatabasePart::Url)];
         world.act(ConnectDatabase::new(&site.id, &database, url)).await;
-        site.push_text("one");
+        // It crashes at each start once that file is there.
+        let page = "FROM busybox:1.37\nCMD [ ! -f /broken ] && mkdir -p /www && \
+                    echo one > /www/index.html && exec httpd -f -p $PORT -h /www\n";
+        site.push(&[("Dockerfile", page)]);
         let first = site.deploy().await;
         assert_eq!((first.state, first.reason.as_deref()), (DeployState::Ready, None));
         let both_have = |part: &str| {
@@ -286,6 +289,14 @@ fn all_copies_of_a_version_have_the_same_password() {
         docker(&["rm", "-f", &format!("{}-2", first.id)]);
         repair(&world.engine).await.unwrap();
         both_have("first%2D");
+        assert!(url_of(&world, &world.deploy(&first.id).await).contains("first%2D"));
+
+        // Also while the other one crashes and starts again and again.
+        docker(&["exec", &first.id, "touch", "/broken"]);
+        docker(&["restart", "-t", "0", &first.id]);
+        docker(&["rm", "-f", &format!("{}-2", first.id)]);
+        sleep(Duration::from_secs(3)).await;
+        repair(&world.engine).await.unwrap();
         assert!(url_of(&world, &world.deploy(&first.id).await).contains("first%2D"));
 
         // Both are awake when somebody goes back, and both start again.
