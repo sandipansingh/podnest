@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Deploy, Service } from '../../api/schema'
 import { buttonLook, Empty, Load } from '../../ui'
@@ -79,7 +79,7 @@ function Now({ deploy, title }: LineProps) {
 
 function Past({ deploy, title }: LineProps) {
   return (
-    <div className="relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong">
+    <div className="group relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong">
       <Line deploy={deploy} title={title}>
         <Link
           to="/deploys/$deployId"
@@ -87,7 +87,10 @@ function Past({ deploy, title }: LineProps) {
           aria-label={`Open deploy ${deploy.number}`}
           className="p-2 text-muted after:absolute after:inset-0 after:rounded-lg"
         >
-          <ArrowRight size={16} />
+          <ChevronRight
+            size={16}
+            className="transition-transform motion-safe:group-hover:translate-x-0.5"
+          />
         </Link>
       </Line>
     </div>

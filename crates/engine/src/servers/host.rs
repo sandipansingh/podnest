@@ -64,6 +64,7 @@ impl SshHost {
 
     #[doc(hidden)]
     pub fn with_places(login: Login, config: &Config, places: Places) -> Result<Self> {
+        let places = places.on(&login.host);
         let link = Arc::new(Link::new(login)?);
         let (calls, streams) =
             (Door::new(link.clone(), DOCKER, false)?, Door::new(link.clone(), DOCKER, true)?);
@@ -288,6 +289,10 @@ impl Host for SshHost {
 
     async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
         self.there(self.calls.volumes(environment_id)).await
+    }
+
+    async fn users_of(&self, volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        self.there(self.calls.users_of(volume)).await
     }
 
     async fn images(&self, name: &str) -> Result<Vec<String>> {

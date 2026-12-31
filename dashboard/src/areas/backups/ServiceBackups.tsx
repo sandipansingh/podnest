@@ -1,20 +1,39 @@
 import { useState } from 'react'
 import { useCan } from '../../api/access'
+import { api } from '../../api/client'
 import { Button, Load } from '../../ui'
-import type { Database, Place } from '../databases/data'
+import type { Service } from '../../api/schema'
+import type { Database } from '../databases/data'
 import { Copies } from './Copies'
-import { type Source, useBackups, usePlans, useSources, useStores } from './data'
+import { mayPlan, type Source, useBackups, usePlans, useSources, useStores } from './data'
 import { BackUpButton, BackUpNow, NextBar } from './parts'
 import { PlanForm } from './PlanForm'
 import { nextPlan } from './words'
 
 /** The backups of one database, as a tab on its page. */
-export default function DatabaseBackups({
-  database: { id },
-}: {
-  database: Database
-  place: Place | undefined
-}) {
+export const DatabaseBackups = ({ database }: { database: Database }) => (
+  <ServiceBackups id={database.id} empty="There is no backup of this database yet." />
+)
+
+/** The backups of the volumes of an app, a Compose project or a one-click service. */
+export function AppBackups({ app: { id } }: { app: Service }) {
+  const volumes = api.useQuery('get', '/services/{id}/volumes', { params: { path: { id } } })
+  const none = volumes.data?.items.every(({ kind }) => kind !== 'volume')
+  return (
+    <ServiceBackups
+      id={id}
+      empty={
+        none
+          ? 'It has no volumes, so there are no files to back up.'
+          : 'There is no backup of its volumes yet.'
+      }
+      nothing={none}
+    />
+  )
+}
+
+function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | undefined }) {
+  const { id, empty, nothing } = props
   const backups = useBackups(id)
   const plans = usePlans()
   const stores = useStores()
@@ -28,14 +47,14 @@ export default function DatabaseBackups({
   const ready = stores.data && source
   return (
     <>
-      {plans.data && (
+      {plans.data && (!nothing || own.length > 0) && (
         <NextBar plans={own}>
-          {ready && can(plan ? 'backups.update' : 'backups.create', source) && (
+          {ready && mayPlan(can, plan ? 'update' : 'create', source) && (
             <Button look="plain" onClick={() => setOpen('plan')}>
-              {plan ? 'Edit schedule' : 'Make a schedule'}
+              {plan ? 'Edit plan' : 'Make a plan'}
             </Button>
           )}
-          {ready && can('backups.create', source) && (
+          {ready && !nothing && mayPlan(can, 'create', source) && (
             <BackUpButton onClick={() => setOpen('now')} />
           )}
         </NextBar>
@@ -47,7 +66,7 @@ export default function DatabaseBackups({
             backups={backups}
             sources={found}
             stores={stores.data ?? []}
-            empty="There is no backup of this database yet."
+            empty={empty}
           />
         )}
       </Load>
