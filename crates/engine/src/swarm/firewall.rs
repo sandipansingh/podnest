@@ -72,6 +72,14 @@ pub(super) async fn lift(engine: &Engine, servers: &[String]) -> Result<()> {
         return Ok(());
     }
     for server_id in servers {
+        // The Swarm cannot end what runs on a server that it has lost, or that has left it.
+        let list = async { engine.host(server_id).await?.list().await };
+        if !list.await.is_ok_and(|all| !all.iter().any(super::runs_on_a_swarm)) {
+            tracing::warn!(
+                "the firewall for a Swarm stays on {server_id}: not all has ended there"
+            );
+            continue;
+        }
         if let Some(all) = &mut *CHECKED_HERE.lock().unwrap_or_else(|broken| broken.into_inner()) {
             all.remove(server_id);
         }
