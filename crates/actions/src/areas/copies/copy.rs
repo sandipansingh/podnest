@@ -1,0 +1,317 @@
+//! Copies services with their settings. A copy shares nothing with its original: it has its own
+//! address and empty storage, and it never answers for the original's domains.
+
+use podnest_core::{Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{
+        backup_plans, crons, databases, domains, env_vars, environments, limits, service_tags,
+        services, sources, volumes,
+    },
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+        QueryOrder,
+    },
+};
+use serde_json::json;
+
+use super::addresses::Renamed;
+use crate::{
+    Cx,
+    areas::{
+        databases::{APPLY, password_place},
+        env_vars::{open, place},
+        gate,
+        services::free_slug,
+    },
+};
+
+/// The other kinds keep sealed files in their settings, so their areas have to copy them.
+pub fn can_copy(kind: ServiceKind) -> bool {
+    matches!(kind, ServiceKind::App | ServiceKind::Database)
+}
+
+/// The environments of a project that a copy gets. A preview may hold a stranger's code, which must
+/// not get the env vars of the team, so previews are never copied.
+pub async fn environments_of(tx: &WriteTx, project_id: &str) -> Result<Vec<environments::Model>> {
+    Ok(environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(project_id))
+        .filter(environments::Column::DeletedAt.is_null())
+        .filter(environments::Column::Kind.ne(EnvironmentKind::Preview))
+        .order_by_asc(environments::Column::Id)
+        .all(&**tx)
+        .await?)
+}
+
+pub async fn services_of(tx: &WriteTx, environment_id: &str) -> Result<Vec<services::Model>> {
+    Ok(services::Entity::find()
+        .filter(services::Column::EnvironmentId.eq(environment_id))
+        .filter(services::Column::DeletedAt.is_null())
+        .order_by_asc(services::Column::Id)
+        .all(&**tx)
+        .await?)
+}
+
+/// What a person should know before these are copied.
+pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<String>> {
+    let copied = all.iter().filter(|service| can_copy(service.kind));
+    let ids: Vec<&str> = copied.clone().map(|service| &*service.id).collect();
+    let mut warnings = Vec::new();
+    for service in all.iter().filter(|service| !can_copy(service.kind)) {
+        warnings.push(format!("\"{}\" is not copied. That is planned.", service.name));
+    }
+    if copied.clone().any(|service| service.kind == ServiceKind::App) {
+        warnings.push("The copied apps start with their first deploy.".to_owned());
+    }
+    if copied.clone().any(|service| service.kind == ServiceKind::Database) {
+        let text = "The copied databases start empty, with the password of the original.";
+        warnings.push(text.to_owned());
+    }
+    let found = domains::Entity::find().filter(domains::Column::ServiceId.is_in(ids.clone()));
+    if found.count(&**tx).await? > 0 {
+        warnings.push("Own domains stay with the original.".to_owned());
+    }
+    let found = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.is_in(ids.clone()))
+        .filter(volumes::Column::DeletedAt.is_null())
+        .filter(volumes::Column::Kind.ne(VolumeKind::Volume));
+    if found.count(&**tx).await? > 0 {
+        let text = "Folders and files of the server are not connected to the copy.";
+        warnings.push(text.to_owned());
+    }
+    let found = crons::Entity::find()
+        .filter(crons::Column::ServiceId.is_in(ids.clone()))
+        .filter(crons::Column::Enabled.eq(true));
+    if found.count(&**tx).await? > 0 {
+        warnings.push("Cron jobs are switched off in the copy.".to_owned());
+    }
+    let found = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids));
+    if found.count(&**tx).await? > 0 {
+        warnings.push("Backup plans are not copied.".to_owned());
+    }
+    Ok(warnings)
+}
+
+/// One run of copying. First everything is copied, then `finish` writes the env vars, because only
+/// then all new addresses are known.
+#[derive(Default)]
+pub struct Copy {
+    renamed: Renamed,
+    /// The scopes whose env vars are still missing: the original and the copy.
+    scopes: Vec<(ScopeType, String, String)>,
+}
+
+impl Copy {
+    /// Copies what belongs to a whole project or environment, but not what is in it.
+    pub async fn scope(
+        &mut self,
+        tx: &WriteTx,
+        kind: ScopeType,
+        from: &str,
+        to: &str,
+    ) -> Result<()> {
+        // Without its limits, a copy would be a way around them.
+        let limit = limits::Entity::find()
+            .filter(limits::Column::ScopeType.eq(kind))
+            .filter(limits::Column::ScopeId.eq(from));
+        if let Some(limit) = limit.one(&**tx).await? {
+            limits::Entity::insert(limits::ActiveModel {
+                id: Set(new_id("lim")),
+                scope_type: Set(kind),
+                scope_id: Set(to.to_owned()),
+                cpu_milli: Set(limit.cpu_milli),
+                memory_mb: Set(limit.memory_mb),
+                disk_mb: Set(limit.disk_mb),
+                services_max: Set(limit.services_max),
+            })
+            .exec_without_returning(&**tx)
+            .await?;
+        }
+        self.scopes.push((kind, from.to_owned(), to.to_owned()));
+        Ok(())
+    }
+
+    /// Copies all services of an environment that can be copied.
+    pub async fn environment(&mut self, cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+        for service in services_of(tx, from).await? {
+            if can_copy(service.kind) {
+                self.service(cx, tx, &service, &new_id("svc"), &service.name, to).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn service(
+        &mut self,
+        cx: &Cx,
+        tx: &WriteTx,
+        old: &services::Model,
+        id: &str,
+        name: &str,
+        environment_id: &str,
+    ) -> Result<()> {
+        let slug = free_slug(tx, &old.slug).await?;
+        self.renamed.add(&old.slug, &slug);
+        services::Entity::insert(services::ActiveModel {
+            id: Set(id.to_owned()),
+            environment_id: Set(environment_id.to_owned()),
+            server_id: Set(old.server_id.clone()),
+            kind: Set(old.kind),
+            name: Set(name.to_owned()),
+            slug: Set(slug),
+            settings: Set(old.settings.clone()),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        // Without it, everyone could open the copy of an app that asks for a sign-in.
+        gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
+        self.scope(tx, ScopeType::Service, &old.id, id).await?;
+        copy_source(tx, &old.id, id).await?;
+        copy_volumes(tx, &old.id, id).await?;
+        copy_crons(tx, &old.id, id).await?;
+        copy_tags(tx, &old.id, id).await?;
+        if old.kind == ServiceKind::Database {
+            copy_database(cx, tx, old, id).await?;
+        }
+        Ok(())
+    }
+
+    /// Copies the env vars, with the addresses of the copied services.
+    pub async fn finish(self, cx: &Cx, tx: &WriteTx) -> Result<()> {
+        for (kind, from, to) in &self.scopes {
+            let vars = env_vars::Entity::find()
+                .filter(env_vars::Column::ScopeType.eq(*kind))
+                .filter(env_vars::Column::ScopeId.eq(from))
+                .all(&**tx)
+                .await?;
+            for old in vars {
+                let id = new_id("var");
+                let value = self.renamed.apply(&old.name, open(cx, &old)?.expose());
+                let sealed = cx.secrets.seal(value.as_bytes(), &place(&id))?;
+                env_vars::Entity::insert(env_vars::ActiveModel {
+                    id: Set(id),
+                    scope_type: Set(*kind),
+                    scope_id: Set(to.clone()),
+                    name: Set(old.name),
+                    value_sealed: Set(sealed.into()),
+                    secret: Set(old.secret),
+                    build_time: Set(old.build_time),
+                })
+                .exec_without_returning(&**tx)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn copy_source(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(from));
+    if let Some(source) = source.one(&**tx).await? {
+        let mut row: sources::ActiveModel = source.into();
+        row.id = Set(new_id("src"));
+        row.service_id = Set(to.to_owned());
+        sources::Entity::insert(row.reset_all()).exec_without_returning(&**tx).await?;
+    }
+    Ok(())
+}
+
+/// Empty ones. A folder of the server would be the same one as the original's, so it is left out.
+async fn copy_volumes(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let old = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(from))
+        .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+        .filter(volumes::Column::DeletedAt.is_null())
+        .all(&**tx)
+        .await?;
+    for volume in old {
+        volumes::Entity::insert(volumes::ActiveModel {
+            id: Set(new_id("vol")),
+            service_id: Set(to.to_owned()),
+            name: Set(volume.name),
+            mount_path: Set(volume.mount_path),
+            kind: Set(volume.kind),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Switched off, because two apps that both send the monthly bills would be bad.
+async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let old = crons::Entity::find().filter(crons::Column::ServiceId.eq(from)).all(&**tx).await?;
+    for cron in old {
+        crons::Entity::insert(crons::ActiveModel {
+            id: Set(new_id("cron")),
+            service_id: Set(Some(to.to_owned())),
+            server_id: Set(None),
+            name: Set(cron.name),
+            schedule: Set(cron.schedule),
+            time_zone: Set(cron.time_zone),
+            command: Set(cron.command),
+            run_if_missed: Set(cron.run_if_missed),
+            enabled: Set(false),
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn copy_tags(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let old = service_tags::Entity::find().filter(service_tags::Column::ServiceId.eq(from));
+    for tag in old.all(&**tx).await? {
+        service_tags::Entity::insert(service_tags::ActiveModel {
+            id: Set(new_id("stg")),
+            service_id: Set(to.to_owned()),
+            tag_id: Set(tag.tag_id),
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The copy keeps the password, because it is in the env vars of the apps that were copied too. It
+/// is not open to the internet, even if the original is.
+async fn copy_database(cx: &Cx, tx: &WriteTx, old: &services::Model, to: &str) -> Result<()> {
+    let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(&*old.id));
+    let Some(row) = row.one(&**tx).await? else { return Ok(()) };
+    let id = new_id("db");
+    // While a change of the password runs, the next one is what the owner wants.
+    let password = match row.next_password_sealed.as_ref().or(row.password_sealed.as_ref()) {
+        Some(sealed) => {
+            let plain = cx.secrets.open(sealed.as_str(), &password_place(&row.id))?;
+            Some(cx.secrets.seal(&plain, &password_place(&id))?.into())
+        }
+        None => None,
+    };
+    databases::Entity::insert(databases::ActiveModel {
+        id: Set(id),
+        service_id: Set(to.to_owned()),
+        engine: Set(row.engine),
+        version: Set(row.version),
+        username: Set(row.username),
+        password_sealed: Set(password),
+        next_password_sealed: Set(None),
+        database_name: Set(row.database_name),
+        public_port: Set(None),
+        tls: Set(false),
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": APPLY, "service_id": to }),
+        server_id: old.server_id.clone(),
+        group_key: Some(to.to_owned()),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}

@@ -10,6 +10,7 @@ pub mod git;
 pub mod hide;
 pub mod host;
 pub mod monitoring;
+pub mod moves;
 pub mod network;
 pub mod previews;
 pub mod repair;
