@@ -8,6 +8,7 @@ import type { State } from './data'
 const states: Record<State, [word: string, look: Look]> = {
   starting: ['Starting', 'building'],
   downloading: ['Downloading', 'building'],
+  updating: ['Updating', 'building'],
   running: ['Running', 'live'],
   stopped: ['Stopped', 'asleep'],
   failed: ['Failed', 'failed'],

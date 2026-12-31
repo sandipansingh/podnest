@@ -116,7 +116,7 @@ impl Aws {
         let request = request.build().map_err(|error| self.http.failed(error))?;
         let answer = self.http.ask(request).await?;
         let status = answer.status();
-        let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let bytes = self.http.body(answer).await?;
         if !status.is_success() {
             return Err(self.refusal(status, &bytes));
         }

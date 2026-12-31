@@ -10,7 +10,7 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use podnest_actions::Cx;
+use podnest_actions::{Cx, areas::log_export as targets};
 use podnest_core::{Error, LogLine, Result};
 use podnest_db::values::Sealed;
 use podnest_integrations::log_sinks::LogSink;
@@ -97,6 +97,8 @@ pub struct Follow {
     pub cx: Cx,
     pub host: Arc<dyn Host>,
     pub container: String,
+    pub service_id: String,
+    pub connection_id: String,
     /// They say whose secrets its log may hold.
     pub labels: BTreeMap<String, String>,
     /// The app's name. The container's means nothing to a person.
@@ -183,6 +185,13 @@ impl Follow {
                     Ok(now) => hidden = hidden.pop().into_iter().chain([now]).collect(),
                     Err(error) => return refused(error),
                 }
+            }
+            // Taken away since, such as when the project went to another team. The next look at the
+            // settings may be seconds away, and these lines are not for that target any more.
+            match targets::of(self.cx.db.read(), &self.service_id).await {
+                Ok(now) if now.contains_key(&self.connection_id) => {}
+                Ok(_) => return End::Unreadable(Error::conflict("The target was taken away.")),
+                Err(error) => return refused(error),
             }
             for line in &mut lines {
                 line.source.clone_from(&self.source);

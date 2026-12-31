@@ -2,6 +2,8 @@
 
 #[path = "backups/preview_data.rs"]
 mod preview_data;
+#[path = "backups/upgrade.rs"]
+mod upgrade;
 #[path = "backups/verify.rs"]
 mod verify;
 
@@ -248,6 +250,10 @@ struct Shop {
 
 impl Shop {
     async fn new(db: Db, sample: &'static Sample) -> Self {
+        Self::of_version(db, sample, None).await
+    }
+
+    async fn of_version(db: Db, sample: &'static Sample, version: Option<&str>) -> Self {
         let (cx, team) = Team::new(db).await;
         let folder = tempfile::tempdir().unwrap();
         let config = Config {
@@ -285,6 +291,7 @@ impl Shop {
             server_id: LOCAL_SERVER.into(),
             name,
             engine: sample.engine.into(),
+            version: version.map(str::to_owned),
             // Long, because a short name can turn up in an encrypted file by chance.
             username: Some("shop_owner".into()),
             password: Some(Secret::from(PASSWORD)),
@@ -356,10 +363,26 @@ impl Shop {
 
     /// Runs the jobs that wait, one after the other, as engine does. Returns why the last failed.
     async fn work(&self) -> Option<String> {
+        self.work_on(&[JobKind::Backup, JobKind::Restore, JobKind::Verify]).await
+    }
+
+    /// Also the changes of databases, which most tests make themselves.
+    async fn work_on_all(&self) -> Option<String> {
+        self.work_on(&[
+            JobKind::Backup,
+            JobKind::Restore,
+            JobKind::Verify,
+            JobKind::Update,
+            JobKind::Upgrade,
+        ])
+        .await
+    }
+
+    async fn work_on(&self, kinds: &[JobKind]) -> Option<String> {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify] {
+            for &kind in kinds {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)
