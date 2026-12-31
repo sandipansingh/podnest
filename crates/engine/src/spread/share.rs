@@ -128,10 +128,19 @@ impl Shares {
             "routes": [{ "handle": [proxy] }],
             // If all of them fail their check, visitors see what the app itself says, as they would
             // without copies.
-            "errors": { "routes": [{
-                "match": [{ "expression": "{http.error.message} == 'no upstreams available'" }],
-                "handle": [own]
-            }]}
+            "errors": { "routes": [
+                {
+                    "match": [{ "expression": "{http.error.message} == 'no upstreams available'" }],
+                    "handle": [own],
+                    "terminal": true
+                },
+                // Any other error stays one. Without this it becomes an empty answer with 200.
+                { "handle": [{
+                    "handler": "error",
+                    "error": "{http.error.message}",
+                    "status_code": "{http.error.status_code}"
+                }]}
+            ]}
         })
     }
 }

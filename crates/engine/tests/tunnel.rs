@@ -175,6 +175,7 @@ impl World {
     async fn serve_sites(&self) {
         let site = Site {
             host: "shop.test".into(),
+            path: None,
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),
@@ -182,6 +183,7 @@ impl World {
             },
             headers: BTreeMap::new(),
             gate: None,
+            rules: Default::default(),
         };
         let start = Instant::now();
         while let Err(error) =

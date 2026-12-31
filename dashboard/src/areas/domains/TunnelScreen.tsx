@@ -44,7 +44,7 @@ export default function TunnelScreen() {
 function Now({ tunnel }: { tunnel: Tunnel }) {
   const queries = useQueryClient()
   const can = useCan()
-  const [open, setOpen] = useState<'token' | 'off'>()
+  const [open, setOpen] = useState<'token' | 'off' | 'away'>()
   const reload = () => queries.invalidateQueries({ queryKey: ['get', '/servers/{id}/tunnel'] })
   const switchOff = api.useMutation('delete', '/servers/{id}/tunnel', {
     onSuccess: async (answer) => {
@@ -53,6 +53,20 @@ function Now({ tunnel }: { tunnel: Tunnel }) {
       await reload()
     },
   })
+  const setAway = api.useMutation('patch', '/servers/{id}/tunnel', {
+    onSuccess: async (answer, { body }) => {
+      setOpen(undefined)
+      offerUndo(
+        body.open_when_away
+          ? 'Visitors may reach the server directly if the tunnel is lost.'
+          : 'The server stays closed if the tunnel is lost.',
+        answer,
+      )
+      await reload()
+    },
+  })
+  const setDirect = (open_when_away: boolean) =>
+    setAway.mutate({ ...here, body: { open_when_away } })
   const mayChange = can('servers.update')
   const state = states[tunnel.state] ?? states.off
   return (
@@ -97,6 +111,34 @@ function Now({ tunnel }: { tunnel: Tunnel }) {
           )}
         </div>
       </Panel>
+      <div className="flex flex-col gap-2">
+        <Check
+          label="If the tunnel is lost, let visitors reach the server directly"
+          hint="This shows the server's address to everyone. While it is off, nobody can open your sites or this dashboard until the tunnel is back."
+          checked={tunnel.open_when_away}
+          disabled={!mayChange || setAway.isPending}
+          onChange={() => (tunnel.open_when_away ? setDirect(false) : setOpen('away'))}
+        />
+        {open !== 'away' && <Problem error={setAway.error} />}
+      </div>
+      {open === 'away' && (
+        <Confirm
+          title="Let visitors reach the server directly if the tunnel is lost?"
+          action="Allow it"
+          pending={setAway.isPending}
+          error={setAway.error}
+          onConfirm={() => setDirect(true)}
+          close={() => {
+            setOpen(undefined)
+            setAway.reset()
+          }}
+        >
+          <p>
+            When the tunnel is away for 2 minutes, everyone who knows this server&apos;s address can
+            visit it directly. Do not allow it if the tunnel is there to hide or close the server.
+          </p>
+        </Confirm>
+      )}
       {open === 'off' && (
         <Confirm
           title="Switch the Cloudflare Tunnel off?"
@@ -113,7 +155,7 @@ function Now({ tunnel }: { tunnel: Tunnel }) {
         </Confirm>
       )}
       {!mayChange && !tunnel.on && (
-        <p className="text-muted">Only an owner of this install can switch it on.</p>
+        <p className="text-muted">Only an owner of the first team can switch it on.</p>
       )}
       {mayChange && (!tunnel.on || open === 'token') && (
         <SwitchOn
@@ -232,6 +274,10 @@ function SwitchOn({ isOn, reload, close }: SwitchOnProps) {
           <p>
             Visitors then reach every site and this dashboard only through Cloudflare. Addresses
             that do not lead there stop working.
+          </p>
+          <p>
+            If this token does not connect within 2 minutes, visitors can reach the server directly
+            until it does. That way a wrong token does not lock you out.
           </p>
         </Confirm>
       )}

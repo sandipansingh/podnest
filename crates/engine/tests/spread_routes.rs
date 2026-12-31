@@ -14,7 +14,10 @@ use std::{
 };
 
 use podnest_actions::{
-    areas::spread::{Key, NAME, Spread, keys},
+    areas::{
+        site_rules::Rules,
+        spread::{Key, NAME, Spread, keys},
+    },
     testing::Team,
 };
 use podnest_db::{
@@ -42,7 +45,8 @@ const TO: &str = "dep_1.podnest-env_1:8080";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"}}"#;
 
 /// Answers with its name. /headers repeats the request's headers, /echo switches to a raw
-/// connection as a WebSocket would, and /health says 500 while the file /sick exists.
+/// connection as a WebSocket would, /missing is a 404, and /health says 500 while the file /sick
+/// exists.
 const APP: &str = r#"
 import os, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -64,6 +68,7 @@ class App(BaseHTTPRequestHandler):
         # A sign-in page is a working app too.
         status = 200
         if self.path == "/health": status = 500 if os.path.exists("/sick") else 401
+        if self.path == "/missing": status = 404
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -239,6 +244,10 @@ impl World {
     }
 
     async fn apply(&self, number: usize) {
+        self.apply_with(number, Rules::default()).await;
+    }
+
+    async fn apply_with(&self, number: usize, rules: Rules) {
         let socket = self.dir.path().join(number.to_string()).join("run/admin.sock");
         let caddy = Caddy::new(socket).with_container(self.caddy(number));
         let site = Site {
@@ -248,8 +257,10 @@ impl World {
                 container: DEPLOY.into(),
                 port: 8080,
             },
+            path: None,
             headers: BTreeMap::new(),
             gate: None,
+            rules,
         };
         let numbers = self.keys.iter().map(|key| key.number).collect();
         let shares = match number {
@@ -500,6 +511,39 @@ async fn a_copy_without_the_live_version_or_with_errors_gets_nobody() {
     assert_eq!(world.visit("/health").await.0, 500);
     docker(&["exec", &world.app(1), "rm", "/sick"]);
     world.until_shared(&["1"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_never_looks_like_an_answer() {
+    let world = World::new().await;
+    let down = BTreeSet::from([502, 503, 504]);
+    for with_pages in [false, true] {
+        if with_pages {
+            let pages = [("404", "nothing"), ("5xx", "down")];
+            let pages = pages.map(|(name, page)| (name.to_owned(), page.to_owned())).into();
+            world.apply_with(0, Rules { pages, ..Rules::default() }).await;
+        }
+        world.until_shared(&["0", "1", "2"]).await;
+        let (client, url) = world.client(0);
+        let person = |path: &str| client.get(format!("{url}{path}")).header("Accept", "text/html");
+        for _ in 0..6 {
+            let (status, text) = ask(person("/missing")).await.unwrap();
+            assert_eq!((status, text == "nothing"), (404, with_pages), "{text}");
+            assert_eq!(ask(person("/")).await.unwrap().0, 200);
+        }
+
+        docker(&["kill", &world.app(0), &world.app(1), &world.app(2)]);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(8) {
+            for request in [person("/"), client.get(&url), client.post(&url).body("order")] {
+                let (status, text) = ask(request).await.unwrap();
+                assert!(down.contains(&status), "{status} {text} with pages: {with_pages}");
+            }
+            let (_, text) = ask(person("/")).await.unwrap();
+            assert_eq!(text == "down", with_pages, "{text}");
+        }
+        docker(&["start", &world.app(0), &world.app(1), &world.app(2)]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

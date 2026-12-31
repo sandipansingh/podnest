@@ -4,7 +4,7 @@
 //! in that millisecond is dropped, on every site. So the config only names these files, and a
 //! switch to another container changes a file and nothing else.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Context, bail};
 use bollard::{
@@ -70,15 +70,34 @@ async fn run(docker: &Docker, container: &str, how: &str, targets: &Targets) -> 
     for (name, address) in targets {
         command.extend([name.clone(), address.clone()]);
     }
-    let done = async {
-        match exec(docker, container, command, vec![format!("DIR={DIR}")]).await? {
-            (0, _) => Ok(()),
-            (code, said) => bail!("exit code {code}: {said}"),
-        }
-    };
-    done.await
+    ask(docker, container, command)
+        .await
+        .map(drop)
         .with_context(|| format!("saving the targets in the container {container}"))
         .internal()
+}
+
+/// The names that Caddy has a certificate for. Caddy writes the file last, when all is done.
+pub(super) async fn certificates(docker: &Docker, container: &str) -> Result<HashSet<String>> {
+    // `/data/caddy/certificates/<issuer>/<name>/<name>.crt`, where `wildcard_` stands for `*`.
+    let find = "cd /data/caddy/certificates 2>/dev/null || exit 0; find . -name '*.crt'";
+    let said = ask(docker, container, ["sh", "-c", find].map(str::to_owned).into())
+        .await
+        .with_context(|| format!("looking for certificates in the container {container}"))
+        .internal()?;
+    let name = |line: &str| {
+        let name = line.trim().rsplit('/').next()?.strip_suffix(".crt")?;
+        Some(name.replacen("wildcard_", "*", 1))
+    };
+    Ok(said.lines().filter_map(name).collect())
+}
+
+/// Runs a command that has to work, and gives back what it says.
+async fn ask(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
+    match exec(docker, container, command, vec![format!("DIR={DIR}")]).await? {
+        (0, said) => Ok(said),
+        (code, said) => bail!("exit code {code}: {said}"),
+    }
 }
 
 /// Returns the exit code and everything that was printed.

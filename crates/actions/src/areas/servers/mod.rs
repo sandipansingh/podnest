@@ -2,6 +2,9 @@
 //!
 //! A server without a team is for the whole install, so only the first team manages it.
 
+pub mod cloud;
+#[cfg(test)]
+mod cloud_tests;
 mod credentials;
 #[cfg(test)]
 mod tests;
@@ -12,8 +15,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{servers, service_servers, services},
-    kinds::ServerKind,
+    entities::{jobs, servers, service_servers, services},
+    kinds::{JobState, ServerKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait,
@@ -25,6 +28,8 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use cloud::Order;
 
 use crate::{
     Action, Change, Cx, Risk, Target, Undo, areas::moves::left_on, instance_team, register_action,
@@ -93,6 +98,14 @@ impl AddServer {
     pub fn id(&self) -> &str {
         &self.id
     }
+
+    /// `None` only for a deleted one that never got an address from its cloud.
+    fn host(&self) -> Result<Option<String>> {
+        if self.host.is_empty() && self.credentials.rented.is_some() {
+            return Ok(None);
+        }
+        check_host(&self.host).map(Some)
+    }
 }
 
 register_action!(AddServer);
@@ -110,14 +123,17 @@ impl Action for AddServer {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        check_free(tx, &check_host(&self.host)?, check_port(self.port)?, None).await?;
+        let (host, port) = (self.host()?, check_port(self.port)?);
+        if let Some(host) = &host {
+            check_free(tx, host, port, None).await?;
+        }
         check_roles(&self.roles)?;
         check_builds(self.builds_at_once)?;
         Ok(Change {
             after: json!({
                 "name": clean_name(&self.name)?,
-                "host": check_host(&self.host)?,
-                "port": self.port,
+                "host": host,
+                "port": port,
                 "username": check_username(&self.username)?,
                 "roles": self.roles,
                 "builds_at_once": self.builds_at_once,
@@ -133,7 +149,7 @@ impl Action for AddServer {
             team_id: Set(self.team_id.clone()),
             name: Set(clean_name(&self.name)?),
             kind: Set(ServerKind::Ssh),
-            host: Set(Some(check_host(&self.host)?)),
+            host: Set(self.host()?),
             port: Set(Some(self.port)),
             username: Set(Some(self.username.clone())),
             key_sealed: Set(Some(self.credentials.seal(&cx.secrets, &self.id)?)),
@@ -202,8 +218,9 @@ impl UpdateServer {
         if let Some(count) = self.builds_at_once {
             set("builds_at_once", json!(server.builds_at_once), json!(check_builds(count)?));
         }
-        if let (true, Some(host), Some(port)) = (moves, &server.host, server.port) {
-            let host = self.host.as_deref().map(check_host).transpose()?.unwrap_or(host.clone());
+        // A server that is still being ordered has no address yet.
+        let host = self.host.as_deref().map(check_host).transpose()?.or(server.host.clone());
+        if let (true, Some(host), Some(port)) = (moves, host, server.port) {
             check_free(tx, &host, self.port.unwrap_or(port), Some(&self.id)).await?;
         }
         Ok((before, after))
@@ -290,6 +307,13 @@ impl Action for DeleteServer {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let server = find_remote(tx, &self.id).await?;
+        if server.host.is_none() && is_checked(tx, &self.id).await? {
+            // Otherwise the server would be paid for, and nobody would know of it.
+            return Err(Error::conflict("This server is being ordered. Wait until that ended."));
+        }
+        if is_going(tx, &self.id).await? {
+            return Err(Error::conflict("This server is being given back to its cloud."));
+        }
         // Those in the bin count too, because they can still come back.
         let main = services::Entity::find()
             .filter(services::Column::ServerId.eq(&self.id))
@@ -306,7 +330,14 @@ impl Action for DeleteServer {
             ));
         }
         let services = match std::cmp::max(main, copies) {
-            0 => return Ok(Change { before: describe(&server), ..Default::default() }),
+            0 => {
+                let warning = "Nothing on the server is touched. If you rent it, you still pay.";
+                return Ok(Change {
+                    before: describe(&server),
+                    warnings: vec![warning.to_owned()],
+                    ..Default::default()
+                });
+            }
             1 => "1 service".to_owned(),
             count => format!("{count} services"),
         };
@@ -317,7 +348,13 @@ impl Action for DeleteServer {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
         let server = find_remote(tx, &self.id).await?;
-        let credentials = Credentials::open(&cx.secrets, &server)?;
+        let mut credentials = Credentials::open(&cx.secrets, &server)?;
+        if let Some(rented) = &mut credentials.rented
+            && rented.order == Order::Waiting
+        {
+            // Bringing it back must not buy anything.
+            rented.order = Order::Dropped;
+        }
         let roles = serde_json::from_value(server.roles.0.clone()).unwrap_or_default();
         let back = RestoreServer(AddServer {
             id: server.id.clone(),
@@ -371,6 +408,42 @@ pub fn check_group(server_id: &str) -> String {
     format!("check:{server_id}")
 }
 
+/// Whether `engine` works on this server right now.
+async fn is_checked(tx: &WriteTx, server_id: &str) -> Result<bool> {
+    let running = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(check_group(server_id)))
+        .filter(jobs::Column::State.eq(JobState::Running));
+    Ok(running.count(&**tx).await? > 0)
+}
+
+/// Whether a rented server waits to be given back to its cloud.
+async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
+    let waiting = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(check_group(server_id)))
+        .filter(jobs::Column::State.eq(JobState::Waiting));
+    let waiting = waiting.all(&**tx).await?;
+    Ok(waiting.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
+}
+
+/// The work of `handler` for one server. A newer one replaces one that has not started, but
+/// nothing replaces giving the server back, or it would be paid for on and on.
+async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
+    if is_going(tx, server_id).await? {
+        return Ok(());
+    }
+    let group = check_group(server_id);
+    queue::cancel_waiting(tx, &group).await?;
+    let job = NewJob {
+        kind: JobKind::Check,
+        payload: json!({ "handler": handler, "server_id": server_id }),
+        server_id: server_id.to_owned(),
+        group_key: Some(group),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
 /// Connects to a server and makes it ready: installs Docker if it is missing, and starts the part
 /// that receives its visitors. Doing it again is fine.
 #[derive(Serialize, Deserialize)]
@@ -394,20 +467,14 @@ impl Action for CheckServer {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let server = find(tx, &self.id).await?;
+        if is_going(tx, &self.id).await? {
+            return Err(Error::conflict("This server is being given back to its cloud."));
+        }
         Ok(Change { after: json!({ "checked": server.name }), ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
-        let group = check_group(&self.id);
-        queue::cancel_waiting(tx, &group).await?;
-        let job = NewJob {
-            kind: JobKind::Check,
-            payload: json!({ "handler": Self::NAME, "server_id": self.id }),
-            server_id: self.id.clone(),
-            group_key: Some(group),
-            run_at_ms: cx.clock.now_ms(),
-        };
-        queue::enqueue(tx, job).await?;
+        enqueue_check(cx, tx, &self.id, Self::NAME).await?;
         let reason = "A check changes nothing that could be taken back.".to_owned();
         Ok((ServerRef { id: self.id.clone() }, Undo::Impossible { reason }))
     }
