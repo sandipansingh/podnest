@@ -18,6 +18,10 @@ function save(certificate: string, name: string) {
   URL.revokeObjectURL(address)
 }
 
+/** Such as PostgreSQL, which cannot be told to refuse them. */
+const alsoPlain =
+  'This kind of database also lets programs in that do not encrypt. Switch TLS on in every program that connects from outside.'
+
 /** Opening a database to the internet, and closing it again. */
 export function Access(props: {
   database: Database
@@ -46,9 +50,14 @@ export function Access(props: {
             <>
               <p>
                 Open. Anyone on the internet can try to sign in. Connections{' '}
-                {found.tls ? 'can be encrypted (TLS).' : 'are not encrypted.'}
+                {!found.tls
+                  ? 'are not encrypted.'
+                  : found.tls_only
+                    ? 'are always encrypted (TLS).'
+                    : 'can be encrypted (TLS).'}
                 {!found.public_host && ' Programs reach it at the address of this server.'}
               </p>
+              {found.tls && !found.tls_only && <p>{alsoPlain}</p>}
               <Values
                 of={[
                   ['Host', found.public_host],
@@ -116,8 +125,9 @@ export function Access(props: {
           {wanted.enabled ? (
             <>
               Anyone in the world can then try passwords on it, and a weak one is found quickly.
-              {!wanted.tls &&
-                ' Without TLS, others on the way can read the password and all data.'}{' '}
+              {!wanted.tls
+                ? ' Without TLS, others on the way can read the password and all data.'
+                : !props.engine?.tls_only && ` ${alsoPlain}`}{' '}
               The database restarts, so apps lose it for a moment. Apps on Podnest do not need this.
             </>
           ) : (
