@@ -28,7 +28,7 @@ use super::{
     feed::{Fed, feed},
 };
 use crate::{
-    Engine,
+    Engine, commands,
     compose::{self, COMPOSE},
     deploy::{self, DEPLOY, SERVICE},
     host::{HELPER_IMAGE, Host},
@@ -290,7 +290,9 @@ impl Backups<'_> {
 
 /// Stops every version of an app that runs. All of them use the same files.
 async fn stop_app(engine: &Engine, host: &dyn Host, service_id: &str) -> Result<()> {
-    for state in host.list().await? {
+    let all = host.list().await?;
+    commands::make_way(engine, host, service_id, &all).await?;
+    for state in all {
         let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id)
             && state.labels.contains_key(DEPLOY);
         if own && (state.running || state.restarting) {

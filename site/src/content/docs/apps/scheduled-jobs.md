@@ -19,3 +19,22 @@ For a Compose project, open the project, choose **Scheduled jobs** and pick the 
 the command. This is experimental.
 
 Everyone who may see the app can read the command, so put secrets in an env var.
+
+## Run a command once
+
+For a database migration or a clean-up, use **Run a command** on the same page. Podnest then:
+
+1. starts a new container from the version that is live, with the env vars, volumes and limits of the app;
+2. runs the command in it, in `/bin/sh`, and shows what it writes while it runs;
+3. removes the container and keeps the result in the history.
+
+The app itself goes on untouched, and the copy has no public address.
+
+- You need the right to open a terminal in the app. An AI needs the approval of a person each time.
+- The command is stopped after 60 minutes, or after the limit you choose, up to a day. **Stop** ends it
+  sooner. What it did until then stays.
+- The volumes are the real ones, not a copy. A backup or restore of them ends a command that runs.
+- The history has the last 50 commands, with the last 32 KB each one wrote. Values of env vars are
+  hidden in it.
+- Up to 3 commands run or wait for one app at a time.
+- The image needs `/bin/sh`. Compose projects, databases and graphics cards do not work with it yet.

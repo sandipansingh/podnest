@@ -35,7 +35,7 @@ use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source, restore::sentence};
 use crate::{
-    Engine, compose,
+    Engine, commands, compose,
     databases::{self, Databases},
     deploy::{self, BeforeCommand},
     host::Host,
@@ -457,7 +457,9 @@ impl<'a> Way<'a> {
     }
 
     async fn stop_app(&self, host: &dyn Host) -> Result<()> {
-        for state in host.list().await? {
+        let all = host.list().await?;
+        commands::make_way(self.engine, host, self.service_id, &all).await?;
+        for state in all {
             let own = state.labels.get(deploy::SERVICE).is_some_and(|id| id == self.service_id);
             if own && (state.running || state.restarting) {
                 deploy::stop_container(self.engine, host, &state).await?;

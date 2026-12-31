@@ -8,7 +8,7 @@ mod before;
 pub mod check;
 pub(crate) mod copies;
 pub(crate) mod facts;
-mod files;
+pub(crate) mod files;
 pub(crate) mod log;
 pub(crate) mod ports;
 mod power;

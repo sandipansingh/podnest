@@ -28,7 +28,7 @@ use podnest_db::{
 use crate::{
     Engine,
     backups::{self, with_deploy},
-    compose,
+    commands, compose,
     deploy::{
         self,
         copies::{names, wanted},
@@ -141,6 +141,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let all = host.list().await?;
     deploy::end_forgotten(engine, &*host, &all).await?;
+    commands::end_forgotten(engine, &*host, &all).await?;
     let containers: HashMap<String, _> = all
         .into_iter()
         // Other areas look after their own.
