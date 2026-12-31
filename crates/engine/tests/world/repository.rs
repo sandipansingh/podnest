@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    net::IpAddr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -44,10 +45,10 @@ pub fn git(folder: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-/// Serves every repository in a folder over HTTP, with the program that Git ships for this.
-pub async fn serve_git(root: PathBuf) -> String {
-    podnest_integrations::network::allow_this_machine();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+/// Serves every repository in a folder over HTTP, with the program that Git ships for this. The
+/// real program never fetches from 127.0.0.1.
+pub async fn serve_git(root: PathBuf, ip: IpAddr) -> String {
+    let listener = TcpListener::bind((ip, 0)).await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {

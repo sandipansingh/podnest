@@ -6,6 +6,7 @@ mod repository;
 
 use std::{
     fs::{self, File},
+    net::{IpAddr, UdpSocket},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -42,7 +43,7 @@ async fn from_git_to_live_and_back() {
         git(&code, &["init", "-q", "-b", "main"]);
         let push = |text: &str| commit(&code, &[("Dockerfile", SITE), ("www/index.html", text)]);
         let first = push("version one");
-        let address = serve_git(folder.path().join("code")).await;
+        let address = serve_git(folder.path().join("code"), own_address()).await;
         let mut podnest = Podnest::start(folder.path(), &database).await;
 
         // A new owner, a project and an app.
@@ -391,6 +392,13 @@ async fn visit(browser: &Client, site: &str) -> Result<String, String> {
     let status = answer.status();
     let text = answer.text().await.map_err(|error| format!("{error:?}"))?;
     if status == StatusCode::OK { Ok(text) } else { Err(format!("{status} {text}")) }
+}
+
+/// The address of this machine in its network. Nothing is sent to find it.
+fn own_address() -> IpAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.connect("192.0.2.1:9").unwrap();
+    socket.local_addr().unwrap().ip()
 }
 
 fn text(value: &Value) -> String {

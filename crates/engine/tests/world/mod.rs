@@ -7,6 +7,7 @@ mod repository;
 use std::{
     collections::BTreeMap,
     fs,
+    net::Ipv4Addr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -121,7 +122,8 @@ impl World {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let id = format!("dw{}x{count}", std::process::id());
-        let git = serve_git(dir.path().to_owned()).await;
+        podnest_integrations::network::allow_this_machine();
+        let git = serve_git(dir.path().to_owned(), Ipv4Addr::LOCALHOST.into()).await;
         for name in ["run", "config", "data"] {
             fs::create_dir(dir.path().join(name)).unwrap();
         }
