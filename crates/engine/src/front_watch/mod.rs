@@ -24,7 +24,7 @@ use podnest_db::{
     kinds::AlertState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::{
     Engine,
@@ -33,9 +33,11 @@ use crate::{
     work::Every,
 };
 
-/// A server that hangs must not hold up the others for long.
+/// Everybody's next look waits for the slowest server, so this is all the time that one gets.
+const LONGEST_ROUND: Duration = Duration::from_secs(90);
 const LONGEST_LOOK: Duration = Duration::from_secs(20);
-const LONGEST_START: Duration = Duration::from_secs(90);
+/// Another server's Docker can write anything as an ID or a time.
+const LONGEST_NAME: usize = 100;
 /// After the first try, twice as long after each one, up to an hour.
 const FIRST_WAIT_MS: i64 = 60_000;
 const LONGEST_WAIT_MS: i64 = 60 * 60_000;
@@ -93,16 +95,19 @@ impl Now {
     fn of(found: Option<ContainerInspectResponse>) -> Self {
         let Some(found) = found else { return Self::Down(Down::Gone) };
         let stays = comes_back(&found);
-        let id = found.id.unwrap_or_default();
+        let short = |text: Option<String>| -> String {
+            text.unwrap_or_default().chars().take(LONGEST_NAME).collect()
+        };
+        let id = short(found.id);
         let state = found.state.unwrap_or_default();
         if state.status == Some(ContainerStateStatusEnum::REMOVING) {
             Self::Unsure
         } else if state.restarting == Some(true) {
             Self::Down(Down::Crashes)
         } else if state.running == Some(true) {
-            Self::Runs(format!("{id} {}", state.started_at.unwrap_or_default()))
+            Self::Runs(format!("{id} {}", short(state.started_at)))
         } else if stays {
-            Self::Down(Down::Stopped(format!("{id} {}", state.finished_at.unwrap_or_default())))
+            Self::Down(Down::Stopped(format!("{id} {}", short(state.finished_at))))
         } else {
             Self::OnPurpose
         }
@@ -149,6 +154,7 @@ async fn look_at(
     server: &servers::Model,
     alert: Option<&alerts::Model>,
 ) -> Result<()> {
+    let end = Instant::now() + LONGEST_ROUND;
     let caddy = engine.caddy(&server.id).await?;
     let docker = caddy.docker()?;
     let found = timeout(LONGEST_LOOK, inspect(&docker, caddy.container())).await;
@@ -164,7 +170,7 @@ async fn look_at(
         },
         Now::Runs(which) => runs(engine, server, &caddy, alert, &mut memory, which).await,
         Now::Down(down) => {
-            is_down(engine, server, &caddy, alert, &mut memory, down).await.map(|()| true)
+            is_down(engine, server, &caddy, alert, &mut memory, down, end).await.map(|()| true)
         }
     };
     // Kept after an error too, or a full disk would undo the limit on the tries.
@@ -208,6 +214,7 @@ async fn is_down(
     alert: Option<&alerts::Model>,
     seen: &mut Seen,
     down: Down,
+    end: Instant,
 ) -> Result<()> {
     seen.up = None;
     // Whoever replaces or restarts it needs a moment, so one look proves nothing.
@@ -220,7 +227,7 @@ async fn is_down(
         Down::Gone => tell::gone(server, container),
         Down::Crashes => tell::crashes(container),
         Down::Stopped(_) => {
-            return start_again(engine, server, caddy, alert, seen).await;
+            return start_again(engine, server, caddy, alert, seen, end).await;
         }
     };
     if alert.is_none() {
@@ -235,6 +242,7 @@ async fn start_again(
     caddy: &Caddy,
     alert: Option<&alerts::Model>,
     seen: &mut Seen,
+    end: Instant,
 ) -> Result<()> {
     let now = engine.cx.clock.now_ms();
     if seen.gave_up || now < seen.next_ms {
@@ -255,7 +263,7 @@ async fn start_again(
     seen.next_ms = now + wait.min(LONGEST_WAIT_MS);
     seen.tries += 1;
     tracing::warn!("Caddy is stopped on {}. Starting it, try {}", server.name, seen.tries);
-    let started = timeout(LONGEST_START, start(caddy)).await;
+    let started = timeout_at(end, start(caddy)).await;
     let started = started.unwrap_or_else(|_| Err(Error::conflict("It takes too long to start.")));
     seen.why = match started {
         Ok(true) => None,
@@ -271,7 +279,7 @@ async fn start_again(
         return Ok(());
     }
     // It kept its sites. What changed meanwhile comes now, or with the next repair.
-    match timeout(LONGEST_START, engine.apply_routes(&server.id)).await {
+    match timeout_at(end, engine.apply_routes(&server.id)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!("the sites of {} wait for repair: {error}", server.name),
         Err(_) => tracing::warn!("the sites of {} wait for repair", server.name),
@@ -282,4 +290,39 @@ async fn start_again(
         tell::send(engine, server, &tell::again(engine, server, container)).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use bollard::models::{ContainerState, HostConfig, RestartPolicy, RestartPolicyNameEnum};
+
+    use super::*;
+
+    #[test]
+    fn another_server_cannot_fill_the_memory() {
+        let long = || Some("x".repeat(9_999_999));
+        for running in [true, false] {
+            let state = ContainerState {
+                running: Some(running),
+                started_at: long(),
+                finished_at: long(),
+                ..Default::default()
+            };
+            let rule = RestartPolicy {
+                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+                maximum_retry_count: None,
+            };
+            let host_config = Some(HostConfig { restart_policy: Some(rule), ..Default::default() });
+            let found = ContainerInspectResponse {
+                id: long(),
+                state: Some(state),
+                host_config,
+                ..Default::default()
+            };
+            let (Now::Runs(kept) | Now::Down(Down::Stopped(kept))) = Now::of(Some(found)) else {
+                panic!("it runs or is stopped")
+            };
+            assert!(kept.len() <= 2 * LONGEST_NAME + 1);
+        }
+    }
 }
