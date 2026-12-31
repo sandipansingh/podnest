@@ -64,7 +64,7 @@ choose another place:
 - If Podnest's own server has **Builds apps** switched off, a build server builds every app and
   Compose project.
 
-This is **experimental**, newer than version 0.1.5-preview.3. It was tried with two Dockers on one
+This is **experimental**, from version 0.1.5-preview.4. It was tried with two Dockers on one
 machine, not with real servers in different places.
 
 ## Build without the cache

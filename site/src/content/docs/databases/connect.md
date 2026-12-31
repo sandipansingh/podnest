@@ -31,7 +31,7 @@ copies a password.
 - If the database is deleted, the next deploy fails and says why.
 - SQLite is [given to an app](/docs/databases/sqlite/) as a folder instead.
 
-This is **experimental**, newer than version 0.1.5-preview.3. Without it, copy the address from the
+This is **experimental**, from version 0.1.5-preview.4. Without it, copy the address from the
 **Connect** tab into an env var such as `DATABASE_URL` yourself.
 
 ## From your own computer
