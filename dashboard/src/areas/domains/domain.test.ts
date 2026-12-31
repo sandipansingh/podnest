@@ -19,6 +19,11 @@ test('reads a DNS record into its parts', () => {
     value: '203.0.113.7',
   })
   expect(readRecord('CNAME  www.shop.com  shop.com')?.type).toBe('CNAME')
+  expect(readRecord('TXT _podnest.shop.com podnest-team=1f0c')).toEqual({
+    type: 'TXT',
+    name: '_podnest.shop.com',
+    value: 'podnest-team=1f0c',
+  })
   for (const other of [undefined, null, '', 'Ask your provider', 'A shop.com']) {
     expect(readRecord(other), String(other)).toBeUndefined()
   }

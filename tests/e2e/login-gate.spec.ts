@@ -319,6 +319,15 @@ function open(url: string, method = 'GET') {
   })
 }
 
+/**
+ * The status right after the gate was switched. Caddy then replaces its whole config, which can drop
+ * a request that arrives in the same millisecond. Whoever gets nothing asks again.
+ */
+async function statusNow(url: string) {
+  const answer = await open(url).catch(() => null)
+  return answer?.status ?? 'no answer'
+}
+
 const podnest = new Install()
 test.setTimeout(240_000)
 test.afterAll(() => podnest.stop())
@@ -363,7 +372,7 @@ async function theWholeStory() {
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: true })
   const start = Date.now()
   await expect
-    .poll(async () => (await open(APP)).status, { intervals: [50], timeout: 5_000 })
+    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
     .toBe(302)
   console.log(`closed after ${Date.now() - start} ms`)
   // The two new domains get their certificates in the background.
@@ -455,7 +464,7 @@ async function theWholeStory() {
   // Off again: everybody sees it, at every address.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: false })
   await expect
-    .poll(async () => (await open(APP)).status, { intervals: [50], timeout: 5_000 })
+    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
     .toBe(200)
   await visitor.goto(`${REDIRECT}/help`)
   await expect(visitor).toHaveURL(`${OWN_DOMAIN}/help`)

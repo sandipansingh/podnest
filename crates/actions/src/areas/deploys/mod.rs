@@ -3,6 +3,7 @@
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
 mod hide;
+mod power;
 
 use std::{
     collections::BTreeMap,
@@ -36,6 +37,7 @@ use crate::{
 };
 
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
@@ -144,7 +146,8 @@ impl Action for CreateDeploy {
             "branch": source.branch,
             "commit_sha": self.commit_sha,
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -265,7 +268,8 @@ impl Action for UploadDeploy {
             "service": service.name,
             "files": { "size_bytes": self.size_bytes, "sha256": self.sha256 },
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.deploy.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -358,6 +362,12 @@ impl Action for Rollback {
         }
         if found.service.live_deploy_id.as_deref() == Some(&*deploy.id) {
             return Err(Error::conflict("This deploy is already live."));
+        }
+        if found.service.kind == ServiceKind::Template {
+            return Err(Error::conflict(
+                "The old version may not understand data that a newer one has changed. Restore a \
+                 backup instead.",
+            ));
         }
         Ok(Change {
             before: json!({ "live_deploy_id": found.service.live_deploy_id }),
