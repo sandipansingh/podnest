@@ -5,6 +5,7 @@ mod world;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::TcpListener,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -18,6 +19,7 @@ use podnest_actions::{
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
+        ports::{PortProtocol, SetPorts, WantedPort},
         services::ChangeService,
         volumes::CreateVolume,
     },
@@ -240,5 +242,33 @@ fn an_app_with_a_volume_never_starts_twice() {
         repair(&world.engine).await.unwrap();
         assert_eq!(all(&one.id), [YES, None, None, None]);
         assert_eq!(answers(&app).await, ["200 hello".to_owned()].into());
+    });
+}
+
+/// Going back brings a version that had two copies, and only one of them could have the port.
+#[test]
+fn an_app_with_a_port_never_starts_twice() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("copies", json!(2)).await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        app.set("copies", json!(1)).await;
+        let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let wanted =
+            WantedPort { container: 8080, server: Some(port), protocol: PortProtocol::Tcp };
+        world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
+        world.finish().await;
+        assert_eq!(all(&one.id), [YES, None, None, None]);
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(all(&one.id), [YES, None, None, None]);
+        let answer = reqwest::Client::builder().no_proxy().build().unwrap();
+        let answer = answer.get(format!("http://127.0.0.1:{port}")).send().await.unwrap();
+        assert_eq!(answer.text().await.unwrap().trim(), "version one");
     });
 }
