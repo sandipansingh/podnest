@@ -59,7 +59,7 @@ saved and deleted with `?path=`.
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
 | Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
-| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches` · `GET /providers` |
+| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |

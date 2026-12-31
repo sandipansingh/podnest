@@ -21,7 +21,7 @@ use super::{remove_images, save, version::Version};
 use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
-    deploy::{advance, build_memory_mb, find, log, ran_before, reach_of, source, until, values},
+    deploy::{advance, build_memory_mb, find, log, ran_before, source, until, values},
     engine::BUILDS,
 };
 
@@ -55,8 +55,7 @@ pub(super) async fn prepare(
     if let Some(from) = &from {
         log.say("Getting the source code").await;
         let known = ran_before(engine, &row).await?;
-        let reach = reach_of(engine, found).await?;
-        let get = source::get(from, row.commit_sha.as_deref(), known, code.path(), reach);
+        let get = source::get(engine, found, from, row.commit_sha.as_deref(), known, code.path());
         let commit = until(stop, get).await?;
         if row.commit_message.is_none() {
             change.commit_message = Set(Some(commit.message));

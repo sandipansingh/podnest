@@ -6,6 +6,7 @@ pub mod compose;
 pub mod databases;
 pub mod deploy;
 mod engine;
+pub mod git;
 pub mod hide;
 pub mod host;
 pub mod monitoring;

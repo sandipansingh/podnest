@@ -13,12 +13,9 @@ pub(crate) mod switch;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::{
-    areas::{
-        deploys::{DeployEnv, RUNNING, open_env},
-        services::{AppSettings, BuildMethod, Found, SourceSpec},
-    },
-    instance_team,
+use podnest_actions::areas::{
+    deploys::{DeployEnv, RUNNING, open_env},
+    services::{AppSettings, BuildMethod, Found, SourceSpec},
 };
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
@@ -30,7 +27,6 @@ use podnest_db::{
     },
     values::Json,
 };
-use podnest_integrations::network::Reach;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -173,8 +169,7 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    let reach = reach_of(engine, found).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
@@ -208,12 +203,6 @@ async fn build(
 /// The own name of a deploy's image. Only this deploy uses it, so it can be removed with it.
 fn image_name(row: &deploys::Model) -> String {
     format!("podnest-app/{}:{}", row.service_id, row.id)
-}
-
-/// Only the first team may use Git servers in the server's own network.
-pub(crate) async fn reach_of(engine: &Engine, found: &Found) -> Result<Reach> {
-    let first_team = instance_team(engine.cx.db.read()).await?;
-    Ok(Reach::new(first_team == found.place.project.team_id))
 }
 
 /// Whether the service had a ready deploy of the same commit.
