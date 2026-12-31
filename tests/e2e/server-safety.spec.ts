@@ -88,9 +88,46 @@ test('a firewall is switched on after a warning, and then kept', async ({ page, 
   expect(sent).toEqual([{ what: 'firewall', on: true, ports: named }, { what: 'keep' }])
 })
 
+test('a scan of images is ordered and its result is shown', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await play(page)
+  const hole = { severity: 'critical', id: 'CVE-2026-1', program: 'zlib', version: '1.2' }
+  const counts = { critical: 1, high: 0, medium: 0, other: 0, fixable: 1, known: true }
+  const worst = [{ ...hole, fixed_in: '1.3' }]
+  const apps = [{ service_id: 'svc_1', name: 'Shop', ...counts, worst, problem: null }]
+  let scanned = false
+  const images = '**/api/v1/servers/srv_paris/safety/images'
+  await page.route(images, (route) => {
+    const found = scanned ? { at: report.at, apps } : null
+    return route.fulfill({ json: { report: found, working: false, problem: null } })
+  })
+  await page.route(`${images}/scan`, (route) => {
+    scanned = true
+    return route.fulfill({ json: { audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/server-safety/srv_paris`)
+  await page.getByRole('button', { name: 'Scan now' }).click()
+  const shop = page.getByRole('region', { name: 'Shop' })
+  await expect(shop.getByText('A newer version closes 1 of 1.')).toBeVisible()
+  await shop.getByText('Show the worst').click()
+  await expect(shop.getByText('critical: zlib 1.2, CVE-2026-1, closed in 1.3')).toBeVisible()
+})
+
 test("Podnest's own server is shown as planned", async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/server-safety`)
   await page.getByRole('main').getByRole('link').first().click()
   await expect(page.getByText('Planned: for now, this works only on other servers.')).toBeVisible()
+})
+
+test('the check of new versions is switched on and off', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/server-safety`)
+  const part = page.getByRole('region', { name: 'Check new versions' })
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Switch it on' }).click()
+  await expect(part.getByText('On for all apps.')).toBeVisible()
+  await page.reload()
+  await part.getByRole('button', { name: 'Switch off' }).click()
+  await expect(part.getByText('Off.')).toBeVisible()
 })

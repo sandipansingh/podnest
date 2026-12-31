@@ -1,14 +1,18 @@
 //! One-click services.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
-use podnest_actions::areas::templates::Definition;
-use podnest_core::Error;
+use podnest_actions::{
+    ActorKind, Ref,
+    areas::templates::{self, Definition, UpdateTemplateService},
+};
+use podnest_core::{Error, Secret};
 use podnest_db::{
-    entities::templates,
+    entities::templates as rows,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -16,8 +20,8 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
-    Answer, AppState, Caller, Page, Query, Routes,
-    later::{self, Id},
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -58,27 +62,31 @@ pub struct TemplateVariable {
     pub secret: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct InstallTemplate {
     pub environment_id: String,
     pub name: String,
     pub server_id: Option<String>,
-    pub variables: std::collections::BTreeMap<String, String>,
+    /// The values of what it asks for, by name
+    #[serde(default)]
+    #[schema(value_type = BTreeMap<String, String>)]
+    pub variables: BTreeMap<String, Secret>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InstalledTemplate {
+    pub id: String,
+    /// The names and passwords that were made for it, shown only this once. An AI does not get them
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub made: BTreeMap<String, String>,
 }
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(list)).read(routes!(read)).planned([
-        later::change::<InstallTemplate, Id>(
-            Method::POST,
-            "/templates/{slug}/install",
-            "Install it",
-        ),
-        later::act::<Id>(
-            Method::POST,
-            "/services/{id}/update",
-            "Update it, and go back if it breaks",
-        ),
-    ])
+    Routes::new()
+        .read(routes!(list))
+        .read(routes!(read))
+        .change::<templates::InstallTemplate>(routes!(install))
+        .change::<UpdateTemplateService>(routes!(update))
 }
 
 impl From<Definition> for Template {
@@ -126,15 +134,15 @@ async fn list(
     Query(page): Query<PageQuery>,
     Query(search): Query<Search>,
 ) -> Answer<Page<Template>> {
-    let id_of = |row: &templates::Model| row.id.clone();
-    let show = |row: templates::Model| {
+    let id_of = |row: &rows::Model| row.id.clone();
+    let show = |row: rows::Model| {
         let read = Definition::read(&row.definition);
         read.inspect_err(|error| tracing::error!("the template {}: {error}", row.slug))
             .ok()
             .filter(|template| search.finds(template))
             .map(Template::from)
     };
-    let (rows, id) = (templates::Entity::find(), templates::Column::Id);
+    let (rows, id) = (rows::Entity::find(), rows::Column::Id);
     let db = state.cx.db.read();
     Ok(Json(page.read(db, rows, id, Order::OldestFirst, id_of, show).await?))
 }
@@ -147,8 +155,8 @@ async fn read(
     _: Caller,
     Path(slug): Path<String>,
 ) -> Answer<TemplateDetails> {
-    let row = templates::Entity::find()
-        .filter(templates::Column::Slug.eq(slug))
+    let row = rows::Entity::find()
+        .filter(rows::Column::Slug.eq(slug))
         .one(state.cx.db.read())
         .await?
         .ok_or_else(|| Error::not_found("template"))?;
@@ -169,4 +177,52 @@ async fn read(
         license: row.license,
         checked_at: row.checked_at,
     }))
+}
+
+/// Install a one-click service
+///
+/// The answer comes before it runs. Its deploy says when it is ready, or why it did not start.
+#[utoipa::path(post, path = "/templates/{slug}/install", operation_id = "install_template",
+    params(("slug" = String, Path)), request_body = InstallTemplate,
+    responses((status = 200, body = Changed<InstalledTemplate>)))]
+async fn install(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(slug): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<InstallTemplate>,
+) -> Result<ChangeAnswer<InstalledTemplate>, ApiError> {
+    let mut action = templates::InstallTemplate::new(&state.cx, slug, new.environment_id, new.name);
+    if let Some(server_id) = new.server_id {
+        action.server_id = server_id;
+    }
+    action.variables = new.variables;
+    action.apps_domain.clone_from(&state.config.apps_domain);
+    Ok(match caller.change(&state, plan, action).await? {
+        ChangeAnswer::Done(Changed { value, audit_event_id }) => {
+            let made = value.made.into_iter().filter(|_| caller.actor.kind != ActorKind::Mcp);
+            let made = made.map(|(name, value)| (name, value.expose().to_owned())).collect();
+            let value = InstalledTemplate { id: value.id, made };
+            ChangeAnswer::Done(Changed { value, audit_event_id })
+        }
+        ChangeAnswer::Preview(change) => ChangeAnswer::Preview(change),
+        ChangeAnswer::Waiting { plan_id, change } => ChangeAnswer::Waiting { plan_id, change },
+    })
+}
+
+/// Update a one-click service to its newest tested version
+///
+/// It is offline while its data is copied and the new version starts. If that one does not work, the
+/// old one comes back with its data. This also starts it with env vars that were changed.
+#[utoipa::path(post, path = "/services/{id}/update", operation_id = "update_template_service",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn update(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = UpdateTemplateService::new(&state.cx, id);
+    action.apps_domain.clone_from(&state.config.apps_domain);
+    caller.change(&state, plan, action).await
 }
