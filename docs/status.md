@@ -45,8 +45,9 @@ goes into v1, and is shown as planned until then.
 | Website | [podnest.dev](https://podnest.dev) is live in its own layout, with docs. Every merge that changes `site/` goes live by itself. The line `curl -fsSL https://podnest.dev/install.sh \| sh` installs the preview |
 
 It runs on a real ARM64 server with two apps, now as 0.1.4, with real domains and Let's Encrypt
-certificates, directly and behind Cloudflare. A push to a real GitHub repository was
-live there 8 seconds later. **Everything else that talks to an outside service is experimental:** it was tested against stand-ins, not with real accounts.
+certificates, directly and behind Cloudflare. A push to a real GitHub repository was live
+there 8 seconds later. **Everything else that talks to an outside service is experimental:** it was
+tested against stand-ins, not with real accounts.
 
 ## In review
 
@@ -134,8 +135,8 @@ and nobody was building them when this page was written:
   until January. Try again from 1 January.
 - GitHub's full run takes about 24 minutes. The label `full check` on a pull
   request runs it there. Read each failure, it can be real.
-- The first public preview, **0.1.5-preview.1**, is published for Intel and ARM. Known fault: after some use it
-  can take about 170 MB, not 150. The second one measured 138 MB on Intel. Its release run measures ARM.
+- The first public preview, **0.1.5-preview.1**, is published for Intel and ARM. Known fault: after some use
+  it can take about 170 MB, not 150. The second one measured 138 MB on Intel. Its release run measures ARM.
 - The downloads of the command line are out as 0.1.5-preview.2. The server's second preview is being
   built and tested on GitHub from 23e403bc. It is published only if every test passes.
 - The owner said yes to previews until the beta. The beta release itself needs its own yes.
