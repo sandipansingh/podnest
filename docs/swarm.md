@@ -2,7 +2,7 @@
 
 A Compose project can run on all servers of a Docker Swarm. When a server is lost, its copies start on
 the others. **It is written, but switched off** (`READY` in `crates/actions/src/areas/swarm/mod.rs`)
-until a thread that did not write it has reviewed it.
+until it has worked on real servers.
 
 ## What you need
 
