@@ -65,7 +65,7 @@ saved and deleted with `?path=`.
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.

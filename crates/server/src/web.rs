@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 
+use podnest_actions::areas::system::remember_dashboard;
 use podnest_api::EngineClient;
 use podnest_core::{Config, Result};
 use podnest_db::Db;
@@ -11,6 +12,9 @@ use tokio_util::sync::CancellationToken;
 pub async fn run(config: &Config, stop: CancellationToken) -> Result<()> {
     let db = Db::connect(&config.database_url).await?;
     podnest_actions::seed(&db).await?;
+    if let Some(host) = &config.dashboard_domain {
+        remember_dashboard(&db, host).await?;
+    }
     let cx = crate::cx(config, db)?;
     let (router, _) = podnest_api::app(cx, EngineClient::new(&config.engine_socket), config);
     let router = router.merge(crate::dashboard::router::<crate::dashboard::Files>());

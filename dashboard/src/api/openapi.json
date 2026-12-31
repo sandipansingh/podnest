@@ -6737,6 +6737,23 @@
         },
         "type": "object"
       },
+      "NewPodnestDomains": {
+        "properties": {
+          "apps_domain": {
+            "description": "Such as `apps.example.com`. The dashboard cannot be under it.",
+            "type": "string"
+          },
+          "dashboard_domain": {
+            "description": "Such as `deploy.example.com`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dashboard_domain",
+          "apps_domain"
+        ],
+        "type": "object"
+      },
       "NewProject": {
         "properties": {
           "name": {
@@ -7183,6 +7200,44 @@
         },
         "required": [
           "environment_id"
+        ],
+        "type": "object"
+      },
+      "OwnName": {
+        "description": "A name for Podnest itself, and whether it leads to this server.",
+        "properties": {
+          "kind": {
+            "description": "The kind of DNS record it needs, `A` or `AAAA`. Empty if the server's address is not known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Such as `deploy.example.com` or `*.apps.example.com`.",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "What is wrong, for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "What the record must say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "ok"
         ],
         "type": "object"
       },
@@ -10837,6 +10892,36 @@
           "failed"
         ],
         "type": "string"
+      },
+      "PodnestDomains": {
+        "properties": {
+          "apps_domain": {
+            "description": "Every app gets an address below it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateStatus",
+                "description": "The last change, or the one that goes on. Its `tried` is the new domain of the dashboard."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dashboard_domain": {
+            "description": "Where the dashboard is now. Empty in development.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "PodnestFile": {
         "description": "A project with everything that Podnest can create again somewhere else. Not in it: data,\ndomains, deploys, people, tags, limits and backup plans.",
@@ -33831,6 +33916,147 @@
         "summary": "Fix a problem that `GET /system/doctor` found. The finding is `fixing` until it is done",
         "x-podnest-action": "system.fix",
         "x-podnest-permission": "system.update"
+      }
+    },
+    "/system/domains": {
+      "get": {
+        "operationId": "read_podnest_domains",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodnestDomains"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The domains of Podnest itself, and how the last change of them went"
+      },
+      "post": {
+        "description": "The server gets the certificates first, and keeps the old domains if that fails. Afterwards the\nold ones stop.",
+        "operationId": "change_podnest_domains",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPodnestDomains"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Move the dashboard and the free addresses of apps to other domains",
+        "x-podnest-action": "system.change_domains",
+        "x-podnest-permission": "system.update"
+      }
+    },
+    "/system/domains/check": {
+      "get": {
+        "description": "Changes nothing. The first answer is about the dashboard, the second about the apps.",
+        "operationId": "check_podnest_domains",
+        "parameters": [
+          {
+            "description": "Such as `deploy.example.com`.",
+            "in": "query",
+            "name": "dashboard_domain",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Such as `apps.example.com`. The dashboard cannot be under it.",
+            "in": "query",
+            "name": "apps_domain",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnName"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Look whether other domains lead to this server, and which DNS records they need"
       }
     },
     "/system/health": {

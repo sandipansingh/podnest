@@ -8,6 +8,7 @@ use podnest_actions::{
         deploys::{Addresses, stopped_apps},
         gate, request_logs,
         site_rules::{self, Rules},
+        system::dashboard_names,
     },
 };
 use podnest_core::Result;
@@ -81,12 +82,17 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     for site in compose::addresses(engine, server_id, &guards).await? {
         add(site);
     }
+    // Whatever the database says. Browsers may still send their sign-ins to these.
+    for host in dashboard_names(engine.cx.db.read()).await? {
+        sites.remove(&host);
+    }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let (headers, rules) = Default::default();
         let to = SiteTarget::Dashboard;
-        add(Site { host, path: None, to, headers, gate: None, log: None, rules });
+        let dashboard = Site { host, path: None, to, headers, gate: None, log: None, rules };
+        sites.insert(dashboard.host.clone(), dashboard);
     }
     Ok(sites.into_values().collect())
 }
