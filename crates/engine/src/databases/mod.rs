@@ -344,7 +344,7 @@ impl Databases {
                 Some(_) => open.engine.tls_port(),
                 None => open.engine.port(),
             };
-            spec.ports.push(Port { container, server, udp: false });
+            spec.ports.push(Port { container, server, ..Port::default() });
             spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
             spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
         }

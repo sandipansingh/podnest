@@ -340,8 +340,10 @@ mod tests {
             let refused = made(&app(), |wanted| wanted.image_id = name);
             assert_eq!(refused.unwrap_err().code(), "conflict", "{name}");
         }
-        let opens =
-            ContainerSpec { ports: vec![Port { container: 80, server: 81, udp: false }], ..app() };
+        let opens = ContainerSpec {
+            ports: vec![Port { container: 80, server: 81, ..Port::default() }],
+            ..app()
+        };
         assert_eq!(made(&opens, |_| ()).unwrap_err().code(), "conflict");
         let extras = Extras {
             gpus: vec!["GPU-18a3e86f-4c0e-cd9f-59c3-55488c4b0c24".into()],
