@@ -43,7 +43,7 @@ use crate::{
     register_action,
 };
 
-pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
+pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
 pub(super) use power::restart_later;
@@ -174,6 +174,16 @@ impl Action for CreateDeploy {
         })?;
         if source.kind == SourceKind::Upload && self.commit_sha.is_some() {
             return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        if source.kind == SourceKind::Inline && service.kind == ServiceKind::App {
+            if self.commit_sha.is_some() {
+                let message = "This app is built from a pasted Dockerfile, which has no commits.";
+                return Err(Error::invalid("commit_sha", message));
+            }
+            if service.settings.0["dockerfile"].is_null() {
+                let message = "Paste the Dockerfile of this app in its settings first.";
+                return Err(Error::conflict(message));
+            }
         }
         let after = json!({
             "service": service.name,

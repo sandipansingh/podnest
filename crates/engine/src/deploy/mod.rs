@@ -8,8 +8,9 @@ mod before;
 pub mod check;
 pub(crate) mod copies;
 pub(crate) mod facts;
-mod files;
+pub(crate) mod files;
 pub(crate) mod log;
+mod pasted;
 pub(crate) mod ports;
 mod power;
 mod rollback;
@@ -71,11 +72,13 @@ pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
 pub(crate) use podnest_actions::areas::deploys::port;
 pub use rollback::rollback;
+pub(crate) use rollback::wake;
 pub use sleep::sleep_later;
 pub(crate) use sleep::{GRACE_MS, stop_container, stop_version};
 pub(crate) use stores::{newer_env, renew, renew_for, save_newer};
 pub use switch::switch_to;
 pub use upload::remove_old as remove_old_uploads;
+pub(crate) use visit::{LONGEST_WAKE, person_waits, wake_again_later};
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -329,8 +332,27 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
+    // Those of this version that the app may still use.
+    let now = AppSettings::read(&found.service.settings.0)?.submodules;
+    let mut submodules = settings.submodules.clone();
+    submodules.retain(|named| now.contains(named));
+    // A stranger's code could take them with it.
+    if !submodules.is_empty() && is_fork(engine.cx.db.read(), &row.service_id).await? {
+        log.say("The code of a fork gets no private submodules").await;
+        submodules.clear();
+    }
     // A person may have changed the source since then, but these files were sent for this deploy.
-    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+    let is_pasted = source.kind == SourceKind::Inline && !upload::has_own(engine, row);
+    let commit = if is_pasted {
+        if row.commit_sha.is_some() {
+            let message = "This app is built from a pasted Dockerfile, which has no commits.";
+            return Err(Error::invalid("commit_sha", message));
+        }
+        log.say("Reading the pasted Dockerfile").await;
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        let message = pasted::get(engine, row, settings, code.path()).await?;
+        Commit { message, ..Default::default() }
+    } else if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
         if row.commit_sha.is_some() {
             return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
         }
@@ -342,7 +364,10 @@ async fn build(
         log.say("Getting the source code").await;
         let known = ran_before(engine, row).await?;
         let commit = row.commit_sha.as_deref();
-        let get = source::get(engine, found, &source, commit, known, code.path());
+        let get = async {
+            let private = source::submodules(engine, found, &submodules).await?;
+            source::get(engine, found, &source, commit, known, &private, code.path()).await
+        };
         until(stop, get).await?
     };
     let mut change = row.clone().into_active_model();
@@ -380,6 +405,10 @@ async fn build(
         log.say("GitHub has no login for the private base images, so this server builds it").await;
         wanted = false;
     }
+    if wanted && !submodules.is_empty() {
+        log.say("GitHub has no login for the private submodules, so this server builds it").await;
+        wanted = false;
+    }
     if wanted && !possible {
         log.say("GitHub can only build a branch of the repository, so this server builds it").await;
     }
@@ -412,7 +441,7 @@ async fn build(
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
-        method: method(&settings.build),
+        method: if is_pasted { pasted::method(settings) } else { method(&settings.build) },
         // Not a secret, so a Dockerfile can ask for it with a plain `ARG`.
         args: env
             .get_key_value(NUMBER)
@@ -433,7 +462,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = place.build(engine, host, request, log, stop).await?;
+    let built = place.build(engine, host, request, log, stop).await;
+    let built = if is_pasted { built.map_err(pasted::explain) } else { built }?;
     Ok(Built::Image { port: built.port })
 }
 

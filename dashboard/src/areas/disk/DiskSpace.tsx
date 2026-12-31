@@ -180,7 +180,7 @@ function Counted({ measured, size }: { measured: MeasuredSpace; size: number | u
       <dl className="divide-y divide-line">
         {parts.map((part) => (
           <div key={part.id} className="flex justify-between gap-4 py-2">
-            <dt className="min-w-0 wrap-anywhere text-muted">{part.name}</dt>
+            <dt className="min-w-0 wrap-anywhere text-muted">{part.name ?? 'A volume'}</dt>
             <dd className="tabular-nums">{bytes(part.bytes)}</dd>
           </div>
         ))}

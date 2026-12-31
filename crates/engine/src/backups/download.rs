@@ -74,7 +74,7 @@ impl Backups<'_> {
     /// last read tells whether it was whole.
     pub async fn for_people(&self, id: &str) -> Result<BoxRead> {
         let row = self.find(id).await?;
-        if row.state != BackupState::Done || is_own(&row) {
+        if row.state != BackupState::Done || is_own(&row) || row.part.is_some() {
             return Err(Error::conflict("This backup cannot be downloaded."));
         }
         let data = self.read(id).await?;

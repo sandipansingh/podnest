@@ -407,22 +407,22 @@ async fn an_app_says_why_its_deploys_are_paused() {
 }
 
 #[tokio::test]
-async fn only_two_versions_wake_up_at_once() {
+async fn only_three_versions_of_a_team_wake_up_at_once() {
     both(|db| async move {
         let world = World::new(db).await;
         let mut hosts = vec![];
-        for _ in 0..3 {
+        for _ in 0..4 {
             hosts.push(world.ready().await.1);
         }
         for host in &hosts {
             let (status, headers, _) = world.ask("waking", host).await;
             assert_eq!((status, headers["refresh"].to_str().unwrap()), (503, "2"));
         }
-        assert_eq!(world.wakes().await.len(), 2);
-        world.end_wakes(JobState::Done).await;
-        // The page of the third one asks again.
-        world.ask("waking", &hosts[2]).await;
         assert_eq!(world.wakes().await.len(), 3);
+        world.end_wakes(JobState::Done).await;
+        // The page of the fourth one asks again.
+        world.ask("waking", &hosts[3]).await;
+        assert_eq!(world.wakes().await.len(), 4);
     })
     .await;
 }

@@ -54,6 +54,7 @@ repository each write their own.
   nothing new.
 - **After an update from an older version,** previews that are already switched on start to write
   comments by themselves where the connection allows it.
+- An app that visitors cannot open, such as a worker, has no address and gets no comment.
 - If you delete the comment, that preview gets no other one.
 - Take away the tick on the **Previews** tab to have no comments.
 
