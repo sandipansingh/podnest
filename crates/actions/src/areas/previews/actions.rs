@@ -377,7 +377,7 @@ impl Action for UpdatePreview {
                 branch: Some(branch),
                 commit: Some(self.pull.commit.clone()),
                 message: Some(details.title.clone()),
-                tries: 0,
+                ..Default::default()
             };
             enqueue(tx, &original.service.server_id, &push, cx.clock.now_ms()).await?;
         }
