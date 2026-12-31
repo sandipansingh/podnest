@@ -359,7 +359,7 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
 /// `https://name:token@host/…` without the login, and whether there was one. Everything after `?`
 /// goes too, because some servers take a token there. An SSH address keeps its user name, which is
 /// needed and no secret.
-fn without_login(address: &str) -> (String, bool) {
+pub(in crate::routes::imports) fn without_login(address: &str) -> (String, bool) {
     let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
     let start = &rest[..rest.find('/').unwrap_or(rest.len())];
     let at = match start.find('@') {
