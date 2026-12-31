@@ -20,7 +20,9 @@ export function Settings({ database, place }: { database: Database; place: Place
   return (
     <>
       {mayUpdate && <Change database={database} />}
-      {mayUpdate && !database.database.is_file && <Version database={database} place={place} />}
+      {mayUpdate && place && !database.database.is_file && (
+        <Version database={database} place={place} />
+      )}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
     </>
