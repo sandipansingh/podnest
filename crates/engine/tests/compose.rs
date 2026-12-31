@@ -528,6 +528,12 @@ fn repair_follows_the_database() {
             sites.map(|site| site.gate).collect::<Vec<_>>()
         };
         assert_eq!(gates().await, vec![None; 4]);
+        // Search engines leave out the free addresses, and never a domain of a person.
+        for site in sites::of(&world.engine, LOCAL_SERVER).await.unwrap() {
+            let is_free = site.host.ends_with(".apps.test");
+            let tag = site.headers.get("X-Robots-Tag").map(String::as_str);
+            assert_eq!(tag, is_free.then_some("noindex"), "{}", site.host);
+        }
         let tx = world.cx.db.begin_write().await.unwrap();
         gate::save(&tx, &shop.id, true).await.unwrap();
         tx.commit().await.unwrap();

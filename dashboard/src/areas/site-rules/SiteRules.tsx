@@ -9,6 +9,7 @@ import { Bots } from './Bots'
 import { Certificates } from './Certificates'
 import { Compression } from './Compression'
 import { Redirects } from './Redirects'
+import { SearchEngines } from './SearchEngines'
 import { type Part, read, Section, useSave } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
 import { nounOf } from '../projects/noun'
@@ -40,6 +41,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
               <Bots key={`bots ${saved(rules.bots)}`} {...part} />
               <Redirects key={`redirects ${saved(rules.redirects)}`} {...part} />
               <Compression {...part} />
+              <SearchEngines {...part} />
               <Headers key={`headers ${saved(rules.headers)}`} {...part} />
               <Pages key={`pages ${saved(rules.pages)}`} {...part} />
             </>

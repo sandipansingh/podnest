@@ -26,6 +26,9 @@ use crate::{
     server_moves,
 };
 
+/// The header that asks search engines not to list an address.
+const NOT_LISTED: [&str; 2] = ["X-Robots-Tag", "noindex"];
+
 /// Every address that leads somewhere now.
 pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
@@ -65,13 +68,13 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(guards.site(&service.id, host, to, BTreeMap::new()));
+            add(guards.free_site(&service.id, host, to));
         }
     }
     let addresses =
         Addresses::load(engine.cx.db.read(), &engine.config, engine.cx.clock.now_ms(), []).await?;
     if let Some(domain) = addresses.domain(server_id) {
-        let headers = BTreeMap::from([("X-Robots-Tag".to_owned(), "noindex".to_owned())]);
+        let headers = BTreeMap::from([NOT_LISTED.map(str::to_owned).into()]);
         add(Site {
             host: format!("*.{domain}"),
             path: None,
@@ -121,6 +124,18 @@ impl Guards {
         let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
         let rules = site_rules::all(&engine.cx).await?;
         Ok(Self { gates, logs, may_sleep, asleep, rules })
+    }
+
+    /// For an address below the apps domain, also of a preview. Search engines leave it out unless a
+    /// person wants it, or set the header for it. This is never for a domain that a person added.
+    pub(crate) fn free_site(&self, service_id: &str, host: String, to: SiteTarget) -> Site {
+        let mut site = self.site(service_id, host, to, BTreeMap::new());
+        let [name, value] = NOT_LISTED;
+        let is_set = site.headers.keys().any(|own| own.eq_ignore_ascii_case(name));
+        if !site.rules.searchable && !is_set {
+            site.headers.insert(name.to_owned(), value.to_owned());
+        }
+        site
     }
 
     /// `headers` are those of a domain. They win over the same ones of its service.

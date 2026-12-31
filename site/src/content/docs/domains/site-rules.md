@@ -19,6 +19,10 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
   (308) stays in people's browsers, so try it without first.
 - **Compression:** HTML, CSS, JSON and other texts get smaller on their way, so pages load faster on
   slow lines. It is off at first. If your app compresses already, nothing changes.
+- **Search engines:** the free address from Podnest and the addresses of previews and single deploys ask
+  search engines not to list them (`X-Robots-Tag: noindex`). Your own domains never do. If your app has
+  no domain of its own and people should find it, choose **Let search engines list it**. A header
+  `X-Robots-Tag` that you set yourself wins. Copies and previews of the app start without this choice.
 - **Headers:** added to every answer. A header on a domain wins over one here.
 - **Own pages:** your HTML for errors and maintenance, up to 64 KB. Programs still get what the app
   answers.
