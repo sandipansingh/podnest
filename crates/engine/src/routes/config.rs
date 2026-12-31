@@ -22,8 +22,8 @@ pub(super) const WEB: &str = "podnest-web.podnest:3000";
 /// Cloudflare always writes the visitor's address here, whatever the visitor sent.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
-/// Answers with a word that only this install knows, so that `domains` can tell whether a name
-/// leads here, also through a proxy.
+/// Answers with a word that is different for every server, so that `domains` can tell whether a name
+/// leads here, also through a proxy. It is no secret: a name proves nothing about its owner with it.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
 /// What differs between the Caddys of an install.
@@ -48,6 +48,8 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         routes.insert(0, only_https_through(*from));
     }
 
+    routes.insert(0, leads_here(places.here));
+
     let mut servers = json!({});
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
@@ -63,8 +65,6 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             servers["main"] = json!({
                 "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes
             });
-            let routes = servers["main"]["routes"].as_array_mut().expect("it was just made");
-            routes.insert(0, leads_here(places.here));
         }
         Tls::Public { .. } | Tls::Internal => {
             // Caddy would put its own way to HTTPS before the check.
@@ -438,7 +438,7 @@ mod tests {
     fn the_dashboard_is_only_looked_up_in_podnests_own_network() {
         let sites = [site("deploy.test", SiteTarget::Dashboard)];
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
-        let route = &config["apps"]["http"]["servers"]["main"]["routes"][0];
+        let route = &config["apps"]["http"]["servers"]["main"]["routes"][1];
         assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
         assert_eq!(route["handle"][0]["headers"]["request"]["delete"][0], SERVICE);
     }
@@ -450,7 +450,7 @@ mod tests {
             config(&[site], &Tls::Internal)
         };
         for path in ["/blog", "/blog/"] {
-            let route = made(path).unwrap()["apps"]["http"]["servers"]["main"]["routes"][0].take();
+            let route = made(path).unwrap()["apps"]["http"]["servers"]["main"]["routes"][1].take();
             assert_eq!(
                 route["match"][0],
                 json!({ "host": ["a.test"], "path": ["/blog", "/blog/*"] })
@@ -496,7 +496,7 @@ mod tests {
         let gated = Site { gate: Some("svc_1".into()), ..site("www.test", SiteTarget::Dashboard) };
         let away = Tls::TunnelAway(Box::new(Tls::Internal));
         let made = config(&[gated], &away).unwrap();
-        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
         let deleted = |handler: &Value| handler["headers"]["request"]["delete"].clone();
         assert_eq!(deleted(&handle[1]), json!([VISITOR_ADDRESS, "Authorization"]));
         assert_eq!(
@@ -565,10 +565,12 @@ mod tests {
             let sites = [site("shop.test", SiteTarget::Dashboard)];
             let config = config(&sites, &tls).unwrap();
             let servers = config["apps"]["http"]["servers"].as_object().unwrap();
-            let port_80 = servers.values().find(|server| server["listen"][0] == ":80").unwrap();
-            let first = &port_80["routes"][0];
-            assert_eq!(first["match"][0]["path"][0], "/.well-known/podnest", "{tls:?}");
-            assert_eq!(first["handle"][0]["body"], HERE_WORD);
+            assert!(servers.values().any(|server| server["listen"][0] == ":80"));
+            for server in servers.values() {
+                let first = &server["routes"][0];
+                assert_eq!(first["match"][0]["path"][0], "/.well-known/podnest", "{tls:?}");
+                assert_eq!(first["handle"][0]["body"], HERE_WORD);
+            }
         }
     }
 }
