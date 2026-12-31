@@ -74,8 +74,9 @@ async fn from_git_to_live_and_back() {
         assert_eq!(inside, SECRET);
         let built = podnest.live_log(&format!("/deploys/{one}/logs"), "This version is live").await;
         assert!(built.contains("COPY . /app") && built.contains("event: end"), "{built}");
-        docker(&["exec", &one, "sh", "-c", "echo hello from the shop > /proc/1/fd/1"]);
-        podnest.live_log(&format!("/services/{app}/logs"), "hello from the shop").await;
+        docker(&["exec", &one, "sh", "-c", "echo hello, the key is $SHOP_KEY > /proc/1/fd/1"]);
+        let log = podnest.live_log(&format!("/services/{app}/logs"), "hello, the key is ***").await;
+        assert!(!log.contains(SECRET), "{log}");
 
         // A new version, while visitors use the site.
         push("version two");
