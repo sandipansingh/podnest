@@ -124,7 +124,7 @@ test('a place can be for one app or project only', async ({ page, podnest }) => 
     const { id } = await post('/projects', { team_id, name: project })
     const environment_id = (await get(`/environments?project_id=${id}`)).items[0].id
     for (const name of apps) {
-      const source = { kind: 'image', image: 'nginx:1' }
+      const source = { kind: 'image', repo: 'nginx:1' }
       await post('/services', { environment_id, name, kind: 'app', source })
     }
   }
