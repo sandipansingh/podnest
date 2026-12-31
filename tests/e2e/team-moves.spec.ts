@@ -26,7 +26,9 @@ const openProjectSettings = (page: Page) =>
 
 /** A picture for a person, if one is wanted. */
 async function picture(page: Page, name: string) {
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
+  if (!process.env.SHOTS) return
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
 }
 
 test('a project goes to another team, and comes back', async ({ page, podnest }) => {
@@ -46,6 +48,7 @@ test('a project goes to another team, and comes back', async ({ page, podnest })
   await expect(form.getByLabel('Team')).toBeFocused()
   await expect(form.getByText('Ready to move')).toBeVisible()
   await expect(form).toContainText('Undo moves the project back')
+  await expect(form.getByRole('button', { name: 'Move project' })).toBeEnabled()
   await picture(page, 'ready')
   await form.getByRole('button', { name: 'Move project' }).click()
   await expect(form).toBeHidden()

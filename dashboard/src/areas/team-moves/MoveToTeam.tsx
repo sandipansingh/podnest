@@ -94,7 +94,7 @@ function MoveWindow({ project, teams, close }: WindowProps) {
           </option>
         ))}
       </Select>
-      <Load query={look}>{(data) => <Found look={data} />}</Load>
+      <Load query={look}>{(found) => <Found look={found} />}</Load>
       <Problem error={prepare.error ?? move.error} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button look="plain" onClick={close}>

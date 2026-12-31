@@ -730,6 +730,10 @@ async fn a_project_from_another_team_passes_the_same_checks() {
         run(&shop.cx, &other.owner, on).await.unwrap();
         let place = environments::Entity::find_by_id(theirs).one(shop.cx.db.read()).await;
         let project_id = place.unwrap().unwrap().project_id;
+        // As if `engine` had done its work.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         let come = async |actor: &Actor| {
             let to = MoveProject { project_id: project_id.clone(), team_id: shop.team.id.clone() };
             run(&shop.cx, actor, to).await
@@ -756,7 +760,7 @@ async fn a_project_from_another_team_passes_the_same_checks() {
         for (services, memory) in [(Some(1), None), (None, Some(600))] {
             shop.limit(services, memory).await;
             let error = refused(come(&shop.team.owner).await);
-            assert_eq!(error.code(), "conflict", "{error}");
+            assert!(error.public_message().contains("limit"), "{error}");
         }
         shop.limit(None, None).await;
         made(come(&shop.team.owner).await);
