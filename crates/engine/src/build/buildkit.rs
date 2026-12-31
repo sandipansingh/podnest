@@ -5,7 +5,7 @@
 //! port that anything else could reach, and both are always the same version.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -37,9 +37,9 @@ use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 use super::{
     BuildRequest, Built, Recipe, failed,
     output::{BuildLog, Lines, Progress, port_of_image},
-    source,
+    private, source,
 };
-use crate::host::Host;
+use crate::{host::Host, network};
 
 /// Version 0.35.2.
 const IMAGE: &str =
@@ -47,6 +47,21 @@ const IMAGE: &str =
 /// How much cache is kept, how much disk stays free, and the most the cache may take, in MB.
 const CACHE: &str = "2000,5000,20000";
 const MB: i64 = 1024 * 1024;
+/// How many lines at the end of a failed build are searched for the reason.
+const LAST_LINES: usize = 200;
+
+/// A Dockerfile can name an image that reads it instead of BuildKit. Such a reader may use the cache
+/// folders of every app, so only the official one works.
+const READER: &str = "docker.io/docker/dockerfile";
+/// Which settings the container was made with.
+const SETTINGS: &str = "dev.podnest.settings";
+/// Prints a secret that lives as long as the cache, and makes it first if there is none.
+const KEY: &str = "cd /var/lib/buildkit
+    [ -s podnest-key ] || {
+        head -c 32 /dev/urandom | sha256sum | cut -c 1-64 > podnest-key.new
+        mv podnest-key.new podnest-key
+    }
+    cat podnest-key";
 
 #[derive(Clone)]
 pub struct BuildKit(Arc<Inner>);
@@ -117,8 +132,9 @@ impl Work {
         self.finished = true;
     }
 
-    /// Wakes BuildKit and gives it the memory for this build.
-    pub async fn start(&self, memory_mb: u64) -> Result<()> {
+    /// Wakes BuildKit and gives it the memory for this build. `railpack` is the image that may read
+    /// Railpack's plans. Returns a secret that `cache_name` needs.
+    pub async fn start(&self, memory_mb: u64, railpack: &str) -> Result<String> {
         let inner = &self.kit.0;
         let mut state = inner.state.lock().await;
         if state.builds.is_empty() && !state.ours {
@@ -130,7 +146,11 @@ impl Work {
         state.ours = true;
         // Only ever raised while builds run, because taking memory away could kill one.
         let total = state.builds.values().fold(0_i64, |sum, memory| sum.saturating_add(*memory));
-        inner.wake(total, state.builds.len() == 1).await
+        inner.wake(total, state.builds.len() == 1, &settings(railpack)).await?;
+        match inner.run(&["sh", "-c", KEY]).await? {
+            (Some(0), key) if key.len() == 64 => Ok(key),
+            (_, text) => Err(anyhow!("the key of the build cache: {text}").into()),
+        }
     }
 
     /// Runs `buildctl build` and hands the image to the host while it is written.
@@ -172,6 +192,7 @@ impl Work {
             let mut progress = Progress::default();
             let mut lines = Lines::default();
             let mut size = 0;
+            let mut last = VecDeque::new();
             while let Some(chunk) = output.next().await {
                 match chunk.internal()? {
                     LogOutput::StdOut { message } => {
@@ -184,7 +205,9 @@ impl Work {
                         for line in lines.push(&message) {
                             for (source, stream, text) in progress.read(&line) {
                                 log.line(&source, stream, &text).await;
+                                last.push_back(text);
                             }
+                            last.drain(..last.len().saturating_sub(LAST_LINES));
                         }
                     }
                     _ => {}
@@ -195,6 +218,7 @@ impl Work {
             }
             for (source, stream, text) in progress.finish() {
                 log.line(&source, stream, &text).await;
+                last.push_back(text);
             }
             let code = inner.exit_code(&exec).await?;
             if code != Some(0) {
@@ -204,7 +228,7 @@ impl Work {
                 to_reader.send(broken()).await.ok();
             }
             drop((to_host, to_reader));
-            Ok::<_, Error>((code, size, progress.error))
+            Ok::<_, Error>((code, size, progress.error, last))
         };
         let load = async {
             let mut chunks = tokio_stream(for_host).peekable();
@@ -218,9 +242,9 @@ impl Work {
             port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
         });
         let (followed, image_id, port) = tokio::join!(follow, load, port);
-        let (code, size_bytes, error) = followed?;
+        let (code, size_bytes, error, last) = followed?;
         if code != Some(0) {
-            return Err(inner.explain(began, code, error, req, log).await);
+            return Err(inner.explain(began, code, error, last, req, log).await);
         }
         let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
         Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
@@ -255,6 +279,7 @@ impl Work {
                 pids_limit: Some(256),
                 cap_drop: Some(vec!["ALL".into()]),
                 security_opt: Some(vec!["no-new-privileges".into()]),
+                network_mode: Some(network::BUILDS.into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -295,18 +320,16 @@ impl Work {
 
 impl Inner {
     /// Makes sure the container runs with this much memory. `alone` means no other build uses it.
-    async fn wake(&self, memory: i64, alone: bool) -> Result<()> {
+    async fn wake(&self, memory: i64, alone: bool, settings: &str) -> Result<()> {
+        network::ensure_builds(&self.docker).await?;
         let mut found = self.inspect().await?;
-        let old = found.as_ref().is_some_and(|found| {
-            found.config.as_ref().and_then(|c| c.image.as_deref()) != Some(IMAGE)
-        });
-        if old && alone {
+        if alone && found.as_ref().is_some_and(|found| !is_current(found, settings)) {
             // Podnest was updated. The cache is in the volume and stays.
             self.remove(&self.name).await?;
             found = None;
         }
         if found.is_none() {
-            self.create(memory).await?;
+            self.create(memory, settings).await?;
         }
         // Swap would let one build slow down the whole server.
         let limits = ContainerUpdateBody {
@@ -316,7 +339,15 @@ impl Inner {
         };
         self.docker.update_container(&self.name, limits).await.internal()?;
         if !found.as_ref().is_some_and(is_running) {
-            self.docker.start_container(&self.name, None).await.internal()?;
+            let started = self.docker.start_container(&self.name, None).await;
+            // Its network was made again while it slept, such as after `docker network prune`.
+            if started.is_err() && alone {
+                self.remove(&self.name).await?;
+                self.create(memory, settings).await?;
+                self.docker.start_container(&self.name, None).await.internal()?;
+            } else {
+                started.internal()?;
+            }
         }
         let ready = ["timeout", "60", "buildctl", "--wait", "debug", "workers"];
         let (code, text) = self.run(&ready).await?;
@@ -330,16 +361,19 @@ impl Inner {
         Ok(())
     }
 
-    async fn create(&self, memory: i64) -> Result<()> {
+    async fn create(&self, memory: i64, settings: &str) -> Result<()> {
         self.pull(IMAGE).await?;
+        let mut all_labels = labels("buildkit");
+        all_labels.insert(SETTINGS.into(), settings.into());
         let body = ContainerCreateBody {
             image: Some(IMAGE.into()),
             cmd: Some(vec![
                 "--oci-worker-gc".into(),
                 format!("--oci-worker-gc-keepstorage={CACHE}"),
             ]),
-            labels: Some(labels("buildkit")),
+            labels: Some(all_labels),
             host_config: Some(HostConfig {
+                network_mode: Some(network::BUILDS.into()),
                 // BuildKit makes containers itself. It gets neither the Docker socket nor a folder
                 // of the server.
                 privileged: Some(true),
@@ -366,6 +400,7 @@ impl Inner {
         self.docker.create_volume(volume).await.internal()?;
         let options = CreateContainerOptionsBuilder::default().name(&self.name).build();
         self.docker.create_container(Some(options), body).await.internal()?;
+        self.put(&self.name, "etc/buildkit/buildkitd.toml", settings.as_bytes()).await?;
         self.trust_our_certificates(&self.name).await
     }
 
@@ -376,11 +411,16 @@ impl Inner {
             return Ok(());
         };
         let bytes = std::fs::read(&path).with_context(|| format!("SSL_CERT_FILE {path:?}"))?;
+        self.put(container, "etc/ssl/certs/ca-certificates.crt", &bytes).await
+    }
+
+    /// Writes one file into a container.
+    async fn put(&self, container: &str, path: &str, bytes: &[u8]) -> Result<()> {
         let mut tar = tar::Builder::new(vec![]);
         let mut file = tar::Header::new_gnu();
         file.set_mode(0o644);
         file.set_size(bytes.len() as u64);
-        tar.append_data(&mut file, "etc/ssl/certs/ca-certificates.crt", &bytes[..])?;
+        tar.append_data(&mut file, path, bytes)?;
         let options = UploadToContainerOptionsBuilder::default().path("/").build();
         let body = body_full(tar.into_inner()?.into());
         self.docker.upload_to_container(container, Some(options), body).await.internal()
@@ -477,6 +517,7 @@ impl Inner {
         began: u64,
         code: Option<i64>,
         error: Option<String>,
+        mut last: VecDeque<String>,
         req: &BuildRequest,
         log: &BuildLog,
     ) -> Error {
@@ -487,7 +528,25 @@ impl Inner {
                 req.memory_mb
             ));
         }
-        let error = log.hide(error.as_deref().unwrap_or_default());
+        let error = error.unwrap_or_default();
+        if error.contains("is not an allowed gateway source") {
+            return failed(
+                "The \"# syntax\" line at the start of the Dockerfile names another image than \
+                 docker/dockerfile. Such an image could read the build caches of other apps, so \
+                 Podnest does not run it. Remove the line, or write \
+                 \"# syntax=docker/dockerfile:1\".",
+            );
+        }
+        last.push_back(error.clone());
+        if let Some(address) = private::unreachable(last.make_contiguous()).await {
+            return failed(format!(
+                "The build could not reach {}, because it is in a private network or on this \
+                 server. Builds never reach those, because the builder is shared by all teams. \
+                 Use an address on the internet.",
+                log.hide(&address)
+            ));
+        }
+        let error = log.hide(&error);
         let error = ["error: ", "failed to solve: "]
             .iter()
             .fold(error.as_str(), |error, start| error.strip_prefix(start).unwrap_or(error));
@@ -568,6 +627,25 @@ impl Inner {
             Err(error) => Err(error).internal(),
         }
     }
+}
+
+/// What goes into `buildkitd.toml`. Without the name server, BuildKit would not use Docker's own on
+/// this network, but one of Google's.
+fn settings(railpack: &str) -> String {
+    format!(
+        "[dns]\nnameservers = [\"127.0.0.11\"]\n\n\
+         [frontend.\"gateway.v0\"]\nallowedRepositories = [{READER:?}, {railpack:?}]\n"
+    )
+}
+
+/// Whether the container is one that this version of Podnest would make.
+fn is_current(container: &ContainerInspectResponse, settings: &str) -> bool {
+    let config = container.config.as_ref();
+    let made_with = config.and_then(|c| c.labels.as_ref()).and_then(|l| l.get(SETTINGS));
+    let network = container.host_config.as_ref().and_then(|c| c.network_mode.as_deref());
+    config.and_then(|c| c.image.as_deref()) == Some(IMAGE)
+        && made_with.is_some_and(|made_with| made_with == settings)
+        && network == Some(network::BUILDS)
 }
 
 fn is_running(container: &ContainerInspectResponse) -> bool {
