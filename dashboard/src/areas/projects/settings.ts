@@ -31,7 +31,7 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   return Object.keys(edit).length > 0 ? edit : undefined
 }
 
-/** Empty fields are `null`, which means the default. */
+/** Empty fields are `null`, which means the default. The Docker options have a form of their own. */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
   const cores = number(form.cpu_milli)
@@ -48,7 +48,7 @@ export function settingsOf(form: Form) {
     save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof AppSettings]: unknown }
+  } satisfies { [name in Exclude<keyof AppSettings, 'docker'>]: unknown }
 }
 
 export function buildOf(method: string, path: string): BuildMethod {

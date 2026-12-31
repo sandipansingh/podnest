@@ -141,7 +141,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     const environment_id = form.environment_id ?? environments[0]!.id
     const settings = Object.fromEntries(
       Object.entries(settingsOf(form)).filter(([, value]) => value !== null),
-    ) as Plan['app']['settings']
+    ) as unknown as Plan['app']['settings']
     create.mutate({
       app: { environment_id, kind: 'app', name: form.name ?? '', source: sourceOf(form), settings },
       vars,
