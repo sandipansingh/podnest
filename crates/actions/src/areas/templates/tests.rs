@@ -329,7 +329,7 @@ async fn an_update_keeps_what_people_and_podnest_chose() {
         assert_eq!(install.jobs().await.last().unwrap()["version"], "2");
         // The list of env vars shows what the new version gets.
         let url = install.var("URL").await;
-        assert_eq!(open(&install.cx, &url).unwrap(), second["URL"]);
+        assert_eq!(open(&install.cx, &url).unwrap().unwrap(), second["URL"]);
         // The old version is still the one that runs.
         assert_eq!(install.service().await.version.as_deref(), Some("1"));
 

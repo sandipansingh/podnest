@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, new_id, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{env_vars, projects, teams},
-    kinds::ScopeType,
+    entities::{connections, env_vars, projects, teams},
+    kinds::{ConnectionKind, ScopeType, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter,
@@ -13,15 +13,100 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{environments::Place, services::Found},
+    areas::{
+        connections::{find_in_team, target_of},
+        environments::Place,
+        services::Found,
+    },
     register_action,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// Linux takes at most 128 KB in one variable, name included.
 const LONGEST_VALUE: usize = 100 * 1024;
+const LONGEST_PATH: usize = 500;
+
+/// A place in a secret store, such as Vault. Podnest reads the value there at each deploy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FromStore {
+    /// A connection of the kind `secrets`
+    pub connection_id: String,
+    /// As the store writes it, such as `shop/production#DATABASE_URL`. The provider's fields say
+    /// what a path looks like. It is not a secret
+    pub path: String,
+}
+
+impl FromStore {
+    /// Where the value of this env var is, if it is not in Podnest.
+    pub fn of(var: &env_vars::Model) -> Option<Self> {
+        let connection_id = var.connection_id.clone()?;
+        Some(Self { connection_id, path: var.store_path.clone().unwrap_or_default() })
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.path.trim().is_empty() || self.path.len() > LONGEST_PATH {
+            return Err(Error::invalid("path", "Enter where the value is in the store."));
+        }
+        if self.path.chars().any(char::is_control) {
+            return Err(Error::invalid("path", "A path is one line of text."));
+        }
+        Ok(())
+    }
+
+    /// The connection, if it is a secret store of this team.
+    async fn connection(&self, tx: &WriteTx, team_id: &str) -> Result<connections::Model> {
+        let row = find_in_team(&**tx, team_id, &self.connection_id).await?;
+        if row.kind != ConnectionKind::Secrets {
+            return Err(Error::invalid("connection_id", "This connection is not a secret store."));
+        }
+        Ok(row)
+    }
+
+    /// For the person who approves it.
+    async fn shown(&self, tx: &WriteTx, team_id: &str) -> Result<Value> {
+        let name = self.connection(tx, team_id).await?.name;
+        Ok(json!({ "connection_id": self.connection_id, "connection": name, "path": self.path }))
+    }
+}
+
+/// What it takes to use these stores: a path can lead to everything that the connection may read.
+async fn needs_of(
+    tx: &WriteTx,
+    team_id: &str,
+    stores: impl IntoIterator<Item = FromStore>,
+) -> Result<Vec<(String, Target)>> {
+    let mut needs = Vec::new();
+    for store in stores {
+        let row = store.connection(tx, team_id).await?;
+        needs.push(("connections.read".to_owned(), target_of(&row.team_id, &row.id)));
+    }
+    Ok(needs)
+}
+
+/// What it takes to copy the env vars of these projects, environments and services within a team.
+pub(crate) async fn needs_to_copy(
+    tx: &WriteTx,
+    team_id: &str,
+    scope_ids: &[String],
+) -> Result<Vec<(String, Target)>> {
+    let vars = env_vars::Entity::find()
+        .filter(env_vars::Column::ScopeId.is_in(scope_ids))
+        .filter(env_vars::Column::ConnectionId.is_not_null())
+        .all(&**tx)
+        .await?;
+    let mut ids: Vec<_> = vars.into_iter().filter_map(|var| var.connection_id).collect();
+    ids.sort();
+    ids.dedup();
+    // One that is gone gives nothing away, and the next deploy says so.
+    let need = |id: String| ("connections.read".to_owned(), target_of(team_id, &id));
+    Ok(ids.into_iter().map(need).collect())
+}
 
 /// Where the value of an env var is sealed.
 pub fn place(id: &str) -> String {
@@ -77,6 +162,9 @@ pub struct CreateEnvVar {
     pub value: Secret,
     pub secret: bool,
     pub build_time: bool,
+    /// Where the value is instead. Then `value` is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<FromStore>,
 }
 
 impl CreateEnvVar {
@@ -94,11 +182,25 @@ impl CreateEnvVar {
             value,
             secret: true,
             build_time: true,
+            store: None,
         }
+    }
+
+    /// One whose value is read from a secret store at each deploy.
+    pub fn from_store(
+        scope_type: ScopeType,
+        scope_id: impl Into<String>,
+        name: impl Into<String>,
+        store: FromStore,
+    ) -> Self {
+        Self { store: Some(store), ..Self::new(scope_type, scope_id, name, Secret::from("")) }
     }
 
     pub(crate) fn check(&self) -> Result<()> {
         check_name(&self.name)?;
+        if let Some(store) = &self.store {
+            check_store(store, Some(self.secret), !self.value.expose().is_empty())?;
+        }
         check_value(&self.value)
     }
 }
@@ -117,6 +219,11 @@ impl Action for CreateEnvVar {
         Ok(Target { id: Some(self.id.clone()), ..target })
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let team_id = self.target(tx).await?.team_id;
+        needs_of(tx, &team_id, self.store.clone()).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         self.check()?;
         let there = env_vars::Entity::find()
@@ -128,18 +235,22 @@ impl Action for CreateEnvVar {
         if there.is_some() {
             return Err(Error::conflict(format!("{} is already set here.", self.name)));
         }
-        let after = json!({
+        let mut after = json!({
             "name": self.name,
             "scope_type": self.scope_type,
             "scope_id": self.scope_id,
             "secret": self.secret,
             "build_time": self.build_time,
         });
+        if let Some(store) = &self.store {
+            can_use_stores(tx, self.scope_type, &self.scope_id).await?;
+            after["store"] = store.shown(tx, &self.target(tx).await?.team_id).await?;
+        }
         Ok(Change { after, ..Default::default() })
     }
 
     fn hidden(&self) -> Vec<(&'static str, Secret)> {
-        vec![("value", self.value.clone())]
+        if self.store.is_some() { Vec::new() } else { vec![("value", self.value.clone())] }
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -152,6 +263,8 @@ impl Action for CreateEnvVar {
             value_sealed: Set(sealed.into()),
             secret: Set(self.secret),
             build_time: Set(self.build_time),
+            connection_id: Set(self.store.as_ref().map(|store| store.connection_id.clone())),
+            store_path: Set(self.store.as_ref().map(|store| store.path.clone())),
         };
         env_vars::Entity::insert(row).exec_without_returning(&**tx).await?;
         let undo = Undo::Run {
@@ -168,13 +281,16 @@ pub struct ChangeEnvVar {
     id: String,
     #[serde(with = "maybe_sealed")]
     pub value: Option<Secret>,
+    /// Where the value is from now on, instead of in Podnest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<FromStore>,
     pub secret: Option<bool>,
     pub build_time: Option<bool>,
 }
 
 impl ChangeEnvVar {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), value: None, secret: None, build_time: None }
+        Self { id: id.into(), value: None, store: None, secret: None, build_time: None }
     }
 }
 
@@ -191,12 +307,21 @@ impl Action for ChangeEnvVar {
         target(tx, &self.id).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let team_id = self.target(tx).await?.team_id;
+        needs_of(tx, &team_id, self.store.clone()).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let var = find(tx, &self.id).await?;
+        if let Some(store) = &self.store {
+            check_store(store, self.secret, self.value.is_some())?;
+            can_use_stores(tx, var.scope_type, &var.scope_id).await?;
+        }
         if let Some(value) = &self.value {
             check_value(value)?;
         }
-        let secret = self.secret.unwrap_or(var.secret);
+        let secret = self.store.is_some() || self.secret.unwrap_or(var.secret);
         if var.secret && !secret && self.value.is_none() {
             let message = "A secret value is never shown again. Enter a new value to make it \
                            visible.";
@@ -207,6 +332,11 @@ impl Action for ChangeEnvVar {
         after["build_time"] = json!(self.build_time.unwrap_or(var.build_time));
         if self.value.is_some() {
             after["version"] = json!("new");
+            after.as_object_mut().map(|after| after.remove("store"));
+        }
+        if let Some(store) = &self.store {
+            after["version"] = json!("new");
+            after["store"] = store.shown(tx, &self.target(tx).await?.team_id).await?;
         }
         Ok(Change { before: describe(&var), after, warnings: Vec::new() })
     }
@@ -218,19 +348,25 @@ impl Action for ChangeEnvVar {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let var = find(tx, &self.id).await?;
         let old = open(cx, &var)?;
-        let args = json!({
+        let moves = self.value.is_some() || self.store.is_some();
+        let mut args = json!({
             "id": self.id,
             // Making it secret again must not depend on the value, but the value goes back too.
-            "value": self.value.as_ref().map(|_| old.expose()),
+            "value": old.as_ref().filter(|_| moves).map(Secret::expose),
             "secret": var.secret,
             "build_time": var.build_time,
         });
-        let secret = self.secret.unwrap_or(var.secret);
+        if let Some(store) = FromStore::of(&var).filter(|_| moves) {
+            args["store"] = json!(store);
+        }
+        let secret = self.store.is_some() || self.secret.unwrap_or(var.secret);
         let build_time = self.build_time.unwrap_or(var.build_time);
         let mut row = var.into_active_model();
-        if let Some(value) = &self.value {
-            let sealed = cx.secrets.seal(value.expose().as_bytes(), &place(&self.id))?;
-            row.value_sealed = Set(sealed.into());
+        if moves {
+            let value = self.value.as_ref().map_or("", Secret::expose);
+            row.value_sealed = Set(cx.secrets.seal(value.as_bytes(), &place(&self.id))?.into());
+            row.connection_id = Set(self.store.as_ref().map(|store| store.connection_id.clone()));
+            row.store_path = Set(self.store.as_ref().map(|store| store.path.clone()));
         }
         row.secret = Set(secret);
         row.build_time = Set(build_time);
@@ -264,26 +400,34 @@ impl Action for DeleteEnvVar {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let var = find(tx, &self.id).await?;
-        let args = json!({
+        let value = open(cx, &var)?;
+        let mut args = json!({
             "id": var.id,
             "scope_type": var.scope_type,
             "scope_id": var.scope_id,
             "name": var.name,
-            "value": open(cx, &var)?.expose(),
+            "value": value.as_ref().map_or("", Secret::expose),
             "secret": var.secret,
             "build_time": var.build_time,
         });
+        if let Some(store) = FromStore::of(&var) {
+            args["store"] = json!(store);
+        }
         env_vars::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let undo = Undo::Run { action: CreateEnvVar::NAME, args, expects: Value::Null };
         Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
-/// The value of an env var. Only for `engine` and for sealing it again.
-pub fn open(cx: &Cx, var: &env_vars::Model) -> Result<Secret> {
+/// The value of an env var, or nothing if it is in a secret store: see [`FromStore::of`]. Only for
+/// `engine` and for sealing it again.
+pub fn open(cx: &Cx, var: &env_vars::Model) -> Result<Option<Secret>> {
+    if var.connection_id.is_some() {
+        return Ok(None);
+    }
     let bytes = cx.secrets.open(var.value_sealed.as_str(), &place(&var.id))?;
     let text = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{} is not text", var.id))?;
-    Ok(Secret::from(text))
+    Ok(Some(Secret::from(text)))
 }
 
 async fn find(tx: &WriteTx, id: &str) -> Result<env_vars::Model> {
@@ -301,14 +445,43 @@ async fn target(tx: &WriteTx, id: &str) -> Result<Target> {
 /// a part of the random start of the sealed text.
 fn describe(var: &env_vars::Model) -> Value {
     let version: String = var.value_sealed.as_str().chars().skip(3).take(12).collect();
-    json!({
+    let mut all = json!({
         "name": var.name,
         "scope_type": var.scope_type,
         "scope_id": var.scope_id,
         "version": version,
         "secret": var.secret,
         "build_time": var.build_time,
-    })
+    });
+    // Left out otherwise, because the records from before it do not have it.
+    if let Some(store) = FromStore::of(var) {
+        all["store"] = json!(store);
+    }
+    all
+}
+
+fn check_store(store: &FromStore, secret: Option<bool>, has_value: bool) -> Result<()> {
+    if has_value {
+        return Err(Error::invalid("value", "Enter a value or a place in a store, not both."));
+    }
+    if secret == Some(false) {
+        let message = "A value from a secret store is always secret.";
+        return Err(Error::invalid("secret", message));
+    }
+    store.check()
+}
+
+/// Databases and one-click services do not get their values at a deploy.
+async fn can_use_stores(tx: &WriteTx, scope_type: ScopeType, scope_id: &str) -> Result<()> {
+    if scope_type != ScopeType::Service {
+        return Ok(());
+    }
+    let kind = Found::find_active(&**tx, scope_id).await?.service.kind;
+    if !matches!(kind, ServiceKind::App | ServiceKind::Compose) {
+        let message = "Only apps and Compose projects can have values from a secret store.";
+        return Err(Error::conflict(message));
+    }
+    Ok(())
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -324,7 +497,8 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_value(value: &Secret) -> Result<()> {
+/// Whether a container can get this value.
+pub fn check_value(value: &Secret) -> Result<()> {
     if value.expose().contains('\0') {
         return Err(Error::invalid("value", "The value has a zero byte, which Linux refuses."));
     }

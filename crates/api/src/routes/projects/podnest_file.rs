@@ -317,7 +317,7 @@ async fn write_vars(
         .order_by_asc(env_vars::Column::Name);
     let show = |row: env_vars::Model| {
         let value =
-            if row.secret { None } else { Some(open(&state.cx, &row)?.expose().to_owned()) };
+            if row.secret { None } else { open(&state.cx, &row)?.map(|it| it.expose().to_owned()) };
         Ok(FileVar { name: row.name, value, secret: row.secret, build_time: row.build_time })
     };
     rows.all(db).await?.into_iter().map(show).collect()
