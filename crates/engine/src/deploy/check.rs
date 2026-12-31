@@ -3,16 +3,16 @@
 
 use std::time::Duration;
 
-use futures_util::{TryStreamExt, future::join_all};
+use futures_util::future::join_all;
 use podnest_actions::areas::services::{AppSettings, Reach};
 use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep};
 
 use super::copies;
 use crate::{
     Engine,
-    host::{ContainerState, Host, KILLED},
+    host::{ContainerState, Host, KILLED, logs::newest_lines},
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -199,15 +199,10 @@ pub(crate) async fn explain_crash(
              You can raise the limit in its settings."
         ));
     }
-    let lines = async {
-        let lines: Vec<_> = host.logs(&state.id, 0, false).await?.try_collect().await?;
-        Ok::<_, Error>(lines)
-    };
-    let lines = timeout(Duration::from_secs(5), lines).await;
-    let lines = lines.ok().and_then(Result::ok).unwrap_or_default();
+    let lines = newest_lines(host, &state.id, LAST_LINES).await;
     if !lines.is_empty() {
         reason.push_str(" Its last lines:");
-        for line in &lines[lines.len().saturating_sub(LAST_LINES)..] {
+        for line in &lines {
             reason.push('\n');
             reason.extend(line.text.chars().take(500));
         }
