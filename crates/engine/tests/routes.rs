@@ -104,6 +104,9 @@ impl World {
             &format!("{}-base", world.id),
             "--user",
             &format!("{}:{}", owner.uid(), owner.gid()),
+            "--sysctl",
+            // As in install/server/compose.yml.
+            "net.ipv4.tcp_migrate_req=1",
             "-p",
             "127.0.0.1::80",
             "-p",
@@ -352,6 +355,57 @@ async fn a_hundred_switches_under_load_drop_no_request() {
         })
         .await;
     assert_eq!(seen, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
+}
+
+/// Asks again and again on one connection, and opens a new one only when an answer says so.
+/// Returns how often that was. Fails if the connection just ends.
+async fn visit_on_one_connection(
+    world: &World,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> u32 {
+    let address = ("127.0.0.1", world.port(80));
+    let mut socket = TcpStream::connect(address).await.unwrap();
+    let mut told_to_close = 0;
+    while stop.try_recv().is_err() {
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: site.test\r\n\r\n").await.unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\none") {
+            let size = socket.read_buf(&mut answer).await.unwrap();
+            assert_ne!(size, 0, "the connection ended without a word");
+        }
+        if String::from_utf8_lossy(&answer).to_lowercase().contains("connection: close") {
+            told_to_close += 1;
+            socket = TcpStream::connect(address).await.unwrap();
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    told_to_close
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_site_ends_busy_connections_only_with_an_answer() {
+    let world = world_with("one").await;
+    let old = [world.app("site.test", "prod", "one")];
+    let new = [world.app("site.test", "prod", "one"), site("new.test", page("Hello"))];
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (closed, ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        for sites in [&new[..], &old, &new] {
+            world.caddy.apply(sites, &Tls::Off).await.unwrap();
+        }
+        stop.send(()).unwrap();
+    });
+    assert!(closed >= 3, "only {closed} answers closed the connection");
+
+    // Nothing is closed or waited for when nothing changes, and afterwards.
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (closed, ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        let start = Instant::now();
+        world.caddy.apply(&new, &Tls::Off).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        sleep(Duration::from_millis(500)).await;
+        stop.send(()).unwrap();
+    });
+    assert_eq!(closed, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -733,39 +787,87 @@ async fn nobody_else_can_pretend_to_be_the_tunnel() {
     assert_eq!(answer.headers()["location"], "https://site.test/headers");
 }
 
-/// While the tunnel is away, visitors come directly, and nobody checks what they write.
-#[tokio::test(flavor = "multi_thread")]
-async fn without_its_tunnel_nobody_can_make_up_an_address() {
-    let world = world_with("one").await;
-    let sites = [world.app("site.test", "prod", "one")];
-    world.caddy.apply(&sites, &Tls::TunnelAway(Box::new(Tls::Internal))).await.unwrap();
-
+/// The lines about the visitor that the app gets, asked with HTTPS and headers a visitor made up.
+async fn told_with_https(world: &World, host: &str, more: &[(&str, &str)]) -> Vec<String> {
     let address = ([127, 0, 0, 1], world.port(443)).into();
     let client = Client::builder()
         .no_proxy()
         .danger_accept_invalid_certs(true)
-        .resolve("site.test", address)
+        .resolve(host, address)
         .build()
         .unwrap();
-    let ask = async || {
-        // The certificate is made in the first moments.
-        for _ in 0..50 {
-            let request = client
-                .get(format!("https://site.test:{}/headers", address.port()))
-                .header("Cf-Connecting-Ip", "6.6.6.6")
-                .header("X-Forwarded-For", "6.6.6.6")
-                .header("X-Forwarded-Host", "evil.test");
-            if let Ok(answer) = request.send().await {
-                return answer.text().await.unwrap().to_lowercase();
-            }
-            sleep(Duration::from_millis(200)).await;
+    // The certificate is made in the first moments.
+    for _ in 0..50 {
+        let mut request = client
+            .get(format!("https://{host}:{}/headers", address.port()))
+            .header("X-Forwarded-For", "6.6.6.6")
+            .header("X-Forwarded-Host", "evil.test")
+            .header("X-Forwarded-Proto", "http");
+        for (name, value) in more {
+            request = request.header(*name, *value);
         }
-        panic!("site.test has no certificate");
+        if let Ok(answer) = request.send().await {
+            let told = answer.text().await.unwrap().to_lowercase();
+            assert!(!told.contains("6.6.6.6") && !told.contains("evil.test"), "{told}");
+            assert!(told.contains("x-forwarded-proto: https"), "{told}");
+            return told.lines().map(str::to_owned).collect();
+        }
+        sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{host} has no certificate");
+}
+
+fn address_in<'a>(told: &'a [String], header: &str) -> &'a str {
+    let line = told.iter().find_map(|line| line.strip_prefix(header)?.strip_prefix(": "));
+    line.unwrap_or_else(|| panic!("{header} is missing in {told:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_cloudflare_nobody_can_make_up_an_address() {
+    let world = world_with("one").await;
+    let sites = [world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let told = told_with_https(&world, "site.test", &[("Cf-Connecting-Ip", "6.6.6.6")]).await;
+    let real = address_in(&told, "x-forwarded-for");
+    assert!(real.parse::<std::net::IpAddr>().is_ok(), "{real}");
+    assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+}
+
+/// Everybody can send requests from Cloudflare's addresses, with a program that runs there. Only a
+/// name whose DNS leads to Cloudflare is safe: such a program reaches it through its owner's
+/// account, where Cloudflare writes the address itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
+    let world = world_with("one").await;
+    let sites = [world.app("behind.test", "prod", "one"), world.app("direct.test", "prod", "one")];
+    let visitor = ("Cf-Connecting-Ip", "203.0.113.7");
+    let apply = async |from: &str| {
+        let names = vec!["behind.test".to_owned()];
+        let caddy = world.caddy.clone().with_cloudflare(vec![from.into()], names);
+        caddy.apply(&sites, &Tls::Internal).await.unwrap();
     };
-    let seen = ask().await;
-    assert!(seen.contains("x-forwarded-for: "), "{seen}");
-    assert!(!seen.contains("6.6.6.6") && !seen.contains("evil.test"), "{seen}");
-    assert!(!seen.contains("cf-connecting-ip"), "{seen}");
+
+    // Everybody is Cloudflare here.
+    apply("0.0.0.0/0").await;
+    let told = told_with_https(&world, "behind.test", &[visitor]).await;
+    for header in ["x-forwarded-for", "cf-connecting-ip"] {
+        assert_eq!(address_in(&told, header), visitor.1);
+    }
+    let real = told_with_https(&world, "direct.test", &[visitor]).await;
+    let real = address_in(&real, "x-forwarded-for");
+    assert_ne!(real, visitor.1);
+    // A program at Cloudflare, and a request without the header.
+    let program = [visitor, ("Cf-Worker", "program.example")];
+    for headers in [&program[..], &[]] {
+        let told = told_with_https(&world, "behind.test", headers).await;
+        assert_eq!(address_in(&told, "x-forwarded-for"), real);
+        assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+    }
+
+    // Somebody who found the server's own address.
+    apply("198.51.100.0/24").await;
+    let told = told_with_https(&world, "behind.test", &[visitor]).await;
+    assert_eq!(address_in(&told, "x-forwarded-for"), real);
 }
 
 #[tokio::test(flavor = "multi_thread")]

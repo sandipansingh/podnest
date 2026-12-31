@@ -15,10 +15,14 @@ use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
-use tokio::{net::UnixStream, sync::Mutex, time::timeout};
+use tokio::{
+    net::UnixStream,
+    sync::Mutex,
+    time::{sleep, timeout},
+};
 
 use super::{
-    Site, Tls,
+    Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
     targets,
 };
@@ -37,7 +41,11 @@ pub struct Caddy {
     here: String,
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
+    cloudflare: Option<Cloudflare>,
 }
+
+/// Long enough for the next request on every busy connection.
+const CLOSING_TIME: Duration = Duration::from_secs(1);
 
 /// In seconds.
 const DOCKER_TIMEOUT: u64 = 60;
@@ -51,6 +59,7 @@ impl Caddy {
             docker: None,
             here: String::new(),
             web: None,
+            cloudflare: None,
         }
     }
 
@@ -81,24 +90,55 @@ impl Caddy {
         Self { web: Some(dial), ..self }
     }
 
+    /// Believes what comes from these networks about the visitors of these names. Each name must
+    /// lead to Cloudflare and nowhere else, or others can make up an address there.
+    #[must_use]
+    pub fn with_cloudflare(self, from: Vec<String>, hosts: Vec<String>) -> Self {
+        let cloudflare = (!hosts.is_empty()).then_some(Cloudflare { from, hosts });
+        Self { cloudflare, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
-    /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
-    /// the same millisecond.
+    /// site or header, replaces Caddy's config. Caddy then closes the connections that wait for
+    /// their next HTTP/1.1 request, and drops one that arrives in that moment. So the busy ones are
+    /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
+    /// one lost request in four changes. Downloads, uploads and WebSockets go on.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
-        let places =
-            Places { web: self.web.as_deref().unwrap_or(WEB), here: &self.here, unknown: &unknown };
+        let places = Places {
+            web: self.web.as_deref().unwrap_or(WEB),
+            here: &self.here,
+            unknown: &unknown,
+            cloudflare: self.cloudflare.as_ref(),
+        };
         let config = config(sites, tls, &places)?;
         let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
-        self.load(&config).await?;
+        let current = self.current().await;
+        if current.as_ref() != Some(&config) {
+            if current.is_some_and(|current| targets::can_close(&current)) {
+                targets::close_connections(&docker, &self.container).await?;
+                sleep(CLOSING_TIME).await;
+            }
+            if let Err(error) = self.load(&config).await {
+                targets::keep_connections(&docker, &self.container).await?;
+                return Err(error);
+            }
+        }
         targets::replace(&docker, &self.container, &targets).await
+    }
+
+    /// The config that Caddy has now.
+    async fn current(&self) -> Option<Value> {
+        let ask = Request::get("/config/").header("Host", "localhost").body(Full::default());
+        let answer = timeout(Duration::from_secs(10), self.ask(ask.ok()?)).await.ok()?.ok()?;
+        serde_json::from_slice(&answer).ok()
     }
 
     /// The names it has a certificate for.
@@ -118,20 +158,24 @@ impl Caddy {
     }
 
     async fn post_load(&self, config: String) -> anyhow::Result<()> {
-        let stream = UnixStream::connect(&self.socket).await?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        tokio::spawn(connection);
         let request = Request::post("/load")
             .header("Host", "localhost")
             .header("Content-Type", "application/json")
             .body(Full::new(Bytes::from(config)))?;
+        self.ask(request).await.map(drop)
+    }
+
+    async fn ask(&self, request: Request<Full<Bytes>>) -> anyhow::Result<Bytes> {
+        let stream = UnixStream::connect(&self.socket).await?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(connection);
         let answer = sender.send_request(request).await?;
         let status = answer.status();
+        let body = answer.into_body().collect().await?.to_bytes();
         if status != StatusCode::OK {
-            let body = answer.into_body().collect().await?.to_bytes();
             return Err(anyhow!("{status}: {}", String::from_utf8_lossy(&body).trim()));
         }
-        Ok(())
+        Ok(body)
     }
 
     /// Lets Caddy reach the apps of an environment. Doing it again changes nothing.

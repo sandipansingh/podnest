@@ -216,11 +216,6 @@ impl World {
         config.contains(":443")
     }
 
-    /// Whether Caddy takes out the address that a visitor wrote.
-    fn removes_made_up_addresses(&self) -> bool {
-        self.config().contains(r#""delete":["Cf-Connecting-Ip""#)
-    }
-
     /// What Caddy uses now.
     fn config(&self) -> String {
         let socket = self.dir.path().join("run/admin.sock");
@@ -780,8 +775,7 @@ async fn the_program_starts_and_stops_the_tunnel() {
         assert!(tunnel::status(cx.db.read()).await.unwrap().is_used);
         assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
 
-        // It is lost. The server opens only when the owner allows it, and then apps may still
-        // believe Cloudflare's header.
+        // It is lost. The server opens only when the owner allows it.
         world.edge.refuse(Some(b"one"));
         docker(&["restart", &world.container()]);
         let allow = async |allowed| {
@@ -796,11 +790,9 @@ async fn the_program_starts_and_stops_the_tunnel() {
         allow(true).await;
         assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
         assert!(world.redirects_itself("panel.shop.test"));
-        assert!(world.removes_made_up_addresses());
 
         switch_off(&cx, &team).await;
         finish().await;
-        assert!(!world.removes_made_up_addresses());
         assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), Status::default());
         assert_eq!(world.left(), "");
         assert!(world.redirects_itself("panel.shop.test"));

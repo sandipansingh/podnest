@@ -216,6 +216,17 @@ impl World {
         &self.bench.0
     }
 
+    /// What Caddy uses now.
+    pub fn caddy_config(&self) -> String {
+        let out = Command::new("curl")
+            .args(["-sS", "http://caddy/config/", "-H", "Host;", "--unix-socket"])
+            .arg(self.dir.path().join("run/admin.sock"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
     /// Caddy starts over with the settings it had before any site.
     pub async fn caddy_forgets(&self) {
         let caddy = Caddy::new(self.config.caddy_socket.clone()).with_container(self.caddy());
