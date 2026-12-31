@@ -7,7 +7,7 @@ use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::settings,
-    kinds::ConnectionKind,
+    kinds::{ConnectionKind, ServiceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
     values::Json,
 };
@@ -85,7 +85,12 @@ impl Action for SetLogTargets {
 
     /// Otherwise somebody could read a log elsewhere that they may not read here.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("logs.read".to_owned(), self.target(tx).await?)])
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        let mut needs = vec![("logs.read".to_owned(), found.target())];
+        if found.service.kind == ServiceKind::Database {
+            needs.push(("databases.update".to_owned(), found.target()));
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

@@ -9,6 +9,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, Outcome,
     areas::{
+        domains::CreateDomain,
         projects::CreateProject,
         services::{CreateService, DeleteService},
     },
@@ -230,6 +231,161 @@ async fn what_cannot_work_is_refused_with_its_field() {
             assert!(matches!(&error, Error::Invalid { field: f, .. } if f == field), "{error:?}");
         }
         assert!(all(&cx).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+fn leads(from: &str, to: &str) -> Redirect {
+    Redirect { from: from.into(), to: to.into(), permanent: false }
+}
+
+fn leading(id: &str, redirects: &[(&str, &str)]) -> ChangeSiteRules {
+    let redirects = redirects.iter().map(|(from, to)| leads(from, to)).collect();
+    ChangeSiteRules { redirects: Some(redirects), ..ChangeSiteRules::new(id) }
+}
+
+#[tokio::test]
+async fn redirects_are_saved_as_browsers_send_them_and_go_along_with_a_copy() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (id, to) = (app(&cx, &team, "shop").await, app(&cx, &team, "copy").await);
+        let change = leading(
+            &id,
+            &[
+                (" /old/ ", "/new/"),
+                ("/über uns", "/about?from=old#top"),
+                ("/blog/*", "https://Blog.Shop.com/posts/*"),
+                ("/docs/*", "/help/*"),
+                ("/*", "http://shop.org"),
+            ],
+        );
+        let event = act(&cx, &team.admin, change).await.1;
+        let wanted = [
+            leads("/old", "/new/"),
+            leads("/%C3%BCber%20uns", "/about?from=old#top"),
+            leads("/blog/*", "https://blog.shop.com/posts/*"),
+            leads("/docs/*", "/help/*"),
+            leads("/*", "http://shop.org/"),
+        ];
+        assert_eq!(rules(&cx, &id).await.redirects, wanted);
+
+        let tx = db.begin_write().await.unwrap();
+        copy(&cx, &tx, &id, &to).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(rules(&cx, &to).await.redirects, wanted);
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert_eq!(rules(&cx, &id).await, Rules::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_redirect_that_cannot_work_is_refused() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        let wrong: &[&[(&str, &str)]] = &[
+            &[("", "/a")],
+            &[("old", "/a")],
+            &[("https://shop.com/old", "/a")],
+            &[("/a?b=1", "/b")],
+            &[("/a#b", "/b")],
+            &[("/a*", "/b")],
+            &[("/*/a", "/b")],
+            &[("/a/*/b", "/b")],
+            &[("/a\\b", "/b")],
+            &[("/a\nb", "/b")],
+            &[("//a", "/b")],
+            &[("/a", "")],
+            &[("/a", "b")],
+            // A browser would read these as other sites.
+            &[("/a", "//evil.com")],
+            &[("/a", "/\\evil.com")],
+            &[("/a", "/x/..//evil.com")],
+            &[("/a", "javascript:alert(1)")],
+            &[("/a", "ftp://shop.com/")],
+            &[("/a", "https://")],
+            &[("/a", "https://name:pass@shop.com/")],
+            &[("/a", "https://shop.com/\r\nX: 1")],
+            // The star needs something to stand for, and a place at the end.
+            &[("/a", "/b/*")],
+            &[("/a/*", "/b*")],
+            &[("/a/*", "/b/*?c=1")],
+            &[("/a/*", "https://*.shop.com/")],
+            &[("/a", "/b"), ("/a/", "/c")],
+            // In a circle.
+            &[("/a", "/a")],
+            &[("/a", "/a/")],
+            &[("/a/*", "/a/b")],
+            &[("/a/*", "/a/b/*")],
+            &[("/a", "/b"), ("/b", "/a?x=1")],
+            &[("/b", "/a/b"), ("/a/*", "/*")],
+            &[("/*", "/new")],
+        ];
+        for redirects in wrong {
+            let error = run(&cx, &team.owner, leading(&id, redirects)).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "redirects"),
+                "{redirects:?} {error:?}"
+            );
+        }
+        let many: Vec<_> = (0..=MOST_REDIRECTS).map(|n| (format!("/{n}"), "/x")).collect();
+        let many: Vec<_> = many.iter().map(|(from, to)| (from.as_str(), *to)).collect();
+        run(&cx, &team.owner, leading(&id, &many)).await.unwrap_err();
+        run(&cx, &team.owner, leading(&id, &[(&format!("/{}", "a".repeat(3000)), "/x")]))
+            .await
+            .unwrap_err();
+        assert!(all(&cx).await.unwrap().is_empty());
+        // The first that fits wins, so this one ends.
+        act(&cx, &team.owner, leading(&id, &[("/new", "https://shop.org/"), ("/*", "/new")])).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_redirect_in_a_circle_over_an_own_domain_is_refused() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        act(&cx, &team.owner, CreateDomain::new(&id, "www.shop.com")).await;
+        let circle = leading(&id, &[("/*", "https://www.shop.com/*")]);
+        let said = run(&cx, &team.owner, circle).await.unwrap_err().public_message();
+        assert!(said.contains("circle"), "{said}");
+        act(&cx, &team.owner, leading(&id, &[("/a", "https://www.shop.com/b")])).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_approves_is_told_that_visitors_go_to_another_site() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        let warnings = async |change: ChangeSiteRules| {
+            let tx = cx.db.begin_write().await.unwrap();
+            change.preview(&tx).await.unwrap().warnings
+        };
+        assert!(warnings(leading(&id, &[("/a", "/b")])).await.is_empty());
+        let away = leading(&id, &[("/a", "https://other.com/x"), ("/b", "https://other.com/y")]);
+        assert_eq!(warnings(away).await, ["Some visitors are sent on to other.com."]);
+    })
+    .await;
+}
+
+/// Rows from before redirects existed must neither close the site nor stop an undo.
+#[tokio::test]
+async fn rules_from_an_older_version_still_count() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        act(&cx, &team.admin, locked(&id)).await;
+        let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&id)));
+        let row = row.one(cx.db.read()).await.unwrap().unwrap();
+        let mut value = row.value.unwrap().0;
+        value.as_object_mut().unwrap().remove("redirects").unwrap();
+        assert!(serde_json::from_value::<Shown>(value).unwrap().login.is_some());
+        assert!(Shown::default().describe().get("redirects").is_none());
     })
     .await;
 }

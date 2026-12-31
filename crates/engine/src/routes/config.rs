@@ -284,6 +284,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         handle.push(compress_files());
     }
     let maintenance = site_rules::maintenance(&site.rules);
+    if let (SiteTarget::App { .. } | SiteTarget::Page(_), None) = (&site.to, &maintenance) {
+        handle.extend(site_rules::redirects(&site.rules));
+    }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;
