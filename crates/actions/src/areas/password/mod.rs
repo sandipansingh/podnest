@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::{members, sessions, teams, users},
+    entities::{linked_accounts, members, passkeys, sessions, teams, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter, QueryOrder,
@@ -14,6 +14,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::sign_in_with::works;
 use crate::{Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, register_action};
 
 /// The account of a person, as what a change is about. The record goes to their first team.
@@ -59,6 +60,19 @@ pub async fn strict_teams(db: &impl ConnectionTrait, user_id: &str) -> Result<Ve
         own.any(|member| member.role_id == ROLE_OWNER && member.project_id.is_none())
     };
     Ok(strict.into_iter().filter(|team| !owns(team)).map(|team| team.id).collect())
+}
+
+/// How many ways the person has to sign in now, so that nobody removes the last one.
+pub async fn ways_in(tx: &WriteTx, user_id: &str) -> Result<usize> {
+    let password = find_user(tx, user_id).await?.password_hash.is_some();
+    let passkeys = passkeys::Entity::find().filter(passkeys::Column::UserId.eq(user_id));
+    let mut ways = usize::from(password) + passkeys.all(&**tx).await?.len();
+    let linked =
+        linked_accounts::Entity::find().filter(linked_accounts::Column::UserId.eq(user_id));
+    for account in linked.all(&**tx).await? {
+        ways += usize::from(works(&**tx, &account).await?);
+    }
+    Ok(ways)
 }
 
 #[derive(Debug, Serialize)]

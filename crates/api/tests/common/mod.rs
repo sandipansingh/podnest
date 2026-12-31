@@ -25,6 +25,9 @@ pub struct Web {
 pub struct Reply {
     pub status: u16,
     pub cookie: Option<String>,
+    pub cookies: Vec<String>,
+    /// Where a redirect goes.
+    pub location: String,
     pub text: String,
 }
 
@@ -116,11 +119,15 @@ impl Web {
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
         let answer = self.router.clone().oneshot(request).await.unwrap();
-        let cookie = answer.headers().get("set-cookie");
-        let cookie = cookie.map(|cookie| cookie.to_str().unwrap().to_owned());
+        let all = |name| {
+            let values = answer.headers().get_all(name).iter();
+            values.map(|value| value.to_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let (cookies, location) = (all("set-cookie"), all("location").concat());
+        let cookie = cookies.first().cloned();
         let status = answer.status().as_u16();
         let body = answer.into_body().collect().await.unwrap().to_bytes();
-        Reply { status, cookie, text: String::from_utf8(body.to_vec()).unwrap() }
+        Reply { status, cookie, cookies, location, text: String::from_utf8(body.to_vec()).unwrap() }
     }
 
     /// `line` is like `GET /projects`. Null sends no body.

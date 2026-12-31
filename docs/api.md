@@ -46,8 +46,8 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
-| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check` and `/sign-in/invite` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
@@ -62,7 +62,7 @@ saved and deleted with `?path=`.
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.
@@ -83,8 +83,32 @@ browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
   `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
-- **Only company login:** if a team allows nothing else, its people cannot sign in with a password or
-  a passkey. Owners of that team still can, so that they can repair a company login that is broken.
+- **Google, GitHub and others:** `GET /sign-in/providers` gives the buttons to show. Send the browser
+  to `/sign-in/with/{provider}/start`. It comes back signed in at `/`. If a two-factor code is
+  needed, it comes back at `/sign-in#ticket=…`, and the ticket goes to `POST /sign-in/two-factor`.
+  Otherwise it comes back at `/sign-in?problem=…`:
+
+  | `problem` | What happened |
+  |---|---|
+  | `off` | Nobody can sign in with this provider here |
+  | `unavailable` | The provider cannot be reached, or its settings are wrong |
+  | `too_many` | Too many tries |
+  | `expired` | It took too long, was used already or began in another browser |
+  | `refused` | The person or the provider said no |
+  | `unknown` | No person here has connected this account |
+  | `taken` | The account belongs to another person here |
+  | `company_login_needed` | The person's team allows only company login |
+
+- **Connecting such an account:** `POST /me/linked-accounts` with `{"provider": "google"}` gives a
+  `url` to send the browser to. It needs a sign-in from the last 10 minutes. An email is never
+  enough to connect an account, also not one that the provider has checked.
+- **Setting the providers up:** `PUT /sign-in-providers/{provider}` needs every right in the first
+  team. `GET /providers` names the settings of each. `GET /sign-in-providers` also gives the
+  `callback_url` to register at the provider. If anything but the secret changes, people have to
+  connect their accounts again.
+- **Only company login:** if a team allows nothing else, its people cannot sign in with a password, a
+  passkey or an account at one of these providers. Owners of that team still can, so that they can
+  repair a company login that is broken.
 
 ## Permissions
 
