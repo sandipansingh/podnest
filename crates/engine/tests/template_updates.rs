@@ -3,7 +3,7 @@
 
 mod world;
 
-use std::time::Duration;
+use std::{process::Command, time::Duration};
 
 use podnest_actions::{
     LOCAL_SERVER,
@@ -537,7 +537,9 @@ fn a_copy_without_enough_memory_says_so() {
         let world = World::new().await;
         let blog = with_much_data(&world).await;
         let end = "until killall -9 cp 2>/dev/null; do :; done";
-        docker(&["exec", &format!("copy-{}", blog.id), "sh", "-c", end]);
+        // The container ends with it and can take this command along, so its result says nothing.
+        let copy = format!("copy-{}", blog.id);
+        Command::new("docker").args(["exec", &copy, "sh", "-c", end]).output().unwrap();
         world.finish().await;
         let last = blog.last().await;
         assert_eq!(last.state, DeployState::Failed);

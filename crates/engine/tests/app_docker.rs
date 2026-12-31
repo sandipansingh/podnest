@@ -33,9 +33,10 @@ use podnest_engine::repair::repair;
 use serde_json::json;
 use world::{World, docker, run, runs};
 
-/// Its website is on $PORT. It also answers on 7000, and on 7001 over UDP.
+/// Its website is on $PORT. It also answers on 7000, and on 7001 over UDP. There busybox's `nc -k`
+/// would answer only the first one who asks, so it starts again each time.
 const GAME: &str = "FROM busybox:1.37\nCOPY . /app\nCMD nc -lk -p 7000 -e cat /app/www/index.html & \
-                    nc -u -lk -p 7001 -e cat /app/www/index.html & \
+                    while :; do nc -u -l -p 7001 -e cat /app/www/index.html; done & \
                     exec httpd -f -p $PORT -h /app/www\n";
 
 fn free_port() -> u16 {
