@@ -1285,6 +1285,7 @@
         "description": "How a database is",
         "enum": [
           "starting",
+          "downloading",
           "running",
           "stopped",
           "failed"

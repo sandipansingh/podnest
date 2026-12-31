@@ -36,7 +36,7 @@ use crate::{
 };
 
 use overview::shows_password;
-pub use overview::{Kind, Overview, State, kinds, overviews};
+pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::SetPassword;
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
