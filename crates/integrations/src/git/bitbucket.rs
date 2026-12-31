@@ -48,7 +48,10 @@ inventory::submit! {
             .optional(),
         ],
         open: |settings| {
-            Ok(Box::new(Bitbucket::new(settings, "https://api.bitbucket.org/2.0")?))
+            // Only set in tests, like in `new`.
+            let stand_in = settings.get("url").map(|url| format!("{}/2.0", url.expose()));
+            let api = stand_in.as_deref().unwrap_or("https://api.bitbucket.org/2.0");
+            Ok(Box::new(Bitbucket::new(settings, api)?))
         },
     }
 }
@@ -56,6 +59,7 @@ inventory::submit! {
 struct Bitbucket {
     http: Http,
     api: Url,
+    web: Url,
     email: Secret,
     token: Secret,
     hook_secret: Option<Secret>,
@@ -221,7 +225,14 @@ fn parts(repo: &str) -> Result<(&str, &str)> {
 
 impl Bitbucket {
     fn new(settings: Settings, api: &str) -> Result<Self> {
+        // Not a field, because there is only one Bitbucket Cloud. Tests use it for a stand-in.
+        let web = if settings.contains_key("url") {
+            settings.url("url")?
+        } else {
+            Url::parse("https://bitbucket.org").map_err(|e| Error::Internal(e.into()))?
+        };
         Ok(Self {
+            web,
             http: Http::new("Bitbucket", &settings)?,
             api: Url::parse(api).map_err(|error| Error::Internal(error.into()))?,
             email: settings.need("email")?,
@@ -314,8 +325,7 @@ impl GitHost for Bitbucket {
     async fn clone_url(&self, repo: &str) -> Result<Secret> {
         let (workspace, name) = parts(repo)?;
         let name = format!("{name}.git");
-        let base = Url::parse("https://bitbucket.org").map_err(|e| Error::Internal(e.into()))?;
-        let mut url = join(&base, [workspace, name.as_str()])?;
+        let mut url = join(&self.web, [workspace, name.as_str()])?;
         set_login(&mut url, "x-bitbucket-api-token-auth", &self.token)?;
         Ok(Secret::from(String::from(url)))
     }

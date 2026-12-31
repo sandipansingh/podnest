@@ -3,7 +3,15 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 
 use common::Web;
-use podnest_actions::{Actor, ActorKind, Outcome, areas::doctor::FixProblem, run, testing::Team};
+use podnest_actions::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        doctor::FixProblem,
+        servers::{OFFLINE, ONLINE, WAITING},
+    },
+    run,
+    testing::Team,
+};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{api_keys, jobs, servers},
@@ -135,16 +143,16 @@ async fn the_doctor_finds_what_is_wrong_and_says_what_to_do() {
         assert_eq!(finding(&web, &owner, "jobs").await["ok"], false);
 
         assert_eq!(finding(&web, &owner, "servers").await["ok"], true);
-        let tx = db.begin_write().await.unwrap();
-        let mut server = servers::Entity::find_by_id("srv_local")
-            .one(&*tx)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
-        server.status = Set("unreachable".to_owned());
-        server.update(&*tx).await.unwrap();
-        tx.commit().await.unwrap();
+        // One that was just added has not been tried yet.
+        for (status, ok) in [(ONLINE, true), (WAITING, true), (OFFLINE, false)] {
+            let tx = db.begin_write().await.unwrap();
+            let server = servers::Entity::find_by_id("srv_local").one(&*tx).await.unwrap();
+            let mut server = server.unwrap().into_active_model();
+            server.status = Set(status.to_owned());
+            server.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(finding(&web, &owner, "servers").await["ok"], ok, "{status}");
+        }
         let lost = finding(&web, &owner, "servers").await;
         assert!(lost["message"].as_str().unwrap().contains("This server"), "{lost}");
     })

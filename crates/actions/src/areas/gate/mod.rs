@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, areas::services::Found, register_action,
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
+    areas::{previews::open_copies, services::Found},
+    register_action,
 };
 
 /// The name of the job's handler in `engine`, which builds the routes again from the database. The
@@ -119,6 +121,12 @@ impl Action for SetLoginGate {
             expects: json!({ "login_gate": self.on }),
         };
         save(tx, &self.service_id, self.on).await?;
+        if self.on {
+            // They show the same app. Off is up to a person, for each of them.
+            for copy in open_copies(&**tx, &self.service_id).await? {
+                save(tx, &copy, true).await?;
+            }
+        }
         let job = NewJob {
             kind: JobKind::Update,
             payload: json!({ "handler": APPLY, "service_id": self.service_id }),

@@ -5,6 +5,9 @@ use http::HeaderMap;
 use podnest_core::{Result, Secret};
 
 automod::dir!("src/git");
+
+pub use github::{NewApp, finish_app};
+
 crate::integration!(Git, GitHost);
 
 #[async_trait]
