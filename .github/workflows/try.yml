@@ -1,0 +1,33 @@
+name: try builds on GitHub
+
+on:
+  push:
+    branches: [claude/project-thread-rmoudh]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test -p podnest-integrations --lib --no-run
+      # The token lasts only minutes, so it comes after the slow part.
+      - run: |
+          TRY_TOKEN="$(curl -fsS -H "authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://podnest.test/api/v1/hooks/build/dep_1" | jq -r .value)"
+          export TRY_TOKEN
+          cargo test -p podnest-integrations --lib the_real_github -- --ignored --nocapture
+      - run: scripts/test.sh -p podnest-engine --lib github_builds
+        if: ${{ !cancelled() }}
+      - run: scripts/test.sh -p podnest-engine --test github_builds -- --include-ignored
+        if: ${{ !cancelled() }}
