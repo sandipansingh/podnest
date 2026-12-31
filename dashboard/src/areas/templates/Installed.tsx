@@ -51,7 +51,7 @@ export default function Installed() {
 type Props = { service: Service; project: Project; newest: Deploy | undefined }
 
 /** Tabs of apps that work for these services too. The others below are made for them. */
-const SHARED = ['domains', 'scheduled-jobs', 'rules', 'files', 'terminal', 'backups']
+const SHARED = ['domains', 'usage', 'scheduled-jobs', 'rules', 'files', 'terminal', 'backups']
 
 const shared = appTabs.filter(({ path }) => SHARED.includes(path))
 const TABS = [

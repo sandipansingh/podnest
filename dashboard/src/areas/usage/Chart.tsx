@@ -1,25 +1,33 @@
 import { useState } from 'react'
-import type { ServerUsage } from '../../api/schema'
+import type { UsageHistory } from '../../api/schema'
 import { type Kind, KINDS, lineOf, piecesOf, type Point } from './usage'
 
 const WIDTH = 1000
 const HEIGHT = 200
 const LINES = [0, 0.25, 0.5, 0.75, 1]
 
-const clock = (at: number) =>
-  new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+/** The time, and the day too if the chart is longer than one. */
+const clockFor = (days: boolean) => (at: number) =>
+  new Date(at).toLocaleString(undefined, {
+    ...(days && { day: 'numeric', month: 'short' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
-/** One line over time. A person points at it, or uses the arrow keys, to read a minute. */
-export function Chart({ samples, kind }: { samples: ServerUsage[]; kind: Kind }) {
+/** One line over time. A person points at it, or uses the arrow keys, to read one step. */
+export function Chart({ history, kind }: { history: UsageHistory; kind: Kind }) {
   const [at, setAt] = useState<number>()
   const { title, word } = KINDS[kind]
-  const { points, top } = lineOf(samples, kind)
+  const { points, top } = lineOf(history, kind)
   const [first, last] = [points[0], points.at(-1)]
   if (!first || !last) return null
+  const clock = clockFor(last.at - first.at > 20 * 60 * 60_000)
   const length = Math.max(1, last.at - first.at)
   const x = (point: Point) => ((point.at - first.at) / length) * WIDTH
   const y = (point: Point) => HEIGHT - Math.min(1, point.count / top) * HEIGHT
-  const highest = points.reduce((a, b) => (b.count > a.count ? b : a))
+  const highest = points.reduce((a, b) => (b.highest > a.highest ? b : a))
+  // The line shows averages, so the highest minute can be above it.
+  const perMinute = history.step_ms > 60_000 && (kind === 'cpu' || kind === 'memory')
   const shown = at === undefined ? undefined : points[Math.min(at, points.length - 1)]
   const near = (part: number) => {
     const wanted = first.at + part * length
@@ -59,7 +67,7 @@ export function Chart({ samples, kind }: { samples: ServerUsage[]; kind: Kind })
                 className="stroke-line"
               />
             ))}
-            {piecesOf(points).map((piece) => {
+            {piecesOf(points, history.step_ms).map((piece) => {
               const line = piece.map((point) => `${x(point)},${y(point)}`).join(' L')
               const [start, end] = [piece[0], piece.at(-1)]
               return (
@@ -71,7 +79,7 @@ export function Chart({ samples, kind }: { samples: ServerUsage[]; kind: Kind })
                       className="fill-text/10"
                     />
                     <path
-                      // A single minute is drawn as a dot, by the round end of its line.
+                      // A single step is drawn as a dot, by the round end of its line.
                       d={`M${line} L${x(end)},${y(end)}`}
                       fill="none"
                       strokeWidth={2}
@@ -85,7 +93,15 @@ export function Chart({ samples, kind }: { samples: ServerUsage[]; kind: Kind })
               )
             })}
           </svg>
-          {shown && <Mark x={x(shown) / WIDTH} y={y(shown) / HEIGHT} point={shown} word={word} />}
+          {shown && (
+            <Mark
+              x={x(shown) / WIDTH}
+              y={y(shown) / HEIGHT}
+              point={shown}
+              word={word}
+              clock={clock}
+            />
+          )}
           <input
             type="range"
             aria-label={`${title} over time`}
@@ -110,16 +126,23 @@ export function Chart({ samples, kind }: { samples: ServerUsage[]; kind: Kind })
           {clock(first.at)} to {clock(last.at)}
         </span>
         <span>
-          Highest: <span className="text-text">{word(highest.count)}</span> at {clock(highest.at)}
+          {perMinute ? 'Busiest minute' : 'Highest'}:{' '}
+          <span className="text-text">{word(highest.highest)}</span> at {clock(highest.at)}
         </span>
       </figcaption>
     </figure>
   )
 }
 
-type MarkProps = { x: number; y: number; point: Point; word: (count: number) => string }
+type MarkProps = {
+  x: number
+  y: number
+  point: Point
+  word: (count: number) => string
+  clock: (at: number) => string
+}
 
-function Mark({ x, y, point, word }: MarkProps) {
+function Mark({ x, y, point, word, clock }: MarkProps) {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <span className="absolute inset-y-0 w-px bg-line-strong" style={{ left: `${x * 100}%` }} />
