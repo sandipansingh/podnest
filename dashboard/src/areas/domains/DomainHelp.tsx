@@ -67,30 +67,51 @@ function SetRecord({ domain, record }: { domain: Domain; record: DnsRecord | und
         <p>Set this where you manage the DNS of {domain.host}:</p>
         <Copy text={domain.dns_record} label="the record" />
       </>
-    ) : (
+    ) : domain.proof_record ? null : (
       <p>
         The DNS of {domain.host} must lead to this server. Add an A record with the server&apos;s
         public IP address where you manage the domain.
       </p>
     )
   }
-  const [short, full] = recordNames(record.name)
   return (
     <>
       <p>Add this record where you manage the DNS of {domain.host}, often where you bought it:</p>
-      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-2">
-        <Part name="Type">
-          <code className="font-mono">{record.type}</code>
-        </Part>
-        <Part name="Name">
-          <Copy text={short} label="the name" />
-          <span className="text-muted">Some providers want the full name: {full}</span>
-        </Part>
-        <Part name="Value">
-          <Copy text={record.value} label="the value" />
-        </Part>
-      </dl>
+      <RecordParts record={record} />
     </>
+  )
+}
+
+/** On an install with several teams, a name belongs to the team that proves it with a record. */
+export function ProofRecord({ host, text }: { host: string; text: string }) {
+  const record = readRecord(text)
+  return (
+    <div className="flex flex-col gap-4 border-t border-line pt-4">
+      <p>
+        Prove that {host} is yours. Add this record where you manage its DNS, besides any other
+        record it needs:
+      </p>
+      {record ? <RecordParts record={record} /> : <Copy text={text} label="the record" />}
+    </div>
+  )
+}
+
+function RecordParts({ record }: { record: DnsRecord }) {
+  const [short, full] = recordNames(record.name)
+  const of = `of the ${record.type} record`
+  return (
+    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-2">
+      <Part name="Type">
+        <code className="font-mono">{record.type}</code>
+      </Part>
+      <Part name="Name">
+        <Copy text={short} label={`the name ${of}`} />
+        <span className="text-muted">Some providers want the full name: {full}</span>
+      </Part>
+      <Part name="Value">
+        <Copy text={record.value} label={`the value ${of}`} />
+      </Part>
+    </dl>
   )
 }
 
