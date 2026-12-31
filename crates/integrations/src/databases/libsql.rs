@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Result, Secret};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -51,11 +51,12 @@ rm -rf podnest-restore
 exec docker-entrypoint.sh /bin/sqld
 "#;
 
-/// Sends one request to the server, with the arguments address, token, method, path and body. The
-/// image has no curl. It prints the answer, and fails unless the server said 200.
+/// Sends one request to the server, with the arguments address, method, path and body, and the
+/// token from `PODNEST_TOKEN`. The image has no curl. It prints the answer, and fails unless the server said 200.
 const REQUEST: &str = r#"
 use IO::Socket::INET;
-my ($address, $token, $method, $path, $body) = @ARGV;
+my ($address, $method, $path, $body) = @ARGV;
+my $token = $ENV{PODNEST_TOKEN} // "none";
 $body //= "";
 my $server = IO::Socket::INET->new(PeerAddr => $address) or die "The database does not answer.\n";
 binmode $server;
@@ -78,19 +79,19 @@ close STDOUT or die "The answer could not be written.\n";
 die "The copy is not whole.\n" if $path eq "/dump" && $last ne "COMMIT;\n";
 "#;
 
-/// The arguments are the request's program and the token. A restored copy that waits for the next
+/// The argument is the request's program. A restored copy that waits for the next
 /// start counts as not ready.
 const READY: &str = r#"
 [ ! -d /var/lib/sqld/podnest-restore/ready ] || exit 1
-exec perl -e "$1" "$(hostname):8080" "$2" POST /v2/pipeline \
+exec perl -e "$1" "$(hostname):8080" POST /v2/pipeline \
     '{"requests":[{"type":"execute","stmt":{"sql":"SELECT 1"}},{"type":"close"}]}' > /dev/null
 "#;
 
-/// The arguments are the request's program and the token.
-const DUMP: &str = r#"exec perl -e "$1" 127.0.0.1:8080 "$2" GET /dump"#;
+/// The argument is the request's program.
+const DUMP: &str = r#"exec perl -e "$1" 127.0.0.1:8080 GET /dump"#;
 
 /// Reads every row, and throws the result away.
-const CHECK: &str = r#"exec perl -e "$1" 127.0.0.1:8080 "$2" GET /dump > /dev/null"#;
+const CHECK: &str = r#"exec perl -e "$1" 127.0.0.1:8080 GET /dump > /dev/null"#;
 
 /// Loads the copy into a new database with a second server, which only this container can reach.
 /// That takes memory, about twice the size of the copy. The old data is not touched until that
@@ -119,7 +120,7 @@ exec gosu sqld bash -c '
         kill -0 $server 2> /dev/null || { tail -n 5 log >&2; exit 1; }
         sleep 0.1
     done
-    perl -e "$1" 127.0.0.1:19090 none POST /v1/namespaces/default/create \
+    perl -e "$1" 127.0.0.1:19090 POST /v1/namespaces/default/create \
         "{\"dump_url\":\"file:$folder/dump.sql\"}" > /dev/null || {
         kill -0 $server 2> /dev/null ||
             echo "Loading the copy needs more memory than the database may use." >&2
@@ -154,6 +155,11 @@ fn token(db: &DbSpec) -> String {
 
 fn script(script: &str, args: &[&str]) -> Vec<String> {
     ["sh", "-c", script, "podnest"].iter().chain(args).map(|&arg| arg.to_owned()).collect()
+}
+
+/// A script that sends requests with the token.
+fn request(body: &str, db: &DbSpec) -> ContainerCommand {
+    ContainerCommand::new(script(body, &[REQUEST])).env("PODNEST_TOKEN", token(db))
 }
 
 impl DatabaseEngine for LibSql {
@@ -197,25 +203,25 @@ impl DatabaseEngine for LibSql {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
-        script(READY, &[REQUEST, &token(db)])
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
+        request(READY, db)
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
-        script(DUMP, &[REQUEST, &token(db)])
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
+        request(DUMP, db)
     }
 
-    fn restore(&self, _: &DbSpec) -> Vec<String> {
-        script(RESTORE, &[REQUEST])
+    fn restore(&self, _: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new(script(RESTORE, &[REQUEST]))
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
-        script(CHECK, &[REQUEST, &token(db)])
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
+        request(CHECK, db)
     }
 
     /// Nothing in the running database changes: the next start reads the new key.
-    fn set_password(&self, _: &DbSpec, _: &Secret) -> Vec<String> {
-        vec!["true".into()]
+    fn set_password(&self, _: &DbSpec, _: &Secret) -> ContainerCommand {
+        ContainerCommand::new(["true"])
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -292,10 +298,14 @@ mod tests {
             panic!("it did not start:\n{}\n{}", text(&out.stdout), text(&out.stderr));
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.0])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.0)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -306,7 +316,7 @@ mod tests {
             child.wait_with_output().unwrap()
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout
@@ -320,8 +330,10 @@ mod tests {
                 {"type": "execute", "stmt": {"sql": sql}},
                 {"type": "close"},
             ]});
-            let script = r#"exec perl -e "$1" "$(hostname -i):8080" "$2" POST /v2/pipeline "$3""#;
-            let command = super::script(script, &[REQUEST, &token, &body.to_string()]);
+            let script = r#"exec perl -e "$1" "$(hostname -i):8080" POST /v2/pipeline "$2""#;
+            let command =
+                ContainerCommand::new(super::script(script, &[REQUEST, &body.to_string()]))
+                    .env("PODNEST_TOKEN", &*token);
             let out = self.run(&command, b"");
             if !out.status.success() {
                 return Err(text(&out.stderr));

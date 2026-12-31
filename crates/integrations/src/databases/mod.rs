@@ -1,6 +1,6 @@
 //! Database programs that Podnest can run for an app.
 
-use podnest_core::{ContainerSpec, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Result, Secret};
 
 automod::dir!("src/databases");
 crate::integration!(Databases, DatabaseEngine);
@@ -37,21 +37,21 @@ pub trait DatabaseEngine: Send + Sync {
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec>;
 
     /// Works once the database accepts connections over the network, and not before.
-    fn ready(&self, db: &DbSpec) -> Vec<String>;
+    fn ready(&self, db: &DbSpec) -> ContainerCommand;
 
     /// Writes a full copy to its standard output while the database stays in use.
-    fn dump(&self, db: &DbSpec) -> Vec<String>;
+    fn dump(&self, db: &DbSpec) -> ContainerCommand;
 
     /// Reads such a copy from its standard input. Afterwards the database holds exactly what the
     /// copy holds, and nothing newer. If the copy is damaged, the old data stays. The container may
     /// restart while this runs, so check `ready` again afterwards.
-    fn restore(&self, db: &DbSpec) -> Vec<String>;
+    fn restore(&self, db: &DbSpec) -> ContainerCommand;
 
     /// Works only if all data can be read. Run on a restored copy to prove that a backup is good.
-    fn check(&self, db: &DbSpec) -> Vec<String>;
+    fn check(&self, db: &DbSpec) -> ContainerCommand;
 
     /// Changes the password from `db.password` to `new`.
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String>;
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand;
 
     /// The address for apps in the same environment, with the password in it.
     fn url(&self, db: &DbSpec) -> Secret;
@@ -100,5 +100,52 @@ pub(crate) fn sample(version: &str) -> DbSpec {
         memory_mb: 512,
         cpu_milli: None,
         tls: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers;
+
+    /// Everyone on the server can read the arguments of a program.
+    #[test]
+    fn no_secret_is_in_the_arguments_of_any_kind() {
+        for kind in providers::<dyn DatabaseEngine>() {
+            let engine = (kind.open)(Default::default()).unwrap();
+            let db = sample(engine.versions()[0]);
+            let new = Secret::from("n'e\"w\\ $1&password");
+            let changed = DbSpec { password: new.clone(), ..db.clone() };
+            let mut secrets = vec![db.password.clone(), new.clone()];
+            for db in [&db, &changed] {
+                // The password as it is in the address, or the token there.
+                let url = url::Url::parse(engine.url(db).expose()).unwrap();
+                secrets.extend(url.password().map(Secret::from));
+                let token = url.query_pairs().find(|(name, _)| name == "authToken");
+                secrets.extend(token.map(|(_, token)| Secret::from(&*token)));
+            }
+            let commands = [
+                (
+                    "start",
+                    ContainerCommand::new(
+                        engine.container(&db).unwrap().command.unwrap_or_default(),
+                    ),
+                ),
+                ("ready", engine.ready(&db)),
+                ("dump", engine.dump(&db)),
+                ("restore", engine.restore(&db)),
+                ("check", engine.check(&db)),
+                ("set_password", engine.set_password(&db, &new)),
+            ];
+            for (name, command) in commands {
+                let all = command.args.join("\n");
+                for secret in &secrets {
+                    // Some programs want the quotes doubled.
+                    for text in [secret.expose().to_owned(), secret.expose().replace('\'', "''")] {
+                        assert!(!all.contains(&text), "{} shows a secret: {name}", kind.id);
+                    }
+                }
+            }
+        }
     }
 }

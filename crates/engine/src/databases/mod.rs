@@ -358,7 +358,7 @@ impl Databases {
             let before = *before.get_or_insert(state.restarts);
             // It may stop between the two questions, so an error here only means "not yet".
             for ready in ready.iter().filter(|_| state.running) {
-                if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
+                if self.host.exec_with(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
                     return Ok(());
                 }
             }
@@ -403,12 +403,12 @@ impl Databases {
         let next = self.unseal(sealed.as_ref(), &place)?;
 
         let command = open.engine.set_password(&open.spec, &next);
-        let first = self.host.exec(&open.spec.name, &command).await?;
+        let first = self.host.exec_with(&open.spec.name, &command).await?;
         if first.exit_code != 0 {
             // If engine was killed right after this step, the database has the new one already.
             let old = std::mem::replace(&mut open.spec.password, next.clone());
             let command = open.engine.set_password(&open.spec, &next);
-            let second = self.host.exec(&open.spec.name, &command).await?;
+            let second = self.host.exec_with(&open.spec.name, &command).await?;
             if second.exit_code != 0 {
                 let reason = without(&String::from_utf8_lossy(&first.err), &[&old, &next]);
                 return Err(Error::conflict(format!(

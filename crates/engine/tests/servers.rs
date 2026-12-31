@@ -19,7 +19,7 @@ use podnest_actions::{
     run,
     testing::Team,
 };
-use podnest_core::{ContainerSpec, Error, Mount, Secret, new_id};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Secret, new_id};
 use podnest_db::{
     Db,
     entities::{alerts, servers},
@@ -425,6 +425,14 @@ async fn data_streams_in_and_out_of_a_container() {
     let mut back = Vec::new();
     read.read_to_end(&mut back).await.unwrap();
     assert!(back == dump, "{} bytes came back", back.len());
+
+    let command = ContainerCommand::new(sh(r#"printf '%s ' "$KEY"; cat"#)).env("KEY", "o'n\"e $1");
+    assert_eq!(host.exec_with(&id, &command).await.unwrap().out, b"o'n\"e $1 ");
+    let input = Box::pin(std::io::Cursor::new(b"two".to_vec()));
+    let mut read = host.exec_stream_with(&id, &command, Some(input)).await.unwrap();
+    let mut both = String::new();
+    read.read_to_string(&mut both).await.unwrap();
+    assert_eq!(both, "o'n\"e $1 two");
 
     host.remove(&id).await.unwrap();
     host.remove_volume(&volume).await.unwrap();

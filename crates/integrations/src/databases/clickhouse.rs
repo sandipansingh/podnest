@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec};
@@ -53,7 +53,8 @@ XML
     };
 }
 
-/// Runs as root before the image's own start. Its own settings switch off the logs that ClickHouse
+/// Runs as root before the image's own start. It creates the database itself, because the image would
+/// put the password in the arguments of a program at every start. Its own settings switch off the logs that ClickHouse
 /// writes about itself all the time, which fill the disk of a small server.
 const START: &str = concat!(
     "set -e\n",
@@ -94,17 +95,20 @@ cat > "$own/config.d/podnest.xml" <<XML
 XML
 
 write_user "$CLICKHOUSE_USER" "$CLICKHOUSE_PASSWORD"
+cat > /docker-entrypoint-initdb.d/podnest.sh <<'SH'
+clickhouse-client --host 127.0.0.1 -q "CREATE DATABASE IF NOT EXISTS \`$PODNEST_DATABASE\`"
+SH
 exec /entrypoint.sh
 "#
 );
 
-/// Every other command logs in with the name and password from `"$1"` and `"$2"`, and works on the
-/// database `"$3"`.
+/// Every other command logs in with the name from `"$1"` and the password from
+/// `CLICKHOUSE_PASSWORD`, and works on the database `"$2"`.
 macro_rules! login {
     () => {
         r#"set -e
-export CLICKHOUSE_USER="$1" CLICKHOUSE_PASSWORD="$2"
-database=$3
+export CLICKHOUSE_USER="$1"
+database=$2
 # A person's database may be large, or have a dictionary that reads one of its tables. Neither may
 # stop a restore.
 sql() {
@@ -187,9 +191,9 @@ const SET_PASSWORD: &str = concat!(
     write_user!(),
     r#"
 sql -q 'SELECT 1' > /dev/null
-write_user "$1" "$4"
+write_user "$1" "$PODNEST_NEW_PASSWORD"
 for attempt in $(seq 60); do
-    if CLICKHOUSE_PASSWORD="$4" sql -q 'SELECT 1' > /dev/null 2>&1; then exit 0; fi
+    if CLICKHOUSE_PASSWORD="$PODNEST_NEW_PASSWORD" sql -q 'SELECT 1' > /dev/null 2>&1; then exit 0; fi
     sleep 0.5
 done
 echo 'ClickHouse did not read the new password.' >&2
@@ -197,10 +201,9 @@ exit 1
 "#
 );
 
-fn script(script: &str, db: &DbSpec) -> Vec<String> {
-    ["sh", "-c", script, "clickhouse", &db.username, db.password.expose(), &db.database]
-        .map(String::from)
-        .into()
+fn script(script: &str, db: &DbSpec) -> ContainerCommand {
+    ContainerCommand::new(["sh", "-c", script, "clickhouse", &db.username, &db.database])
+        .env("CLICKHOUSE_PASSWORD", db.password.clone())
 }
 
 impl DatabaseEngine for ClickHouse {
@@ -233,8 +236,7 @@ impl DatabaseEngine for ClickHouse {
         let mut env = BTreeMap::from([
             ("CLICKHOUSE_USER".into(), Secret::from(&*db.username)),
             ("CLICKHOUSE_PASSWORD".into(), db.password.clone()),
-            // The image does not quote the name, and a name can have a `-`.
-            ("CLICKHOUSE_DB".into(), Secret::from(format!("`{}`", db.database))),
+            ("PODNEST_DATABASE".into(), Secret::from(&*db.database)),
             ("CLICKHOUSE_CONFIG".into(), Secret::from("/etc/podnest-clickhouse/config.xml")),
             // The start script above writes the user.
             ("CLICKHOUSE_SKIP_USER_SETUP".into(), Secret::from("1")),
@@ -263,26 +265,24 @@ impl DatabaseEngine for ClickHouse {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         script(READY, db)
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         script(DUMP, db)
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         script(RESTORE, db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         script(CHECK, db)
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
-        let mut command = script(SET_PASSWORD, db);
-        command.push(new.expose().to_owned());
-        command
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
+        script(SET_PASSWORD, db).env("PODNEST_NEW_PASSWORD", new.clone())
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -328,6 +328,8 @@ mod tests {
         let db = sample("26.8");
         let spec = ClickHouse.container(&db).unwrap();
         assert!(!spec.command.unwrap().concat().contains(db.password.expose()));
+        // With this, the image shows the password in the arguments of its client.
+        assert!(!spec.env.contains_key("CLICKHOUSE_DB"));
         assert!(!spec.env.keys().any(|name| name.contains("TLS")));
     }
 
@@ -386,10 +388,14 @@ mod tests {
             panic!("ClickHouse did not start: {}{}", text(&logs.stdout), text(&logs.stderr));
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.id])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.id)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -400,7 +406,7 @@ mod tests {
             child.wait_with_output().unwrap()
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout
@@ -408,10 +414,10 @@ mod tests {
 
         /// Asks over the network with a password, as an app does.
         fn query(&self, db: &DbSpec, password: &str, sql: &str) -> Result<String, String> {
-            let script = r#"CLICKHOUSE_PASSWORD="$2" exec clickhouse-client --host "$(hostname)" \
-                -u "$1" --database "$3" --multiquery -q "$4""#;
-            let command = ["sh", "-c", script, "query", &db.username, password, &db.database, sql]
-                .map(String::from);
+            let script = r#"exec clickhouse-client --host "$(hostname)" \
+                -u "$1" --database "$2" --multiquery -q "$3""#;
+            let args = ["sh", "-c", script, "query", &db.username, &db.database, sql];
+            let command = ContainerCommand::new(args).env("CLICKHOUSE_PASSWORD", password);
             let out = self.run(&command, b"");
             if out.status.success() { Ok(text(&out.stdout)) } else { Err(text(&out.stderr)) }
         }
@@ -532,14 +538,14 @@ mod tests {
         let db = DbSpec { username: "default".into(), tls: Some(tls), ..sample("26.8") };
         let container = Container::start(&db);
         let secure = |command: &str| {
-            let script = format!(r#"CLICKHOUSE_PASSWORD="$1" {command}"#);
-            let command = ["sh", "-c", &script, "secure", db.password.expose()].map(String::from);
+            let command = ContainerCommand::new(["sh", "-c", command])
+                .env("CLICKHOUSE_PASSWORD", db.password.clone());
             text(&container.ok(&command, b""))
         };
         let native = "clickhouse-client --secure --accept-invalid-certificate \
                       --host \"$(hostname)\" --port 9440 -u default -q 'SELECT 1'";
         let https = "wget -qO- --no-check-certificate --header \"X-ClickHouse-User: default\" \
-                     --header \"X-ClickHouse-Key: $1\" \
+                     --header \"X-ClickHouse-Key: $CLICKHOUSE_PASSWORD\" \
                      \"https://$(hostname):8443/?query=SELECT%201\"";
 
         assert_eq!(container.query(&db, db.password.expose(), "SELECT 1").unwrap(), "1");
@@ -554,7 +560,7 @@ mod tests {
         // Only the database's user can read the key, the folder stays with root, and the database
         // does not keep the key around.
         let show = |script: &str| {
-            let command = ["sh", "-c", script].map(String::from);
+            let command = ContainerCommand::new(["sh", "-c", script]);
             text(&container.ok(&command, b""))
         };
         let own = "/etc/podnest-clickhouse";
