@@ -109,7 +109,7 @@ const faq = [
         const cls = { wide, tall, big: !phone, screen: kind === 'screen' };
         const style = `--i: ${i}`;
         if (kind === 'screen') return <Bay class={[cls]} style={style}><canvas class="dots" data-dots="Hello" aria-hidden="true"></canvas></Bay>;
-        if (free) return <Bay as="button" type="button" class={['free', cls]} style={style} color={{ mail: 'amber', jobs: 'green' }[free]} pod={free} tag="free" data-place={free} data-free aria-label={`Put ${free} into this free place`}><span class="plus"><Icon name="plus" size={20} /></span></Bay>;
+        if (free) return <Bay as="button" type="button" class={['free', cls]} style={style} color={{ mail: 'yellow', jobs: 'green' }[free]} pod={free} tag="free" data-place={free} data-free aria-label={`Put ${free} into this free place`}><span class="plus"><Icon name="plus" size={20} /></span></Bay>;
         if (pod) return <Bay as="button" type="button" class={[cls]} style={style} pod={pod} data-place={pod} aria-label={`${pod}, live. Deploy it again`} />;
         return <Bay class={[cls]} style={style} kind={kind} aria-hidden="true" />;
       })}

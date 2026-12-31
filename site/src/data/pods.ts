@@ -8,7 +8,7 @@ export const looks: Record<string, Look> = {
   worker: { color: 'blue', w: 48, h: 72 },
   docs: { color: 'red', w: 62, h: 52 },
   jobs: { color: 'green', w: 50, h: 66 },
-  mail: { color: 'amber', w: 58, h: 60 },
+  mail: { color: 'yellow', w: 58, h: 60 },
   chat: { color: 'violet', w: 56, h: 56 },
   photos: { color: 'orange', w: 56, h: 64 },
 };
