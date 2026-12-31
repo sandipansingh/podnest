@@ -28,6 +28,35 @@ test("finds a fixed secret in every place that can hold one", () => {
   for (const [place, t] of cases) assert.deepEqual(values(t), ["hunter2"], place);
 });
 
+test("finds passwords in unusual forms", () => {
+  const cases: [string, any, string][] = [
+    ["only digits", env({ DB_PASSWORD: "12345" }), "12345"],
+    ["a number", env({ DB_PASSWORD: 12345 }), "12345"],
+    ["starts with a sign", env({ DB_PASSWORD: "!changeme" }), "!changeme"],
+    ["has a space", env({ DB_PASSWORD: "change me" }), "change me"],
+    ["has a space, in a file", template({ files: [{ path: "a.yml", content: "password: \"change me\"" }] }), "change me"],
+    ["fallback in an address", { ...env({ URL: "postgres://u:${PW:-hunter2}@db" }), variables: [{ name: "PW", make: "input" }] }, "hunter2"],
+    ["fallback in a command", template({ compose: { services: { a: { command: "redis-server --requirepass ${REDIS_PASSWORD:-hunter2}" } } } }), "hunter2"],
+    ["question in an address", env({ URL: "postgres://db/app?user=a&password=hunter2" }), "hunter2"],
+    ["config line", template({ files: [{ path: "redis.conf", content: "port 6379\nrequirepass hunter2" }] }), "hunter2"],
+    ["XML", template({ files: [{ path: "users.xml", content: "<user><password>hunter2</password></user>" }] }), "hunter2"],
+  ];
+  for (const [form, t, value] of cases) {
+    assert.deepEqual(values(t), [value], form);
+    const out = replaceSecrets(t);
+    assert.deepEqual(fixedSecrets(out), [], form);
+    assert.ok(!JSON.stringify(out).includes(value), form);
+  }
+});
+
+test("a password that an app shares with its own storage changes in both", () => {
+  const t = env({ AWS_SECRET_ACCESS_KEY: "minio123", MINIO_ROOT_PASSWORD: "minio123", MINIO_ROOT_USER: "minio123" });
+  assert.deepEqual(values(t), ["minio123", "minio123"]);
+  assert.deepEqual(replaceSecrets(t).compose.services.a.environment, {
+    AWS_SECRET_ACCESS_KEY: "${MINIO_ROOT_PASSWORD}", MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD}", MINIO_ROOT_USER: "minio123",
+  });
+});
+
 test("finds hashes and long keys whatever they are called", () => {
   assert.equal(values(env({ USERS: "admin:$2y$10$jsRWHw54uxTUIfhjgUrB9u8HSzPk7TUuQri9sXZrKzRXcScvwYor." })).length, 1);
   assert.equal(values(env({ THING: "aa093264ef885029653eea20dfcf51ae" })).length, 1);
@@ -35,7 +64,7 @@ test("finds hashes and long keys whatever they are called", () => {
 
 test("leaves alone what is made, public or somebody else's", () => {
   const t = env({
-    JWT_SECRET: "${JWT_SECRET}", DB_PASSWORD_FILE: "/run/secrets/db", TOKEN_TTL: "3600", PUBLIC_KEY: "abc",
+    JWT_SECRET: "${JWT_SECRET}", DB_PASSWORD_FILE: "/run/secrets/db", TOKEN_TTL: "3600", JWT_SECRET_KEY: "@/jwks/jwks.json", SSL_KEY: "etc/server.key", PUBLIC_KEY: "abc",
     SMTP_PASSWORD: "change-me", PASSWORD_LOGIN_ENABLED: "true", API_KEY: "", DATABASE_URL: "postgres://me:${DB}@db/app",
   });
   assert.deepEqual(fixedSecrets(t), []);

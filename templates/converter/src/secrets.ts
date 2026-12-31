@@ -12,35 +12,63 @@ const NOT_SECRET = /(_file|_path|_dir|_url|_uri|_host|_port|_name|_user|_users|_
 /** Accounts at other companies. A placeholder there opens nothing. */
 const ELSEWHERE = /smtp|mail|openai|anthropic|google|assistants|openrouter|stripe|workos|cloudflare|aws|platinum|zabbix_api/i;
 
-const REFERENCE = /\$\$?\{[^{}]*\}|\$\$?[A-Za-z_]\w*|\{\{[^}]*\}\}/;
+const REFERENCE = /\$\(|`|\$\$?\{[^{}]*\}|\$\$?[A-Za-z_]\w*|\{\{[^}]*\}\}/;
 const FALLBACK = /^\$\{([A-Za-z_]\w*):?-([^{}]*)\}$/;
-const WORD = /^[\w<][^\s"'`(){}[\],;\\]*$/;
+const EMBEDDED = /(?<!\$)\$\{([A-Za-z_]\w*):?-([^{}]*)\}/g;
 
 /** The text that is the same for every install, or nothing if it cannot be a secret. */
 function literal(raw: unknown): string | undefined {
   if (typeof raw !== "string" && typeof raw !== "number") return;
   const text = String(raw).trim().replace(/^(["'])(.*)\1$/, "$2").trim();
-  if (!WORD.test(text) || REFERENCE.test(text)) return;
-  if (/^(true|false|yes|no|on|off|null|none|nil|undefined|disabled|enabled|optional|required|\d{1,5}[smhd]?)$/i.test(text)) return;
+  if (!text || text.length > 200 || REFERENCE.test(text)) return;
+  if (/^(true|false|yes|no|on|off|null|none|nil|undefined|disabled|enabled|optional|required|\d|\d+[smhd])$/i.test(text)) return;
+  // A path, a list or a call is no password.
+  if (/^(@?\.{0,2}\/|[[{(\\:])|\w\(|^[\w./-]+\.(key|pem|crt|json|txt)$/.test(text)) return;
   if (/^(https?:|file:|env:|os\.)/.test(text)) return;
   return text;
 }
 
-const isSecret = (name: string) => SECRET.test(name) && !NOT_SECRET.test(name) && !ELSEWHERE.test(name);
+const maySecret = (name: string) => SECRET.test(name) && !NOT_SECRET.test(name);
+const isSecret = (name: string) => maySecret(name) && !ELSEWHERE.test(name);
 
 const ADDRESS = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/"'`]*:)([^\s@/"'`{}$%]+)(?=@)/gi;
 const FLAG = /((?:^|\s)--?([a-z][\w-]*)[= ]+["']?)([^\s"'$-][^\s"']*)/gi;
 const ASSIGNED = /(\b([A-Z][A-Z0-9_]+)=["']?)([^\s"';$]+)/g;
-const LINE = /^(\s*(?:export\s+|-\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*["']?)([^\s"',]+)(["']?\s*,?\s*(?:#.*)?)$/;
+const LINE = /^(\s*(?:export\s+|-\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*["']?)((?<=")[^"]+|(?<=')[^']+|[^\s"',]+)(["']?\s*,?\s*(?:#.*)?)$/;
+/** Some programs have no sign between a name and its value. */
+const DIRECTIVE = /^(\s*(requirepass|masterauth|(?:\w+_)?(?:password|passwd|secret))\s+["']?)(?!(?:text|varchar|char|string)\b)([^\s"',]+)(["']?;?\s*)$/i;
+const QUESTION = /([?&]([\w-]+)=)([^\s&"'#;<]+)/g;
+const TAG = /(<([\w.-]+)>)([^<>]+)(?=<\/)/g;
 /** Text that a computer made: hashes of passwords, and long random keys. Checksums of files are fine. */
 const HASH = /\$(?:2[aby]|argon2\w*|6|5|1)\$[^\s"']+/g;
 const LONG = /(?<![\w/.:@-])(?:[0-9a-f]{32,}|(?=[\w+/-]*\d)(?=[\w+/-]*[a-z])(?=[\w+/-]*[A-Z])[\w+/-]{40,}={0,2})(?![\w/.-]|\s+[\w.-]+\/[\w.-])/g;
 
-/** Gets the name and value of each fixed secret, and may return something to put in its place. */
-type Visit = (fixed: Fixed) => string | undefined;
+interface Visit {
+  /** Gets the name and value of each fixed secret, and may return something to put in its place. */
+  (fixed: Fixed): string | undefined;
+  /** What takes the place of `${name:-value}` once the value is a secret. */
+  fallback(name: string, own: string): string;
+  /** Whether the variable always has a value, so that its fallback is never used. */
+  filled(name: string): boolean;
+  /** Fixed secrets of this template. An account elsewhere with the same one is its own storage. */
+  shared: Set<string>;
+}
 
 function inText(where: string, text: string, visit: Visit): string {
+  const pair = (all: string, before: string, name: string, raw: string) => {
+    const value = isSecret(name.replaceAll("-", "_")) ? literal(raw) : undefined;
+    const own = value && visit({ where, name, value });
+    return own ? before + own : all;
+  };
   return text
+    .replace(EMBEDDED, (all, name, raw, at) => {
+      const inAddress = /:\/\/[^\s:@/"'`]*:$/.test(text.slice(0, at)) && text[at + all.length] === "@";
+      const value = (inAddress || isSecret(name)) && !visit.filled(name) ? literal(raw) : undefined;
+      const own = value && visit({ where, name, value });
+      return own ? visit.fallback(name, own) : all;
+    })
+    .replace(QUESTION, pair)
+    .replace(TAG, pair)
     .replace(ADDRESS, (all, before, password) => {
       const value = literal(password);
       const own = value && visit({ where, name: "address", value });
@@ -52,8 +80,8 @@ function inText(where: string, text: string, visit: Visit): string {
 
 function named(where: string, name: string, text: string, visit: Visit): string {
   if (text.includes("\n")) return inFile(name, text, visit);
-  const value = isSecret(name) ? literal(text) : undefined;
-  return value ? (visit({ where, name, value }) ?? text) : inText(where, text, visit);
+  const value = maySecret(name) ? literal(text) : undefined;
+  return value && (isSecret(name) || visit.shared.has(value)) ? (visit({ where, name, value }) ?? text) : inText(where, text, visit);
 }
 
 function inScript(where: string, text: string, visit: Visit): string {
@@ -69,15 +97,33 @@ function inFile(path: string, text: string, visit: Visit): string {
   if (/\.(md|ts|js|mjs|py|exs|sql|html|css|svg)$/.test(path)) return inText(path, text, visit);
   return text.split("\n").map((line) => {
     if (/^\s*(#|\/\/|;)/.test(line)) return line;
-    const at = LINE.exec(line);
+    const at = LINE.exec(line) ?? DIRECTIVE.exec(line);
     if (!at) return inText(path, line, visit);
-    return at[1] + named(path, at[2], at[3], visit) + at[4];
+    return at[1] + named(path, at[2].replace(/^(requirepass|masterauth)$/i, "password"), at[3], visit) + at[4];
   }).join("\n");
 }
 
+type Parts = Pick<Template, "variables" | "files" | "compose">;
+
 /** Goes through every place of a template that can hold a secret, and changes it in place. */
-function walk(template: Pick<Template, "variables" | "files" | "compose">, visit: Visit) {
+function walk(template: Parts, take: (fixed: Fixed) => string | undefined, shared: Set<string>) {
   const variables = new Map(template.variables.map((v) => [v.name, v]));
+  const visit: Visit = Object.assign((fixed: Fixed) => take(fixed), {
+    shared,
+    filled: (name: string) => {
+      const known = variables.get(name);
+      return Boolean(known?.value || (known?.make && known.make !== "input"));
+    },
+    fallback: (name: string, own: string) => {
+      const known = variables.get(name);
+      if (!known) return own;
+      // A question that nobody answers gets a made value instead of the fallback.
+      delete known.make;
+      delete known.required;
+      known.value = own;
+      return `\${${name}}`;
+    },
+  });
   const change = (where: string, name: string, raw: unknown): unknown => {
     if (typeof raw !== "string" && typeof raw !== "number") return raw;
     const text = String(raw);
@@ -86,17 +132,9 @@ function walk(template: Pick<Template, "variables" | "files" | "compose">, visit
       const own = named(where, name, text, visit);
       return own === text ? raw : own;
     }
-    const known = variables.get(fallback[1]);
-    // A variable that always has a value never needs its fallback.
-    if (known?.value || (known?.make && known.make !== "input")) return raw;
+    if (visit.filled(fallback[1])) return raw;
     const own = named(where, name, fallback[2], visit);
-    if (own === fallback[2]) return raw;
-    if (!known) return own;
-    // A question that nobody answers gets a made value instead of the fallback.
-    delete known.make;
-    delete known.required;
-    known.value = own;
-    return `\${${known.name}}`;
+    return own === fallback[2] ? raw : visit.fallback(fallback[1], own);
   };
 
   for (const v of template.variables) {
@@ -139,13 +177,17 @@ function walk(template: Pick<Template, "variables" | "files" | "compose">, visit
 const isAllowed = (value: string, allowed: string[]) => allowed.some((start) => value.startsWith(start));
 
 /** `allowed`: how values start that a person has looked at, and that are no secret. */
-export function fixedSecrets(template: Pick<Template, "variables" | "files" | "compose">, allowed: string[] = []): Fixed[] {
-  const found: Fixed[] = [];
-  walk(structuredClone({ variables: template.variables, files: template.files, compose: template.compose }), (fixed) => {
-    if (!isAllowed(fixed.value, allowed)) found.push(fixed);
-    return undefined;
-  });
-  return found;
+export function fixedSecrets(template: Parts, allowed: string[] = []): Fixed[] {
+  const { variables, files, compose } = template;
+  const find = (shared: Set<string>) => {
+    const found: Fixed[] = [];
+    walk(structuredClone({ variables, files, compose }), (fixed) => {
+      if (!isAllowed(fixed.value, allowed)) found.push(fixed);
+      return undefined;
+    }, shared);
+    return found;
+  };
+  return find(new Set(find(new Set()).map((fixed) => fixed.value)));
 }
 
 /**
@@ -157,7 +199,7 @@ export function replaceSecrets(template: Template, allowed: string[] = []): Temp
   const out = structuredClone(template);
   const made = new Map<string, Variable>();
   const taken = new Set(out.variables.map((v) => v.name));
-  walk(out, ({ name, value }) => {
+  const replace = ({ name, value }: Fixed) => {
     if (name === "hash" || name === "random" || value.length >= 40 || isAllowed(value, allowed)) return undefined;
     let own = made.get(value);
     if (!own) {
@@ -169,7 +211,9 @@ export function replaceSecrets(template: Template, allowed: string[] = []): Temp
       made.set(value, own);
     }
     return `\${${own.name}}`;
-  });
+  };
+  walk(out, replace, new Set());
+  walk(out, replace, new Set(made.keys()));
   out.variables.push(...made.values());
   return out;
 }

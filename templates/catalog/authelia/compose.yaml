@@ -27,7 +27,8 @@ services:
         if [ ! -f /config/users_database.yml ]; then
           hash=$$(authelia crypto hash generate argon2 --password "$$ADMIN_PASSWORD" | sed -n 's/^Digest: //p')
           [ -n "$$hash" ] || exit 1
-          sed "s|[$$]HASH|$$hash|" /podnest/users_database.yml > /config/users_database.yml
+          sed "s|[$$]HASH|$$hash|" /podnest/users_database.yml > /config/users_database.new
+          mv /config/users_database.new /config/users_database.yml
         fi
         exec /app/entrypoint.sh --config /config/configuration.yml
   redis:

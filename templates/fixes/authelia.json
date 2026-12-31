@@ -26,7 +26,7 @@
         "entrypoint": [
           "/bin/sh",
           "-c",
-          "if [ ! -f /config/users_database.yml ]; then\n  hash=$$(authelia crypto hash generate argon2 --password \"$$ADMIN_PASSWORD\" | sed -n 's/^Digest: //p')\n  [ -n \"$$hash\" ] || exit 1\n  sed \"s|[$$]HASH|$$hash|\" /podnest/users_database.yml > /config/users_database.yml\nfi\nexec /app/entrypoint.sh --config /config/configuration.yml\n"
+          "if [ ! -f /config/users_database.yml ]; then\n  hash=$$(authelia crypto hash generate argon2 --password \"$$ADMIN_PASSWORD\" | sed -n 's/^Digest: //p')\n  [ -n \"$$hash\" ] || exit 1\n  sed \"s|[$$]HASH|$$hash|\" /podnest/users_database.yml > /config/users_database.new\n  mv /config/users_database.new /config/users_database.yml\nfi\nexec /app/entrypoint.sh --config /config/configuration.yml\n"
         ],
         "environment": {
           "ADMIN_PASSWORD": "${admin_password}"

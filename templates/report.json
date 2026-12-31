@@ -1,6 +1,6 @@
 {
-  "listed": 947,
-  "from_dokploy": 613,
+  "listed": 948,
+  "from_dokploy": 614,
   "from_coolify": 334,
   "skipped": [
     {
@@ -166,10 +166,6 @@
     {
       "slug": "vvveb-with-mysql",
       "reason": "hidden by its own project"
-    },
-    {
-      "slug": "wazuh",
-      "reason": "has a fixed secret: random in ossec.conf"
     },
     {
       "slug": "xsshunter",
