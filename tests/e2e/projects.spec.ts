@@ -289,6 +289,9 @@ test('the bin lists what was deleted and brings it back', async ({ page, podnest
   await expect(page.getByRole('row', { name: /My Shop/ })).toBeVisible()
   await page.getByRole('button', { name: 'Restore My Shop' }).click()
   await expect(page.getByText('The bin is empty.')).toBeVisible()
-  await page.goto('/projects')
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Projects' })
+    .click()
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
 })
