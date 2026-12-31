@@ -5,6 +5,7 @@
 //! steps: save it, then `apply`.
 
 mod jobs;
+mod port;
 pub mod tunnel;
 mod volume;
 
@@ -17,10 +18,10 @@ use std::{
 use anyhow::{Context, anyhow};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use podnest_actions::areas::databases::{self as area, Settings, password_place};
-use podnest_core::{ContainerSpec, Error, OrInternal, Result, Secret, SecretBox};
+use podnest_core::{ContainerSpec, Error, OrInternal, Port, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
-    entities::{databases, services, volumes},
+    entities::{certificates, databases, services, volumes},
     kinds::{ServiceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     values::Sealed,
@@ -41,6 +42,9 @@ use crate::host::{ContainerState, Host};
 const SERVICE: &str = "dev.podnest.service";
 /// What the container was made from. If it no longer fits, the container is replaced.
 const MADE_FROM: &str = "dev.podnest.made-from";
+
+/// The port that a container has open to the internet.
+const PUBLIC_PORT: &str = "dev.podnest.public-port";
 
 /// Databases write their data to the disk before they stop, which can take a while.
 const GRACE: Duration = Duration::from_secs(60);
@@ -78,6 +82,8 @@ struct Rows {
     service: services::Model,
     database: databases::Model,
     volume: volumes::Model,
+    /// Only while it is open to the internet with TLS.
+    certificate: Option<certificates::Model>,
     settings: Settings,
 }
 
@@ -242,19 +248,30 @@ impl Databases {
             .one(db)
             .await?
             .with_context(|| format!("the database {service_id} has no volume"))?;
+        let certificate = match database.tls {
+            true => {
+                let row = area::certificate(db, service_id).await?;
+                Some(row.with_context(|| format!("the database {service_id} has no certificate"))?)
+            }
+            false => None,
+        };
         let settings = Settings::read(&service)?;
-        Ok(Rows { service, database, volume, settings })
+        Ok(Rows { service, database, volume, certificate, settings })
     }
 
     fn open_rows(&self, rows: &Rows) -> Result<OpenDatabase> {
-        let Rows { service, database, volume, settings: _ } = rows;
+        let Rows { service, database, volume, certificate, settings: _ } = rows;
         let engine = podnest_integrations::open::<dyn DatabaseEngine>(
             &database.engine,
             ProviderSettings::new(),
         )?;
         let place = password_place(&database.id);
         let password = self.unseal(database.password_sealed.as_ref(), &place)?;
-        let spec = area::spec(service, database, &volume.id, password)?;
+        let tls = certificate
+            .as_ref()
+            .map(|row| area::open_certificate(&self.secrets, row))
+            .transpose()?;
+        let spec = area::spec(service, database, &volume.id, password, tls)?;
         Ok(OpenDatabase { engine, spec })
     }
 
@@ -273,6 +290,15 @@ impl Databases {
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),
         ]));
+        if let Some(public) = rows.database.public_port {
+            let server = u16::try_from(public).internal()?;
+            let container = match open.spec.tls {
+                Some(_) => open.engine.tls_port(),
+                None => open.engine.port(),
+            };
+            spec.ports.push(Port { container, server });
+            spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
+        }
         Ok(spec)
     }
 
@@ -288,6 +314,7 @@ impl Databases {
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }
+            port::check(&*self.host, &spec, state.as_ref()).await?;
             if let Some(state) = &state {
                 self.remove(state).await?;
             }
@@ -318,6 +345,8 @@ impl Databases {
     /// already know only that one, and some databases need a password to say that they are ready.
     async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
         let start = Instant::now();
+        // It also counts restarts that were wanted, such as those after a restored backup.
+        let mut before = None;
         let ready: Vec<_> = [Some(&open.spec), next]
             .into_iter()
             .flatten()
@@ -326,6 +355,7 @@ impl Databases {
         loop {
             let state = self.host.state(&open.spec.name).await?;
             let state = state.ok_or_else(|| Error::conflict("The database was removed."))?;
+            let before = *before.get_or_insert(state.restarts);
             // It may stop between the two questions, so an error here only means "not yet".
             for ready in ready.iter().filter(|_| state.running) {
                 if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
@@ -334,7 +364,7 @@ impl Databases {
             }
             let why = if state.out_of_memory {
                 "It ran out of memory. Give it a higher memory limit."
-            } else if state.restarts >= MOST_CRASHES {
+            } else if state.restarts.saturating_sub(before) >= MOST_CRASHES {
                 "It keeps stopping by itself."
             } else if start.elapsed() >= self.patience {
                 "It takes too long to answer."

@@ -331,3 +331,100 @@ async fn no_password_is_in_a_record() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn too_little_memory_for_this_kind_is_refused_at_once() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = |memory_mb| {
+            CreateDatabase::new(NewDatabase {
+                environment_id: shop.environment.clone(),
+                server_id: "srv_1".into(),
+                name: "Cache".into(),
+                engine: "dragonfly".into(),
+                limits: Limits { memory_mb, ..Default::default() },
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, new(300)).await;
+        assert_eq!(field(plan), "memory_mb");
+        let id = shop.run(new(320)).await.0.id;
+        let limits = Limits { memory_mb: 300, ..Default::default() };
+        let change = ChangeDatabase { id, name: "Cache".into(), limits };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, change).await;
+        assert_eq!(field(plan), "memory_mb");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet_and_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |port| SetPublicAccess { id: shop.id.clone(), port, enabled: true, tls: None };
+        assert!(SetPublicAccess::RISK == Risk::Risky);
+        let (_, event) = shop.run(open(None)).await;
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (Some(20_000), true));
+        assert_eq!(shop.jobs().await, 2);
+
+        // The key is sealed, and an app can check who it talks to with the certificate.
+        let rows = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].chain.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert!(!rows[0].key_sealed.as_str().contains("PRIVATE KEY"));
+        let tls = open_certificate(&shop.cx.secrets, &rows[0]).unwrap();
+        assert!(tls.key.expose().contains("PRIVATE KEY"));
+        let records = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(!format!("{records:?}").contains("PRIVATE KEY"));
+
+        // The next one gets the next port, and cannot take this one.
+        let second = shop.run(shop.create("Second")).await.0.id;
+        let other = |port| SetPublicAccess { id: second.clone(), port, enabled: true, tls: None };
+        let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
+        assert_eq!(field(taken), "port");
+        shop.run(other(None)).await;
+        let all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(all.iter().any(|row| row.public_port == Some(20_001)));
+
+        shop.undo(&event).await.unwrap();
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (None, false));
+        // Opened again, it shows the same certificate, so programs still trust it.
+        shop.run(open(Some(15_432))).await;
+        assert_eq!(shop.rows().await.1.public_port, Some(15_432));
+        let again = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(again.contains(&rows[0]) && again.len() == 2);
+
+        for port in [0, 22, 80, 443, 1023, 65_536, -1] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, open(Some(port))).await), "port");
+        }
+        let member = run(&shop.cx, &shop.team.member, open(None)).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_without_tls_warns_before_it_is_opened() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "dragonfly".into(),
+            ..Default::default()
+        });
+        let id = shop.run(new.unwrap()).await.0.id;
+        let open = |tls| SetPublicAccess { id: id.clone(), port: None, enabled: true, tls };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
+        let wrong = crate::preview(&shop.cx, &shop.team.admin, open(Some(true))).await;
+        assert_eq!(field(wrong), "tls");
+        shop.run(open(None)).await;
+        assert!(certificates::Entity::find().one(shop.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
