@@ -4,15 +4,17 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
-mod download;
+pub(crate) mod download;
 mod jobs;
 mod port;
 pub mod tunnel;
 mod volume;
 
+pub(crate) use jobs::on;
+
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -37,6 +39,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use self::download::Image;
 use crate::host::{ContainerState, Host};
 
 /// The service a container belongs to.
@@ -77,6 +80,8 @@ pub struct Databases {
     db: Db,
     secrets: Arc<SecretBox>,
     host: Arc<dyn Host>,
+    /// The server of `host`. A database that moved to another one is left alone.
+    server_id: Option<String>,
     /// How long a database may take until it answers.
     pub patience: Duration,
 }
@@ -160,7 +165,7 @@ impl Rows {
 
 impl Databases {
     pub fn new(db: Db, secrets: Arc<SecretBox>, host: Arc<dyn Host>) -> Self {
-        Self { db, secrets, host, patience: Duration::from_secs(180) }
+        Self { db, secrets, host, server_id: None, patience: Duration::from_secs(180) }
     }
 
     /// Makes Docker match what is saved about a database: starts, replaces, stops or removes its
@@ -169,6 +174,15 @@ impl Databases {
     /// Returns when the database answers. The error is written for the person who owns it.
     pub async fn apply(&self, service_id: &str) -> Result<()> {
         let _only_one = hold(service_id).await;
+        let now = self.rows(service_id).await?.service.server_id;
+        if self.server_id.as_ref().is_some_and(|server_id| *server_id != now) {
+            return Ok(());
+        }
+        self.apply_held(service_id).await
+    }
+
+    /// The same for whoever has `hold`. It does not ask on which server the database belongs.
+    pub(crate) async fn apply_held(&self, service_id: &str) -> Result<()> {
         let mut rows = self.rows(service_id).await?;
         let state = self.host.state(&rows.service.slug).await?;
         if let Some(state) = &state
@@ -194,6 +208,24 @@ impl Databases {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// Downloads what it needs to run on this server.
+    pub(crate) async fn download(&self, service_id: &str) -> Result<()> {
+        let rows = self.rows(service_id).await?;
+        let (_, image) = Self::container(&rows, &self.open_rows(&rows)?)?;
+        download::image(&self.db, &*self.host, service_id, &image).await
+    }
+
+    /// Stops the database and removes its container, but not its data. The caller has `hold`.
+    pub(crate) async fn take_down(&self, service_id: &str) -> Result<()> {
+        let slug = self.rows(service_id).await?.service.slug;
+        match self.host.state(&slug).await? {
+            Some(state) if state.labels.get(SERVICE).is_some_and(|id| id == service_id) => {
+                self.remove(&state).await
+            }
+            _ => Ok(()),
         }
     }
 
@@ -234,7 +266,7 @@ impl Databases {
         let rows = self.rows(id).await?;
         let must_close = state.is_some_and(|state| rows.is_too_open(state));
         let wait = rows.keeps_crashing(state) || (download::failed_lately(id) && !must_close);
-        if rows.fits(state) || wait {
+        if rows.fits(state) || wait || moving().contains(id) {
             return Ok(false);
         }
         self.apply(id).await?;
@@ -296,11 +328,9 @@ impl Databases {
         Ok(Secret::from(String::from_utf8(plain).internal()?))
     }
 
-    fn container(rows: &Rows, open: &OpenDatabase) -> Result<ContainerSpec> {
+    fn container(rows: &Rows, open: &OpenDatabase) -> Result<(ContainerSpec, Image)> {
         let mut spec = open.engine.container(&open.spec)?;
-        if let Some(image) = &rows.settings.limits.image {
-            spec.image.clone_from(image);
-        }
+        let image = Image::set(&mut spec, &rows.service.id, rows.settings.limits.image.clone());
         spec.labels.extend(BTreeMap::from([
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),
@@ -315,13 +345,13 @@ impl Databases {
             spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
             spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
         }
-        Ok(spec)
+        Ok((spec, image))
     }
 
     /// Makes sure that the right container runs, and waits until the database answers.
     async fn run(&self, rows: &mut Rows, state: Option<ContainerState>) -> Result<()> {
         let open = self.open_rows(rows)?;
-        let spec = Self::container(rows, &open)?;
+        let (spec, image) = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
             // Closing comes first and cannot fail because of the new container, such as when its image
@@ -335,7 +365,7 @@ impl Databases {
             };
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
-            download::image(&self.db, &*self.host, &rows.service.id, &spec.image).await?;
+            download::image(&self.db, &*self.host, &rows.service.id, &image).await?;
             crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
@@ -356,6 +386,9 @@ impl Databases {
         self.wait(&open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
+        }
+        if !current {
+            image.forget_others(&*self.host, &rows.service.id).await;
         }
         Ok(())
     }
@@ -479,6 +512,32 @@ fn without(text: &str, secrets: &[&Secret]) -> String {
 /// `apply` for the same database meanwhile: it would wait forever.
 pub async fn hold(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
+}
+
+/// The databases that are on their way to another server.
+fn moving() -> MutexGuard<'static, HashSet<String>> {
+    static MOVING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    MOVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The same as `hold`, for a move. That can take hours, so the repair does not wait for it.
+pub(crate) struct Moving {
+    id: String,
+    _held: OwnedMutexGuard<()>,
+}
+
+impl Moving {
+    pub async fn new(service_id: &str) -> Self {
+        let _held = hold(service_id).await;
+        moving().insert(service_id.to_owned());
+        Self { id: service_id.to_owned(), _held }
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.id);
+    }
 }
 
 /// Two changes to one database never overlap, no matter who asks for them.

@@ -15,13 +15,13 @@ use podnest_db::{
 };
 
 use super::{
-    lock,
+    lock_soon,
     run::{self, Mode},
     stop, try_lock,
     version::Version,
 };
 use crate::{
-    Engine,
+    Engine, backups,
     deploy::find,
     host::ENVIRONMENT,
     sites::live_of,
@@ -43,7 +43,7 @@ inventory::submit! {
         name: APPLY,
         run: |engine, job, _| Box::pin(async move {
             let id = job.payload["service_id"].as_str().unwrap_or_default();
-            let _lock = lock(id).await;
+            let _lock = lock_soon(id).await?;
             engine.apply_routes(&job.server_id).await?;
             follow(&engine, id).await
         }),
@@ -95,6 +95,11 @@ pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()
 async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
     // Somebody is changing it, and leaves it right.
     let Some(_lock) = try_lock(service_id) else { return Ok(()) };
+    // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
+    // then starts the project.
+    if backups::is_restoring(engine.cx.db.read(), service_id).await? {
+        return Ok(());
+    }
     follow(engine, service_id).await
 }
 
@@ -115,7 +120,8 @@ async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
     }
     let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
     let version = Version::open(engine, &found, &find(engine, id).await?)?;
-    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await
+    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await?;
+    Ok(())
 }
 
 /// Containers of a project that is in the bin, gone, or has no live version.

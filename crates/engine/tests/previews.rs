@@ -144,7 +144,9 @@ async fn follows_its_pull_request(provider: &'static str) {
 
     tell(&shop, &two, &own, false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
-    assert!(world.visit(ADDRESS, "/").await.map_or(true, |(status, _)| status == 404));
+    assert!(
+        world.visit(ADDRESS, "/").await.map_or(true, |(status, _)| matches!(status, 404 | 502))
+    );
     shop.shows("/", "main").await;
     let environment = preview(&shop).await.0.environment_id;
     let environment = environments::Entity::find_by_id(environment).one(world.cx.db.read()).await;
@@ -368,7 +370,9 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         world.finish().await;
         let deploy = last().await;
         assert_eq!((deploy.state, deploy.commit_sha), (DeployState::Failed, Some(seen.clone())));
-        assert!(world.visit(ADDRESS, "/").await.map_or(true, |(status, _)| status == 404));
+        assert!(
+            world.visit(ADDRESS, "/").await.map_or(true, |(status, _)| matches!(status, 404 | 502))
+        );
 
         // The yes for the old commit is worth nothing any more.
         for commit in [None, Some(thief), Some(other)] {

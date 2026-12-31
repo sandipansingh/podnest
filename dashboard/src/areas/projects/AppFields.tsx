@@ -3,6 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 
 /** The names of the fields here, which show their own errors. */
@@ -21,16 +22,24 @@ export const SETTINGS = [
 /** The same for `GitFields` and `DeployWhen`. */
 export const GIT = ['branch', 'root_dir', 'tag_pattern', 'watch_paths']
 
-type Props = { settings?: Partial<AppSettings>; error: unknown; builds: boolean }
+type Props = {
+  settings?: Partial<AppSettings>
+  error: unknown
+  builds: boolean
+  teamId: string
+}
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds }: Props) {
+export function AppFields({ settings = {}, error, builds, teamId }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
   return (
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
           <Build build={settings.build ?? { method: 'auto' }} error={error} />
+          <div className="flex flex-col gap-5 @xl:col-span-2">
+            <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
+          </div>
           <div className="@xl:col-span-2">
             <TextArea
               label="Patch"
@@ -129,6 +138,9 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="auto">Find out by itself</option>
         <option value="dockerfile">Dockerfile</option>
         <option value="railpack">Railpack</option>
+        <option value="nixpacks">Nixpacks</option>
+        <option value="heroku">Heroku buildpacks</option>
+        <option value="paketo">Paketo buildpacks</option>
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (

@@ -41,7 +41,7 @@ fn the_sample_has_everything() {
     assert_eq!(source.root_dir, "apps/web");
     assert_eq!(source.watch_paths, ["apps/web/**"]);
     let expected = json!({
-        "build": { "method": "railpack" }, "port": 3000, "memory_mb": 1024, "cpu_milli": 1500,
+        "build": { "method": "nixpacks" }, "port": 3000, "memory_mb": 1024, "cpu_milli": 1500,
     });
     assert_eq!(json!(settings), expected);
     let value = |name: &str| {
@@ -51,7 +51,7 @@ fn the_sample_has_everything() {
     assert_eq!(value("BASE_URL").as_deref(), Some("https://shop.example.com"));
     assert_eq!(value("MOTTO").as_deref(), Some("Fresh\nevery day"));
     assert_eq!(value("BROKEN"), None);
-    for note in ["BROKEN", "2 times", "Nixpacks", "Previews", "traefik.me"] {
+    for note in ["BROKEN", "2 times", "Previews", "traefik.me"] {
         assert!(noted(web, note), "{note}: {:?}", web.notes);
     }
     assert_eq!(web.domains.len(), 1);
@@ -238,6 +238,34 @@ fn odd_files_do_not_stop_it() {
     assert!(matches!(odd.what, What::LeftOut { .. }));
     let stack = one(json!({ "kind": "compose", "composeType": "stack" }));
     assert!(matches!(stack.what, What::LeftOut { .. }));
+}
+
+#[test]
+fn an_app_is_built_the_same_way_as_before() {
+    for (there, here) in [
+        (json!("nixpacks"), "nixpacks"),
+        (Value::Null, "nixpacks"),
+        (json!("railpack"), "railpack"),
+        (json!("heroku_buildpacks"), "heroku"),
+        (json!("paketo_buildpacks"), "paketo"),
+    ] {
+        let found = one(json!({ "buildType": there }));
+        assert_eq!(app_of(&found).1["build"], json!({ "method": here }));
+        assert!(!noted(&found, "Railpack"));
+    }
+    let found = one(json!({ "buildType": "newer-secret" }));
+    assert_eq!(app_of(&found).1["build"], json!({ "method": "railpack" }));
+    assert!(noted(&found, "Here Railpack builds it") && !noted(&found, "newer-secret"));
+}
+
+#[test]
+fn another_version_of_the_heroku_builder_is_named() {
+    for (version, told) in [(json!("24"), true), (json!("26"), false), (Value::Null, false)] {
+        let found = one(json!({ "buildType": "heroku_buildpacks", "herokuVersion": version }));
+        assert_eq!(noted(&found, "Heroku's builder"), told, "{version}");
+    }
+    let found = one(json!({ "buildType": "nixpacks", "herokuVersion": "24" }));
+    assert!(!noted(&found, "Heroku"));
 }
 
 /// Such a rule can be a password. Without it, everyone could open the site.

@@ -194,7 +194,11 @@ fn only_what_nobody_needs_is_deleted() {
         let there = |name: &str| !docker(&["images", "-q", name]).is_empty();
         let cache =
             || docker(&["exec", world.buildkit(), "buildctl", "du", "--format", "{{len .}}"]);
-        let volumes = docker(&["volume", "ls", "-q"]);
+        // Nothing uses them now, but data is never cleaned up. Other tests remove theirs meanwhile.
+        let volumes = [
+            docker(&["volume", "create", &format!("podnest-test-{}", app.id)]),
+            docker(&["volume", "create"]),
+        ];
         assert_ne!(cache(), "0");
 
         free_space(&world.engine).await.unwrap();
@@ -205,7 +209,9 @@ fn only_what_nobody_needs_is_deleted() {
         }
         assert_eq!(cache(), "0");
         assert_eq!(runs(&live.id), Some(true));
-        assert!(volumes.lines().all(|one| docker(&["volume", "ls", "-q"]).contains(one)));
+        for volume in &volumes {
+            docker(&["volume", "rm", volume]);
+        }
         for name in [&unknown, &foreign] {
             docker(&["rmi", name]);
         }

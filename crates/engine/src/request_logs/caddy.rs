@@ -6,7 +6,10 @@
 
 use serde_json::{Value, json};
 
-use crate::routes::{HERE, Site};
+use crate::{
+    routes::{HERE, Site},
+    spread::SHARED,
+};
 
 /// The name of the log, which tells its lines from Caddy's own messages.
 pub(super) const NAME: &str = "podnest_requests";
@@ -45,6 +48,8 @@ pub(crate) fn steps(service_id: &str, quiet: &str) -> Vec<Value> {
     );
     // Known only after the app answered.
     steps.push(add("container", "{http.reverse_proxy.upstream.host}", false));
+    // An app on several servers is reached through an address that says nothing about it.
+    steps.push(add("shared", &format!("{{http.vars.{SHARED}}}"), false));
     steps
 }
 

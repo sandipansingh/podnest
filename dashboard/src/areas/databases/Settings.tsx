@@ -88,6 +88,7 @@ function Change({ database }: { database: Database }) {
       {save.data && !('id' in save.data) && <Waits />}
       {edit && (
         <Confirm
+          look="warn"
           title={`Change the limits of ${name}?`}
           action="Save and restart"
           pending={save.isPending}
@@ -118,7 +119,7 @@ function Delete({ database: { id, name, database } }: { database: Database }) {
     <Section title="Delete this database">
       <Line
         action={
-          <Button look="plain" onClick={() => setAsks(true)}>
+          <Button look="danger" onClick={() => setAsks(true)}>
             Delete
           </Button>
         }
@@ -133,6 +134,7 @@ function Delete({ database: { id, name, database } }: { database: Database }) {
       {remove.data && !('id' in remove.data) && <Waits />}
       {asks && (
         <Confirm
+          look="danger"
           title={`Delete ${name}?`}
           action="Delete"
           pending={remove.isPending}

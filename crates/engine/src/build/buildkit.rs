@@ -5,7 +5,7 @@
 //! port that anything else could reach, and both are always the same version.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -24,8 +24,8 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
         DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, InspectImageOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
-        UploadToContainerOptionsBuilder,
+        ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveVolumeOptions, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
     },
 };
 use bytes::Bytes;
@@ -49,6 +49,8 @@ const CACHE: &str = "2000,5000,20000";
 /// Enough to delete the cache.
 const CLEAR_MEMORY_MB: u64 = 512;
 const MB: i64 = 1024 * 1024;
+/// The most that a build may answer with, where it gives files instead of an image.
+const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 /// How many lines at the end of a failed build are searched for the reason.
 const LAST_LINES: usize = 200;
 
@@ -106,8 +108,16 @@ impl BuildKit {
         let state = self.0.state.lock().await;
         if state.builds.is_empty() && !state.ours {
             self.0.stop().await?;
+            self.0.delete_one_builds().await?;
         }
         Ok(())
+    }
+
+    /// Another builder that lives for one build. What it downloads with a login is never in a cache
+    /// that somebody else's build can use.
+    pub fn for_one_build(&self) -> Result<OneBuild> {
+        let name = format!("{}{}", one_builds(&self.0.name), new_id("one"));
+        Ok(OneBuild(Some(Self::new(&name, self.0.idle)?)))
     }
 
     pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
@@ -136,6 +146,35 @@ impl BuildKit {
     }
 }
 
+/// A builder for one build. Dropping it deletes it with all it has, also when the program was not
+/// able to call `delete`.
+pub struct OneBuild(Option<BuildKit>);
+
+impl OneBuild {
+    pub fn work(&self) -> Option<Work> {
+        self.0.as_ref().map(BuildKit::work)
+    }
+
+    pub async fn delete(mut self) {
+        if let Some(kit) = self.0.take() {
+            kit.0.delete().await;
+        }
+    }
+}
+
+impl Drop for OneBuild {
+    fn drop(&mut self) {
+        if let (Some(kit), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move { kit.0.delete().await });
+        }
+    }
+}
+
+/// How the names of all such builders start. The "_" that follows is in no database's name.
+fn one_builds(shared: &str) -> String {
+    format!("{shared}-for-")
+}
+
 /// One build inside BuildKit. Dropping it ends the build and cleans up, also when the program was
 /// not able to call `finish`.
 pub struct Work {
@@ -157,6 +196,10 @@ impl Work {
     pub async fn finish(mut self) {
         self.kit.0.clone().finish(&self.id).await;
         self.finished = true;
+    }
+
+    pub fn container(&self) -> &str {
+        &self.kit.0.name
     }
 
     /// Wakes BuildKit and gives it the memory for this build. `railpack` is the image that may read
@@ -188,6 +231,65 @@ impl Work {
         recipe: &Recipe,
         log: &BuildLog,
     ) -> Result<Built> {
+        let output = format!("--output=type=docker,name={},compression=uncompressed", req.image);
+        let (to_host, for_host) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let (to_reader, for_reader) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let follow = self.follow(req, recipe, output, vec![to_reader, to_host], log);
+        let load = async {
+            let mut chunks = tokio_stream(for_host).peekable();
+            // A build that fails writes no image, and then there is nothing to load.
+            match std::pin::Pin::new(&mut chunks).peek().await {
+                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
+                _ => Ok(None),
+            }
+        };
+        let port = tokio::task::spawn_blocking(move || {
+            port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
+        });
+        let (followed, image_id, port) = tokio::join!(follow, load, port);
+        let size_bytes = followed?;
+        let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
+        Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
+    }
+
+    /// Runs `buildctl build` for a recipe that ends in a few small files, and returns them.
+    pub async fn files(
+        &self,
+        req: &BuildRequest,
+        recipe: &Recipe,
+        log: &BuildLog,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        let (to, mut from) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let collect = async {
+            let mut tar = vec![];
+            while let Some(Ok(chunk)) = from.recv().await {
+                // The rest is still read, so that the build can end.
+                if tar.len() <= LARGEST_ANSWER {
+                    tar.extend_from_slice(&chunk);
+                }
+            }
+            tar
+        };
+        let output = "--output=type=tar".to_owned();
+        let (followed, tar) =
+            tokio::join!(self.follow(req, recipe, output, vec![to], log), collect);
+        followed?;
+        if tar.len() > LARGEST_ANSWER {
+            return Err(anyhow!("the build answered with too much").into());
+        }
+        source::unpack_all(&tar)
+    }
+
+    /// Runs `buildctl build`, sends what it writes to everyone in `to`, and its log to `log`.
+    /// Returns how much it wrote, or why it failed.
+    async fn follow(
+        &self,
+        req: &BuildRequest,
+        recipe: &Recipe,
+        output: String,
+        to: Vec<mpsc::Sender<std::io::Result<Bytes>>>,
+        log: &BuildLog,
+    ) -> Result<u64> {
         let inner = &self.kit.0;
         let began = now_seconds();
         inner.upload(&inner.name, "/", &format!("work/{}", self.id), req.app(), recipe).await?;
@@ -203,86 +305,69 @@ impl Work {
         .into();
         command.push(format!("/work/{}", self.id));
         command.push("--progress=rawjson".into());
-        command.push(format!("--output=type=docker,name={},compression=uncompressed", req.image));
+        command.push(output);
         for (index, (name, value)) in req.env.iter().enumerate() {
             // Under names of our own, so that a value called PATH cannot change `buildctl` itself.
             env.push(format!("PODNEST_VALUE_{index}={}", value.expose()));
             command.push(format!("--secret=id={name},env=PODNEST_VALUE_{index}"));
         }
         if let Some(access) = &req.login {
-            env.push(access.login_file());
+            env.push(access::login_file([&access.login]));
             let policy = format!("work/{}/{POLICY}", self.id);
             inner.put(&inner.name, &policy, &access.policy()).await?;
             let note = format!("{}/{}", PRIVATE.trim_start_matches('/'), self.id);
             inner.put(&inner.name, &note, access.name().as_bytes()).await?;
             command.push(format!("--source-policy-file={POLICY}"));
+        } else if !req.bases.is_empty() {
+            env.push(access::login_file(req.bases.iter().map(|base| &base.login)));
+            let policy = format!("work/{}/{POLICY}", self.id);
+            inner.put(&inner.name, &policy, &access::policy_for(&req.bases)).await?;
+            command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
 
         let (exec, mut output) = inner.exec(command, env).await?;
-        let (to_host, for_host) = mpsc::channel::<std::io::Result<Bytes>>(16);
-        let (to_reader, for_reader) = mpsc::channel::<std::io::Result<Bytes>>(16);
-
-        let follow = async {
-            let mut progress = Progress::default();
-            let mut lines = Lines::default();
-            let mut size = 0;
-            let mut last = VecDeque::new();
-            while let Some(chunk) = output.next().await {
-                match chunk.internal()? {
-                    LogOutput::StdOut { message } => {
-                        size += message.len() as u64;
-                        // Either side may have stopped reading. It reports that by itself.
-                        to_reader.send(Ok(message.clone())).await.ok();
-                        to_host.send(Ok(message)).await.ok();
+        let mut progress = Progress::default();
+        let mut lines = Lines::default();
+        let mut size = 0;
+        let mut last = VecDeque::new();
+        while let Some(chunk) = output.next().await {
+            match chunk.internal()? {
+                LogOutput::StdOut { message } => {
+                    size += message.len() as u64;
+                    for to in &to {
+                        // They may have stopped reading. They report that by themselves.
+                        to.send(Ok(message.clone())).await.ok();
                     }
-                    LogOutput::StdErr { message } => {
-                        for line in lines.push(&message) {
-                            for (source, stream, text) in progress.read(&line) {
-                                log.line(&source, stream, &text).await;
-                                last.push_back(text);
-                            }
-                            last.drain(..last.len().saturating_sub(LAST_LINES));
-                        }
-                    }
-                    _ => {}
                 }
+                LogOutput::StdErr { message } => {
+                    for line in lines.push(&message) {
+                        for (source, stream, text) in progress.read(&line) {
+                            log.line(&source, stream, &text).await;
+                            last.push_back(text);
+                        }
+                        last.drain(..last.len().saturating_sub(LAST_LINES));
+                    }
+                }
+                _ => {}
             }
-            if let Some(line) = lines.rest() {
-                progress.read(&line);
-            }
-            for (source, stream, text) in progress.finish() {
-                log.line(&source, stream, &text).await;
-                last.push_back(text);
-            }
-            let code = inner.exit_code(&exec).await?;
-            if code != Some(0) {
-                // Without this, the host would take half an image for a whole one.
-                let broken = || Err(std::io::Error::other("the build failed"));
-                to_host.send(broken()).await.ok();
-                to_reader.send(broken()).await.ok();
-            }
-            drop((to_host, to_reader));
-            Ok::<_, Error>((code, size, progress.error, last))
-        };
-        let load = async {
-            let mut chunks = tokio_stream(for_host).peekable();
-            // A build that fails writes no image, and then there is nothing to load.
-            match std::pin::Pin::new(&mut chunks).peek().await {
-                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
-                _ => Ok(None),
-            }
-        };
-        let port = tokio::task::spawn_blocking(move || {
-            port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
-        });
-        let (followed, image_id, port) = tokio::join!(follow, load, port);
-        let (code, size_bytes, error, last) = followed?;
-        if code != Some(0) {
-            return Err(inner.explain(began, code, error, last, req, log).await);
         }
-        let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
-        Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
+        if let Some(line) = lines.rest() {
+            progress.read(&line);
+        }
+        for (source, stream, text) in progress.finish() {
+            log.line(&source, stream, &text).await;
+            last.push_back(text);
+        }
+        let code = inner.exit_code(&exec).await?;
+        if code == Some(0) {
+            return Ok(size);
+        }
+        for to in &to {
+            // Without this, the host would take half an image for a whole one.
+            to.send(Err(std::io::Error::other("the build failed"))).await.ok();
+        }
+        Err(inner.explain(began, code, progress.error, last, req, log).await)
     }
 
     /// Runs one command on the app's files in a container that can do nothing else, and returns
@@ -392,11 +477,8 @@ impl Inner {
         if alone {
             // Left behind by a crash.
             self.run(&["rm", "-rf", "/work"]).await?;
-            let notes = "cd \"$0\" 2>/dev/null || exit 0
-                for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
-            let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
-            for (id, name) in notes.lines().filter_map(|line| line.split_once(' ')) {
-                self.forget(id, name).await?;
+            for (id, name) in self.notes().await? {
+                self.forget(&id, &name, 20).await?;
             }
         }
         Ok(())
@@ -586,6 +668,16 @@ impl Inner {
                  \"# syntax=docker/dockerfile:1\".",
             );
         }
+        if !req.bases.is_empty() && error.contains("denied by policy") {
+            let image = error.split("docker-image://").nth(1).unwrap_or_default();
+            let image = image.split(['@', '"', '\\']).next().unwrap_or_default();
+            return failed(format!(
+                "The Dockerfile uses {}, which is not one of this app's private base images. \
+                 Because one of those is in the same registry, the build gets no others from \
+                 there. Add it to the list in the app's settings.",
+                if image.is_empty() { "an image" } else { image }
+            ));
+        }
         if req.login.is_some() && error.contains("denied by policy") {
             return failed(
                 "It has ONBUILD lines that take files from somewhere else. With the login of a \
@@ -636,14 +728,19 @@ impl Inner {
                 for _ in $(seq 30); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
                 kill -9 $pid 2>/dev/null
             fi
-            rm -rf /work/$0
-            cat $1/$0 2>/dev/null";
+            rm -rf /work/$0";
         let cleaned = async {
             // New builds wait for this one, so they do not find its image.
-            match self.run(&["sh", "-c", clean, id, PRIVATE]).await?.1.as_str() {
-                "" => Ok(()),
-                name => self.forget(id, name).await,
+            self.run(&["sh", "-c", clean, id]).await?;
+            for (of, name) in self.notes().await? {
+                if of == id {
+                    self.forget(&of, &name, 20).await?;
+                } else if !state.builds.contains_key(&of) {
+                    // Left over from before. On a busy server the builder never starts anew.
+                    self.forget(&of, &name, 2).await?;
+                }
             }
+            Ok::<_, Error>(())
         };
         if let Err(error) = cleaned.await {
             // The container may have died with the build. The next one that wakes it does the rest.
@@ -665,11 +762,20 @@ impl Inner {
         }
     }
 
+    /// The builds that downloaded a private image, each with its name.
+    async fn notes(&self) -> Result<Vec<(String, String)>> {
+        let notes = "cd \"$0\" 2>/dev/null || exit 0
+            for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
+        let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
+        let lines = notes.lines().filter_map(|line| line.split_once(' '));
+        Ok(lines.map(|(id, name)| (id.to_owned(), name.to_owned())).collect())
+    }
+
     /// Deletes what the builder kept of a private image. All teams share the builder, and it gives
     /// out what it has without asking the registry who may read it.
-    async fn forget(&self, id: &str, name: &str) -> Result<()> {
+    async fn forget(&self, id: &str, name: &str, tries: usize) -> Result<()> {
         // A build that was just stopped holds on to it for a moment.
-        for _ in 0..20 {
+        for _ in 0..tries {
             let (code, list) = self.run(&["buildctl", "du", "--format", "{{json .}}"]).await?;
             let kept = match code {
                 Some(0) => access::kept_of(&list, name).internal()?,
@@ -685,7 +791,7 @@ impl Inner {
             self.run(&command).await?;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Another build uses it right now. The next one that wakes the builder tries again.
+        // Another build uses it right now. The next one that ends tries again.
         tracing::warn!("a private image stays in the build cache for now");
         Ok(())
     }
@@ -697,6 +803,38 @@ impl Inner {
             Err(error) if !is_missing(&error) => Err(error).internal(),
             _ => Ok(()),
         }
+    }
+
+    /// Deletes the container and its cache.
+    async fn delete(&self) {
+        // Twice, because a build that was just stopped may still have asked Docker to make it.
+        for wait in [0, 5] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if let Err(error) = self.delete_named(&self.name).await {
+                tracing::warn!(%error, "a builder for one build could not be deleted yet");
+            }
+        }
+    }
+
+    async fn delete_named(&self, name: &str) -> Result<()> {
+        self.remove(name).await?;
+        match self.docker.remove_volume(name, None::<RemoveVolumeOptions>).await {
+            Err(error) if !is_missing(&error) => Err(error).internal(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those that a crash left behind.
+    async fn delete_one_builds(&self) -> Result<()> {
+        let start = one_builds(&self.name);
+        let filters = HashMap::from([("name", vec![start.as_str()])]);
+        let options = ListVolumesOptionsBuilder::default().filters(&filters).build();
+        let found = self.docker.list_volumes(Some(options)).await.internal()?.volumes;
+        // The volume is made first and deleted last, so none is missed.
+        for volume in found.into_iter().flatten().filter(|it| it.name.starts_with(&start)) {
+            self.delete_named(&volume.name).await?;
+        }
+        Ok(())
     }
 
     async fn remove(&self, container: &str) -> Result<()> {

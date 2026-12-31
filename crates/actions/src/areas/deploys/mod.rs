@@ -2,6 +2,7 @@
 //!
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
+mod address;
 mod hide;
 mod power;
 
@@ -30,7 +31,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        env_vars::open,
+        env_vars::{FromStore, open},
         previews,
         services::{Found, SourceSpec},
         teams::limits,
@@ -38,6 +39,7 @@ use crate::{
     register_action,
 };
 
+pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
@@ -56,10 +58,21 @@ pub struct EnvValue {
     /// Nobody may read it in a log. Deploys from before this was saved count as secret.
     #[serde(default = "yes")]
     pub secret: bool,
+    /// Where `engine` still has to read the value, before anything uses it. Until then it is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<FromStore>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// Where an app listens if neither its settings nor its image say something else.
+pub const PORT: u16 = 8080;
+
+/// The port that a built deploy listens on.
+pub fn port(row: &deploys::Model) -> u16 {
+    row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.
@@ -69,7 +82,8 @@ pub fn open_env(cx: &Cx, deploy: &deploys::Model) -> Result<DeployEnv> {
     serde_json::from_slice(&bytes).internal()
 }
 
-pub(crate) fn seal_env(cx: &Cx, deploy_id: &str, env: &DeployEnv) -> Result<Sealed> {
+/// Only for `engine`.
+pub fn seal_env(cx: &Cx, deploy_id: &str, env: &DeployEnv) -> Result<Sealed> {
     let env = serde_json::to_vec(env).internal()?;
     Ok(cx.secrets.seal(&env, &env_place(deploy_id))?.into())
 }
@@ -533,8 +547,12 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             .all(&**tx)
             .await?;
         for var in vars {
-            let value =
-                EnvValue { value: open(cx, &var)?, build_time: var.build_time, secret: var.secret };
+            let value = EnvValue {
+                value: open(cx, &var)?.unwrap_or_else(|| "".into()),
+                build_time: var.build_time,
+                secret: var.secret,
+                store: FromStore::of(&var),
+            };
             env.insert(var.name, value);
         }
     }

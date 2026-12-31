@@ -10,14 +10,18 @@
 //!
 //! Never make a second way. If a new feature needs this, it gets a `Task` here and a review.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime},
+};
 
 use bollard::{
     Docker,
     container::AttachContainerResults,
     models::{ContainerCreateBody, HostConfig, HostConfigLogConfig},
     query_parameters::{
-        AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+        AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, ListContainersOptionsBuilder,
+        RemoveContainerOptionsBuilder,
     },
 };
 use futures_util::TryStreamExt;
@@ -44,7 +48,7 @@ pub enum Task {
 }
 
 impl Task {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Safety => "safety",
             Self::Job => "job",
@@ -93,8 +97,26 @@ fn body(first: u32, task: Task, command: &[String]) -> ContainerCreateBody {
     }
 }
 
+/// Removes those that were made long ago and never started, because `engine` stopped in between.
+/// Docker does it alone only after a start. A day, because the clock of another server may be wrong.
+async fn remove_unstarted(docker: &Docker, now: SystemTime) -> Result<()> {
+    let filters =
+        HashMap::from([("label", vec!["dev.podnest.part=on-server"]), ("status", vec!["created"])]);
+    let options = ListContainersOptionsBuilder::default().all(true).filters(&filters).build();
+    let long_ago =
+        now.duration_since(SystemTime::UNIX_EPOCH).internal()?.as_secs() as i64 - 24 * 60 * 60;
+    for found in docker.list_containers(Some(options)).await.internal()? {
+        if let Some(id) = found.id.filter(|_| found.created.is_some_and(|at| at < long_ago)) {
+            // Another one may do the same right now. Without force, one that runs stays.
+            docker.remove_container(&id, None).await.ok();
+        }
+    }
+    Ok(())
+}
+
 /// Makes the container, but does not start it. Returns its name. Needs `IMAGE`.
 pub async fn make(docker: &Docker, first: u32, task: Task, command: &[String]) -> Result<String> {
+    remove_unstarted(docker, SystemTime::now()).await?;
     let name = new_id("podnest-on-server");
     let options = CreateContainerOptionsBuilder::default().name(&name).build();
     docker.create_container(Some(options), body(first, task, command)).await.internal()?;
@@ -131,6 +153,24 @@ pub async fn run(docker: &Docker, first: u32, task: Task, command: &[String]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn one_that_was_never_started_is_removed_later() {
+        let docker = Docker::connect_with_local_defaults().unwrap();
+        let pull = std::process::Command::new("docker").args(["pull", "-q", IMAGE]).status();
+        assert!(pull.unwrap().success());
+        let name = new_id("podnest-test-on-server");
+        let options = CreateContainerOptionsBuilder::default().name(&name).build();
+        // An ordinary container with the same labels.
+        let made = body(1, Task::Job, &[]);
+        let made = ContainerCreateBody { host_config: None, cmd: None, ..made };
+        docker.create_container(Some(options), made).await.unwrap();
+        remove_unstarted(&docker, SystemTime::now()).await.unwrap();
+        docker.inspect_container(&name, None).await.expect("it was just made");
+        let later = SystemTime::now() + Duration::from_secs(25 * 60 * 60);
+        remove_unstarted(&docker, later).await.unwrap();
+        assert!(docker.inspect_container(&name, None).await.is_err());
+    }
 
     #[test]
     fn a_command_is_only_what_comes_after_the_fixed_part() {

@@ -2,16 +2,20 @@
 
 use podnest_core::created_at_ms;
 use podnest_db::{
-    entities::limits,
-    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    entities::{limits, servers},
+    kinds::{DeployState, DeployTrigger, ScopeType, ServerKind, ServiceKind, SourceKind},
 };
 
 use super::*;
 use crate::{
     areas::{
+        databases::ConnectApp,
         deploys::{CreateDeploy, ResumeDeploys, Rollback},
         moves::{Left, MoveService, save_left},
+        servers::ONLINE,
         services::{CreateService, SourceSpec},
+        spread::Spread,
+        volumes::DeleteVolume,
     },
     preview,
 };
@@ -221,9 +225,11 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
             server_id: "srv_2".into(),
             deploy_id: one.clone(),
             until_ms: i64::MAX,
-            earlier: Vec::new(),
+            ..Left::default()
         };
-        for (left, may) in [(vec![old], false), (Vec::new(), true)] {
+        // Nothing runs there if it only has a copy of the data.
+        let copy = Left { data: true, ..old.clone() };
+        for (left, may) in [(vec![old], false), (vec![copy], true), (Vec::new(), true)] {
             let tx = shop.cx.db.begin_write().await.unwrap();
             save_left(&tx, &site.id, &left).await.unwrap();
             tx.commit().await.unwrap();
@@ -249,6 +255,46 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
         tx.commit().await.unwrap();
         let error = site.chosen(&one).await.unwrap_err();
         assert!(error.public_message().contains("does not know which database"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_copies_on_other_servers_does_not_go_back_with_its_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "a", Some(&copy)).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_b".into()),
+            name: Set("Server b".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("b.example.com".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Each copy would go on writing to the database.
+        shop.run(Spread::new(&site.id, ["srv_b"])).await;
+        shop.finish_jobs().await;
+        let error = site.chosen(&one).await.unwrap_err();
+        assert!(error.public_message().contains("one server first"), "{error}");
+        // The one that leaves still runs for a moment.
+        shop.run(Spread::new(&site.id, Vec::<String>::new())).await;
+        assert!(site.chosen(&one).await.is_err());
+        shop.finish_jobs().await;
+        assert_eq!(site.chosen(&one).await.unwrap(), copy);
+
+        shop.run(GoBackWithDatabase::new(&one)).await;
+        let error = shop.fails(Spread::new(&site.id, ["srv_b"])).await;
+        assert!(error.public_message().contains("being taken back"), "{error}");
     })
     .await;
 }
@@ -320,6 +366,48 @@ async fn it_names_other_apps_that_use_the_database() {
         let other = Site::new(&shop).await;
         other.version("b", "b", None).await;
         assert!(warnings().await.contains("Shop DB is also used by Site"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_that_is_a_file_follows_the_folders_of_the_apps() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let postgres = shop.service.clone();
+        let row = services::Entity::find_by_id(&postgres).one(shop.cx.db.read()).await;
+        let new = NewDatabase {
+            environment_id: row.unwrap().unwrap().environment_id,
+            server_id: LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "sqlite".into(),
+            ..Default::default()
+        };
+        let file = shop.run(CreateDatabase::new(new).unwrap()).await.0.id;
+        // The live version of this one was noted with the other database.
+        let other = Site::new(&shop).await;
+        other.version("a", "a", None).await;
+        let other = other.id;
+        shop.service = file.clone();
+
+        let site = Site::new(&shop).await;
+        let folder = shop.run(ConnectApp::new(&file, &site.id, None)).await.0.id;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "b", Some(&copy)).await;
+        let warnings = async || {
+            let back = GoBackWithDatabase::new(&one);
+            preview(&shop.cx, &shop.team.admin, back).await.unwrap().warnings.join(" ")
+        };
+        assert!(!warnings().await.contains("also used by"));
+        // It got the folder after its last deploy.
+        shop.run(ConnectApp::new(&file, &other, None)).await;
+        assert!(warnings().await.contains("Orders is also used by Site"));
+
+        // The earlier version would start without the file, and the others would lose their data.
+        shop.run(DeleteVolume { service_id: site.id.clone(), id: folder }).await;
+        let error = shop.fails(GoBackWithDatabase::new(&one)).await;
+        assert!(error.public_message().contains("no longer has the folder"), "{error}");
     })
     .await;
 }

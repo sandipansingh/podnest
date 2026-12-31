@@ -42,7 +42,7 @@ fn read(said: &[u8], mark: &str) -> Option<ExecOutput> {
 }
 
 async fn run_here(host: &dyn Host, script: &str) -> Result<ExecOutput> {
-    // Nobody can know it, so nothing on the server can write it to pretend an end.
+    // A new one each time, so nothing in the output of a script looks like the end by chance.
     let mark = new_id("end");
     let output = host.run_on_server(Task::Safety, &command(script, &mark)).await?;
     let mut said = Vec::new();

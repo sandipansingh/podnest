@@ -27,7 +27,7 @@ export function Window({ title, close, wide, children }: WindowProps) {
         event.preventDefault()
         close()
       }}
-      className={`m-auto w-[calc(100%-2rem)] rounded-lg border border-line-strong bg-panel p-6 text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px] ${wide ? 'max-w-2xl' : 'max-w-md'}`}
+      className={`m-auto w-[calc(100%-2rem)] rounded-lg border border-line-strong bg-panel p-6 whitespace-normal text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px] ${wide ? 'max-w-2xl' : 'max-w-md'}`}
     >
       <div className="flex flex-col gap-4">
         <h2 id={id} className="text-lg font-medium wrap-anywhere">

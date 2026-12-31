@@ -9,6 +9,7 @@ import { useRefresh } from '../projects/data'
 import { Certificates } from './Certificates'
 import { read, Section } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
+import { nounOf } from '../projects/noun'
 
 /** Who gets in at an app, and what visitors see instead of it. */
 export default function SiteRules({ app, project }: { app: Service; project: Project }) {
@@ -23,7 +24,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
   })
   return (
     <div className="flex flex-col gap-10">
-      <p className="text-muted">These rules hold at every address of this app.</p>
+      <p className="text-muted">These rules hold at every address of this {nounOf(app)}.</p>
       <Load query={query}>
         {(rules) => {
           const part = { app, rules, mayEdit }
@@ -66,18 +67,19 @@ function Maintenance({ app, rules, mayEdit }: Part) {
   const [asking, setAsking] = useState(false)
   const save = useSave(app, () => setAsking(false))
   const on = rules.maintenance
+  const noun = nounOf(app)
   return (
     <Section
       title="Maintenance"
       about={
         on
-          ? 'Maintenance is on. Everyone sees the maintenance page instead of the app.'
-          : 'Show everyone a page instead of the app while you work on it. The app keeps running.'
+          ? `Maintenance is on. Everyone sees the maintenance page instead of the ${noun}.`
+          : `Show everyone a page instead of the ${noun} while you work on it. The ${noun} keeps running.`
       }
     >
       {mayEdit && (
         <Button
-          look="plain"
+          look={on ? 'go-soft' : 'warn-soft'}
           className="self-start"
           disabled={save.pending}
           onClick={() => (on ? save.send({ maintenance: false }) : setAsking(true))}
@@ -88,6 +90,7 @@ function Maintenance({ app, rules, mayEdit }: Part) {
       {!asking && <Problem error={save.error} />}
       {asking && (
         <Confirm
+          look="warn"
           title={`Start maintenance for ${app.name}?`}
           action="Start maintenance"
           pending={save.pending}
@@ -98,7 +101,7 @@ function Maintenance({ app, rules, mayEdit }: Part) {
             setAsking(false)
           }}
         >
-          <p>Visitors can no longer use the app until you end it.</p>
+          <p>Visitors can no longer use the {noun} until you end it.</p>
         </Confirm>
       )}
     </Section>
@@ -119,7 +122,7 @@ function Password({ app, rules, mayEdit }: Part) {
       about={
         login
           ? `Visitors need the password of ${login.username}.`
-          : 'Everyone can open this app without a password.'
+          : `Everyone can open this ${nounOf(app)} without a password.`
       }
     >
       {mayEdit && open !== 'change' && (
@@ -128,7 +131,7 @@ function Password({ app, rules, mayEdit }: Part) {
             {login ? 'Change password' : 'Set a password'}
           </Button>
           {login && (
-            <Button look="plain" onClick={() => setOpen('remove')}>
+            <Button look="danger-soft" onClick={() => setOpen('remove')}>
               Remove password
             </Button>
           )}
@@ -174,6 +177,7 @@ function Password({ app, rules, mayEdit }: Part) {
       )}
       {open === 'remove' && (
         <Confirm
+          look="danger"
           title={`Remove the password of ${app.name}?`}
           action="Remove password"
           pending={save.pending}
@@ -181,7 +185,7 @@ function Password({ app, rules, mayEdit }: Part) {
           onConfirm={() => save.send({ login: null })}
           close={close}
         >
-          <p>Everyone who gets to this app can open it.</p>
+          <p>Everyone who gets to this {nounOf(app)} can open it.</p>
         </Confirm>
       )}
     </Section>
@@ -232,7 +236,7 @@ function Headers({ app, rules, mayEdit }: Part) {
   return (
     <Section
       title="Headers"
-      about="Added to every answer of this app. The same header on a domain wins."
+      about={`Added to every answer of this ${nounOf(app)}. The same header on a domain wins.`}
     >
       <form
         onSubmit={(event) => {
@@ -280,7 +284,7 @@ function Pages({ app, rules, mayEdit }: Part) {
   return (
     <Section
       title="Own pages"
-      about="HTML that people see instead of an error or during maintenance. Programs still get what the app answers."
+      about="HTML that people see instead of an error or during maintenance. Programs still get the usual answer."
     >
       <form
         className="flex flex-col gap-4"

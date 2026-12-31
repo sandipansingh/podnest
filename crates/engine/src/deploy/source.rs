@@ -6,7 +6,7 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         git::fits,
-        services::{Found, SourceSpec},
+        services::{AppSettings, BaseImage, Found, SourceSpec},
     },
     instance_team,
 };
@@ -14,7 +14,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 use podnest_integrations::{
     network::Reach,
-    registries::{ImageRegistry, Login, login_for},
+    registries::{ImageRegistry, Login, login_for, registry_of},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -62,6 +62,34 @@ async fn login(engine: &Engine, found: &Found, id: &str, image: &str) -> Result<
     login_for(&*registry, image).await
 }
 
+/// The login for an image, if one of these connections is for its registry.
+pub(crate) async fn login_among(
+    engine: &Engine,
+    found: &Found,
+    connections: &[String],
+    image: &str,
+) -> Result<Option<Login>> {
+    let mut fits = None;
+    for id in connections {
+        let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
+        let registry = open::<dyn ImageRegistry>(&engine.cx, &row).await?;
+        if registry.address() != registry_of(image) {
+            continue;
+        }
+        if fits.replace(registry).is_some() {
+            let message = format!(
+                "Two connections are for {}. Leave only one of them in the settings.",
+                registry_of(image)
+            );
+            return Err(Error::invalid("registries", message));
+        }
+    }
+    match fits {
+        Some(registry) => login_for(&*registry, image).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Downloads an image whose name a person typed. Every such download goes through here, because
 /// Docker connects to its registry from inside the server.
 pub(crate) async fn take_image(
@@ -73,15 +101,48 @@ pub(crate) async fn take_image(
     name: &str,
 ) -> Result<Option<u16>> {
     let reach = reach(engine, found).await?;
-    let taken = match registry::check(image, reach).await? {
-        Way::Docker => host.take_image(image, login, name).await,
-        Way::Builder => take_with_builder(&engine.builder, host, image, login, name).await,
-    };
+    let taken = take_from(engine, reach, host, image, login, name).await;
     if reach.first_team {
         taken
     } else {
         taken.map_err(|error| registry::without_answer(error, image))
     }
+}
+
+/// An image that the owner of the install chose, for everybody. Others see the errors too, so what
+/// the registry answered is left out of them.
+pub(crate) async fn take_owners_image(
+    engine: &Engine,
+    host: &dyn Host,
+    image: &str,
+    name: &str,
+) -> Result<Option<u16>> {
+    let taken = take_from(engine, Reach::new(true), host, image, None, name).await;
+    taken.map_err(|error| registry::without_answer(error, image))
+}
+
+async fn take_from(
+    engine: &Engine,
+    reach: Reach,
+    host: &dyn Host,
+    image: &str,
+    login: Option<&Login>,
+    name: &str,
+) -> Result<Option<u16>> {
+    match registry::check(image, reach).await? {
+        Way::Docker => host.take_image(image, login, name).await,
+        Way::Builder => take_with_builder(&engine.builder, host, image, login, name).await,
+    }
+}
+
+/// The private images that the app's Dockerfile may use, with the login for each.
+pub async fn bases(engine: &Engine, found: &Found, settings: &AppSettings) -> Result<Vec<Access>> {
+    let mut bases = vec![];
+    for BaseImage { image, connection_id } in &settings.base_images {
+        let login = login(engine, found, connection_id, image).await?;
+        bases.push(Access { login, image: image.clone() });
+    }
+    Ok(bases)
 }
 
 /// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
@@ -112,6 +173,7 @@ pub async fn take_with_builder(
         args: BTreeMap::new(),
         env: BTreeMap::new(),
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
+        bases: vec![],
         image: name.to_owned(),
         memory_mb: DOWNLOAD_MEMORY_MB,
     };

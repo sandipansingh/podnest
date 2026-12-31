@@ -131,11 +131,11 @@ pub(crate) fn maintenance(rules: &Rules) -> Option<Value> {
 
 /// Shows people the own pages when the app answers with an error or does not answer. Programs
 /// still get what the app says, because they could not read a page.
-pub(crate) fn with_pages(rules: &Rules, app: Value) -> Value {
+pub(crate) fn with_pages(rules: &Rules, app: Value, share: impl Fn(Value) -> Value) -> Value {
     // In this order the page of one error comes before the one for all.
     let pages: Vec<_> = rules.pages.iter().filter(|(name, _)| *name != MAINTENANCE).collect();
     if pages.is_empty() {
-        return app;
+        return share(app);
     }
     let mut answers = Vec::new();
     let mut errors = Vec::new();
@@ -167,8 +167,8 @@ pub(crate) fn with_pages(rules: &Rules, app: Value) -> Value {
     json!({
         "handler": "subroute",
         "routes": [
-            { "match": [{ "header": wants_page() }], "handle": [with_pages], "terminal": true },
-            { "handle": [app] }
+            { "match": [{ "header": wants_page() }], "handle": [share(with_pages)], "terminal": true },
+            { "handle": [share(app)] }
         ],
         "errors": { "routes": errors }
     })

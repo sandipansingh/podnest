@@ -13,7 +13,7 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{network::network_name, request_logs, site_rules};
+use crate::{network::network_name, request_logs, site_rules, spread::Shares};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -36,8 +36,12 @@ pub(super) struct Places<'a> {
     /// The addresses that hide who a visitor is, see `site_rules::addresses`.
     pub unknown: &'a [String],
     pub cloudflare: Option<&'a Cloudflare>,
-    /// Those that people brought.
+    /// The apps that run on several servers.
+    pub shares: &'a Shares,
+    /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
+    /// Offers HTTP/3 next to the others.
+    pub http3: bool,
 }
 
 /// The answer holds the keys of the certificates, so it must never be logged.
@@ -57,6 +61,10 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut first = vec![close_if_asked(), leads_here(places.here)];
     if let (Some(cloudflare), Tls::Public { .. } | Tls::Internal) = (places.cloudflare, tls) {
         first.push(believe(cloudflare));
+    }
+    let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
+    if has_https && !places.http3 {
+        first.push(forget_http3());
     }
     routes.insert(0, for_all(first));
 
@@ -85,6 +93,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["plain"] = json!({ "listen": [":80"], "routes": plain });
         }
+    }
+    if has_https && !places.http3 {
+        servers["main"]["protocols"] = json!(["h1", "h2"]);
     }
     match tls {
         Tls::Off | Tls::Public { email: None } => {}
@@ -119,6 +130,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
+    places.shares.add_to(&mut config);
     Ok(config)
 }
 
@@ -154,7 +166,11 @@ fn believe(cloudflare: &Cloudflare) -> Value {
             "remote_ip": { "ranges": cloudflare.from },
             "host": cloudflare.hosts,
             // The second one names the program that made the request, if it was one.
-            "header": { VISITOR_ADDRESS: ["*"], "Cf-Worker": null }
+            "header": { "Cf-Worker": null },
+            // Exactly one address. Of several, Caddy makes one text, which no address rule matches.
+            "vars_regexp": {
+                format!("{{http.request.header.{VISITOR_ADDRESS}}}"): { "pattern": "^[0-9A-Fa-f.:]+$" }
+            }
         }],
         "handle": [{
             "handler": "vars",
@@ -195,6 +211,29 @@ fn close_if_asked() -> Value {
     })
 }
 
+/// Caddy offers HTTP/3 by itself, and browsers remember that for 30 days. Where only TCP gets
+/// through, they would go on trying, so this tells them to forget it.
+fn forget_http3() -> Value {
+    json!({
+        // Cloudflare speaks HTTP/3 with visitors itself.
+        "match": [{ "not": [{ "header": { VISITOR_ADDRESS: ["*"] } }] }],
+        "handle": [{
+            "handler": "headers",
+            "response": { "deferred": true, "set": { "Alt-Svc": ["clear"] } }
+        }]
+    })
+}
+
+/// Makes the dashboard's fixed files smaller on their way, which are the same for everybody. The
+/// answers of the API stay as they are: with a secret next to a text that somebody else wrote, the
+/// compressed size would tell something about the secret.
+fn compress_files() -> Value {
+    json!({ "handler": "subroute", "routes": [{
+        "match": [{ "path": ["/assets/*"] }],
+        "handle": [{ "handler": "encode", "encodings": { "gzip": {} } }]
+    }]})
+}
+
 fn leads_here(here: &str) -> Value {
     json!({
         "match": [{ "path": [HERE] }],
@@ -224,7 +263,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         handle.extend(request_logs::steps(service_id, GATE));
     }
     // So that nothing about the site shows without a sign-in.
-    if let Some(service_id) = &site.gate {
+    if let SiteTarget::Deploys = site.to {
+        handle.extend(gate(BY_ADDRESS, tls, places.web));
+    } else if let Some(service_id) = &site.gate {
         check_name(service_id)?;
         handle.extend(gate(service_id, tls, places.web));
     }
@@ -236,8 +277,11 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             "response": { "deferred": true, "set": headers(&site.headers)? }
         }));
     }
-    if let SiteTarget::App { .. } = site.to {
+    if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
         handle.push(keep_apart());
+    }
+    if let SiteTarget::Dashboard = site.to {
+        handle.push(compress_files());
     }
     let maintenance = site_rules::maintenance(&site.rules);
     handle.push(match &site.to {
@@ -248,13 +292,17 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
             let app = proxy(&placeholder(&site.host), tls);
-            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app))
+            let share = |app| places.shares.share(container, app);
+            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
             // Only the gate may name a service, so `web` can trust the name.
             remove(&mut dashboard, SERVICE);
             dashboard
+        }
+        SiteTarget::Deploys => {
+            or_wake(proxy(&format!("{{http.vars.{DEPLOY}}}"), tls), tls, places.web)
         }
         SiteTarget::Redirect(to) => {
             check_host(to)?;
@@ -315,6 +363,36 @@ fn remove(proxy: &mut Value, header: &str) {
 
 /// The header in which the gate tells `web` which service a visitor wants.
 const SERVICE: &str = "X-Podnest-Service";
+/// Stands for the service at the addresses of single deploys. `web` finds it by the address.
+const BY_ADDRESS: &str = "by-address";
+/// Where a request to a single deploy goes. A name of Caddy, which no visitor can set.
+const DEPLOY: &str = "podnest_deploy";
+
+/// Asks `web` to wake up a deploy that does not answer. It sends the page for the visitor. This is
+/// not in `errors` of the whole server, because Caddy then says nothing about any app that is down.
+fn or_wake(deploy: Value, tls: &Tls, web: &str) -> Value {
+    json!({
+        "handler": "subroute",
+        "routes": [{ "handle": [deploy] }],
+        "errors": { "routes": [{ "handle": [ask(BY_ADDRESS, "waking", tls, web)] }] }
+    })
+}
+
+/// Asks `web` about a request. It gets no part of its content.
+fn ask(service_id: &str, path: &str, tls: &Tls, web: &str) -> Value {
+    let mut ask = proxy(web, tls);
+    ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
+    // Waits while `web` restarts, such as during an update.
+    ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
+    ask["transport"] = json!({ "protocol": "http", "response_header_timeout": "10s" });
+    let request = &mut ask["headers"]["request"];
+    request["set"][SERVICE] = json!([service_id]);
+    request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
+    request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
+    // Meant for the app.
+    remove(&mut ask, "Authorization");
+    ask
+}
 
 /// On every site with a gate.
 const GATE: &str = "/.podnest/gate";
@@ -322,25 +400,18 @@ const GATE: &str = "/.podnest/gate";
 /// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
 fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
-    let ask = |path: &str| {
-        let mut ask = proxy(web, tls);
-        ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
-        // Waits while `web` restarts, such as during an update.
-        ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
-        ask["transport"] = json!({ "protocol": "http", "response_header_timeout": "10s" });
-        let request = &mut ask["headers"]["request"];
-        request["set"][SERVICE] = json!([service_id]);
-        request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
-        request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
-        // Meant for the app.
-        remove(&mut ask, "Authorization");
-        ask
-    };
+    let ask = |path| ask(service_id, path, tls, web);
     let mut check = ask("check");
-    // The step that does nothing leads on to the site.
+    // This step leads on to the site. At the address of a single deploy, `web` says which one.
+    let mut go_on = json!({ "handler": "vars" });
+    if service_id == BY_ADDRESS {
+        let said = |name| format!("{{http.reverse_proxy.header.X-Podnest-{name}}}");
+        let network = network_name(&said("Environment"));
+        go_on[DEPLOY] = json!(format!("{}.{network}:{}", said("Deploy"), said("Port")));
+    }
     check["handle_response"] = json!([{
         "match": { "status_code": [204] },
-        "routes": [{ "handle": [{ "handler": "vars" }] }]
+        "routes": [{ "handle": [go_on] }]
     }]);
     [
         json!({ "handler": "subroute", "routes": [{
@@ -480,8 +551,16 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        let places =
-            Places { web: WEB, here: HERE_WORD, unknown: &[], cloudflare: None, certificates: &[] };
+        let shares = Shares::default();
+        let places = Places {
+            web: WEB,
+            here: HERE_WORD,
+            unknown: &[],
+            cloudflare: None,
+            certificates: &[],
+            shares: &shares,
+            http3: false,
+        };
         super::config(sites, tls, &places)
     }
 
@@ -502,8 +581,8 @@ mod tests {
         let sites = [site("deploy.test", SiteTarget::Dashboard)];
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
         let route = &config["apps"]["http"]["servers"]["main"]["routes"][1];
-        assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
-        assert_eq!(route["handle"][0]["headers"]["request"]["delete"][0], SERVICE);
+        assert_eq!(route["handle"][1]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
+        assert_eq!(route["handle"][1]["headers"]["request"]["delete"][0], SERVICE);
     }
 
     #[test]
@@ -544,7 +623,7 @@ mod tests {
         let made = config(&sites, &Tls::Tunnel { from: Ipv4Addr::LOCALHOST }).unwrap();
         let handle = |site: usize| made["apps"]["http"]["servers"]["main"]["routes"][site].clone();
         // The first routes are the check whether a name leads here, and the way to HTTPS.
-        let dashboard = handle(2)["handle"][0]["headers"]["request"].clone();
+        let dashboard = handle(2)["handle"][1]["headers"]["request"].clone();
         let check = handle(3)["handle"][1]["headers"]["request"].clone();
         for request in [&dashboard, &check] {
             assert_eq!(request["set"][VISITOR_ADDRESS][0], "{http.vars.client_ip}");

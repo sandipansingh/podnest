@@ -135,6 +135,7 @@ function DeleteToken({ token }: { token: ScimToken }) {
     <>
       {can('sso.update', { team_id: token.team_id }) && (
         <IconButton
+          look="danger-soft"
           icon={Trash2}
           label={`Delete the token ${token.id}`}
           onClick={() => setAsking(true)}
@@ -142,6 +143,7 @@ function DeleteToken({ token }: { token: ScimToken }) {
       )}
       {asking && (
         <Confirm
+          look="danger"
           title="Delete this SCIM token for good?"
           action="Delete token"
           pending={remove.isPending}

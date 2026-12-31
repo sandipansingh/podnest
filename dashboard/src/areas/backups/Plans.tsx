@@ -15,6 +15,7 @@ import {
   sourceName,
   useMayCreate,
   usePlans,
+  mayPlan,
   useRefresh,
   useSources,
   useStores,
@@ -151,7 +152,7 @@ function PlanTable(props: {
           const [name, path] = [nameOf(plan), { id: plan.id }]
           return (
             <>
-              {can('backups.update', placeOf(plan)) && (
+              {mayPlan(can, 'update', placeOf(plan)) && (
                 <>
                   <IconButton
                     icon={Pencil}
@@ -160,6 +161,7 @@ function PlanTable(props: {
                     onClick={() => setEditing(plan)}
                   />
                   <IconButton
+                    look={plan.enabled ? 'warn-soft' : 'go-soft'}
                     icon={Power}
                     label={`${plan.enabled ? 'Switch off' : 'Switch on'} the plan of ${name}`}
                     disabled={busy}
@@ -171,6 +173,7 @@ function PlanTable(props: {
               )}
               {can('backups.delete', placeOf(plan)) && (
                 <IconButton
+                  look="danger-soft"
                   icon={Trash2}
                   label={`Delete the plan of ${name}`}
                   disabled={busy}

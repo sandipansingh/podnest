@@ -7,6 +7,7 @@ import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Status } from '../../ui/Status'
 import { List, Row } from '../../ui/Table'
+import { nounOf } from '../projects/noun'
 
 /** Whether visitors of an app have to sign in, and the switch for it. */
 export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean }) {
@@ -21,6 +22,7 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
       await queries.invalidateQueries({ queryKey: ['get', '/services/{id}/login-gate'] })
     },
   })
+  const noun = nounOf(app)
   const close = () => {
     setAsking(false)
     change.reset()
@@ -35,18 +37,18 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
               <Row
                 title={
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {on ? 'Only your team can open this app' : 'Everyone can open this app'}
+                    {on ? `Only your team can open this ${noun}` : `Everyone can open this ${noun}`}
                     <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
                   </span>
                 }
                 about={
                   on
-                    ? 'At all its addresses, visitors first sign in to Podnest. People who can see the app there get in.'
-                    : 'Switch the gate on to let in only people who can see the app in Podnest. It covers all its addresses.'
+                    ? `At all its addresses, visitors first sign in to Podnest. People who can see the ${noun} there get in.`
+                    : `Switch the gate on to let in only people who can see the ${noun} in Podnest. It covers all its addresses.`
                 }
               >
                 {mayChange && (
-                  <Button look="plain" onClick={() => setAsking(true)}>
+                  <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                     {on ? 'Switch the gate off' : 'Switch the gate on'}
                   </Button>
                 )}
@@ -54,6 +56,7 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
             </List>
             {asking && (
               <Confirm
+                look={on ? 'warn' : 'go'}
                 title={
                   on ? `Let everyone open ${app.name}?` : `Let only your team open ${app.name}?`
                 }
@@ -64,12 +67,12 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
                 close={close}
               >
                 {on ? (
-                  <p>Everyone on the internet can then open the app, at all its addresses.</p>
+                  <p>Everyone on the internet can then open the {noun}, at all its addresses.</p>
                 ) : (
                   <>
                     <p>
-                      Visitors then have to sign in to Podnest, at all addresses of the app. Other
-                      programs that call the app are refused.
+                      Visitors then have to sign in to Podnest, at all addresses of the {noun}.
+                      Other programs that call the {noun} are refused.
                     </p>
                     <p className="text-muted">
                       A live connection (WebSocket) that is already open can stay open for up to an

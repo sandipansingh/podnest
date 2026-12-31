@@ -95,5 +95,24 @@ test('the runs of a job show how they ended and what they wrote', async ({ page,
   await expect(runs.getByText('The command ended with code 2.')).toBeVisible()
   await runs.getByText('Output').click()
   await expect(runs.getByText('no mail server <b>***</b>')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Commands on the server itself' })).toBeVisible()
+})
+
+test('an owner lets a command run on the server itself', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openJobs(page, podnest.url)
+  await page.getByRole('link', { name: 'Scheduled jobs of the server' }).click()
+  await expect(page.getByText('This server has no scheduled jobs yet.')).toBeVisible()
+  const parts = page.getByRole('navigation', { name: 'Parts of the server' })
+  await expect(parts.getByRole('link', { name: 'Scheduled jobs' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await expect(page.getByText('Runs as root on the server itself')).toBeVisible()
+  await page.getByLabel('Name').fill('Clean up')
+  await page.getByLabel('Command').fill('journalctl --vacuum-time=30d')
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await page.getByRole('button', { name: 'Run Clean up now' }).click()
+  const runs = page.getByRole('region', { name: 'Runs of Clean up' })
+  await expect(runs.getByText('Waiting')).toBeVisible()
 })

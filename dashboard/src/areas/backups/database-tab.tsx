@@ -5,7 +5,7 @@ export const tab: DatabaseTab = {
   path: 'backups',
   title: 'Backups',
   order: 20,
-  Component: lazy(() => import('./DatabaseBackups')),
+  Component: lazy(async () => ({ default: (await import('./ServiceBackups')).DatabaseBackups })),
   // The server cannot copy a database that is only a file yet.
   fits: ({ database }) => !database.is_file,
 }

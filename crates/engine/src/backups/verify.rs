@@ -20,7 +20,7 @@ use std::{
 
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
-    backups::{Subject, VERIFY, is_checked, open_jobs, verify_later},
+    backups::{Subject, VERIFY, is_checked, is_tried, open_jobs, trial_of, verify_later},
     databases::Settings,
     notifications,
 };
@@ -43,9 +43,9 @@ use tokio_util::{
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, backup_id, seal};
+use super::{Backups, BoxRead, Source, backup_id, project, seal};
 use crate::{
-    databases::{Databases, OpenDatabase},
+    databases::{Databases, OpenDatabase, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
     work::{Every, Handler},
 };
@@ -167,7 +167,8 @@ impl Backups<'_> {
                 continue;
             }
             // Asked after the list, so that a check that starts now is not taken for an old one.
-            if !is_checked(&open_jobs(db).await?, id) {
+            let jobs = open_jobs(db).await?;
+            if !is_checked(&jobs, id) && !is_tried(&jobs, id) {
                 remove(&*host, id).await?;
             }
         }
@@ -188,12 +189,36 @@ impl Backups<'_> {
         let host = self.engine.host(&service.server_id).await?;
         // What an interrupted try may have left behind.
         remove(&*host, backup_id).await?;
-        let verdict = self.examine(&row, &service, &host, stop).await;
+        let verdict = self.examine(&row, backup_id, &service, &host, stop).await;
         if let Err(error) = remove(&*host, backup_id).await {
             // `clear` does it later.
             tracing::warn!("the check of {backup_id} could not be removed: {error}");
         }
         self.save(backup_id, verdict?).await
+    }
+
+    /// Tries a backup of something else before it goes into this service. An error says why it cannot.
+    pub(super) async fn try_for(
+        &self,
+        row: &backups::Model,
+        service: &services::Model,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let host = self.engine.host(&service.server_id).await?;
+        let trial = trial_of(&row.id);
+        remove(&*host, &trial).await?;
+        let verdict = self.examine(row, &trial, service, &host, stop).await;
+        if let Err(error) = remove(&*host, &trial).await {
+            // `clear` does it later.
+            tracing::warn!("the trial of {} could not be removed: {error}", row.id);
+        }
+        match verdict? {
+            Verdict::Good => Ok(()),
+            Verdict::Broken(reason) => Err(Error::conflict(format!(
+                "This backup does not fit. It needs the same kind of database, a version that is not \
+                 older, and sometimes the same database name. {reason}"
+            ))),
+        }
     }
 
     async fn save(&self, backup_id: &str, verdict: Verdict) -> Result<()> {
@@ -221,9 +246,11 @@ impl Backups<'_> {
         tx.commit().await
     }
 
+    /// `id` names the container and the volume of this check.
     async fn examine(
         &self,
         row: &backups::Model,
+        id: &str,
         service: &services::Model,
         host: &Arc<dyn Host>,
         stop: &CancellationToken,
@@ -245,26 +272,63 @@ impl Backups<'_> {
                 )));
             }
         };
+        if project::has_files(service) {
+            return self.examine_files(row, id, service, host, stop).await;
+        }
         check_disk(&**host, size).await?;
 
         let databases =
             Databases::new(self.engine.cx.db.clone(), self.engine.cx.secrets.clone(), host.clone());
         let OpenDatabase { engine, mut spec } = databases.open(&service.id).await?;
         let wanted = spec.memory_mb;
-        spec.name = name(&row.id);
-        spec.volume = name(&row.id);
+        spec.name = name(id);
+        spec.volume = name(id);
         spec.memory_mb = memory(&**host, wanted).await?;
         spec.tls = None;
         let source = Source { host: host.clone(), database: OpenDatabase { engine, spec } };
-        let image = Settings::read(service)?.limits.image;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
-        if self.refusal(&source, &row.id, image.clone(), wanted, stop).await?.is_none() {
+        if self.refusal(&source, service, row, id, wanted, stop).await?.is_none() {
             return Ok(Verdict::Good);
         }
-        remove(&**host, &row.id).await?;
-        let refusal = self.refusal(&source, &row.id, image, wanted, stop).await?;
+        remove(&**host, id).await?;
+        let refusal = self.refusal(&source, service, row, id, wanted, stop).await?;
         Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
+    }
+
+    /// Unpacks the files of a project without saving them, because that takes no room.
+    async fn examine_files(
+        &self,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
+        let cut_off = Arc::new(AtomicBool::new(false));
+        let data = note_errors(self.read(&row.id).await?, cut_off.clone());
+        let files = match project::files_in(data).await {
+            Err(Error::Conflict { message }) if !cut_off.load(Ordering::Relaxed) => {
+                return Ok(Verdict::Broken(message));
+            }
+            files => files?,
+        };
+        let mut spec = project::helper(name(id), service);
+        spec.labels.insert(CHECK.to_owned(), id.to_owned());
+        until(stop, host.pull_image(&spec.image)).await?;
+        host.start(&spec).await?;
+        let unpack = ["sh", "-c", "tar x -O > /dev/null"].map(String::from);
+        let work = async {
+            let mut output = host.exec_stream(&spec.name, &unpack, Some(files)).await?;
+            Ok(copy(&mut output, &mut sink()).await)
+        };
+        let Err(error) = until(stop, work).await? else { return Ok(Verdict::Good) };
+        // Whatever is the server's fault says nothing about the backup.
+        let state = host.state(&spec.name).await?;
+        if cut_off.load(Ordering::Relaxed) || !state.is_some_and(|state| state.running) {
+            return Err(Error::conflict(format!("The check was cut off: {error}")));
+        }
+        Ok(Verdict::Broken(shorten(&format!("Its files could not be unpacked: {error}"))))
     }
 
     /// Restores the backup once into a new, empty database, and returns why that database refused
@@ -273,15 +337,17 @@ impl Backups<'_> {
     async fn refusal(
         &self,
         source: &Source,
-        backup_id: &str,
-        image: Option<String>,
+        service: &services::Model,
+        row: &backups::Model,
+        id: &str,
         wanted_mb: u64,
         stop: &CancellationToken,
     ) -> Result<Option<String>> {
         let (host, spec) = (&*source.host, &source.database.spec);
-        source.start_empty(backup_id, image, stop).await?;
+        let image = Settings::read(service)?.limits.image;
+        source.start_empty(&service.id, id, image, stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
-        let data = note_errors(self.read(backup_id).await?, cut_off.clone());
+        let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
                 loaded = source.load(data) => Ok(loaded),
@@ -355,22 +421,21 @@ impl Source {
     /// Starts this database for the first time, and waits until it answers.
     async fn start_empty(
         &self,
-        backup_id: &str,
+        service_id: &str,
+        id: &str,
         image: Option<String>,
         stop: &CancellationToken,
     ) -> Result<()> {
         let (host, db) = (&self.host, &self.database);
         let mut spec = db.engine.container(&db.spec)?;
-        if let Some(image) = image {
-            spec.image = image;
-        }
+        let image = Image::set(&mut spec, service_id, image);
         // The data can hold programs, such as triggers and views that ask other databases. They must
         // not reach the real one, the apps or the internet.
         spec.offline = true;
         spec.aliases.clear();
         spec.ports.clear();
-        spec.labels.insert(CHECK.to_owned(), backup_id.to_owned());
-        until(stop, host.pull_image(&spec.image)).await?;
+        spec.labels.insert(CHECK.to_owned(), id.to_owned());
+        until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
         host.start(&spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));

@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result, clean_name, new_id};
+use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::{deploys, env_vars as vars, environments, jobs, previews, services, sources},
@@ -755,7 +755,8 @@ async fn follow(
     for var in all {
         let id = new_id("var");
         let value = env_vars::open(cx, &var)?;
-        let sealed = cx.secrets.seal(value.expose().as_bytes(), &env_vars::place(&id))?;
+        let value = value.as_ref().map_or("", Secret::expose);
+        let sealed = cx.secrets.seal(value.as_bytes(), &env_vars::place(&id))?;
         let row = vars::ActiveModel {
             id: Set(id),
             scope_type: Set(ScopeType::Environment),
@@ -764,6 +765,8 @@ async fn follow(
             value_sealed: Set(sealed.into()),
             secret: Set(var.secret),
             build_time: Set(var.build_time),
+            connection_id: Set(var.connection_id),
+            store_path: Set(var.store_path),
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }

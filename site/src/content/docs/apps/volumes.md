@@ -11,9 +11,24 @@ Every deploy starts with fresh files. A **volume** is a folder that stays.
 2. Give it a name, and the whole path of the folder inside the app, such as `/app/uploads`.
 3. Deploy or restart the app.
 
+## Back up the files
+
+From version 0.1.5-preview.2, Podnest backs up the volumes of apps, Compose projects and one-click
+services. This is experimental.
+
+1. Add [a place for backups](/docs/databases/backup-stores/). Choose one that is not on this server.
+2. Open the app and choose **Backups**. Back up now, or **Make a plan**.
+
+**The app is offline while its files are copied**, so plan it for a quiet hour. A copy that takes more
+than an hour is stopped.
+
+To bring files back, restore a backup from the same tab. All files in the volumes are replaced, and
+the app is offline until they are back. You can also **Restore into another service**, such as a new
+app after the first one was deleted.
+
 ## Know this first
 
-- **Podnest does not back up volumes of apps yet.**
+- Nothing is backed up until you make a backup or a plan.
 - The old and the new version use a volume together for some seconds during a deploy.
 - If your image does not run as root, a new folder can belong to root, unless the image already has
   that folder.

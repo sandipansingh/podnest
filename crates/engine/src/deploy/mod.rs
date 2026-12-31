@@ -10,8 +10,10 @@ mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
+mod stores;
 pub(crate) mod switch;
 mod upload;
+mod visit;
 
 #[doc(hidden)]
 pub use source::take_with_builder;
@@ -22,7 +24,8 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
-        deploys::{DeployEnv, RUNNING, is_stopped, open_env},
+        deploys::{DeployEnv, PORT, RUNNING, is_stopped, open_env},
+        previews::is_fork,
         services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
         volumes,
     },
@@ -38,23 +41,26 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
+use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
     backups::with_deploy,
     build::{BuildRequest, Commit, Method},
+    compose,
     engine::BUILDS,
     git,
     github_builds::{self, Progress},
     gpu,
     host::Host,
-    network, patches, repo_settings, server_safety,
+    network, patches, repo_settings, server_safety, spread,
     work::Handler,
 };
 
 pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
+pub(crate) use podnest_actions::areas::deploys::port;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -65,9 +71,6 @@ pub use upload::remove_old as remove_old_uploads;
 pub const DEPLOY: &str = "dev.podnest.deploy";
 /// The label with a service's ID on each of its containers.
 pub const SERVICE: &str = "dev.podnest.service";
-
-/// Where an app listens if neither its settings nor its image say something else.
-const PORT: u16 = 8080;
 
 inventory::submit! {
     Handler {
@@ -90,11 +93,18 @@ pub async fn deploy(
     deploy_id: &str,
     stop: CancellationToken,
 ) -> Result<DeployState> {
-    let row = find(engine, deploy_id).await?;
+    let mut row = find(engine, deploy_id).await?;
     if !RUNNING.contains(&row.state) {
         return Ok(row.state);
     }
-    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await;
+    let found = match Found::find_active(engine.cx.db.read(), &row.service_id).await {
+        // Before the log starts, because it hides the values.
+        Ok(found) => stores::fill(engine, &found, &row, &stop).await.map(|filled| {
+            row = filled;
+            found
+        }),
+        Err(error) => Err(error),
+    };
     let env = open_env(&engine.cx, &row);
     let hidden = env.as_ref().map(values).unwrap_or_default();
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;
@@ -187,13 +197,15 @@ async fn steps(
     if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
         log.say(&line).await;
     }
+    let held = hold(found, log, stop).await?;
     log.say("Starting the new version").await;
-    until(stop, start(engine, found, &row)).await?;
+    until(stop, start(engine, found, &row, &held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     let checked = until(stop, check::check(&*host, &row)).await;
     with_deploy::after(engine, id).await;
     checked?;
+    spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
     if let Err(error) = before::remove(&*host, &row).await {
@@ -298,7 +310,17 @@ async fn build(
     }
     // Uploaded files have no commit, so GitHub does not have them.
     let possible = has_commit && github_builds::is_possible(&source);
-    let wanted = settings.build_on == BuildPlace::Github;
+    let mut wanted = settings.build_on == BuildPlace::Github;
+    let mut in_dockerfile = !settings.base_images.is_empty();
+    // A stranger's Dockerfile could take the private images with it.
+    if in_dockerfile && is_fork(engine.cx.db.read(), &row.service_id).await? {
+        log.say("The code of a fork gets no private base images").await;
+        in_dockerfile = false;
+    }
+    if in_dockerfile && wanted {
+        log.say("GitHub has no login for the private base images, so this server builds it").await;
+        wanted = false;
+    }
     if wanted && !possible {
         log.say("GitHub can only build a branch of the repository, so this server builds it").await;
     }
@@ -315,6 +337,10 @@ async fn build(
         github_builds::wait(engine, found, &row).await?;
         return Ok(Built::Later);
     }
+    let bases = match in_dockerfile {
+        true => until(stop, source::bases(engine, found, settings)).await?,
+        false => vec![],
+    };
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
@@ -326,6 +352,7 @@ async fn build(
             .map(|(name, value)| (name.clone(), value.value.clone()))
             .collect(),
         login: None,
+        bases,
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
@@ -357,6 +384,7 @@ pub(crate) async fn spec(
     found: &Found,
     row: &deploys::Model,
 ) -> Result<ContainerSpec> {
+    crate::server_moves::check_not_taken(engine, &found.service)?;
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
@@ -393,11 +421,45 @@ pub(crate) async fn spec(
     })
 }
 
-/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it.
-pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+/// Waits while the files of the app are backed up or restored. That does not begin again before the
+/// guard is dropped.
+async fn hold(
+    found: &Found,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<OwnedMutexGuard<()>> {
+    let id = &found.service.id;
+    if let Some(held) = compose::try_lock(id) {
+        return Ok(held);
+    }
+    log.say("Waiting: Podnest works on this app now, such as copying its files for a backup").await;
+    until(stop, compose::lock_soon(id)).await
+}
+
+/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it. The caller
+/// shows that it holds `compose::lock` of the app.
+pub(crate) async fn start(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    _held: &OwnedMutexGuard<()>,
+) -> Result<()> {
+    run(engine, found, spec(engine, found, row).await?).await
+}
+
+/// The same for a copy on one more server. It needs no lock, because it has no files that somebody
+/// could be copying.
+pub(crate) async fn start_copy(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+    let spec = spec(engine, found, row).await?;
+    if !spec.mounts.is_empty() {
+        return Err(Error::conflict("An app with volumes can only run on one server."));
+    }
+    run(engine, found, spec).await
+}
+
+async fn run(engine: &Engine, found: &Found, mut spec: ContainerSpec) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let mut spec = spec(engine, found, row).await?;
     spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
@@ -409,11 +471,6 @@ pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) 
         error => error,
     })?;
     Ok(())
-}
-
-/// The port that a built deploy listens on.
-pub(crate) fn port(row: &deploys::Model) -> u16 {
-    row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
 }
 
 pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {
@@ -497,7 +554,8 @@ async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
     let host = engine.host(&service.server_id).await?;
     before::remove(&*host, row).await?;
-    host.remove_image(&image_name(row)).await
+    host.remove_image(&image_name(row)).await?;
+    spread::remove(engine, &row.service_id, std::slice::from_ref(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
@@ -511,6 +569,9 @@ fn method(method: &BuildMethod) -> Method {
         BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
         BuildMethod::Static { dir } => Method::Static { dir },
         BuildMethod::Railpack => Method::Railpack,
+        BuildMethod::Nixpacks => Method::Nixpacks,
+        BuildMethod::Heroku => Method::Heroku,
+        BuildMethod::Paketo => Method::Paketo,
     }
 }
 

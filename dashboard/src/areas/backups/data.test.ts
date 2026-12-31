@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { backupName, podnestOf, type Source, sourceName } from './data'
+import { backupName, mayMove, mayPlan, podnestOf, type Source, sourceName, targetsOf } from './data'
 
 test('a backup still says what it was made from after that is gone', () => {
   const sources = new Map([['svc_1', { label: 'db (Shop)' } as Source]])
@@ -21,4 +21,40 @@ test('Podnest itself belongs to the team that was made first', () => {
   expect(podnestOf([{ id: 'team_02' }, { id: 'team_01' }, { id: 'team_03' }]).team_id).toBe(
     'team_01',
   )
+})
+
+test('data goes only into something of the same kind in the same team', () => {
+  const source = (id: string, kind: string, team_id: string, engine?: string) =>
+    [id, { id, kind, team_id, engine, name: id, label: id } as Source] as const
+  const sources = new Map([
+    source('pg', 'database', 'a', 'postgres'),
+    source('pg2', 'database', 'a', 'postgres'),
+    source('theirs', 'database', 'b', 'postgres'),
+    source('mysql', 'database', 'a', 'mysql'),
+    source('file', 'database', 'a', 'sqlite'),
+    source('blog', 'app', 'a'),
+    source('shop', 'compose', 'a'),
+  ])
+  const from = (id: string) => targetsOf(sources, sources.get(id), 'a').map((one) => one.id)
+  expect(from('pg')).toEqual(['pg2'])
+  expect(from('mysql')).toEqual([])
+  expect(from('blog')).toEqual(['shop'])
+  // What a removed service was is not known, so the server decides.
+  expect(from('gone')).toEqual(['pg', 'pg2', 'mysql', 'blog', 'shop'])
+})
+
+test('taking an app offline and moving data need more than the right to backups', () => {
+  const app = { id: 'blog', kind: 'app', team_id: 'a' } as Source
+  const db = { id: 'pg', kind: 'database', team_id: 'a' } as Source
+  const only =
+    (...given: string[]) =>
+    (permission: string) =>
+      given.includes(permission)
+  expect(mayPlan(only('backups.create'), 'create', db)).toBe(true)
+  expect(mayPlan(only('backups.create'), 'create', app)).toBe(false)
+  expect(mayPlan(only('backups.create', 'services.restart'), 'create', app)).toBe(true)
+  expect(mayMove(only('backups.restore'), db)).toBe(false)
+  expect(mayMove(only('backups.restore', 'databases.update'), db)).toBe(true)
+  expect(mayMove(only('backups.restore', 'databases.update'), app)).toBe(false)
+  expect(mayMove(only('backups.restore', 'databases.update'), { team_id: 'a' })).toBe(false)
 })

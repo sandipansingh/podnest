@@ -16,11 +16,12 @@ use podnest_actions::{
         backups::{
             CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery, recovery,
         },
-        compose::{CreateCompose, Stack, StopCompose},
+        compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback},
         notifications::CreateNotificationTarget,
         projects::CreateProject,
+        volumes::CreateVolume,
     },
     run as act,
     testing::Team,
@@ -28,14 +29,15 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{backup_stores, backups, environments, jobs, projects, services},
-    kinds::{BackupReason, BackupState, JobKind, JobState, StoreKind},
+    entities::{backup_stores, backups, deploys, environments, jobs, projects, services, volumes},
+    kinds::{BackupReason, BackupState, JobKind, JobState, ServiceKind, StoreKind, VolumeKind},
     queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
     },
     testing::both,
+    values::Json,
 };
 use podnest_engine::{
     Engine,
@@ -49,7 +51,7 @@ use world::{World, docker, run, runs};
 
 /// A Compose project with one container.
 const SITE: &str = "services: { web: { image: 'busybox:1.37', init: true, expose: [80], \
-                    command: httpd -f -h /etc } }";
+                    command: httpd -f -h /www, volumes: ['www:/www'] } }\nvolumes: { www: {} }";
 const PASSWORD: &str = "p%41s's\"$w/@:#?";
 
 /// An install without Docker, with a folder for its backups.
@@ -170,6 +172,34 @@ async fn podnest_comes_back_on_a_new_server() {
         old.project("First").await;
         let file = old.recovery_file().await;
         old.backup().await;
+        // An app with a volume of its own, and the folder of a database.
+        let cx = old.cx();
+        let place = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        let tx = cx.db.begin_write().await.unwrap();
+        let app = services::ActiveModel {
+            id: Set("svc_app".into()),
+            environment_id: Set(place),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::App),
+            name: Set("App".into()),
+            slug: Set("app".into()),
+            settings: Set(Json(serde_json::json!({}))),
+            ..Default::default()
+        };
+        services::Entity::insert(app).exec_without_returning(&*tx).await.unwrap();
+        for (kind, marker) in [(VolumeKind::Volume, "mark"), (VolumeKind::Database, "svc_notes")] {
+            let row = volumes::ActiveModel {
+                id: Set(new_id("vol")),
+                service_id: Set("svc_app".into()),
+                name: Set(marker.into()),
+                mount_path: Set(format!("/{marker}")),
+                kind: Set(kind),
+                marker_id: Set(Some(marker.into())),
+                ..Default::default()
+            };
+            volumes::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
         old.project("Second").await;
         let made = old.backup().await;
         assert_eq!((made.state, made.service_id.as_ref()), (BackupState::Done, None));
@@ -201,6 +231,10 @@ async fn podnest_comes_back_on_a_new_server() {
         for store in backup_stores::Entity::find().all(db.read()).await.unwrap() {
             podnest_actions::areas::backups::settings(&secrets, &store).unwrap();
         }
+        // The new disk has no marks, but the app still knows its database.
+        let rows = volumes::Entity::find().order_by_asc(volumes::Column::Id).all(db.read()).await;
+        let markers: Vec<_> = rows.unwrap().into_iter().map(|row| row.marker_id).collect();
+        assert_eq!(markers, [None, Some("svc_notes".to_owned())]);
         // The backup that was used was still running in its own copy.
         let rows = backups::Entity::find().all(db.read()).await.unwrap();
         assert_eq!(rows.len(), 2);
@@ -502,6 +536,7 @@ fn apps_and_databases_come_back_on_a_new_server() {
 
         let app_id = {
             let app = world.app(&new_id("app").replace('_', "-")).await;
+            world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
             app.push_text("still here");
             app.deploy().await;
             assert_eq!(app.visit("/").await, (200, "still here".into()));
@@ -512,6 +547,15 @@ fn apps_and_databases_come_back_on_a_new_server() {
             world.act(Rollback { deploy_id: good }).await;
             world.finish().await;
             assert_eq!(app.visit("/").await, (200, "still here".into()));
+            let live = app.live().await.unwrap();
+            docker(&["exec", &live, "sh", "-c", "echo cat > /srv/uploads/picture"]);
+            app.id.clone()
+        };
+        let damaged_id = {
+            let app = world.app(&new_id("damaged").replace('_', "-")).await;
+            world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+            app.push_text("damaged");
+            app.deploy().await;
             app.id.clone()
         };
         let project = async |name: &str| {
@@ -525,6 +569,10 @@ fn apps_and_databases_come_back_on_a_new_server() {
             id
         };
         let (site, stopped) = (project("site").await, project("stopped").await);
+        for id in [&site, &stopped] {
+            let page = format!("echo {id} > /www/index.html");
+            docker(&["exec", &format!("{id}-web"), "sh", "-c", &page]);
+        }
         world.act(StopCompose { id: stopped.clone() }).await;
         world.finish().await;
         let name = new_id("shop").replace('_', "-");
@@ -546,6 +594,10 @@ fn apps_and_databases_come_back_on_a_new_server() {
         sql(&name, "CREATE TABLE t (v text); INSERT INTO t VALUES ('first')");
         world.act(CreateBackup::new(&service, &store)).await;
         world.finish().await;
+        for id in [&app_id, &damaged_id, &site, &stopped] {
+            world.act(CreateBackup::new(id, &store).offline(true)).await;
+            world.finish().await;
+        }
         world.act(CreateBackup::new(PODNEST, &store)).await;
         world.finish().await;
         // Podnest's own copy does not know this one yet.
@@ -554,14 +606,18 @@ fn apps_and_databases_come_back_on_a_new_server() {
         world.finish().await;
         let made = backups::Entity::find().all(world.cx.db.read()).await.unwrap();
         assert!(made.iter().all(|row| row.state == BackupState::Done), "{made:?}");
+        let made_of = |service: &String| {
+            let row = made.iter().find(|row| row.service_id.as_ref() == Some(service)).unwrap();
+            places.join(row.location.as_ref().unwrap())
+        };
         let file = recovery_file(&world.config, &world.cx).await.unwrap();
         // One that is newer and opens, but is no copy of Podnest.
         world.act(CreateBackup::new(&service, &store)).await;
         world.finish().await;
-        let made = backups::Entity::find().order_by_desc(backups::Column::Id);
-        let made = made.one(world.cx.db.read()).await.unwrap().unwrap().location.unwrap();
-        let wrong = places.join("podnest.install").join(made.split_once('/').unwrap().1);
-        fs::rename(places.join(&made), wrong).unwrap();
+        let newest = backups::Entity::find().order_by_desc(backups::Column::Id);
+        let newest = newest.one(world.cx.db.read()).await.unwrap().unwrap().location.unwrap();
+        let wrong = places.join("podnest.install").join(newest.split_once('/').unwrap().1);
+        fs::rename(places.join(&newest), wrong).unwrap();
 
         // The server is gone, with its containers, volumes and images.
         let label = format!("label=dev.podnest.environment={}", world.environment);
@@ -571,7 +627,7 @@ fn apps_and_databases_come_back_on_a_new_server() {
         for id in docker(&["volume", "ls", "-q", "--filter", &label]).lines() {
             docker(&["volume", "rm", id]);
         }
-        for service in [&app_id, &site, &stopped] {
+        for service in [&app_id, &damaged_id, &site, &stopped] {
             let images = format!("podnest-app/{service}");
             for name in docker(&["images", "--format", "{{.Repository}}:{{.Tag}}", &images]).lines()
             {
@@ -582,8 +638,17 @@ fn apps_and_databases_come_back_on_a_new_server() {
 
         let new = new_install(&folder.path().join("new"));
         let text = restore_server(&new, &lead_to(&file, &places)).await.unwrap();
-        assert!(text.contains("it restores 1 databases and then deploys 2 apps"), "{text}");
+        assert!(
+            text.contains(
+                "it restores 1 databases and the files of 4 apps and projects, and then deploys 3 apps"
+            ),
+            "{text}"
+        );
         assert!(text.contains("1 newer backups could not be opened"), "{text}");
+        // This one cannot be read to its end.
+        let half = made_of(&damaged_id);
+        let bytes = fs::read(&half).unwrap();
+        fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
         world.config.data_dir = new.data_dir.clone();
         world.cx.db = Db::connect(&new.database_url).await.unwrap();
         world.cx.secrets = Arc::new(SecretBox::load_or_create(&new.key_file()).unwrap());
@@ -605,14 +670,27 @@ fn apps_and_databases_come_back_on_a_new_server() {
             .all(world.cx.db.read())
             .await
             .unwrap();
-        assert!(failed.is_empty(), "{failed:?}");
+        // Only the damaged one is not there, and it does not start with an empty volume.
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        let told = failed.iter().filter_map(|job| job.error.as_deref()).collect::<String>();
+        assert!(told.contains("its files could not be restored, so it stays stopped"), "{told}");
+        let versions = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&damaged_id));
+        assert_eq!(versions.all(world.cx.db.read()).await.unwrap().len(), 1);
         assert_eq!(sql(&name, "SELECT v FROM t"), "newest");
         let app = services::Entity::find_by_id(&app_id).one(world.cx.db.read()).await.unwrap();
         let app = app.unwrap();
         let answer = world.visit(&format!("{}.apps.test", app.slug), "/").await.unwrap();
         assert_eq!(answer, (200, "still here".into()));
+        let live = app.live_deploy_id.as_ref().unwrap();
+        assert_eq!(docker(&["exec", live, "cat", "/srv/uploads/picture"]), "cat");
         assert!(app.auto_deploy_paused_at.is_some(), "the next push must still wait");
         assert_eq!(runs(&format!("{site}-web")), Some(true));
+        let page = docker(&["exec", &format!("{site}-web"), "cat", "/www/index.html"]);
+        assert_eq!(page, site);
         assert_eq!(runs(&format!("{stopped}-web")), None);
+        world.act(StartCompose { id: stopped.clone() }).await;
+        world.finish().await;
+        let page = docker(&["exec", &format!("{stopped}-web"), "cat", "/www/index.html"]);
+        assert_eq!(page, stopped);
     });
 }

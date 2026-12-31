@@ -3,7 +3,8 @@
 //! A version is a deploy. Its container names stay the same from version to version, so an update
 //! works like `docker compose up`: only what changed is made again. Everything is built and
 //! downloaded before the running version is touched, and it comes back if the new one does not
-//! work.
+//! work. A page that keeps no data starts next to the one that runs, and visitors move over when
+//! everything works, so they notice nothing.
 
 mod files;
 mod plan;
@@ -36,7 +37,10 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
-use tokio::{sync::OwnedMutexGuard, time::Instant};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -46,14 +50,16 @@ use crate::{
         switch::{self, Who},
         until, values,
     },
+    host::Host,
 };
-use run::Mode;
+use run::{Beside, Mode};
 use version::Version;
 
+pub(crate) use plan::is_beside;
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
-pub(crate) use sites::{addresses, own_domains};
+pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
 
 /// The label with the name of the service in the Compose file.
@@ -76,7 +82,21 @@ pub async fn lock(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
 }
 
-fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
+/// How long a job waits for others that work on the same service. A backup can hold it for an hour, and
+/// only a few jobs run at once on a server, also those of other teams.
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Like `lock`, for a job of its own that a person can order again.
+pub(crate) async fn lock_soon(service_id: &str) -> Result<OwnedMutexGuard<()>> {
+    timeout(LONGEST_WAIT, lock(service_id)).await.map_err(|_| {
+        Error::conflict(
+            "Podnest is still busy with this service after 5 minutes, such as copying its files for \
+             a backup. Try again when that is done.",
+        )
+    })
+}
+
+pub(crate) fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
     lock_of(service_id).try_lock_owned().ok()
 }
 
@@ -106,8 +126,14 @@ async fn go_live(
 ) -> Result<()> {
     let change = || row.clone().into_active_model();
     advance(engine, &row.id, DeployState::Starting, change()).await?;
-    let version = Version::open(engine, found, row)?;
-    let _lock = until(stop, async { Ok(lock(&row.service_id).await) }).await?;
+    let mut version = Version::open(engine, found, row)?;
+    let _lock = until(stop, lock_soon(&row.service_id)).await?;
+    let now = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    if now.service.server_id != found.service.server_id {
+        return Err(Error::conflict(
+            "It moved to another server meanwhile. Please deploy it again.",
+        ));
+    }
     // Only one version can run at a time, so this is known before the live one is touched.
     if !may_go_live(engine, row).await? {
         if switch::finish(engine, row).await? {
@@ -119,23 +145,27 @@ async fn go_live(
     let was_stopped = is_stopped(engine, &row.service_id).await?;
     let end = version.end();
     let result = async {
-        until(stop, run::apply(engine, found, &version, Mode::Deploy, end, Some(log))).await?;
+        let update = run::apply(engine, found, &version, Mode::Update, end, Some(log));
+        let beside = until(stop, update).await?;
         advance(engine, &row.id, DeployState::Checking, change()).await?;
         log.say("Waiting until everything works").await;
-        until(stop, run::check(engine, found, &version, end)).await?;
-        switch::finish(engine, row).await
+        until(stop, run::check(engine, found, &version, &beside, end)).await?;
+        save_doors(engine, found, &mut version, &beside).await?;
+        Ok::<_, Error>((switch::finish(engine, row).await?, beside))
     }
     .await;
-    if !matches!(result, Ok(true)) {
+    if !matches!(result, Ok((true, _))) {
         log.say("Going back to the version that was live").await;
         bring_back(engine, &row.service_id).await;
     }
-    if result? {
+    let (live, beside) = result?;
+    if live {
         now_live(engine, &row.service_id).await;
         if was_stopped {
             started(engine, &row.service_id).await?;
         }
         log.say("This version is live").await;
+        take_over(engine, found, &beside).await;
         if let Err(error) = remove_old(engine, found).await {
             tracing::warn!("old images of {} stay for now: {error}", row.service_id);
         }
@@ -143,6 +173,31 @@ async fn go_live(
         log.say("This version works, but is not live: automatic deploys were paused").await;
     }
     Ok(())
+}
+
+/// Saves how visitors reach the new containers, before they are led to them.
+async fn save_doors(
+    engine: &Engine,
+    found: &Found,
+    version: &mut Version,
+    beside: &Beside,
+) -> Result<()> {
+    let host = engine.host(&found.service.server_id).await?;
+    let doors = run::doors(&*host, found, version, beside).await?;
+    if doors == version.settings.doors {
+        return Ok(());
+    }
+    version.settings.doors = doors;
+    let mut change = find(engine, &version.id).await?.into_active_model();
+    change.settings = Set(Json(version.settings.to_json()));
+    save(engine, change).await
+}
+
+/// The version is live already, so repair finishes this if it fails.
+async fn take_over(engine: &Engine, found: &Found, beside: &Beside) {
+    if let Err(error) = run::take_over(engine, found, beside).await {
+        tracing::error!("the old containers of {} stay for now: {error}", found.service.id);
+    }
 }
 
 async fn may_go_live(engine: &Engine, row: &deploys::Model) -> Result<bool> {
@@ -176,7 +231,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
 }
 
 /// Makes the containers what the database says: the live version, or none.
-async fn bring_back(engine: &Engine, service_id: &str) {
+pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
     let result = async {
         let db = engine.cx.db.read();
         let live = match Found::find_active(db, service_id).await {
@@ -187,7 +242,8 @@ async fn bring_back(engine: &Engine, service_id: &str) {
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
         let version = Version::open(engine, &found, &find(engine, &live).await?)?;
-        run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await
+        run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
+        Ok(())
     };
     if let Err(error) = result.await {
         // Repair tries again within a minute.
@@ -201,7 +257,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
-    let _lock = lock(&row.service_id).await;
+    let _lock = lock_soon(&row.service_id).await?;
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     if found.service.kind != ServiceKind::Compose {
         return Err(Error::NotBuiltYet);
@@ -213,7 +269,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let version = Version::open(engine, &found, row)?;
+        let mut version = Version::open(engine, &found, row)?;
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(
@@ -223,11 +279,13 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         }
         count(engine, &row.service_id, &version.settings).await?;
         let end = version.end();
-        run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
-        run::check(engine, &found, &version, end).await?;
+        let beside = run::apply(engine, &found, &version, Mode::Update, end, Some(&log)).await?;
+        run::check(engine, &found, &version, &beside, end).await?;
+        save_doors(engine, &found, &mut version, &beside).await?;
         let live = switch::change(engine, row, who).await?;
         if live {
             now_live(engine, &row.service_id).await;
+            take_over(engine, &found, &beside).await;
         }
         if live && now.stopped {
             started(engine, &row.service_id).await?;
@@ -270,8 +328,8 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
         };
         let version = Version::open(engine, &found, &row)?;
         let end = version.end();
-        run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
-        run::check(engine, &found, &version, end).await
+        let beside = run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
+        run::check(engine, &found, &version, &beside, end).await
     }
     .await;
     let result = match result {
@@ -311,6 +369,40 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     switch::change(engine, &row, Who::Chosen).await?;
     now_live(engine, service_id).await;
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
+}
+
+/// Starts the live version on the server that `found` names, and waits until it works. Nothing if
+/// there is none, or a person stopped it. The caller holds `lock`.
+pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
+    if StackSettings::read(&found.service.settings.0)?.stopped {
+        return Ok(());
+    }
+    let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let end = version.end();
+    let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
+    run::check(engine, found, &version, &beside, end).await
+}
+
+/// The images of a version that are on the server.
+pub(crate) async fn images(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<Vec<String>> {
+    let version = Version::open(engine, found, row)?;
+    if !version.project.server_folders().is_empty() {
+        return Err(Error::conflict(
+            "This project uses folders of its server, which cannot move with it.",
+        ));
+    }
+    let mut all = host.images(&format!("podnest-app/{}", found.service.id)).await?;
+    let own = format!(":{}-", row.id);
+    all.retain(|image| {
+        image.contains(&own) || version.settings.images.values().any(|i| i == image)
+    });
+    Ok(all)
 }
 
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
@@ -405,5 +497,19 @@ impl Version {
     /// When it must work.
     fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_does_not_wait_an_hour_for_a_backup() {
+        let copying = lock("svc_busy").await;
+        let error = lock_soon("svc_busy").await.unwrap_err().public_message();
+        assert!(error.contains("still busy"), "{error}");
+        drop(copying);
+        lock_soon("svc_busy").await.unwrap();
     }
 }

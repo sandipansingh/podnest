@@ -204,6 +204,8 @@ fn at_once(kind: JobKind, builds: i64) -> u32 {
         JobKind::Switch | JobKind::Check => 4,
         // Mostly they wait for an app, and some for hours. They must not hold up the others.
         JobKind::Cron => 20,
+        // Each sandbox does one thing at a time, and there are 50 at most. The rest is for stopping.
+        JobKind::Sandbox => 60,
     }
 }
 
@@ -225,6 +227,7 @@ mod tests {
             (JobKind::Switch, "rollback"),
             (JobKind::Switch, "sleep"),
             (JobKind::Switch, "power"),
+            (JobKind::Check, "wake"),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
             (JobKind::Check, "servers.check"),

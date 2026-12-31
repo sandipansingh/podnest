@@ -50,6 +50,7 @@ impl Action for ChangeEnvironment {
         let mut needs = of_original(&found.target(), &services);
         needs.push(("services.delete".to_owned(), found.target()));
         needs.extend(of_copy(&to.target("environment", &self.environment_id), &services));
+        needs.extend(of_stores(tx, &found.target().team_id, [], &services).await?);
         Ok(needs)
     }
 

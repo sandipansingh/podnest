@@ -15,17 +15,20 @@ mod usage;
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
-use crate::inspect::Inside;
+use crate::inspect::{Inside, ServerShell};
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use exec::Running;
 pub use local::LocalHost;
+pub(crate) use local::runtime;
 pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
@@ -67,6 +70,10 @@ pub trait Host: Send + Sync {
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
+    /// Gives a container another name. It keeps running, and its aliases stay.
+    async fn rename(&self, _id: &str, _name: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// Kills and removes a container, but keeps its named volumes. Removing a missing one is fine.
     async fn remove(&self, id: &str) -> Result<()>;
     /// `None` when there is no such container.
@@ -190,6 +197,11 @@ pub trait Host: Send + Sync {
     async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)
     }
+    /// The names of the running containers that have a volume, whoever made them, each with the ID of
+    /// its service if it has one.
+    async fn users_of(&self, _volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Every version of an image that is on the server, such as `shop:1` and `shop:2` for `shop`.
     async fn images(&self, _name: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)
@@ -198,6 +210,11 @@ pub trait Host: Send + Sync {
     /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
+    /// first is for short questions, the second for what takes long.
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
         Err(Error::NotBuiltYet)
     }
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
@@ -218,6 +235,11 @@ pub trait Host: Send + Sync {
     async fn server_usage(&self) -> Result<ServerUsage>;
     /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
     async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
+    /// A shell on the server itself, with columns and rows. Only for `inspect`: `web` has checked
+    /// who asks, and that it is switched on for this server.
+    async fn shell(&self, _size: (u16, u16)) -> Result<ServerShell> {
         Err(Error::NotBuiltYet)
     }
 }

@@ -13,6 +13,7 @@ use bollard::{
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
+use podnest_actions::areas::spread::NAME;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
 use tokio::{
@@ -26,7 +27,7 @@ use super::{
     config::{self, Places, WEB, config},
     targets,
 };
-use crate::{network::network_name, site_rules::asks_for_address};
+use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -42,6 +43,9 @@ pub struct Caddy {
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
     cloudflare: Option<Cloudflare>,
+    /// The apps that run on several servers.
+    shares: Shares,
+    http3: bool,
 }
 
 /// Long enough for the next request on every busy connection.
@@ -60,6 +64,8 @@ impl Caddy {
             here: String::new(),
             web: None,
             cloudflare: None,
+            shares: Shares::default(),
+            http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
 
@@ -98,6 +104,19 @@ impl Caddy {
         Self { cloudflare, ..self }
     }
 
+    /// For a server with apps that run on several servers.
+    #[must_use]
+    pub fn with_shares(self, shares: Shares) -> Self {
+        Self { shares, ..self }
+    }
+
+    /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
+    /// through, so it is off unless `PODNEST_HTTP3` is `on`.
+    #[must_use]
+    pub fn with_http3(self, http3: bool) -> Self {
+        Self { http3, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
@@ -109,7 +128,7 @@ impl Caddy {
         self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
 
-    /// The same with certificates that people brought. One that Caddy refuses is left out, so that
+    /// The same with certificates that Caddy does not get itself. One that Caddy refuses is left out, so that
     /// it does not hold up every change of every app. Returns the IDs of those.
     pub async fn apply_with(
         &self,
@@ -127,16 +146,20 @@ impl Caddy {
                 unknown: &unknown,
                 cloudflare: self.cloudflare.as_ref(),
                 certificates,
+                shares: &self.shares,
+                http3: self.http3,
             };
             config(sites, tls, &places)
         };
+        // Servers with copies know each other by this name, so nobody else may bring one for it.
+        let mut left_out: Vec<String> =
+            certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
         let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
-        let mut left_out = Vec::new();
         let mut closing = false;
         while current.as_ref() != Some(&config) {
             if !closing && current.as_ref().is_some_and(targets::can_close) {
@@ -254,6 +277,14 @@ impl Caddy {
                 Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
             }
         }
+    }
+
+    /// Runs a command in Caddy's container. Returns its exit code and what it said.
+    pub(crate) async fn run(&self, command: Vec<String>) -> Result<(i64, String)> {
+        targets::exec(&self.docker()?, &self.container, command, Vec::new())
+            .await
+            .with_context(|| format!("a command in the container {}", self.container))
+            .internal()
     }
 
     pub(crate) fn docker(&self) -> Result<Docker> {

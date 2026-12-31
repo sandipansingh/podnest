@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::caution
-Experimental. Not tried on a real cloud server. CrowdSec is not built yet.
+Experimental. Not tried on a real cloud server.
 :::
 
 Under **Settings**, then **Server safety**, you can set a server's firewall and open ports, SSH settings, Fail2ban
@@ -16,6 +16,22 @@ another firewall tool, is left alone.
 
 A firewall or "no SSH passwords" change takes itself back after 10 minutes, unless you sign in again
 and keep it. So a wrong rule does not lock you out.
+
+## CrowdSec
+
+From version 0.1.5-preview.2, you can switch CrowdSec on in **Server safety**. It blocks attackers
+over SSH that are slow or try many names. It sends nothing out, and uses about 70 MB of memory.
+
+It needs Debian 12 or 13, or Ubuntu 24.04. It watches SSH only. If CrowdSec was already on the server,
+Podnest leaves it alone.
+
+## Commands on the server
+
+From version 0.1.5-preview.2, an owner of the first team can run commands on a server itself at set
+times. In **Server safety**, follow the link to the server's scheduled jobs.
+
+**These commands run as root.** Everyone who may see them can read them, so put no secrets in them.
+A job inside an app is safer: see [scheduled jobs](/docs/apps/scheduled-jobs/).
 
 ## Image checks
 

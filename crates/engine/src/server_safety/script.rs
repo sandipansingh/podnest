@@ -58,6 +58,8 @@ pub fn change(id: &str, way: &Way, step: &Step, keep_within: Option<u32>) -> Str
             run("guard_on", &[("TRIES", TRIES), ("BAN_MINUTES", BAN_MINUTES)])
         }
         Step::Guard { on: false } => run("guard_off", &[]),
+        Step::CrowdSec { on: true } => run("crowdsec_on", &[]),
+        Step::CrowdSec { on: false } => run("crowdsec_off", &[]),
         Step::Unblock { address } => run("unban", &[("ADDRESS", &address.to_string())]),
         Step::AutomaticUpdates { on: true } => run("automatic_updates 1", &[]),
         Step::AutomaticUpdates { on: false } => run("automatic_updates 0", &[]),

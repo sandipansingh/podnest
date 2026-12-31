@@ -1,7 +1,7 @@
 //! The app's source code: getting it from Git, and reading it without leaving its folder.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::{Read, Seek, Write},
     net::IpAddr,
@@ -596,7 +596,7 @@ pub fn pack(
     prefix: &str,
     app: &str,
     context: &Path,
-    extra: &[(&str, Vec<u8>)],
+    extra: &[(impl AsRef<str>, Vec<u8>)],
 ) -> std::io::Result<()> {
     let mut tar = tar::Builder::new(to);
     add_folder(&mut tar, app, context, Path::new(&format!("{prefix}/app")))?;
@@ -606,7 +606,7 @@ pub fn pack(
         let mut file = header(tar::EntryType::Regular, 0o644);
         file.set_size(bytes.len() as u64);
         file.set_mtime(date_of(app, &bytes[..])?);
-        tar.append_data(&mut file, format!("{prefix}/extra/{name}"), &bytes[..])?;
+        tar.append_data(&mut file, format!("{prefix}/extra/{}", name.as_ref()), &bytes[..])?;
     }
     tar.into_inner()?.flush()
 }
@@ -679,6 +679,27 @@ fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
     Ok(OLDEST + u64::from(number) % YEARS)
 }
 
+/// All files in a small tar archive. A file may say that it is larger than the archive.
+pub fn unpack_all(tar: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for file in tar::Archive::new(tar).entries().internal()? {
+        let mut file = file.internal()?;
+        if !file.header().entry_type().is_file() {
+            continue;
+        }
+        let path = file.path().internal()?.into_owned();
+        let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+        let name = path.to_str().filter(|_| plain).context("a file with a strange name")?;
+        if file.size() > tar.len() as u64 {
+            return Err(anyhow!("{name} is larger than its archive").into());
+        }
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes)?;
+        files.insert(name.to_owned(), bytes);
+    }
+    Ok(files)
+}
+
 /// The first file in a tar archive.
 pub fn unpack_one(tar: &[u8]) -> Result<Vec<u8>> {
     let mut archive = tar::Archive::new(tar);
@@ -699,6 +720,25 @@ mod tests {
 
     fn parse(url: &str) -> Remote {
         Remote::parse(&url.into()).unwrap()
+    }
+
+    #[test]
+    fn only_plain_files_come_out_of_a_build() {
+        let mut tar = tar::Builder::new(vec![]);
+        for (kind, name, size) in [
+            (tar::EntryType::Directory, "assets/", 0),
+            (tar::EntryType::Regular, "assets/a.conf", 5),
+            (tar::EntryType::Symlink, "link", 0),
+        ] {
+            let mut header = header(kind, 0o644);
+            header.set_size(size);
+            if kind == tar::EntryType::Symlink {
+                header.set_link_name("/etc/passwd").unwrap();
+            }
+            tar.append_data(&mut header, name, &b"hello"[..size as usize]).unwrap();
+        }
+        let found = unpack_all(&tar.into_inner().unwrap()).unwrap();
+        assert_eq!(found, [("assets/a.conf".to_owned(), b"hello".to_vec())].into());
     }
 
     #[test]

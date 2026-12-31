@@ -53,7 +53,7 @@ saved and deleted with `?path=`.
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/{id}/export`, which adds Compose projects and, if a person asks, secret values · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
 | Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · `GET /compose/{id}/services` (the state of each container) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` · `GET` and `PUT /services/{id}/servers` (copies on other servers) |
 | Own certificates of a team | CRUD `/certificates`. A domain uses one through its `certificate_id`. One that also names the dashboard needs `settings.update` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
@@ -61,7 +61,8 @@ saved and deleted with `?path=`.
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
 | Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
 | Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
-| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
+| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
+| Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
 | Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
@@ -75,6 +76,12 @@ form by itself. Adding an integration needs no dashboard work.
 
 **For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
 browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.
+
+**For the address of one deploy** (`url` of a deploy): Caddy also asks `GET /gate/check`, which says
+where the deploy runs. If it does not answer there, Caddy asks `GET /gate/waking`, which wakes it up
+and sends the page that a visitor sees meanwhile. While an app has a password, IP rules or maintenance
+in its site rules, or is stopped, nobody gets to its deploys this way. The same goes while it is taken
+back together with its database, and after that until automatic deploys are resumed.
 
 ## Signing in
 
@@ -130,8 +137,9 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 | Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
 
 `servers.run` makes someone root on the servers. An own role with `servers.*` has it too, and so has
-a normal API key of the first team's Owner, which does not ask before it acts. Scheduled jobs on a
-server itself are planned and still switched off. A scheduled job in a database needs
+a normal API key of the first team's Owner, which does not ask before it acts. On the
+server Podnest runs on, only a role with all permissions may make, change or start a scheduled job of
+the server itself. A scheduled job in a database needs
 `databases.update` as well as `services.update`.
 
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
