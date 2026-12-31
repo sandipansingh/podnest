@@ -123,7 +123,17 @@ pub struct ContainerState {
     pub exit_code: Option<i64>,
     pub restarts: u32,
     pub out_of_memory: bool,
+    /// Empty while it does not run, or when it has no test.
+    pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// What the test of a container says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

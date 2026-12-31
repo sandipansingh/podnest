@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use podnest_core::{ContainerSpec, Error, Port, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Port, Result};
 
 /// Docker refuses less than this.
 const LEAST_MEMORY_MB: u64 = 6;
@@ -85,6 +85,45 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
         } else {
             check_volume(&mount.source)?;
         }
+    }
+    check_extras(&spec.extras)
+}
+
+/// Rights every container has by itself. A project may drop all rights and keep some of these.
+const USUAL_RIGHTS: &[&str] = &[
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+
+fn check_extras(extras: &Extras) -> Result<()> {
+    for (container, name) in &extras.links {
+        check_name("links", container)?;
+        check_name("links", name)?;
+    }
+    for part in &extras.parts {
+        check_volume(&part.volume)?;
+        let inside = Path::new(&part.path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+        if !inside {
+            return Err(Error::invalid("mounts", "A path in a volume must stay inside it."));
+        }
+    }
+    if let Some(right) = extras.keep_rights.iter().find(|r| !USUAL_RIGHTS.contains(&r.as_str())) {
+        return Err(Error::invalid("cap_add", format!("An app cannot have the right {right}.")));
+    }
+    if let Some(name) = extras.sysctls.keys().find(|name| !name.starts_with("net.")) {
+        return Err(Error::invalid("sysctls", format!("An app cannot change {name}.")));
     }
     Ok(())
 }
@@ -185,7 +224,7 @@ fn plain_path(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use podnest_core::Mount;
+    use podnest_core::{Mount, VolumePart};
 
     use super::*;
 
@@ -244,6 +283,42 @@ mod tests {
         // Many ready-made services read the server's time zone. Changing it is another matter.
         mounting_as("/etc/localtime", false, true).unwrap();
         assert_eq!(mounting_as("/etc/localtime", true, false).unwrap_err().code(), "invalid");
+    }
+
+    #[test]
+    fn extras_give_no_power() {
+        let check_with = |change: &dyn Fn(&mut Extras)| {
+            let mut spec =
+                ContainerSpec { name: "app".into(), memory_mb: 64, ..Default::default() };
+            change(&mut spec.extras);
+            check(&spec, &[])
+        };
+        let part = |path: &str| VolumePart {
+            volume: "vol_1".into(),
+            path: path.into(),
+            target: "/x".into(),
+            read_only: false,
+        };
+        check_with(&|extras| {
+            extras.links = vec![("db-1".into(), "db".into())];
+            extras.parts = vec![part("files/a.conf")];
+            extras.drop_rights = vec!["ALL".into()];
+            extras.keep_rights = vec!["CHOWN".into()];
+            extras.sysctls = [("net.core.somaxconn".into(), "9".into())].into();
+        })
+        .unwrap();
+        let wrong: [&dyn Fn(&mut Extras); 7] = [
+            &|extras| extras.links = vec![("db".into(), "web.podnest-env_1".into())],
+            &|extras| extras.links = vec![("podnest-web".into(), "web".into())],
+            &|extras| extras.parts = vec![part("../x")],
+            &|extras| extras.parts = vec![part("/etc")],
+            &|extras| extras.keep_rights = vec!["SYS_ADMIN".into()],
+            &|extras| extras.keep_rights = vec!["NET_RAW".into()],
+            &|extras| extras.sysctls = [("kernel.core_pattern".into(), "x".into())].into(),
+        ];
+        for (n, change) in wrong.into_iter().enumerate() {
+            assert_eq!(check_with(change).unwrap_err().code(), "invalid", "{n}");
+        }
     }
 
     #[test]
