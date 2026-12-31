@@ -99,7 +99,7 @@ register_action!(CreateService);
 impl Action for CreateService {
     const NAME: &'static str = "services.create";
     const PERMISSION: &'static str = "services.create";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -190,7 +190,7 @@ register_action!(ChangeService);
 impl Action for ChangeService {
     const NAME: &'static str = "services.change";
     const PERMISSION: &'static str = "services.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -306,7 +306,7 @@ register_action!(RestoreService);
 impl Action for RestoreService {
     const NAME: &'static str = "services.restore";
     const PERMISSION: &'static str = "services.delete";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {

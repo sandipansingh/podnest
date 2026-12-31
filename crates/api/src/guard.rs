@@ -42,6 +42,7 @@ pub const EXEMPT: &[(&str, &str)] = &[
     ("/bin/{id}/restore", "runs an action through podnest_actions::undo"),
     ("/plans/{id}/approve", "runs an action through podnest_actions::approve"),
     ("/plans/{id}/reject", "podnest_actions::reject"),
+    ("/plans/{id}/reveal", "podnest_actions::reveal"),
 ];
 
 /// Who sent the request. A handler that has this as an argument answers 401 without a valid
@@ -145,7 +146,10 @@ impl OptionalFromRequestParts<AppState> for Caller {
         };
         let access = Access::load(db, &actor, now).await?;
         if !access.is_active() {
-            return Ok(None); // The person was disabled.
+            return Ok(None); // The person was disabled, or left the team of the key.
+        }
+        if session_id.is_none() {
+            crate::routes::keys::save_use(state, &actor.id);
         }
         Ok(Some(Self { actor, access, session_id }))
     }

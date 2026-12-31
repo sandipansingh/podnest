@@ -47,10 +47,10 @@ saved and deleted with `?path=`.
 | Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
-| Plans | `GET /plans` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` |
+| Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
@@ -68,6 +68,9 @@ form by itself. Adding an integration needs no dashboard work.
 **From outside, checked by their own signature or token:** `POST /hooks/github`,
 `POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`.
 
+**For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
+browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.
+
 ## Permissions
 
 Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists of these:
@@ -80,3 +83,6 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.
+
+A plan never holds the new value of an env var. `POST /plans/{id}/reveal` shows it to a signed-in person
+who may approve that plan, never to a key or an AI, and writes that down without the value.
