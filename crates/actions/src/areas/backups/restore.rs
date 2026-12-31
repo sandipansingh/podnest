@@ -78,6 +78,9 @@ impl Action for RestoreData {
         } else {
             "The data that is there now is saved first and kept for 7 days.".to_owned()
         });
+        if let Some(problem) = &backup.verify_result {
+            warnings.push(format!("This backup failed its last check: {problem}"));
+        }
         Ok(Change {
             before: json!({ "service": name }),
             after: json!({ "service": name, "data_from": created_at_ms(&self.id) }),

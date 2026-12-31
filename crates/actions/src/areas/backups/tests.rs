@@ -226,6 +226,28 @@ async fn a_restore_without_a_copy_says_that_it_is_final() {
 }
 
 #[tokio::test]
+async fn a_restore_warns_of_a_backup_that_failed_its_check() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        let warnings = async || {
+            let restore = RestoreData::new(&id, false);
+            let change = crate::preview(&shop.cx, &shop.team.admin, &restore).await.unwrap();
+            change.warnings.join(" ")
+        };
+        assert!(!warnings().await.contains("check"));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
+        row.verify_result = Set(Some("A table is missing.".into()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(warnings().await.contains("failed its last check: A table is missing."));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_backup_is_deleted_only_when_nothing_uses_it() {
     both(|db| async move {
         let shop = Shop::new(db).await;
@@ -426,6 +448,38 @@ async fn another_team_sees_nothing() {
         assert_eq!(field(shop.fails(backup).await), "store_id");
         let edit = PlanEdit { store_id: Some(store), ..Default::default() };
         assert_eq!(field(shop.fails(ChangePlan { id: plan, edit }).await), "store_id");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn backups_of_a_removed_service_get_an_end() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let plan = shop.plan().await;
+        let by_hand = shop.backup().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let new = NewBackup {
+            service_id: shop.service.clone(),
+            store_id: shop.store.clone(),
+            plan_id: Some(plan),
+            reason: BackupReason::Schedule,
+            expires_at: None,
+        };
+        let planned = enqueue(&shop.cx, &tx, new).await.unwrap();
+        service_removed(&shop.cx, &tx, std::slice::from_ref(&shop.service)).await.unwrap();
+        services::Entity::delete_by_id(&shop.service).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.finish_jobs().await;
+        for row in shop.rows().await {
+            assert_eq!((&row.service_id, &row.plan_id), (&None, &None));
+            let end = (row.id == planned).then(|| shop.cx.clock.now_ms() + 30 * DAY_MS);
+            assert_eq!(row.expires_at, end);
+        }
+        // Only the team is left to say who may touch it.
+        shop.state(&by_hand, BackupState::Done).await;
+        assert_eq!(shop.fails(RestoreData::new(&by_hand, false)).await.code(), "conflict");
+        shop.run(DeleteBackup { id: by_hand }).await;
     })
     .await;
 }

@@ -50,5 +50,11 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/typesense"
-  }
+  },
+  "test": {
+    "values": {
+      "TYPESENSE_API_KEY": "start-test-only-key"
+    }
+  },
+  "fixed": true
 }

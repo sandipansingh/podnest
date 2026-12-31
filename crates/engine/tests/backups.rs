@@ -59,8 +59,33 @@ const POSTGRES: Sample = Sample {
     read: r#"psql -XqAtU "$1" -d "$3" -c "SELECT v FROM t""#,
 };
 
-/// Every engine that Podnest offers. A new one needs a line here, or a test fails.
-const SAMPLES: &[Sample] = &[POSTGRES];
+const REDIS: Sample = Sample {
+    engine: "redis",
+    write: r#"REDISCLI_AUTH="$2" redis-cli --user "$1" set t "$4""#,
+    read: r#"REDISCLI_AUTH="$2" redis-cli --user "$1" get t"#,
+};
+
+const MYSQL: Sample = Sample {
+    engine: "mysql",
+    write: r#"MYSQL_PWD="$2" mysql -u"$1" "$3" -e "
+        CREATE TABLE IF NOT EXISTS t (v text); TRUNCATE t; INSERT INTO t VALUES ('$4')""#,
+    read: r#"MYSQL_PWD="$2" mysql -u"$1" "$3" -Ne "SELECT v FROM t""#,
+};
+
+const MARIADB: Sample = Sample {
+    engine: "mariadb",
+    write: r#"MYSQL_PWD="$2" mariadb -u"$1" "$3" -e "
+        CREATE TABLE IF NOT EXISTS t (v text); TRUNCATE t; INSERT INTO t VALUES ('$4')""#,
+    read: r#"MYSQL_PWD="$2" mariadb -u"$1" "$3" -Ne "SELECT v FROM t""#,
+};
+
+const CLICKHOUSE: Sample = Sample {
+    engine: "clickhouse",
+    write: r#"CLICKHOUSE_PASSWORD="$2" clickhouse-client --user "$1" --database "$3" --multiquery "
+        CREATE OR REPLACE TABLE t (v String) ORDER BY v; INSERT INTO t VALUES ('$4')""#,
+    read: r#"CLICKHOUSE_PASSWORD="$2" clickhouse-client --user "$1" --database "$3" \
+        -q "SELECT v FROM t""#,
+};
 
 /// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`.
 const FRAGILE: Sample = Sample { engine: "fragile", ..POSTGRES };
@@ -310,50 +335,65 @@ impl Drop for Shop {
     }
 }
 
+/// One test for each engine that Podnest offers. A new one needs a line here, or a test fails.
+macro_rules! engines {
+    ($($test:ident: $sample:expr,)*) => {
+        const SAMPLES: &[Sample] = &[$($sample),*];
+        $(
+            #[tokio::test]
+            async fn $test() {
+                both(|db| gets_its_data_back(db, &$sample)).await;
+            }
+        )*
+    };
+}
+
+engines! {
+    postgres_gets_its_data_back: POSTGRES,
+    mysql_gets_its_data_back: MYSQL,
+    mariadb_gets_its_data_back: MARIADB,
+    clickhouse_gets_its_data_back: CLICKHOUSE,
+    redis_gets_its_data_back: REDIS,
+    valkey_gets_its_data_back: Sample { engine: "valkey", ..REDIS },
+    keydb_gets_its_data_back: Sample { engine: "keydb", ..REDIS },
+    dragonfly_gets_its_data_back: Sample { engine: "dragonfly", ..REDIS },
+}
+
 #[test]
 fn every_engine_has_a_test() {
     let offered = all().into_iter().filter(|one| one.kind == Kind::Databases).map(|one| one.id);
     for id in offered.filter(|id| *id != FRAGILE.engine) {
-        assert!(SAMPLES.iter().any(|sample| sample.engine == id), "add {id} to SAMPLES");
+        assert!(SAMPLES.iter().any(|sample| sample.engine == id), "{id} has no test");
     }
 }
 
-/// The promise of this whole area: made, restored and checked, for every engine.
-#[tokio::test]
-async fn every_engine_gets_its_data_back() {
-    for sample in SAMPLES {
-        both(|db| async move {
-            println!("engine: {}", sample.engine);
-            let shop = Shop::new(db, sample).await;
-            shop.write("first");
-            let made = shop.backup().await;
-            assert_eq!(made.state, BackupState::Done);
-            let file = fs::read(shop.file(&made)).unwrap();
-            assert_eq!(made.size_bytes, Some(file.len() as i64));
-            assert_eq!(made.checksum.as_ref().map(String::len), Some(64));
-            for text in ["first", "PGDMP", &shop.login[0], PASSWORD] {
-                let found = file.windows(text.len()).any(|part| part == text.as_bytes());
-                assert!(!found, "{text} can be read in the file");
-            }
-
-            shop.write("second");
-            assert_eq!(shop.restore(&made.id).await, None);
-            shop.holds("first");
-
-            // The data from right before was kept, and can be brought back too.
-            let before = shop.rows().await.pop().unwrap();
-            assert_eq!(
-                (before.state, before.reason),
-                (BackupState::Done, BackupReason::BeforeRestore)
-            );
-            assert_eq!(shop.restore(&before.id).await, None);
-            shop.holds("second");
-            // Still usable, not only readable.
-            shop.write("third");
-            shop.holds("third");
-        })
-        .await;
+/// The promise of this whole area: made, restored and checked.
+async fn gets_its_data_back(db: Db, sample: &'static Sample) {
+    println!("engine: {}", sample.engine);
+    let shop = Shop::new(db, sample).await;
+    shop.write("first");
+    let made = shop.backup().await;
+    assert_eq!(made.state, BackupState::Done);
+    let file = fs::read(shop.file(&made)).unwrap();
+    assert_eq!(made.size_bytes, Some(file.len() as i64));
+    assert_eq!(made.checksum.as_ref().map(String::len), Some(64));
+    for text in ["first", "PGDMP", &shop.login[0], PASSWORD] {
+        let found = file.windows(text.len()).any(|part| part == text.as_bytes());
+        assert!(!found, "{text} can be read in the file");
     }
+
+    shop.write("second");
+    assert_eq!(shop.restore(&made.id).await, None);
+    shop.holds("first");
+
+    // The data from right before was kept, and can be brought back too.
+    let before = shop.rows().await.pop().unwrap();
+    assert_eq!((before.state, before.reason), (BackupState::Done, BackupReason::BeforeRestore));
+    assert_eq!(shop.restore(&before.id).await, None);
+    shop.holds("second");
+    // Still usable, not only readable.
+    shop.write("third");
+    shop.holds("third");
 }
 
 #[tokio::test]

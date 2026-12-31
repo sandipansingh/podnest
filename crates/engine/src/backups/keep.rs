@@ -75,7 +75,8 @@ fn is_open(state: BackupState) -> bool {
 /// Which backups can go. `rows` has the newest first, each with whether a job needs it.
 ///
 /// The newest good backup of a service always stays, even if it is too old: when backups have
-/// stopped working, it is the only one left.
+/// stopped working, it is the only one left. One that failed its check does not count for anything,
+/// so it never takes the place of a good one.
 fn too_old<'a>(
     rows: &'a [(bool, backups::Model)],
     plans: &HashMap<String, backup_plans::Model>,
@@ -90,6 +91,11 @@ fn too_old<'a>(
             BackupState::Failed => {
                 let made_at = created_at_ms(&row.id).unwrap_or_default();
                 if !named && made_at + KEEP_FAILED_MS <= now {
+                    old.push(row);
+                }
+            }
+            BackupState::Done if row.verify_result.is_some() => {
+                if !named && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
             }
@@ -190,6 +196,18 @@ mod tests {
             backup(Done, None, Some(NOW + 1)),
         ];
         assert_eq!(gone(rows, None, &[]), [2]);
+    }
+
+    #[test]
+    fn one_that_failed_its_check_protects_nothing_and_replaces_nothing() {
+        let plan = Some("bpl_1");
+        let broken = |expires_at| backups::Model {
+            verify_result: Some("It cannot be read.".into()),
+            ..backup(BackupState::Done, plan, expires_at)
+        };
+        let good = || backup(BackupState::Done, plan, Some(NOW - 1));
+        assert_eq!(gone(vec![broken(None), good(), good()], Some(1), &[]), [2]);
+        assert_eq!(gone(vec![broken(Some(NOW - 1)), good()], Some(1), &[]), [0]);
     }
 
     #[test]
