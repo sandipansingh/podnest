@@ -10,6 +10,7 @@ pub(crate) mod logs;
 mod on_server;
 mod one_image;
 pub mod registry;
+mod space;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
@@ -33,7 +34,8 @@ pub(crate) use local::{
     MOST_PROCESSES, RIGHTS_NO_APP_HAS, labels, runtime, to_health, to_mount, to_part, to_ulimits,
 };
 pub use on_server::{Task, kept_out};
-pub(crate) use one_image::only;
+pub(crate) use one_image::{each, only};
+pub use space::{SpaceOf, SpaceUsed};
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -237,6 +239,11 @@ pub trait Host: Send + Sync {
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
+    /// The disk space that the containers and volumes of a service take now. All files are counted,
+    /// so it can take minutes, but never much longer than four.
+    async fn space(&self, _of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        Err(Error::NotBuiltYet)
+    }
     /// What each running container Podnest made uses now.
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.

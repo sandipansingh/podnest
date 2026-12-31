@@ -6,6 +6,7 @@ import type { AppPort, PortProtocol, Project, Service, WantedPort } from '../../
 import { Button, Load, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { offerUndo } from '../../ui/changes'
+import { Dropdown } from '../../ui/Dropdown'
 import { box } from '../../ui/fields'
 import { useAskFirst } from './AskFirst'
 import { useRefresh } from './data'
@@ -133,6 +134,7 @@ type OneProps = {
 }
 
 function OnePort({ line, number, change, remove }: OneProps) {
+  const kind = useId()
   return (
     <fieldset
       aria-label={`Port ${number}`}
@@ -150,17 +152,20 @@ function OnePort({ line, number, change, remove }: OneProps) {
         value={line.server}
         change={(server) => change({ server })}
       />
-      <label className="flex w-28 flex-col gap-2">
-        <span className="font-medium">Kind</span>
-        <select
+      <div className="flex w-28 flex-col gap-2">
+        <label htmlFor={kind} className="font-medium">
+          Kind
+        </label>
+        <Dropdown
+          id={kind}
           className={`h-10 ${box}`}
           value={line.protocol}
           onChange={(event) => change({ protocol: event.target.value as PortProtocol })}
         >
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
-        </select>
-      </label>
+        </Dropdown>
+      </div>
       <Button
         look="danger-soft"
         className="h-10"

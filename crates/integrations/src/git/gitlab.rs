@@ -14,8 +14,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
-    moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget,
+    Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -316,6 +316,21 @@ impl GitHost for GitLab {
             answer => answer.map(drop),
         }
     }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let number = comment.pull_request.to_string();
+        let notes = ["merge_requests", &*number, "notes"];
+        let request = match &comment.id {
+            Some(id) => {
+                let path = [notes[0], notes[1], notes[2], &**id];
+                self.api(Method::PUT, &comment.repo, &path)?
+            }
+            None => self.api(Method::POST, &comment.repo, &notes)?,
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +339,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::open;
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -475,6 +491,20 @@ mod tests {
                 {"id": NEXT, "message": "Fix cart", "author": {"name": "Grace"}},
             ],
         })
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/api/v4/projects/acme%2Fweb%2Fshop/merge_requests/7/notes".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PUT", "/api/v4/projects/acme%2Fweb%2Fshop/merge_requests/7/notes/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*gitlab(&server.uri()), &server, "acme/web/shop", [new, change]).await;
     }
 
     #[tokio::test]

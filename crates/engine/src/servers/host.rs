@@ -24,9 +24,10 @@ use super::{
     set_up::{Places, set_up},
 };
 use crate::{
+    build_servers::Builds,
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, Task, of_server, only,
+        ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
     },
     inspect::{Inside, ServerShell},
     routes::Caddy,
@@ -54,6 +55,7 @@ pub struct SshHost {
     config: Config,
     /// Only while an app there has a login gate.
     gate: Mutex<Option<Gate>>,
+    pub(crate) builds: Builds,
     _doors: [Door; 3],
 }
 
@@ -86,6 +88,7 @@ impl SshHost {
             places,
             config,
             gate: Mutex::default(),
+            builds: Builds::default(),
             _doors: [calls, streams, routes],
         })
     }
@@ -239,6 +242,12 @@ impl Host for SshHost {
         let (door, host) = self.own_door()?;
         let output = self.there(host.run_apart(apart)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        let (door, host) = self.own_door()?;
+        let used = self.there(host.space(of)).await;
+        if door.broken() { Err(broke_off().into()) } else { used }
     }
 
     async fn exec_stream(

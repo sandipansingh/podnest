@@ -284,7 +284,16 @@ Building is the heaviest thing Podnest does. Even an empty Next.js app peaked at
   repo it is with GitHub's signed identity token, and receives the build's env vars the same
   way, so no secret is stored on GitHub. The UI mentions that GitHub limits free build
   minutes for private repos.
-- A separate build server comes in stage 4.
+- **A build server.** Another connected server that may build apps. Podnest picks one that the
+  team may use and that has the same kind of processor as the app's server, and prefers one that
+  runs no apps. The code goes there over SSH, and the finished image goes straight to the app's
+  server. Podnest takes only the image itself from there, because the server can belong to a team:
+  the image gets its name here, and there are limits on what the server may answer. A build waits in
+  the queue of the build server, so it holds up nobody else, and ends after an hour at the latest.
+  The code, the env vars for builds and the logins for private base images go to that server, and
+  whoever is its administrator can read them. If the build server is lost, the deploy fails with the reason and
+  the site stays. If Podnest's own server has the role "build" switched off, a build server builds
+  every app and Compose project.
 
 If the workflow file is missing or GitHub has not delivered within 30 minutes, the deploy
 fails with the reason.

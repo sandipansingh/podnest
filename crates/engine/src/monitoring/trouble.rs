@@ -20,7 +20,7 @@ pub enum Subject {
 }
 
 impl Subject {
-    fn is(&self, alert: &alerts::Model) -> bool {
+    pub fn is(&self, alert: &alerts::Model) -> bool {
         match self {
             Self::Service(id) => alert.service_id.as_ref() == Some(id),
             Self::Server(id) => alert.server_id.as_ref() == Some(id),
@@ -44,7 +44,7 @@ impl Known {
         Ok(Self { rule, open })
     }
 
-    fn has(&self, subject: &Subject) -> bool {
+    pub fn has(&self, subject: &Subject) -> bool {
         self.open.iter().any(|alert| subject.is(alert))
     }
 
