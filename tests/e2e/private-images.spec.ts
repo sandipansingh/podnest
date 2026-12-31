@@ -38,3 +38,39 @@ test('an app downloads its private image with a saved connection', async ({ page
   await page.reload()
   await expect(choice.locator(':checked')).toHaveText('None, the image is public')
 })
+
+test('an app names the private images that its Dockerfile starts from', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await openSettings(page, 'Connections')
+  await page.getByRole('button', { name: 'New connection' }).click()
+  await page.getByLabel('Provider').selectOption('registry/github')
+  await page.getByLabel('Name', { exact: true }).fill('Our images')
+  await page.getByLabel('User name').fill('acme')
+  await page.getByLabel(/token/i).fill('very secret')
+  await page.getByRole('button', { name: 'Save connection' }).click()
+  await expect(page.getByText('Our images', { exact: true })).toBeVisible()
+
+  await page.goto(podnest.url)
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Shop')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('link', { name: 'New app' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  const parts = page.getByRole('navigation', { name: 'Parts' })
+  await parts.getByRole('link', { name: 'Settings' }).click()
+
+  const images = page.getByLabel('Private base images from Our images')
+  await images.fill('ghcr.io/acme/base:1')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText(/without a version, such as/)).toBeVisible()
+  await images.fill('ghcr.io/acme/base')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await page.reload()
+  await expect(images).toHaveValue('ghcr.io/acme/base')
+})

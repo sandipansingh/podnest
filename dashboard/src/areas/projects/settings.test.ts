@@ -183,3 +183,27 @@ test('an image is read with the chosen connection', () => {
   expect(editOf(saved, written)).toBeUndefined()
   expect(editOf(saved, { ...written, connection_id: '' })?.source?.connection_id).toBeNull()
 })
+
+test('private base images come from one field for each connection', () => {
+  const written = {
+    ...form,
+    'base_images:con_2': 'ghcr.io/acme/b\n\n ghcr.io/acme/a ',
+    'base_images:con_3': '',
+  }
+  const base_images = [
+    { image: 'ghcr.io/acme/a', connection_id: 'con_2' },
+    { image: 'ghcr.io/acme/b', connection_id: 'con_2' },
+  ]
+  expect(editOf(app, written)).toEqual({ settings: { base_images } })
+  // The order says nothing.
+  const saved = {
+    ...app,
+    settings: { ...(app.settings as object), base_images: [...base_images].reverse() },
+  }
+  expect(editOf(saved, written)).toBeUndefined()
+  // Without the fields, the saved ones stay.
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, 'base_images:con_2': '' })).toEqual({
+    settings: { base_images: [] },
+  })
+})

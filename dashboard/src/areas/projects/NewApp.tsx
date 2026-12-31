@@ -282,7 +282,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                 />
               </FieldGroup>
             )}
-            <AppFields error={create.error} builds={kind === 'git'} />
+            <AppFields teamId={project.team_id} error={create.error} builds={kind === 'git'} />
           </div>
         </details>
       </div>

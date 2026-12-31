@@ -102,7 +102,7 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
             </div>
           )}
         </FieldGroup>
-        <AppFields settings={settings} error={error} builds={kind !== 'image'} />
+        <AppFields teamId={teamId} settings={settings} error={error} builds={kind !== 'image'} />
         {mayEdit && (
           <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
             <output className="text-muted">
