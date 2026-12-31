@@ -7,6 +7,7 @@ mod dns;
 pub mod own;
 mod place;
 mod records;
+mod star;
 mod wildcard;
 
 use std::{
@@ -21,8 +22,8 @@ use podnest_actions::{
     Actor, LOCAL_SERVER,
     areas::{
         domains::{
-            ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, checks, needs_proof,
-            proof_name, proof_value, save,
+            ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
+            needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
         },
         services::Found,
     },
@@ -48,6 +49,8 @@ use tokio::{
 pub use dns::{Dns, Silent};
 pub(crate) use place::cloudflare;
 pub use records::look_after_records;
+pub(crate) use star::certificates as star_certificates;
+pub use star::look_after_stars;
 pub(crate) use wildcard::certificate;
 pub use wildcard::{Acme, look_after_wildcard};
 
@@ -355,8 +358,11 @@ impl<'a> Server<'a> {
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
         let since = if live { before.active_since.unwrap_or(now) } else { now };
+        let is_star = star_of(host).is_some();
         if active && !ready && problem.is_none() {
-            problem = if let Shown::Nothing(why) = &shown {
+            problem = if is_star && live {
+                Some(self.why_no_certificate(&row).await?)
+            } else if let Shown::Nothing(why) = &shown {
                 Some(why.clone())
             } else if !live {
                 Some(format!(
@@ -416,7 +422,41 @@ impl<'a> Server<'a> {
         Ok(new || changed || unused)
     }
 
+    /// Podnest gets no certificate for a star by itself, so it says what the person can do.
+    async fn why_no_certificate(&self, row: &domains::Model) -> Result<String> {
+        let (host, db) = (&row.host, self.engine.cx.db.read());
+        let base = star_of(host).unwrap_or(host);
+        if row.certificate_id.is_some() {
+            return Ok(format!(
+                "Podnest cannot use the certificate that you chose for {host}. It ended or ends in \
+                 a few hours, it is also for an address that belongs to another team here, or it \
+                 cannot be read. Choose another one, or replace it."
+            ));
+        }
+        if !star_accounts(db).await?.contains_key(&row.id) {
+            return Ok(format!(
+                "{host} leads here, but has no certificate. One for all names needs the DNS \
+                 account that holds {base}: connect it, and let Podnest get the certificate \
+                 through it. Or add a certificate of your own."
+            ));
+        }
+        let state = star_states(db, [&*row.id]).await?.remove(&row.id).unwrap_or_default();
+        Ok(match (state.problem, state.expires_at) {
+            (Some(problem), _) => problem,
+            (None, None) => {
+                format!("Podnest gets the certificate for {host}. It takes some minutes.")
+            }
+            (None, Some(_)) => format!(
+                "Podnest has a certificate for {host}, but does not use it, because another team \
+                 here has one of these names. Add the names that you need one by one."
+            ),
+        })
+    }
+
     async fn see(&self, host: &str) -> Seen {
+        // Any name that nobody has a record for.
+        let below = star_of(host).map(|base| format!("podnest-looks-here.{base}"));
+        let host = below.as_deref().unwrap_or(host);
         let Ok(found) = self.engine.outside.dns.addresses(host).await else {
             return Seen { silent: true, leads: Vec::new() };
         };
@@ -435,6 +475,7 @@ impl<'a> Server<'a> {
     /// Whether the team has its record at the name or at one above it.
     async fn proves(&self, host: &str, team_id: &str) -> bool {
         let (dns, value) = (&self.engine.outside.dns, proof_value(team_id));
+        let host = star_of(host).unwrap_or(host);
         let all: Vec<&str> = dns::above(host).collect();
         let last = all.len().saturating_sub(MOST_ABOVE).max(1);
         let near = all.iter().take(1).chain(all.iter().skip(last));
@@ -458,6 +499,19 @@ impl<'a> Server<'a> {
                 active_since: None,
                 ..check
             };
+        }
+        if new && star_of(&row.host).is_some() {
+            let team = Found::find(&*tx, &row.service_id).await?.place.project.team_id;
+            if below_of_others(&*tx, &row.host, &team).await? {
+                new = false;
+                let problem = format!(
+                    "Another team on this Podnest uses a name that {} would cover. Add the names \
+                     that you need one by one.",
+                    row.host
+                );
+                let (problem, ready, active_since) = (Some(problem), false, None);
+                check = Check { problem, ready, active_since, ..check };
+            }
         }
         if new {
             let mut row = row.clone().into_active_model();

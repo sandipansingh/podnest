@@ -21,6 +21,7 @@ use podnest_core::{OrInternal, Result, new_id};
 
 /// Has a shell.
 pub(crate) use crate::host::HELPER_IMAGE as IMAGE;
+use crate::host::exec::whole;
 
 /// 0x10de is NVIDIA. The classes are for screens and for computing only, so a card's sound chip
 /// does not count.
@@ -166,8 +167,7 @@ async fn run_to_end(docker: &Docker, cards: Option<DeviceRequest>) -> Result<Str
     // An exit code above 0 is an error here, but what it wrote is still there.
     ended.try_next().await.ok();
     let options = LogsOptionsBuilder::default().stdout(true).build();
-    let parts: Vec<_> = docker.logs(&one.name, Some(options)).try_collect().await?;
-    let bytes: Vec<u8> = parts.into_iter().flat_map(|part| part.into_bytes()).collect();
+    let bytes = whole(docker.logs(&one.name, Some(options))).await?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, stream};
 use podnest_actions::areas::{
     databases::{self as area, Settings, password_place},
     deploys::Hidden,
@@ -43,7 +43,7 @@ use tokio::{
 };
 
 use self::download::Image;
-use crate::host::{ContainerState, Host};
+use crate::host::{ContainerState, Host, logs::newest_lines};
 
 /// The service a container belongs to.
 const SERVICE: &str = "dev.podnest.service";
@@ -441,17 +441,12 @@ impl Databases {
 
     /// The end of the database's log, without its password.
     async fn last_lines(&self, rows: &Rows) -> Result<String> {
-        let lines = async {
-            let lines = self.host.logs(&rows.service.slug, 0, false).await?;
-            lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
-        };
-        let lines = lines.await.unwrap_or_default();
-        let last = &lines[lines.len().saturating_sub(10)..];
+        let last = newest_lines(&*self.host, &rows.service.slug, 10).await;
         if last.is_empty() {
             return Ok(String::new());
         }
         let hidden = Hidden::new(area::in_logs(&self.secrets, &rows.service, &rows.database)?);
-        let text: Vec<_> = last.iter().map(|line| hidden.hide(line)).collect();
+        let text: Vec<_> = last.iter().map(|line| hidden.hide(&line.text)).collect();
         Ok(format!(" Its last log lines:\n{}", text.join("\n")))
     }
 

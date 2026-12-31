@@ -31,7 +31,7 @@ use podnest_actions::{
         databases,
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, open_env},
         previews::{NUMBER, is_fork},
-        services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
+        services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
         volumes,
     },
 };
@@ -187,7 +187,10 @@ async fn steps(
     };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
-    settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
+    settings.port = match settings.reach {
+        Reach::Nobody => None,
+        _ => Some(settings.port.or(own).or(port).unwrap_or(PORT)),
+    };
     let mut change = row.clone().into_active_model();
     change.image = Set(Some(image));
     change.settings = Set(Json(json!(settings)));
@@ -215,7 +218,11 @@ async fn steps(
     let (first, more) = names.split_at(1);
     until(stop, start_these(engine, found, &row, first, &held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
-    log.say("Waiting for its first answer").await;
+    log.say(match Reach::opens_no_port(&row) {
+        true => "Checking that it keeps running",
+        false => "Waiting for its first answer",
+    })
+    .await;
     let checked = until(stop, check::check(&*host, &row)).await;
     with_deploy::after(engine, id).await;
     checked?;
@@ -420,7 +427,9 @@ pub(crate) async fn spec(
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
     let mut env = values(&open_env(&engine.cx, row)?);
-    env.insert("PORT".to_owned(), port(row).to_string().into());
+    if settings.reach != Reach::Nobody {
+        env.insert("PORT".to_owned(), port(row).to_string().into());
+    }
     let command = settings.start_command;
     let db = engine.cx.db.read();
     let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
