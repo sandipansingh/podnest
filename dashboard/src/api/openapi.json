@@ -1157,13 +1157,16 @@
             ]
           },
           "dns_record": {
-            "description": "What to add at the DNS provider",
+            "description": "What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is\nneeded, or until Podnest knows the address of the server",
             "type": [
               "string",
               "null"
             ]
           },
-          "headers": {},
+          "headers": {
+            "description": "Added to every answer",
+            "type": "object"
+          },
           "host": {
             "type": "string"
           },
@@ -1171,22 +1174,33 @@
             "type": "string"
           },
           "path": {
+            "description": "Only this part of the domain leads to the app. `/` means all of it",
             "type": "string"
           },
           "port": {
+            "description": "Empty means the port of the app",
             "format": "int64",
             "type": [
               "integer",
               "null"
             ]
           },
+          "problem": {
+            "description": "What is wrong and what helps. Also there if a live domain stops leading here",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "redirect_to": {
+            "description": "Another domain that visitors are led to",
             "type": [
               "string",
               "null"
             ]
           },
           "status": {
+            "description": "`waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`",
             "type": "string"
           }
         },
@@ -1338,7 +1352,13 @@
               "null"
             ]
           },
-          "headers": {},
+          "headers": {
+            "description": "Replaces all of them",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "path": {
             "type": [
               "string",
@@ -1346,6 +1366,7 @@
             ]
           },
           "port": {
+            "description": "`null` goes back to the port of the app",
             "format": "int64",
             "type": [
               "integer",
@@ -1353,6 +1374,7 @@
             ]
           },
           "redirect_to": {
+            "description": "`null` shows the app again",
             "type": [
               "string",
               "null"
@@ -3424,6 +3446,91 @@
                 "live",
                 "trigger",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Domain": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "access_rules": {},
+                "certificate_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "dns_record": {
+                  "description": "What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is\nneeded, or until Podnest knows the address of the server",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "headers": {
+                  "description": "Added to every answer",
+                  "type": "object"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Only this part of the domain leads to the app. `/` means all of it",
+                  "type": "string"
+                },
+                "port": {
+                  "description": "Empty means the port of the app",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "problem": {
+                  "description": "What is wrong and what helps. Also there if a live domain stops leading here",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redirect_to": {
+                  "description": "Another domain that visitors are led to",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "description": "`waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "host",
+                "path",
+                "headers",
+                "access_rules",
+                "status"
               ],
               "type": "object"
             },
@@ -16146,28 +16253,12 @@
     },
     "/services/{id}/domains": {
       "get": {
-        "operationId": "get_services_id_domains",
+        "operationId": "list_domains",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -16178,39 +16269,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Domain"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Domain"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: domains",
-        "x-podnest-planned": true
+        "summary": "Domains of a service, each with what is still missing"
       },
       "post": {
-        "operationId": "post_services_id_domains",
+        "operationId": "create_domain",
         "parameters": [
           {
             "in": "path",
@@ -16245,26 +16313,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -16311,13 +16363,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: domains",
-        "x-podnest-planned": true
+        "summary": "Add a domain. It goes live once its DNS leads to the server",
+        "x-podnest-action": "domains.create",
+        "x-podnest-permission": "domains.create"
       }
     },
     "/services/{id}/domains/{item}": {
       "delete": {
-        "operationId": "delete_services_id_domains_item",
+        "operationId": "delete_domain",
         "parameters": [
           {
             "in": "path",
@@ -16350,26 +16403,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -16416,11 +16453,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: domains",
-        "x-podnest-planned": true
+        "summary": "Remove a domain. Its visitors get nothing any more",
+        "x-podnest-action": "domains.delete",
+        "x-podnest-permission": "domains.delete"
       },
       "get": {
-        "operationId": "get_services_id_domains_item",
+        "operationId": "read_domain",
         "parameters": [
           {
             "in": "path",
@@ -16447,15 +16485,13 @@
                   "$ref": "#/components/schemas/Domain"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: domains",
-        "x-podnest-planned": true
+        "summary": "One domain"
       },
       "patch": {
-        "operationId": "patch_services_id_domains_item",
+        "operationId": "change_domain",
         "parameters": [
           {
             "in": "path",
@@ -16498,26 +16534,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -16564,8 +16584,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: domains",
-        "x-podnest-planned": true
+        "summary": "Change what visitors of a domain get",
+        "x-podnest-action": "domains.change",
+        "x-podnest-permission": "domains.update"
       }
     },
     "/services/{id}/env-vars": {

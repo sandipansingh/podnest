@@ -1,0 +1,140 @@
+//! The domains of an app. Where they lead is tested in `crates/engine/tests/domains.rs`.
+
+mod common;
+
+use common::Web;
+use podnest_actions::{
+    areas::domains::{ACTIVE, Check, save},
+    testing::Team,
+};
+use podnest_db::{
+    entities::domains,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    testing::both,
+};
+use serde_json::{Value, json};
+
+async fn app(web: &Web, owner: &str, team: &Team) -> String {
+    let project = web.new_project(owner, team, "Shop").await;
+    let line = format!("GET /environments?project_id={project}");
+    let environments = web.call(owner, &line, Value::Null).await.is(200);
+    let new = json!({
+        "environment_id": environments["items"][0]["id"], "kind": "app", "name": "Web",
+    });
+    let made = web.call(owner, "POST /services", new).await.is(200);
+    made["id"].as_str().unwrap().to_owned()
+}
+
+/// What `engine` writes after it looked.
+async fn engine_says(web: &Web, id: &str, status: &str, check: Check) {
+    let tx = web.cx.db.begin_write().await.unwrap();
+    let row = domains::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+    let mut row = row.into_active_model();
+    row.status = Set(status.to_owned());
+    row.update(&*tx).await.unwrap();
+    save(&tx, id, &check).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_domain_is_added_followed_changed_and_removed() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let path = format!("/services/{}/domains", app(&web, &owner, &team).await);
+        let new = json!({ "host": "Shop.com", "port": 4000, "redirect_to": null });
+        let made = web.call(&owner, &format!("POST {path}"), new).await.is(200);
+        let id = made["id"].as_str().unwrap();
+        let one = format!("{path}/{id}");
+        let read = async || web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+        let domain = read().await;
+        assert_eq!((&domain["host"], &domain["path"]), (&json!("shop.com"), &json!("/")));
+        assert_eq!(
+            (&domain["status"], &domain["dns_record"]),
+            (&json!("waiting_for_dns"), &Value::Null)
+        );
+
+        let now = web.cx.clock.now_ms();
+        let found = Check {
+            record: Some("A shop.com 203.0.113.7".into()),
+            problem: Some("It leads elsewhere.".into()),
+            ..Default::default()
+        };
+        engine_says(&web, id, "waiting_for_dns", found.clone()).await;
+        let domain = read().await;
+        assert_eq!(domain["dns_record"], "A shop.com 203.0.113.7");
+        assert_eq!(domain["problem"], "It leads elsewhere.");
+
+        for (ready, since, status) in [
+            (false, now - 1000, "waiting_for_certificate"),
+            (false, now - 3_600_000, "failed"),
+            (true, now - 3_600_000, "live"),
+        ] {
+            let check = Check { ready, active_since: Some(since), ..found.clone() };
+            engine_says(&web, id, ACTIVE, check).await;
+            assert_eq!(read().await["status"], status);
+        }
+
+        let edit = json!({ "port": null, "headers": { "X-Frame-Options": "DENY" } });
+        web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
+        let edit = json!({ "redirect_to": "www.shop.com" });
+        web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
+        let domain = read().await;
+        assert_eq!(domain["port"], Value::Null);
+        assert_eq!(domain["headers"], json!({ "X-Frame-Options": "DENY" }));
+        assert_eq!(domain["redirect_to"], "www.shop.com");
+        let edit = json!({ "access_rules": {} });
+        web.call(&owner, &format!("PATCH {one}"), edit).await.fails(501, "not_built_yet");
+
+        web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
+        let list = web.call(&owner, &format!("GET {path}"), Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_names_of_podnest_itself_are_not_given_away() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let path = format!("/services/{}/domains", app(&web, &owner, &team).await);
+        for host in [
+            "deploy.example.com",
+            "Apps.example.com",
+            "x.apps.example.com",
+            "a.b.apps.example.com.",
+        ] {
+            let answer = web.call(&owner, &format!("POST {path}"), json!({ "host": host })).await;
+            answer.fails(400, "invalid");
+        }
+        for host in ["myapps.example.com", "example.com"] {
+            web.call(&owner, &format!("POST {path}"), json!({ "host": host })).await.is(200);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_team_cannot_see_or_touch_a_domain() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        let path = format!("/services/{}/domains", app(&web, &owner, &team).await);
+        let new = json!({ "host": "shop.com" });
+        let made = web.call(&owner, &format!("POST {path}"), new).await.is(200);
+        let one = format!("{path}/{}", made["id"].as_str().unwrap());
+        for (line, body) in [
+            (format!("GET {path}"), Value::Null),
+            (format!("GET {one}"), Value::Null),
+            (format!("POST {path}"), json!({ "host": "b.com" })),
+            (format!("PATCH {one}"), json!({ "port": 1 })),
+            (format!("DELETE {one}"), Value::Null),
+        ] {
+            web.call(&stranger, &line, body).await.fails(404, "not_found");
+        }
+    })
+    .await;
+}
