@@ -4,7 +4,7 @@
 |---|---|
 | `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sudo bash`. Checks the server, installs Docker, asks for the two domains, starts Podnest |
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
-| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor` and `change-email` on to `podnest-server admin` |
+| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor`, `change-email` and `tunnel-off` on to `podnest-server admin` |
 | `server/podnest-firewall` | Keeps apps out of the server's private network. See below |
 | `tests/` | See below |
 

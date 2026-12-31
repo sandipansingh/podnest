@@ -1,4 +1,4 @@
-//! Keeps servers safe: firewall, SSH, Fail2ban and updates.
+//! Keeps servers safe: firewall, SSH, Fail2ban, updates and scans of images.
 //!
 //! The work is done by the shell scripts in this folder, as the administrator of the server. They
 //! put a change in place together with the way back, so that nobody is locked out when `engine`,
@@ -6,6 +6,7 @@
 //!
 //! What containers may reach is not decided here, and ports that Docker opens go past this firewall.
 
+mod images;
 mod parse;
 mod script;
 mod shell;
@@ -27,6 +28,7 @@ use russh::keys::{HashAlg, PrivateKey};
 use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
+pub use images::{SCANNER, Scanner, allow, allow_with, scan_with};
 pub use shell::{Here, Shell};
 
 use crate::{Engine, servers::SshHost, work::Handler};

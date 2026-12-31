@@ -27,7 +27,7 @@ use crate::{
     build::{BUILDKIT_IMAGE, STATIC_CADDYFILE, STATIC_DOCKERFILE, check_env, newest},
     deploy::source,
     git,
-    host::{Architecture, Host},
+    host::Host,
     work::Every,
 };
 
@@ -100,9 +100,12 @@ pub(crate) async fn ask(
     })?;
     check_env(env.iter().filter(|(_, var)| var.build_time).map(|(name, var)| (name, &var.value)))?;
     host.disk().await?.check_room_for_build()?;
-    let runner = match host.architecture().await? {
-        Architecture::X86_64 => "ubuntu-24.04",
-        Architecture::Arm64 => "ubuntu-24.04-arm",
+    let runner = match host.platform().await?.as_deref() {
+        Some("linux/amd64") => "ubuntu-24.04",
+        Some("linux/arm64") => "ubuntu-24.04-arm",
+        _ => {
+            return Err(Error::conflict("GitHub has no machine for the processor of this server."));
+        }
     };
     let branch = match row.branch.clone().or_else(|| source.branch.clone()) {
         Some(branch) => branch,

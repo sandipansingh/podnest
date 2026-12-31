@@ -104,6 +104,9 @@ async function standIn(page: Page, start: { stores?: Item[]; plans?: Item[]; bac
     if (path.endsWith('/restore')) {
       lists[name] = items.map((item) => ({ ...item, restore: { state: 'running' } }))
     }
+    if (path.endsWith('/verify')) {
+      lists[name] = items.map((item) => ({ ...item, check: { state: 'running' } }))
+    }
     return route.fulfill({ json: { id: id ?? 'new', audit_event_id: 'evt_1' } })
   })
   return changes
@@ -137,6 +140,22 @@ test('a restore asks first, and names the database, the time and what is lost', 
   await expect(question).toBeHidden()
   await expect(row.getByRole('button', { name: /^Restore/ })).toHaveCount(0)
   expect(changes).toEqual([{ request: 'POST /backups/bkp_1/restore', body: null }])
+})
+
+test('a broken backup warns, and can be checked again', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const broken = { ...backup, verify_result: 'A table is missing.' }
+  const changes = await standIn(page, { backups: [broken] })
+  await page.goto(`${podnest.url}/backups`)
+  const row = page.getByRole('listitem').filter({ hasText: 'shop-db (Shop)' })
+  await expect(row).toContainText('Check failed: A table is missing.')
+  await expect(row).toContainText('Checked on')
+  await expect(row.getByRole('alert')).toContainText('Do not rely on this backup')
+
+  await row.getByRole('button', { name: /^Check the backup of shop-db/ }).click()
+  await expect(row).toContainText('Checking')
+  await expect(row.getByRole('button', { name: /^Check the backup/ })).toHaveCount(0)
+  expect(changes).toEqual([{ request: 'POST /backups/bkp_1/verify', body: null }])
 })
 
 test('a database that is too broken to be copied can be restored without a copy', async ({

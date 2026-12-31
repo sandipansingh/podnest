@@ -55,7 +55,8 @@ impl Found {
     }
 
     /// The actions here are only for apps. Other kinds have actions of their own.
-    fn app(self) -> Result<Self> {
+    /// Fails for other kinds of services, which are not changed the same way.
+    pub(crate) fn app(self) -> Result<Self> {
         if self.service.kind == ServiceKind::App { Ok(self) } else { Err(Error::NotBuiltYet) }
     }
 

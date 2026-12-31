@@ -89,6 +89,16 @@ export function restoreProblem(backup: Backup, service: Service | undefined): st
   return undefined
 }
 
+/** Whether a check of this backup can start now. It needs what the backup was made from. */
+export const canBeChecked = (backup: Backup, service: Service | undefined) =>
+  backup.state === 'done' && !isOpen(backup.check) && service !== undefined
+
+/** What to do about a backup that failed its check. */
+export function checkWarning(backup: Backup): string | undefined {
+  if (backup.state !== 'done' || !backup.verified_at || !backup.verify_result) return undefined
+  return 'Do not rely on this backup, because it could not be restored in a test. Make a new one.'
+}
+
 type Place = { locale?: string; timeZone?: string }
 
 export function timeText(at: number, { locale, timeZone }: Place = {}): string {
