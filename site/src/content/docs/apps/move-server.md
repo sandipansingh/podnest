@@ -7,30 +7,26 @@ sidebar:
 
 :::caution
 **Experimental**, from version 0.1.5-preview.2. Tried with several Dockers on one machine, not with
-real servers. There is no dashboard screen yet: it works through the [API](/docs/tools/api/).
+real servers.
 :::
 
 ## Move it
 
-Send this with an [API key](/docs/teams/api-keys/):
+1. Open the **Settings** of the app, database or Compose project.
+2. Under **Server**, choose **Move to another server**.
+3. Pick the server and how long the old one keeps a copy, then choose **Continue**.
+4. Read what the move means, then choose **Move it**.
 
-```sh
-curl -X POST https://deploy.example.com/api/v1/services/SERVICE-ID/move \
-  -H "Authorization: Bearer $PODNEST_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"server_id": "SERVER-ID"}'
-```
+The **Server** part shows only when there is another server to move to. Then **point your domains at
+the new server**.
 
-`GET /api/v1/servers` shows the server IDs. Add `?plan=true` to the address to read what will happen
-without doing it. `GET /api/v1/services/SERVICE-ID/move` says whether it is still moving, or why it
-failed.
-
-Then **point your domains at the new server**.
+You can also use the [API](/docs/tools/api/): `POST /api/v1/services/SERVICE-ID/move` with
+`{"server_id": "SERVER-ID"}`.
 
 ## What happens
 
 - An app without data runs on both servers for 24 hours, because some visitors still come to the old
-  one. Set `old_server_hours` from 0 to 168 to change that. If the app also does work in the
+  one. You can choose from no time to a week. If the app also does work in the
   background, both copies do it.
 - With data, the service **stops while the data is copied and compared**. With a lot of data that can
   take hours. The old server keeps a copy for the same hours, then it is removed.

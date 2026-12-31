@@ -20,6 +20,13 @@ gets a certificate for HTTPS. A new record often works after a few minutes. A ch
 up to two days until everyone sees it. In a test, a new domain was live about 15 seconds after its
 record was added.
 
+### Let Podnest create the record
+
+If a [DNS account](/docs/domains/certificates/) that you connected manages the domain, Podnest offers
+to create the record. It shows the exact record first and does nothing until you choose **Create the
+record**. It never changes a record that is already there, and it removes only what it created. This
+is experimental and was not tried with a real account.
+
 ## Send visitors to another domain
 
 When you add a domain, choose **are led to another domain** and type where they should go. The rest

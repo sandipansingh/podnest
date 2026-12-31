@@ -44,9 +44,12 @@ In the project, tick the connection under **Registries of its private images**.
 **Everyone who can deploy the project, push to its repository or change its env vars can use every
 image that the login can read.** This does not work for the base image of a `Dockerfile`.
 
+## For a one-click service
+
+See [private images of one-click services](/docs/compose/one-click/#private-images).
+
 ## Limits
 
-- One-click services cannot use private images.
 - A wrong or missing login can show as "was not found".
 - While a private image downloads, a build of another team on the same server that already knows the
   image's full digest could get it. Do not share a server with teams you do not trust.

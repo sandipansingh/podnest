@@ -19,6 +19,15 @@ The templates are adapted from the open collections of Dokploy (MIT) and Coolify
 
 Podnest makes the passwords and shows them once. Save them then.
 
+## Private images
+
+If a service needs an image that needs a login, [save the login](/docs/apps/private-images/#save-the-login)
+first. Choose the registries when you install, or later under the service's **Settings**. The next
+version that starts uses a new choice. This is experimental.
+
+**Everyone who can update the service or change its env vars can use every image that the login can
+read.**
+
 ## Update
 
 The page of an installed service shows its version and the newest tested one. An update:
@@ -35,7 +44,9 @@ that a newer one changed.
 
 ## Change it
 
-Change environment variables on the **Env vars** tab. They are used after the next start. Stop,
+Change environment variables on the **Env vars** tab. They are used after the next start. The
+service's page also has tabs for domains, logs, scheduled jobs, site rules, files, a terminal and
+backups. Stop,
 start, restart and rename work from the service's page. A deleted service can be brought back for
 7 days.
 

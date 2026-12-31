@@ -26,6 +26,27 @@ This also works for a [SQLite database](/docs/databases/sqlite/), from version 0
 is back. Other apps that use the file are not stopped, so stop them first, or what they save in the
 meantime can be lost.
 
+## Go back by itself
+
+Podnest can go back without you when a new version gives visitors errors. This is experimental and
+off until you switch it on: in the app's **Settings**, tick **Go back by itself when visitors get
+errors**. It needs the [request log](/docs/apps/visitors/).
+
+Podnest watches each new version for its first 10 minutes. It compares server errors (status 500 and
+above) with those of the version before. It acts only on a clear jump: at least 20 requests and 10
+errors, at least 5% of requests, and more than three times as often as before. So an app with few
+visitors stays as it is.
+
+- It does not go back if the structure of the app's database changed, or cannot be read. Then it only
+  tells your team.
+- Podnest knows only a database that it runs in the same environment. With another database, leave
+  this off if new versions change its structure.
+- Changed data in the same structure is not noticed.
+- It works for apps, not for Compose projects.
+- Someone who can cause many errors in your app on purpose can also make it go back.
+
+Automatic deploys go on afterwards, so your fix goes live as usual. The undone deploy says why.
+
 ## An address for every version
 
 From version 0.1.5-preview.2, each version of an app can have its own address, such as
