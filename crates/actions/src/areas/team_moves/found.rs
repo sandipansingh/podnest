@@ -35,6 +35,9 @@ const CUT_SETTINGS: [&str; 5] =
     ["log_export", "domain_records", IMAGE_UPDATES, "deploy_waits_now", "asked_with"];
 const IMAGE_UPDATES: &str = "image_updates";
 
+/// How the notes of `pending_changes` begin, followed by the ID of a version and of its service.
+const NOTES: [&str; 2] = ["asked_with:", "storage_of:"];
+
 /// Sealed settings that hold only what the project has itself. Nobody can look into another one
 /// here, so that stops the move. One whose key does not end with an ID of the project is not seen at
 /// all: never hide IDs of projects or services in such a one.
@@ -182,8 +185,23 @@ impl Found {
         own.extend(domains.iter().map(|one| one.id.clone()));
         own.extend(volumes.iter().map(|one| one.id.clone()));
         let (mut settings, mut elsewhere) = (Vec::new(), Vec::new());
-        let rows = settings::Entity::find().order_by_asc(settings::Column::Key);
-        for row in rows.all(db).await? {
+        // Each app of every team can have many notes about its versions. Those of others stay out.
+        let mut notes = Condition::any();
+        for start in NOTES {
+            notes = notes.add(settings::Column::Key.starts_with(start));
+        }
+        let rows = settings::Entity::find().filter(notes.clone().not());
+        let mut rows = rows.order_by_asc(settings::Column::Key).all(db).await?;
+        // SQLite takes no condition with a thousand parts.
+        for some in services.chunks(100) {
+            let mut own = Condition::any();
+            for service in some {
+                own = own.add(settings::Column::Key.ends_with(format!(":{}", service.id)));
+            }
+            let own = settings::Entity::find().filter(notes.clone()).filter(own);
+            rows.extend(own.order_by_asc(settings::Column::Key).all(db).await?);
+        }
+        for row in rows {
             let (name, id) = row.key.rsplit_once(':').unwrap_or((&*row.key, ""));
             if own.contains(id) {
                 settings.push((name.to_owned(), id.to_owned(), row.clone()));
