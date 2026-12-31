@@ -29,7 +29,7 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::{deploy::undo::watch, repair};
+use podnest_engine::{compose, deploy::undo::watch, repair};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, World, docker, run, runs};
@@ -433,6 +433,33 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         let error = shop.error().await.unwrap();
         assert!(error.contains("nothing was changed"), "{error}");
         shop.shows("old,new,later").await;
+    });
+}
+
+/// Somebody who starts containers of the app right now would start them after the way back looked
+/// which ones there are.
+#[test]
+fn the_way_back_waits_for_who_starts_containers() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        let one = shop.push(ONE, "name").await;
+        shop.sql("INSERT INTO items VALUES ('old')");
+        let two = shop.push(TWO, "title").await;
+        shop.sql("INSERT INTO items VALUES ('new')");
+
+        let held = compose::lock(&shop.app.id).await;
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        let starts = async {
+            // The app needs 10 seconds to stop.
+            sleep(Duration::from_secs(20)).await;
+            assert_eq!(runs(&two.id), Some(true), "the way back did not wait");
+            drop(held);
+        };
+        tokio::join!(world.finish(), starts);
+        assert_eq!(shop.error().await, None);
+        shop.shows("old").await;
     });
 }
 

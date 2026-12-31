@@ -11,11 +11,18 @@ use std::{
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
-    autoscale::choice,
+    autoscale::{Choice, choice, choose},
+    copies::ChangeEnvironment,
     deploys::{RestartApp, StopApp},
+    environments::CreateEnvironment,
     services::ChangeService,
 };
-use podnest_db::{kinds::DeployState, testing::both};
+use podnest_db::{
+    entities::{environments, servers, service_servers},
+    kinds::{DeployState, ServerKind},
+    sea_orm::{ActiveValue::Set, EntityTrait},
+    testing::both,
+};
 use podnest_engine::{autoscale::look, repair::repair};
 use serde_json::json;
 use tokio::time::sleep;
@@ -227,4 +234,122 @@ fn a_copy_that_is_not_there_costs_no_request() {
         look(&world.engine).await.unwrap();
         assert_eq!(all(&one.id), [Some(false), None, None, None]);
     }));
+}
+
+/// An app whose live version has this many copies, as if it had been busy.
+async fn grown_app(world: &World, copies: u16) -> (App<'_>, String) {
+    let app = busy_app(world).await;
+    chosen(world, &app, copies).await;
+    let one = app.deploy().await;
+    assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+    (app, one.id)
+}
+
+async fn chosen(world: &World, app: &App<'_>, copies: u16) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let at_ms = world.cx.clock.now_ms();
+    choose(&tx, &app.id, &Choice { copies, at_ms, problem: None }).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[test]
+fn an_app_that_a_person_stops_does_not_grow() {
+    run(async {
+        let world = World::new().await;
+        let (app, one) = grown_app(&world, 1).await;
+        let end = AtomicBool::new(false);
+        let visitor = async || {
+            while !end.load(Ordering::Relaxed) {
+                // The app stops in the end.
+                send(&world, "/cgi-bin/work", "").await.ok();
+            }
+        };
+        let grow = async {
+            while !end.load(Ordering::Relaxed) {
+                look(&world.engine).await.unwrap();
+                sleep(Duration::from_millis(2100)).await;
+            }
+        };
+        let stop = async {
+            let start = Instant::now();
+            while choice(world.cx.db.read(), &app.id).await.unwrap().unwrap().copies == 1 {
+                assert!(start.elapsed() < Duration::from_secs(60));
+                sleep(Duration::from_millis(5)).await;
+            }
+            // More copies are about to start now.
+            assert_eq!(all(&one), [YES, None, None, None]);
+            world.act(StopApp { id: app.id.clone() }).await;
+            end.store(true, Ordering::Relaxed);
+        };
+        tokio::join!(join_all((0..4).map(|_| visitor())), grow, stop);
+        // The job that stops the app did not run yet.
+        assert_eq!(all(&one), [YES, None, None, None]);
+        assert_eq!(choice(world.cx.db.read(), &app.id).await.unwrap().unwrap().copies, 1);
+    });
+}
+
+#[test]
+fn copies_that_are_too_many_go_when_the_app_gets_more_servers() {
+    run(async {
+        let world = World::new().await;
+        let (app, one) = grown_app(&world, 3).await;
+        assert_eq!(all(&one), [YES, YES, YES, None]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_far".into()),
+            name: Set("far".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("far".into())),
+            status: Set("offline".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set("sse_1".into()),
+            replicas: Set(1),
+            service_id: Set(app.id.clone()),
+            server_id: Set("srv_far".into()),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        look_until(&world, Duration::from_secs(16), &one, [YES, None, None, None]).await;
+    });
+}
+
+#[test]
+fn copies_that_are_too_many_do_not_stay_in_the_old_environment() {
+    run(async {
+        let mut other = Other(String::new());
+        let world = World::new().await;
+        let home = environments::Entity::find_by_id(&world.environment)
+            .one(world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        other.0 = world.act(CreateEnvironment::new(home.project_id, "staging")).await.id;
+        let (app, one) = grown_app(&world, 3).await;
+        chosen(&world, &app, 2).await;
+        let to = ChangeEnvironment { service_id: app.id.clone(), environment_id: other.0.clone() };
+        world.act(to).await;
+        world.finish().await;
+        assert_eq!(all(&one), [YES, YES, None, None]);
+    });
+}
+
+/// The world removes only what is in its own environment.
+struct Other(String);
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        let label = format!("label=dev.podnest.environment={}", self.0);
+        for id in docker(&["ps", "-aq", "--filter", &label]).split_whitespace() {
+            let _ = Command::new("docker").args(["rm", "-f", "-v", id]).output();
+        }
+        let network = format!("podnest-{}", self.0);
+        let _ = Command::new("docker").args(["network", "rm", &network]).output();
+    }
 }
