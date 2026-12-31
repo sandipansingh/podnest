@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import type { ServerDetails } from '../../api/schema'
 import { Button, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { OnServer } from '../inspect/OnServer'
 import { formOf } from '../projects/settings'
 import { Trail } from '../projects/tabs'
 import { useRefreshServers, useServer } from './data'
@@ -85,8 +86,9 @@ function Page({ server }: { server: ServerDetails }) {
         <Edit key={JSON.stringify([name, host, port, username])} server={server} remote={remote} />
       )}
       {mayEdit && server.fingerprint && <NewKey server={server} check={check.run} />}
+      <OnServer serverId={server.id} />
       <Panel>
-        <h2 className="font-medium">Usage, containers, images and terminal</h2>
+        <h2 className="font-medium">Usage and terminal</h2>
         <p className="text-muted">Planned. This part of Podnest is not built yet.</p>
       </Panel>
       {remote && known && can('servers.delete', place) && <Forget server={server} />}
