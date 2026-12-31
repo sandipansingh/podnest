@@ -32,6 +32,10 @@ test('a team makes a status page, and visitors see only what it chose', async ({
   await page.getByRole('button', { name: 'Create status page' }).click()
   await expect(page.getByRole('heading', { name: 'My Shop' })).toBeVisible()
   await expect(page.getByText('Podnest does not check your apps right now')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Switch on site checks' })).toHaveAttribute(
+    'href',
+    '/servers/alerts',
+  )
   const address = await page.getByText(/\/status\/my-shop-/).innerText()
   expect(address).toMatch(/\/status\/my-shop-[a-z0-9]{8}$/)
 

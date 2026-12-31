@@ -44,11 +44,11 @@ function Opened({ page }: { page: Page }) {
         <p className="rounded-lg border border-building/30 bg-building-bg/40 px-5 py-4">
           Podnest does not check your apps right now, so the page says “Not measured”.{' '}
           {can('settings.update') ? (
-            <Link to="/settings" className="underline">
-              Switch on monitoring
+            <Link to="/servers/alerts" className="underline">
+              Switch on site checks
             </Link>
           ) : (
-            'The owner of this Podnest can switch on monitoring in the settings.'
+            'The owner of this Podnest can switch on site checks under Servers, Alerts.'
           )}
         </p>
       )}
