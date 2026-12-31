@@ -5,45 +5,47 @@ mod tunnel;
 use axum::{
     Json,
     extract::{Path, State, WebSocketUpgrade, ws::rejection::WebSocketUpgradeRejection},
-    http::{HeaderMap, Method, header},
+    http::{HeaderMap, header},
     response::Response,
 };
 use podnest_actions::{
-    ActorKind, LOCAL_SERVER, Ref,
+    Access, ActorKind, LOCAL_SERVER, Ref,
     areas::{
         databases::{
             self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
+            SetPublicAccess,
         },
         services::Found,
     },
 };
-use podnest_core::{Error, Secret};
-use podnest_db::kinds::ServiceKind;
+use podnest_core::{Error, Result as CoreResult, Secret};
+use podnest_db::{
+    entities::sessions,
+    kinds::ServiceKind,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     answer,
-    later::{self, Id},
+    later::Id,
     routes::services::{EditService, NewService},
 };
 
 pub fn routes() -> Routes {
     Routes::new()
+        .read(routes!(engines))
         .read(routes!(connection))
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
-        .planned([later::change::<PublicAccess, Id>(
-            Method::POST,
-            "/databases/{id}/public-access",
-            "Open it to the internet, or close it",
-        )])
+        .change::<SetPublicAccess>(routes!(set_public_access))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Connection {
+pub struct DatabaseConnection {
     pub engine: String,
     pub version: String,
     pub username: Option<String>,
@@ -54,22 +56,103 @@ pub struct Connection {
     /// Empty while it is closed to the internet
     pub public_host: Option<String>,
     pub public_port: Option<i64>,
+    /// Whether programs on the internet can connect with TLS
+    pub tls: bool,
+    /// With this file, a program can check that it talks to this database, such as with
+    /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
+    /// TLS
+    pub certificate: Option<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
 }
 
+/// A kind of database that this install offers
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EngineChoice {
+    pub id: String,
+    pub name: String,
+    /// The default first
+    pub versions: Vec<String>,
+    /// Whether it can encrypt connections from the internet
+    pub tls: bool,
+    pub least_memory_mb: i64,
+    /// False if this kind has no users
+    pub has_username: bool,
+    /// False if this kind has no named databases
+    pub has_database_name: bool,
+    pub experimental: bool,
+}
+
+/// The kinds of databases you can create
+#[utoipa::path(get, path = "/databases/engines", operation_id = "list_database_engines",
+    responses((status = 200, body = Page<EngineChoice>)))]
+async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
+    let items = databases::kinds()?.into_iter().map(|kind| EngineChoice {
+        id: kind.id.into(),
+        name: kind.name.into(),
+        versions: kind.versions.iter().map(|&version| version.into()).collect(),
+        tls: kind.tls,
+        least_memory_mb: kind.least_memory_mb.cast_signed(),
+        has_username: kind.has_username,
+        has_database_name: kind.has_database_name,
+        experimental: kind.experimental,
+    });
+    Ok(Json(Page { items: items.collect(), next: None }))
+}
+
+/// How a database is
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseState {
+    /// Podnest is still making a change to it
+    Starting,
+    Running,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseOverview {
+    pub engine: String,
+    pub engine_name: String,
+    pub version: String,
+    pub state: DatabaseState,
+    /// Why the last change failed
+    pub problem: Option<String>,
+}
+
+impl From<databases::Overview> for DatabaseOverview {
+    fn from(found: databases::Overview) -> Self {
+        let state = match found.state {
+            databases::State::Starting => DatabaseState::Starting,
+            databases::State::Running => DatabaseState::Running,
+            databases::State::Stopped => DatabaseState::Stopped,
+            databases::State::Failed => DatabaseState::Failed,
+        };
+        Self {
+            engine: found.engine,
+            engine_name: found.engine_name,
+            version: found.version,
+            state,
+            problem: found.problem,
+        }
+    }
+}
+
 /// How to connect
 #[utoipa::path(get, path = "/databases/{id}/connection", operation_id = "read_connection",
-    params(("id" = String, Path)), responses((status = 200, body = Connection)))]
+    params(("id" = String, Path)), responses((status = 200, body = DatabaseConnection)))]
 async fn connection(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
-) -> Answer<Connection> {
+) -> Answer<DatabaseConnection> {
     let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
     caller.require("databases.read", &target)?;
-    let public_host = found.public_port.and_then(|_| state.config.dashboard_domain.clone());
-    Ok(Json(Connection {
+    let public_host = found
+        .public_port
+        .and_then(|_| found.server_host.or_else(|| state.config.dashboard_domain.clone()));
+    Ok(Json(DatabaseConnection {
         engine: found.engine,
         version: found.version,
         username: found.username,
@@ -78,6 +161,8 @@ async fn connection(
         port: found.port.into(),
         public_host,
         public_port: found.public_port,
+        tls: found.tls,
+        certificate: found.certificate,
         url_without_password: found.url_without_password,
     }))
 }
@@ -85,7 +170,8 @@ async fn connection(
 /// Connect to it from your own computer, as a WebSocket
 ///
 /// One WebSocket is one connection to the database, and carries its bytes in binary messages. The
-/// database still asks for its password. An AI cannot use this.
+/// database still asks for its password. An AI cannot use this. It closes within a minute after you lose
+/// access to the database.
 #[utoipa::path(get, path = "/databases/{id}/tunnel", operation_id = "open_database_tunnel",
     params(("id" = String, Path)), responses((status = 101, description = "Connected")))]
 async fn open_tunnel(
@@ -111,13 +197,30 @@ async fn open_tunnel(
         found.host, found.port
     );
     let database = tunnel::connect(&state.config.engine_socket, &path).await?;
-    let record = OpenTunnel { id };
+    let record = OpenTunnel { id: id.clone() };
     if !record.is_recorded(&state.cx, &caller.actor).await? {
         podnest_actions::run(&state.cx, &caller.actor, record).await?;
     }
-    Ok(upgrade
-        .max_message_size(tunnel::LARGEST_MESSAGE)
-        .on_upgrade(move |socket| tunnel::carry(socket, database)))
+    Ok(upgrade.max_message_size(tunnel::LARGEST_MESSAGE).on_upgrade(async move |socket| {
+        tunnel::carry(socket, database, || may_stay(&state, &caller, &id)).await;
+    }))
+}
+
+/// Whether the owner of an open tunnel may still have it.
+async fn may_stay(state: &AppState, caller: &Caller, id: &str) -> CoreResult<bool> {
+    let (db, now) = (state.cx.db.read(), state.cx.clock.now_ms());
+    if let Some(session) = &caller.session_id {
+        let session = sessions::Entity::find_by_id(session)
+            .filter(sessions::Column::ExpiresAt.gt(now))
+            .one(db)
+            .await?;
+        if session.is_none() {
+            return Ok(false);
+        }
+    }
+    let access = Access::load(db, &caller.actor, now).await?;
+    let (target, _) = databases::connection(db, id).await?;
+    Ok(access.is_active() && access.allows("databases.update", &target))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -140,15 +243,34 @@ async fn set_password(
 ) -> Result<ChangeAnswer<MadeService>, ApiError> {
     let random = new.password.is_none();
     let action = SetPassword::new(id, new.password)?;
-    let password = random.then(|| action.password().clone());
-    Ok(made(caller.change(&state, plan, action).await?, password))
+    let password = action.password().clone();
+    with_password(&state, caller.change(&state, plan, action).await?, password, random).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct PublicAccess {
     pub enabled: bool,
+    /// From 1024 to 65535. The one it has, or a free one, by default
     pub port: Option<i64>,
+    /// On by default, if this kind of database can
     pub tls: Option<bool>,
+}
+
+/// Open it to the internet, or close it
+///
+/// The database restarts.
+#[utoipa::path(post, path = "/databases/{id}/public-access",
+    operation_id = "set_database_public_access", params(("id" = String, Path)),
+    request_body = PublicAccess, responses((status = 200, body = Changed<Id>)))]
+async fn set_public_access(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<PublicAccess>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let PublicAccess { enabled, port, tls } = new;
+    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
 }
 
 /// What to run, for a new service of the kind `database`
@@ -173,18 +295,35 @@ pub struct MadeService {
     /// The random password of a database, shown only this once
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The address for apps with this password in it, shown only this once. If you chose the
+    /// password yourself, it is only here for kinds that need a token instead of it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_url: Option<String>,
 }
 
 /// Adds the password to the answer, but only if the change was really made.
-pub fn made(answer: ChangeAnswer<Ref>, password: Option<Secret>) -> ChangeAnswer<MadeService> {
+async fn with_password(
+    state: &AppState,
+    answer: ChangeAnswer<Ref>,
+    password: Secret,
+    random: bool,
+) -> Result<ChangeAnswer<MadeService>, ApiError> {
+    let mut answer = made(answer);
+    if let ChangeAnswer::Done(Changed { value, .. }) = &mut answer {
+        let db = state.cx.db.read();
+        let url = databases::url_to_show(db, &value.id, &password, random).await?;
+        value.connection_url = url.map(|url| url.expose().to_owned());
+        value.password = random.then(|| password.expose().to_owned());
+    }
+    Ok(answer)
+}
+
+pub fn made(answer: ChangeAnswer<Ref>) -> ChangeAnswer<MadeService> {
     match answer {
-        ChangeAnswer::Done(Changed { value, audit_event_id }) => {
-            let password = password.map(|password| password.expose().to_owned());
-            ChangeAnswer::Done(Changed {
-                value: MadeService { id: value.id, password },
-                audit_event_id,
-            })
-        }
+        ChangeAnswer::Done(Changed { value, audit_event_id }) => ChangeAnswer::Done(Changed {
+            value: MadeService { id: value.id, password: None, connection_url: None },
+            audit_event_id,
+        }),
         ChangeAnswer::Preview(change) => ChangeAnswer::Preview(change),
         ChangeAnswer::Waiting { plan_id, change } => ChangeAnswer::Waiting { plan_id, change },
     }
@@ -214,8 +353,8 @@ pub async fn create(
         password: database.password,
         limits: Limits::default().with(&new.settings.unwrap_or_default())?,
     })?;
-    let password = random.then(|| action.password().clone());
-    Ok(made(caller.change(state, plan, action).await?, password))
+    let password = action.password().clone();
+    with_password(state, caller.change(state, plan, action).await?, password, random).await
 }
 
 /// The service, if it is a database that the caller may see. Anyone else gets the same answer as

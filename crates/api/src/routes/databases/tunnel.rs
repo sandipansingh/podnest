@@ -23,6 +23,8 @@ use tokio::{
 const WAIT: Duration = Duration::from_secs(15);
 /// A computer that went to sleep says nothing at all, not even goodbye.
 const ASK_EVERY: Duration = Duration::from_secs(30);
+/// How often to check that the person or key may still use the database.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
 const SILENT_FOR: Duration = Duration::from_secs(90);
 /// Every message is held in memory until the database takes it.
 pub const LARGEST_MESSAGE: usize = 1024 * 1024;
@@ -59,8 +61,12 @@ pub async fn connect(socket: &Path, path: &str) -> Result<Upgraded> {
     timeout(WAIT, ask).await.internal()?
 }
 
-/// Until one side closes or goes silent.
-pub async fn carry(socket: WebSocket, database: Upgraded) {
+/// Until one side closes or goes silent, or `may_stay` says no. If that cannot be found out, it also
+/// ends.
+pub async fn carry<F>(socket: WebSocket, database: Upgraded, may_stay: impl Fn() -> F + Send)
+where
+    F: Future<Output = Result<bool>> + Send,
+{
     let (mut to_person, mut from_person) = socket.split();
     let (mut from_database, mut to_database) = split(TokioIo::new(database));
     let (heard, last_heard) = watch::channel(Instant::now());
@@ -100,7 +106,21 @@ pub async fn carry(socket: WebSocket, database: Upgraded) {
             }
         }
     };
+    let lost = async {
+        loop {
+            sleep(CHECK_EVERY).await;
+            match may_stay().await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    tracing::debug!("a tunnel is closed, because its rights are unknown: {error}");
+                    break;
+                }
+            }
+        }
+    };
     tokio::select! {
+        () = lost => {}
         () = up => {}
         () = down => {}
     }
