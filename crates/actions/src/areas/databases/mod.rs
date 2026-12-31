@@ -28,7 +28,7 @@ use podnest_db::{
     },
     values::Json,
 };
-use podnest_integrations::databases::{DatabaseEngine, DbSpec};
+use podnest_integrations::databases::{DatabaseEngine, DbSpec, Options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -65,18 +65,23 @@ pub struct Limits {
     pub memory_mb: u64,
     /// Thousandths of a CPU core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// Settings of the database's own program, such as `max_connections`.
+    #[serde(skip_serializing_if = "Options::is_empty")]
+    pub options: Options,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { image: None, memory_mb: 1024, cpu_milli: None }
+        Self { image: None, memory_mb: 1024, cpu_milli: None, options: Options::new() }
     }
 }
 
 impl Limits {
     /// The same with some of them changed. `null` puts one back to its default.
     pub fn with(&self, change: &BTreeMap<String, Value>) -> Result<Self> {
-        let (mut all, defaults) = (json!(self), json!(Self::default()));
+        let (mut all, mut defaults) = (json!(self), json!(Self::default()));
+        // It is left out while it is empty.
+        defaults["options"] = json!({});
         for (name, value) in change {
             let wrong = || {
                 let message = "It does not exist or has the wrong kind of value.";
@@ -112,6 +117,8 @@ impl Settings {
     /// Saves them, and keeps what other parts of Podnest have in there.
     async fn save(&self, tx: &WriteTx, service: services::Model) -> Result<services::Model> {
         let mut all = service.settings.0.as_object().cloned().unwrap_or_default();
+        // An empty one is left out below.
+        all.remove("options");
         if let Value::Object(own) = serde_json::to_value(self).internal()? {
             all.extend(own);
         }
@@ -199,7 +206,9 @@ impl CreateDatabase {
             memory_mb: self.limits.memory_mb,
             cpu_milli: self.limits.cpu_milli,
             tls: None,
+            options: self.limits.options.clone(),
         };
+        input::options(&*engine, &spec.options)?;
         // Some kinds need more memory than others.
         engine.container(&spec)?;
         Ok((engine, spec))
@@ -239,6 +248,7 @@ impl Action for CreateDatabase {
             "image": self.limits.image,
             "memory_mb": self.limits.memory_mb,
             "cpu_milli": self.limits.cpu_milli,
+            "options": self.limits.options,
         });
         Ok(Change { after, ..Default::default() })
     }
@@ -339,17 +349,27 @@ impl Action for ChangeDatabase {
         input::limits(&self.limits)?;
         let now = spec(&service, &database, "", Secret::default(), None)?;
         // Some kinds need more memory than others.
-        let Limits { memory_mb, cpu_milli, .. } = self.limits;
-        input::engine(&database.engine)?.container(&DbSpec { memory_mb, cpu_milli, ..now })?;
+        let Limits { image: _, memory_mb, cpu_milli, options } = self.limits.clone();
+        let engine = input::engine(&database.engine)?;
+        input::options(&*engine, &options)?;
+        engine.container(&DbSpec { memory_mb, cpu_milli, options, ..now })?;
         let settings = Settings::read(&service)?;
         let restarts = !settings.stopped && settings.limits != self.limits;
+        let mut warnings = Vec::new();
+        if restarts {
+            warnings.push("The database restarts, so apps lose it for a moment.".to_owned());
+        }
+        if !self.limits.options.is_empty() && settings.limits.options != self.limits.options {
+            warnings.push(
+                "If the database does not know a setting or its value, it does not start until you \
+                 take that back."
+                    .to_owned(),
+            );
+        }
         Ok(Change {
             before: json!({ "name": service.name, "limits": settings.limits }),
             after: json!({ "name": clean_name(&self.name)?, "limits": self.limits }),
-            warnings: restarts
-                .then(|| "The database restarts, so apps lose it for a moment.".to_owned())
-                .into_iter()
-                .collect(),
+            warnings,
         })
     }
 
@@ -546,6 +566,7 @@ pub fn spec(
         memory_mb: limits.memory_mb,
         cpu_milli: limits.cpu_milli,
         tls,
+        options: limits.options,
     })
 }
 

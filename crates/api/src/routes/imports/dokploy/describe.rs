@@ -536,7 +536,8 @@ fn database(
     };
     let (memory, cpu_milli) = limits(row, 64, notes);
     let default = Limits::default();
-    let limits = Limits { image, memory_mb: memory.unwrap_or(default.memory_mb), cpu_milli };
+    let limits =
+        Limits { image, memory_mb: memory.unwrap_or(default.memory_mb), cpu_milli, ..default };
     if row.number("externalPort").is_some() {
         notes.push("It could be reached from the internet there. Here it is private.".into());
     }

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Options, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -93,6 +93,10 @@ cat > "$own/config.d/podnest.xml" <<XML
     <query_metric_log remove="1"/><latency_log remove="1"/>
 </clickhouse>
 XML
+
+# ClickHouse reads the files by their names, so those of Podnest come last.
+[ -z "$PODNEST_OPTIONS" ] || printf '%s\n' "$PODNEST_OPTIONS" > "$own/config.d/options.xml"
+[ -z "$PODNEST_PROFILE" ] || printf '%s\n' "$PODNEST_PROFILE" > "$own/users.d/options.xml"
 
 write_user "$CLICKHOUSE_USER" "$CLICKHOUSE_PASSWORD"
 cat > /docker-entrypoint-initdb.d/podnest.sh <<'SH'
@@ -209,6 +213,23 @@ exit 1
 "#
 );
 
+/// Settings that count for each question, such as `max_memory_usage`, are in another file than those
+/// of the server.
+const PROFILE: &str = "profiles.default.";
+
+/// `a.b` is the tag `b` in `a`.
+fn xml(options: &Options, of_profile: bool) -> Option<String> {
+    let mut all = String::new();
+    for (name, value) in options.iter().filter(|(name, _)| name.starts_with(PROFILE) == of_profile)
+    {
+        let tags: Vec<&str> = name.split('.').collect();
+        tags.iter().for_each(|tag| all.push_str(&format!("<{tag}>")));
+        all.push_str(&value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
+        tags.iter().rev().for_each(|tag| all.push_str(&format!("</{tag}>")));
+    }
+    (!all.is_empty()).then(|| format!("<clickhouse>{all}</clickhouse>"))
+}
+
 fn script(script: &str, db: &DbSpec) -> ContainerCommand {
     ContainerCommand::new(["sh", "-c", script, "clickhouse", &db.username, &db.database])
         .env("CLICKHOUSE_PASSWORD", db.password.clone())
@@ -230,6 +251,38 @@ impl DatabaseEngine for ClickHouse {
 
     fn supports_tls(&self) -> bool {
         true
+    }
+
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "http_port",
+                "https_port",
+                "tcp_port",
+                "tcp_port_secure",
+                "mysql_port",
+                "postgresql_port",
+                "interserver_*",
+                "listen_*",
+                "path",
+                "tmp_path",
+                "user_files_path",
+                "users_config",
+                "user_directories*",
+                "users*",
+                "include_from",
+                "openssl*",
+                "backups*",
+                "logger*",
+                "storage_configuration*",
+                "profiles",
+                "profiles.default",
+                "remote_servers*",
+                "zookeeper*",
+            ],
+            takes_short_names: false,
+            fronts: &[],
+        })
     }
 
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
@@ -254,6 +307,11 @@ impl DatabaseEngine for ClickHouse {
         if let Some(tls) = &db.tls {
             env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
             env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+        }
+        for (name, of_profile) in [("PODNEST_OPTIONS", false), ("PODNEST_PROFILE", true)] {
+            if let Some(xml) = xml(&db.options, of_profile) {
+                env.insert(name.into(), Secret::from(xml));
+            }
         }
         Ok(ContainerSpec {
             name: db.name.clone(),

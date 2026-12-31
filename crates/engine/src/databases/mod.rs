@@ -122,7 +122,12 @@ impl Rows {
             (self.database.public_port, self.database.tls),
             (&limits.image, limits.memory_mb, limits.cpu_milli, restarted_at),
         );
-        Sha256::digest(format!("{parts:?}")).iter().map(|byte| format!("{byte:02x}")).collect()
+        let mut parts = format!("{parts:?}");
+        // Databases without any must not restart because of an update of Podnest.
+        if !limits.options.is_empty() {
+            parts.push_str(&format!("{:?}", limits.options));
+        }
+        Sha256::digest(parts).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// Whether nothing needs to be done.

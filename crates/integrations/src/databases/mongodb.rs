@@ -8,10 +8,11 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Result, Secret};
+use serde_json::{Map, Value};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Options, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -57,8 +58,43 @@ if [ -n "$PODNEST_TLS_KEY" ]; then
     set -- --tlsMode allowTLS --tlsCertificateKeyFile "$folder/server.pem" \
         --tlsCAFile "$folder/chain.pem" --tlsAllowConnectionsWithoutCertificates
 fi
+if [ -n "$PODNEST_OPTIONS" ]; then
+    printf '%s\n' "$PODNEST_OPTIONS" > /etc/podnest-mongod.conf
+    unset PODNEST_OPTIONS
+    set -- --config /etc/podnest-mongod.conf "$@"
+fi
 exec docker-entrypoint.sh mongod --auth "$@"
 "#;
+
+/// The configuration file of MongoDB is YAML, and JSON is YAML too. `a.b` is `b` in `a`, but the
+/// names of parameters have no parts.
+fn config(options: &Options) -> Result<String> {
+    let mut all = Map::new();
+    for (name, value) in options {
+        let parts: Vec<&str> = match name.strip_prefix("setParameter.") {
+            Some(parameter) => vec!["setParameter", parameter],
+            None => name.split('.').collect(),
+        };
+        let (last, folders) = parts.split_last().unwrap_or((&"", &[]));
+        let mut place = &mut all;
+        for folder in folders {
+            place = place
+                .entry(*folder)
+                .or_insert_with(|| Map::new().into())
+                .as_object_mut()
+                .ok_or_else(|| Error::invalid("options", format!("{name} does not fit here.")))?;
+        }
+        // Numbers, `true` and `false` are not text.
+        let value = serde_json::from_str(value)
+            .ok()
+            .filter(|value: &Value| value.is_number() || value.is_boolean())
+            .unwrap_or_else(|| value.as_str().into());
+        if place.insert((*last).to_owned(), value).is_some() {
+            return Err(Error::invalid("options", format!("{name} does not fit here.")));
+        }
+    }
+    Ok(Value::from(all).to_string())
+}
 
 /// While the image sets itself up, it already answers on `127.0.0.1`. The finished server answers on
 /// every address, also in a container without a network, so this asks another one of its own.
@@ -132,6 +168,31 @@ impl DatabaseEngine for MongoDb {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "net",
+                "net.port",
+                "net.bindip*",
+                "net.unixdomainsocket*",
+                "net.tls*",
+                "net.ssl*",
+                "security*",
+                "storage",
+                "storage.dbpath",
+                "systemlog*",
+                "processmanagement*",
+                "replication*",
+                "sharding*",
+                "setparameter",
+                "setparameter.authenticationmechanisms",
+                "setparameter.enablelocalhostauthbypass",
+            ],
+            takes_short_names: false,
+            fronts: &[],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let mut env = BTreeMap::from([
             ("PODNEST_USERNAME".into(), Secret::from(&*db.username)),
@@ -140,6 +201,9 @@ impl DatabaseEngine for MongoDb {
         if let Some(tls) = &db.tls {
             env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
             env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+        }
+        if !db.options.is_empty() {
+            env.insert("PODNEST_OPTIONS".into(), Secret::from(config(&db.options)?));
         }
         Ok(ContainerSpec {
             name: db.name.clone(),

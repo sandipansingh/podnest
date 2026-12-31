@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -93,7 +93,7 @@ unset PODNEST_TLS_CERT PODNEST_TLS_KEY
 } > "$folder/pg_hba.conf"
 exec docker-entrypoint.sh postgres -c ssl=on \
     -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem" \
-    -c hba_file="$folder/pg_hba.conf"
+    -c hba_file="$folder/pg_hba.conf" "$@"
 "#;
 
 impl Postgres {
@@ -128,22 +128,53 @@ impl DatabaseEngine for Postgres {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "listen_addresses",
+                "unix_socket_*",
+                "data_directory",
+                "config_file",
+                "hba_file",
+                "ident_file",
+                "external_pid_file",
+                "ssl",
+                "ssl_cert_file",
+                "ssl_key_file",
+                "ssl_ca_file",
+                "ssl_crl_*",
+                // The usual log, which Podnest shows, would be empty.
+                "logging_collector",
+            ],
+            takes_short_names: false,
+            fronts: &[],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let mut env = BTreeMap::from([
             ("POSTGRES_USER".into(), Secret::from(&*db.username)),
             ("POSTGRES_PASSWORD".into(), db.password.clone()),
             ("POSTGRES_DB".into(), Secret::from(&*db.database)),
         ]);
-        let command = db.tls.as_ref().map(|tls| {
-            env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
-            env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
-            ["sh", "-c", START_WITH_TLS].map(String::from).into()
-        });
+        let mut command: Vec<String> = match &db.tls {
+            Some(tls) => {
+                env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
+                env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+                ["sh", "-c", START_WITH_TLS, "start"].map(String::from).into()
+            }
+            None if db.options.is_empty() => Vec::new(),
+            None => vec!["postgres".into()],
+        };
+        for (name, value) in &db.options {
+            command.extend(["-c".into(), format!("{name}={value}")]);
+        }
         Ok(ContainerSpec {
             name: db.name.clone(),
             image: format!("postgres:{}", db.version),
             env,
-            command,
+            command: (!command.is_empty()).then_some(command),
             environment_id: db.environment_id.clone(),
             mounts: vec![Mount {
                 source: db.volume.clone(),

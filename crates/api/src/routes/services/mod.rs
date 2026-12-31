@@ -101,8 +101,9 @@ pub struct NewService {
     pub source: Option<SourceSpec>,
     /// Only for a database, and needed there
     pub database: Option<DatabaseChoice>,
-    /// For an app: `AppSettings`. For a database: `image`, `memory_mb` and `cpu_milli`. What is
-    /// left out has its default.
+    /// For an app: `AppSettings`. For a database: `image`, `memory_mb`,
+    /// `cpu_milli` and `options`, which holds settings of its own program, such as
+    /// `{"max_connections": "300"}`. What is left out has its default.
     #[schema(value_type = Option<AppSettings>)]
     pub settings: Option<BTreeMap<String, Value>>,
 }

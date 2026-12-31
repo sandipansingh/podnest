@@ -13,7 +13,7 @@ use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -231,6 +231,42 @@ impl DatabaseEngine for Flavor {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "bind*",
+                "protected_mode",
+                "unixsocket*",
+                "tls_*",
+                "requirepass",
+                "user",
+                "aclfile",
+                "rename_command",
+                "include",
+                "loadmodule",
+                "dir",
+                "dbfilename",
+                "db_s3_object",
+                // Without it, a restart would lose the data, and so would a restore.
+                "append_only",
+                "appendonly",
+                "appendfilename",
+                "appenddirname",
+                "daemonize",
+                "supervised",
+                "pidfile",
+                "logfile",
+                "syslog_*",
+                "replicaof",
+                "slaveof",
+                "cluster_*",
+            ],
+            takes_short_names: false,
+            fronts: &[],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         // The rest of the memory is for copies, which the server makes while it runs. Without a
         // limit of its own it would be killed instead of refusing new data.
@@ -250,6 +286,10 @@ impl DatabaseEngine for Flavor {
             ));
             files.insert("PODNEST_FILE_CERT".into(), Secret::from(&*tls.cert));
             files.insert("PODNEST_FILE_KEY".into(), tls.key.clone());
+        }
+        // The last one counts.
+        for (name, value) in &db.options {
+            config.push_str(&format!("\n{name} {value}"));
         }
         files.insert("PODNEST_FILE_CONFIG".into(), Secret::from(config));
         let command =

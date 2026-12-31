@@ -51,6 +51,8 @@ struct Sample {
     image: &'static str,
     write: &'static str,
     read: &'static str,
+    /// A setting of its program that is not usual, its value, and how to see it.
+    option: Option<(&'static str, &'static str, &'static str)>,
 }
 
 const POSTGRES: Sample = Sample {
@@ -59,6 +61,7 @@ const POSTGRES: Sample = Sample {
     image: "postgres:17-alpine",
     write: r#"psql -XqAt "$1" -c "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')""#,
     read: r#"psql -XqAt "$1" -c "SELECT v FROM t""#,
+    option: Some(("work_mem", "7MB", r#"psql -XqAt "$1" -c "SHOW work_mem""#)),
 };
 
 /// Redis and its relatives.
@@ -68,6 +71,11 @@ const REDIS: Sample = Sample {
     image: "redis:8",
     write: r#"[ "$(redis-cli --no-auth-warning -u "$1" set k kept)" = OK ]"#,
     read: r#"v=$(redis-cli --no-auth-warning -u "$1" get k); [ "$v" = kept ] && echo "$v""#,
+    option: Some((
+        "maxmemory-policy",
+        "allkeys-lfu",
+        r#"redis-cli --no-auth-warning -u "$1" config get maxmemory-policy | tail -n 1"#,
+    )),
 };
 
 const CLICKHOUSE: Sample = Sample {
@@ -79,6 +87,11 @@ const CLICKHOUSE: Sample = Sample {
         ask "$1" "CREATE TABLE t (v String) ENGINE = MergeTree ORDER BY v"
         ask "$1" "INSERT INTO t VALUES ('kept')""#,
     read: r#"wget -qO- --post-data "SELECT v FROM t" "${1%/*}/?database=${1##*/}""#,
+    option: Some((
+        "profiles.default.max_threads",
+        "3",
+        r#"wget -qO- --post-data "SELECT getSetting('max_threads')" "${1%/*}/""#,
+    )),
 };
 
 /// The client takes no address, so this takes it apart.
@@ -104,6 +117,7 @@ const MYSQL: Sample = Sample {
     image: "mysql:8.4",
     write: mysql!("mysql", "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')"),
     read: mysql!("mysql", "SELECT v FROM t"),
+    option: Some(("max_connections", "77", mysql!("mysql", "SELECT @@max_connections"))),
 };
 
 const MARIADB: Sample = Sample {
@@ -112,6 +126,7 @@ const MARIADB: Sample = Sample {
     image: "mariadb:11.8",
     write: mysql!("mariadb", "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')"),
     read: mysql!("mariadb", "SELECT v FROM t"),
+    option: Some(("max_connections", "77", mysql!("mariadb", "SELECT @@max_connections"))),
 };
 
 const MONGODB: Sample = Sample {
@@ -120,6 +135,12 @@ const MONGODB: Sample = Sample {
     image: "mongo:8.0",
     write: r#"mongosh --quiet "$1" --eval 'db.t.insertOne({ v: "kept" })'"#,
     read: r#"mongosh --quiet "$1" --eval 'print(db.t.findOne().v)'"#,
+    option: Some((
+        "setParameter.cursorTimeoutMillis",
+        "77000",
+        r#"mongosh --quiet "$1" --eval 'print(db.adminCommand(
+            { getParameter: 1, cursorTimeoutMillis: 1 }).cursorTimeoutMillis.toString())'"#,
+    )),
 };
 
 /// Its image has no client, but it has Perl.
@@ -157,7 +178,14 @@ const LIBSQL: Sample = Sample {
         ")"
     ),
     read: libsql!("SELECT substr(v, 2) FROM t", "kept"),
+    option: None,
 };
+
+const DRAGONFLY: Option<(&str, &str, &str)> = Some((
+    "maxclients",
+    "77",
+    r#"redis-cli --no-auth-warning -u "$1" config get maxclients | tail -n 1"#,
+));
 
 /// PostgreSQL that asks for its password everywhere, as other databases do.
 const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
@@ -957,9 +985,19 @@ async fn whole_life(sample: &'static Sample) {
     assert_eq!(shop.container().await.unwrap(), first);
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
 
-    shop.settings(json!({ "memory_mb": 600 })).await;
+    let mut settings = json!({ "memory_mb": 600 });
+    if let Some((name, value, _)) = sample.option {
+        settings["options"] = json!({ name: value });
+    }
+    let has_option = async || {
+        if let Some((name, value, show)) = sample.option {
+            assert_eq!(shop.client(show, FIRST).await.unwrap(), value, "{name}");
+        }
+    };
+    shop.settings(settings).await;
     shop.apply().await.unwrap();
     assert_ne!(shop.container().await.unwrap(), first);
+    has_option().await;
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
 
     shop.ask_for_password(SECOND).await;
@@ -995,6 +1033,7 @@ async fn whole_life(sample: &'static Sample) {
     }
     // Apps go on as before.
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    has_option().await;
 
     let open = shop.databases.open(&shop.service).await.unwrap();
     let mut copy = Vec::new();
@@ -1045,6 +1084,22 @@ async fn whole_life(sample: &'static Sample) {
     tunnel(&socket, &path).await.unwrap();
 }
 
+/// A setting that the program does not know stops it, and taking it back starts it again.
+#[tokio::test]
+async fn a_wrong_setting_loses_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let shop = Shop::new(db, &POSTGRES).await;
+    shop.apply().await.unwrap();
+    shop.write(FIRST).await;
+    shop.settings(json!({ "options": { "no_such_setting": "1" } })).await;
+    shop.apply().await.unwrap_err();
+    shop.settings(json!({})).await;
+    shop.apply().await.unwrap();
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+}
+
 macro_rules! whole_lives {
     ($($(#[$attribute:meta])* $name:ident: $sample:expr),* $(,)?) => {$(
         #[tokio::test]
@@ -1061,7 +1116,7 @@ whole_lives! {
     valkey: Sample { engine: "valkey", version: "8.1", image: "valkey/valkey:8.1", ..REDIS },
     keydb: Sample { engine: "keydb", version: "latest", image: "eqalpha/keydb:latest", ..REDIS },
     #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
-    dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", ..REDIS },
+    dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", option: DRAGONFLY, ..REDIS },
     clickhouse: CLICKHOUSE,
     mysql: MYSQL,
     mariadb: MARIADB,

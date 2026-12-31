@@ -222,7 +222,7 @@ async fn limits_change_and_other_settings_stay() {
     both(|db| async move {
         let shop = Shop::new(db).await;
         shop.run(StopDatabase { id: shop.id.clone() }).await;
-        let limits = Limits { image: None, memory_mb: 2048, cpu_milli: Some(500) };
+        let limits = Limits { memory_mb: 2048, cpu_milli: Some(500), ..Default::default() };
         let change = ChangeDatabase { id: shop.id.clone(), name: "Orders".into(), limits };
         let event = shop.run(change).await.1;
         let (service, ..) = shop.rows().await;
@@ -235,6 +235,49 @@ async fn limits_change_and_other_settings_stay() {
         let (service, ..) = shop.rows().await;
         assert_eq!(service.name, "Shop DB");
         assert_eq!(Settings::read(&service).unwrap().limits, Limits::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_program_gets_settings_of_its_own() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let limits = async || Settings::read(&shop.rows().await.0).unwrap().limits;
+        let change = |options: Value| {
+            let limits = Limits::default().with(&[("options".to_owned(), options)].into()).unwrap();
+            ChangeDatabase { id: shop.id.clone(), name: "Shop DB".into(), limits }
+        };
+        let event = shop.run(change(json!({ "max_connections": "300" }))).await.1;
+        assert_eq!(limits().await.options["max_connections"], "300");
+        let (service, database, _) = shop.rows().await;
+        let spec = spec(&service, &database, "vol", Secret::default(), None).unwrap();
+        assert_eq!(spec.options["max_connections"], "300");
+        assert_eq!(
+            limits().await.with(&[("options".to_owned(), Value::Null)].into()).unwrap(),
+            Limits::default()
+        );
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let shown = change(json!({ "work_mem": "8MB" })).preview(&tx).await.unwrap();
+        drop(tx);
+        assert_eq!(shown.warnings.len(), 2, "{:?}", shown.warnings);
+        assert!(shown.warnings[1].contains("does not start"));
+
+        for options in [json!({ "port": "1" }), json!({ "primary_conninfo": "x" })] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, change(options)).await), "options");
+        }
+        // Such as one that keeps the database from starting.
+        done(shop.undo(&event).await);
+        assert_eq!(limits().await, Limits::default());
+
+        let mut wrong = shop.create("Second");
+        wrong.limits.options = [("hba_file".to_owned(), "/x".to_owned())].into();
+        assert_eq!(field(run(&shop.cx, &shop.team.admin, wrong).await), "options");
+        let mut file = shop.create("File");
+        file.engine = "sqlite".into();
+        file.limits.options = [("cache_size".to_owned(), "1".to_owned())].into();
+        assert_eq!(field(run(&shop.cx, &shop.team.admin, file).await), "options");
     })
     .await;
 }
@@ -500,7 +543,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
 async fn the_limits_of_a_team_hold() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let size = |memory_mb, cpu_milli| Limits { image: None, memory_mb, cpu_milli };
+        let size = |memory_mb, cpu_milli| Limits { memory_mb, cpu_milli, ..Default::default() };
         let change =
             |id: &str, limits| ChangeDatabase { id: id.into(), name: "Shop DB".into(), limits };
         shop.run(change(&shop.id, size(600, None))).await;

@@ -5,6 +5,8 @@ use podnest_core::{ContainerCommand, ContainerSpec, Result, Secret};
 automod::dir!("src/databases");
 crate::integration!(Databases, DatabaseEngine);
 
+pub use options::{Options, Rules};
+
 /// Describes how to run and look after one kind of database. It starts nothing itself.
 ///
 /// The commands run inside the database's own container, and 0 as their exit code means that it
@@ -39,7 +41,13 @@ pub trait DatabaseEngine: Send + Sync {
     /// Whether apps can connect with TLS when `DbSpec::tls` is set.
     fn supports_tls(&self) -> bool;
 
-    /// The container to start. The caller may still change it, such as its image or labels.
+    /// Which settings of its program a person may change with `DbSpec::options`. Empty if none.
+    fn rules(&self) -> Option<Rules> {
+        None
+    }
+
+    /// The container to start. It gives `db.options` to the program, which the caller has checked
+    /// with `rules`. The caller may still change it, such as its image or labels.
     ///
     /// If `db.tls` is set, connections with TLS work and plain ones of apps in the same environment still
     /// do too. Pass the
@@ -97,6 +105,8 @@ pub struct DbSpec {
     pub cpu_milli: Option<u64>,
     /// Empty means only plain connections.
     pub tls: Option<Tls>,
+    /// Settings of the database's program that differ from what is usual.
+    pub options: Options,
 }
 
 /// A certificate for a database, as PEM.
@@ -121,6 +131,7 @@ pub(crate) fn sample(version: &str) -> DbSpec {
         memory_mb: 512,
         cpu_milli: None,
         tls: None,
+        options: Options::new(),
     }
 }
 
@@ -156,6 +167,32 @@ pub(crate) fn exec(
 mod tests {
     use super::*;
     use crate::providers;
+
+    /// Where a database listens, keeps its data and who may log in stay as Podnest set them.
+    #[test]
+    fn no_kind_lets_go_of_what_podnest_needs() {
+        let kept: [(&str, &[&str]); 9] = [
+            ("postgres", &["port", "Data_Directory", "hba_file", "ssl", "primary_conninfo"]),
+            ("mysql", &["port", "bind-address", "datadir", "init-file", "loose-skip-grant", "ssl"]),
+            ("mariadb", &["port", "bind_address", "datadi", "skip-grant-tables", "ssl-key"]),
+            ("redis", &["port", "bind", "dir", "requirepass", "user", "include", "appendonly"]),
+            ("valkey", &["port", "tls-port", "aclfile", "rename-command", "loadmodule"]),
+            ("keydb", &["port", "protected-mode", "masterauth"]),
+            ("dragonfly", &["port", "noversion_check", "requirepass", "dir", "flagfile"]),
+            ("mongodb", &["net.port", "security.authorization", "storage.dbPath"]),
+            ("clickhouse", &["tcp_port", "path", "users.default.password", "listen_host"]),
+        ];
+        for (id, names) in kept {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            let check = |name: &str| {
+                rules.as_ref().unwrap().check(&[(name.to_owned(), "1".to_owned())].into())
+            };
+            for name in names {
+                assert!(check(name).is_err(), "{id} {name}");
+            }
+            check("max_things").unwrap();
+        }
+    }
 
     /// Everyone on the server can read the arguments of a program.
     #[test]

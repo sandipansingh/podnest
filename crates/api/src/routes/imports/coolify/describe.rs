@@ -843,7 +843,7 @@ fn database(row: &Row) -> FoundService {
             username,
             database_name: row.owned(kind.database),
             password: password.into(),
-            limits: Limits { image, memory_mb, cpu_milli },
+            limits: Limits { image, memory_mb, cpu_milli, ..Default::default() },
         },
     );
     found.old_address = row.owned("uuid");

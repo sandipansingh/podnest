@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -138,6 +138,47 @@ impl DatabaseEngine for Server {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "bind_address",
+                "socket",
+                "datadir",
+                "basedir",
+                "tmpdir",
+                "user",
+                "chroot",
+                "defaults_*",
+                "no_defaults",
+                "print_defaults",
+                "help",
+                "version",
+                "initialize*",
+                "bootstrap",
+                "init_file",
+                "skip_grant_tables",
+                "grant_tables",
+                "skip_networking",
+                "networking",
+                "admin_*",
+                "daemonize",
+                "log_error",
+                "pid_file",
+                "plugin_*",
+                "ssl_cert",
+                "ssl_key",
+                "ssl_ca",
+                "ssl_capath",
+                // Podnest reads names with the usual spelling.
+                "lower_case_table_names",
+                "log_bin",
+            ],
+            takes_short_names: true,
+            fronts: &["loose_", "skip_", "enable_", "disable_", "maximum_"],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let name = |end: &str| format!("{}_{end}", self.prefix);
         let mut env = BTreeMap::from([
@@ -147,8 +188,13 @@ impl DatabaseEngine for Server {
             (name("ROOT_HOST"), Secret::from("localhost")),
             (self.allow_no_root_password.to_owned(), Secret::from("yes")),
         ]);
-        let start: Vec<String> =
-            [self.daemon].iter().chain(self.options).map(|&word| word.to_owned()).collect();
+        let own = db.options.iter().map(|(name, value)| format!("--{name}={value}"));
+        let start: Vec<String> = [self.daemon]
+            .iter()
+            .chain(self.options)
+            .map(|&word| word.to_owned())
+            .chain(own)
+            .collect();
         let command = match &db.tls {
             Some(tls) => {
                 env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
@@ -158,7 +204,7 @@ impl DatabaseEngine for Server {
                 command.extend(start);
                 Some(command)
             }
-            None => (!self.options.is_empty()).then_some(start),
+            None => (start.len() > 1).then_some(start),
         };
         Ok(ContainerSpec {
             name: db.name.clone(),

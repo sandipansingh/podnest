@@ -102,6 +102,8 @@ pub struct EngineChoice {
     /// Whether it then refuses a program that does not use TLS
     pub tls_only: bool,
     pub least_memory_mb: i64,
+    /// Whether you can change settings of its own program with `options`
+    pub has_options: bool,
     /// False if this kind has no users
     pub has_username: bool,
     /// False if this kind has no named databases
@@ -121,6 +123,7 @@ async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
         tls: kind.tls,
         tls_only: kind.tls_only,
         least_memory_mb: kind.least_memory_mb.cast_signed(),
+        has_options: kind.has_options,
         has_username: kind.has_username,
         has_database_name: kind.has_database_name,
         experimental: kind.experimental,

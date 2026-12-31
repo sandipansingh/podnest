@@ -3971,6 +3971,10 @@
             "description": "False if this kind has no named databases",
             "type": "boolean"
           },
+          "has_options": {
+            "description": "Whether you can change settings of its own program with `options`",
+            "type": "boolean"
+          },
           "has_username": {
             "description": "False if this kind has no users",
             "type": "boolean"
@@ -4013,6 +4017,7 @@
           "tls",
           "tls_only",
           "least_memory_mb",
+          "has_options",
           "has_username",
           "has_database_name",
           "experimental"
@@ -6957,7 +6962,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AppSettings",
-                "description": "For an app: `AppSettings`. For a database: `image`, `memory_mb` and `cpu_milli`. What is\nleft out has its default."
+                "description": "For an app: `AppSettings`. For a database: `image`, `memory_mb`,\n`cpu_milli` and `options`, which holds settings of its own program, such as\n`{\"max_connections\": \"300\"}`. What is left out has its default."
               },
               {
                 "type": "null"
@@ -8517,6 +8522,10 @@
                   "description": "False if this kind has no named databases",
                   "type": "boolean"
                 },
+                "has_options": {
+                  "description": "Whether you can change settings of its own program with `options`",
+                  "type": "boolean"
+                },
                 "has_username": {
                   "description": "False if this kind has no users",
                   "type": "boolean"
@@ -8559,6 +8568,7 @@
                 "tls",
                 "tls_only",
                 "least_memory_mb",
+                "has_options",
                 "has_username",
                 "has_database_name",
                 "experimental"
