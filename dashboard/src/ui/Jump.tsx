@@ -2,10 +2,11 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role */
 import { useNavigate } from '@tanstack/react-router'
 import { CornerDownLeft, Search } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, useId, useState } from 'react'
 import { areas } from '../areas'
 import { screenOf } from '../areas/map/facts'
 import { useProjects, useServices } from '../areas/projects/data'
+import { useModal } from './modal'
 import { Tile } from './Tile'
 
 type Place = { key: string; title: string; about: string; to: string; of?: string[] }
@@ -14,17 +15,12 @@ const MOST = 8
 /** Finds a project, an app, a database or a page by its name, and goes there. */
 export function Jump({ close }: { close: () => void }) {
   const navigate = useNavigate()
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal()
   const list = useId()
   const [text, setText] = useState('')
   const [at, setAt] = useState(0)
   const projects = useProjects().data ?? []
   const services = useServices().data ?? []
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
   const names = new Map(projects.map(({ id, name }) => [id, name]))
   const places: Place[] = [
