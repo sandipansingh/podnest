@@ -176,7 +176,7 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
       return
     }
     leave = () => void socket.close()
-    socket.send(Buffer.from('\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m $ '))
+    socket.send(Buffer.from('\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ '))
     socket.onMessage((message) => {
       if (typeof message === 'string') sizes += Object.keys(JSON.parse(message)).length
       else typed += message.toString()
@@ -190,6 +190,8 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
       .first()
       .evaluate((element) => getComputedStyle(element).color)
   await expect.poll(() => color('green')).toBe('rgb(1, 200, 3)')
+  // A letter from another font always gets a spacing, which must not cost it its color.
+  expect(await color('漢')).toBe('rgb(1, 200, 3)')
   // One of the usual colors, which come from a style sheet.
   expect(await color('red')).not.toBe(await page.evaluate(() => getComputedStyle(document.body).color))
   expect(new URL(address).searchParams.get('container')).toBe('live')

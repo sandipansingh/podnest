@@ -86,7 +86,7 @@ export function Shell({ serviceId, container, end }: Props) {
         </Button>
       </div>
       <div className="rounded-md border border-line bg-panel p-3">
-        <div ref={place} className="h-[60vh] min-h-64 overflow-hidden font-mono" />
+        <div ref={place} className="h-[60vh] min-h-64 overflow-hidden font-mono tracking-normal" />
       </div>
     </section>
   )
