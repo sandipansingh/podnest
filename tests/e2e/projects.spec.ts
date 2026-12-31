@@ -208,7 +208,7 @@ test('chosen folders or tags deploy an app', async ({ page, podnest }) => {
   await tab(page, 'Settings').click()
   await page.getByLabel('Only if one of these changed').fill('apps/web\n!apps/web/docs')
   await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByRole('status')).toContainText('next deploy')
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Only if one of these changed')).toHaveValue(
     'apps/web\n!apps/web/docs',
