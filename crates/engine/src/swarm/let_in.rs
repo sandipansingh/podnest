@@ -4,49 +4,26 @@
 //! The database knows who was told, so that every server hears when it is over: also one that was
 //! drained, that left the Swarm, or that was away at that moment.
 
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Duration};
+use std::{net::IpAddr, time::Duration};
 
 use bollard::models::LocalNodeState;
 use podnest_actions::areas::swarm::{self as saved, Placed, Told};
 use podnest_core::{Error, Result};
 use podnest_db::{entities::servers, sea_orm::EntityTrait};
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
-use super::firewall::shell;
+use super::{
+    firewall::shell,
+    tries::{self, What::LetIn},
+};
 use crate::{Engine, server_safety::let_swarm_in};
 
 const LONGEST_LOOK: Duration = Duration::from_secs(15);
 /// So that nothing is closed for a project that is just coming.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// How often in a row it failed on a server, and when it may be tried again by itself. On Podnest's
-/// own server, each try needs a container with full rights.
-static FAILED: Mutex<Option<HashMap<String, (usize, Instant)>>> = Mutex::new(None);
-
-fn wait_after(failures: usize) -> Duration {
-    let minutes = [1, 5, 30];
-    Duration::from_secs(60 * minutes[failures.clamp(1, minutes.len()) - 1])
-}
-
-fn may_try(server_id: &str) -> bool {
-    let failed = FAILED.lock().unwrap_or_else(|broken| broken.into_inner());
-    let last = failed.as_ref().and_then(|all| all.get(server_id));
-    last.is_none_or(|(_, next)| Instant::now() >= *next)
-}
-
-fn remember(server_id: &str, worked: bool) {
-    let mut failed = FAILED.lock().unwrap_or_else(|broken| broken.into_inner());
-    let all = failed.get_or_insert_default();
-    if worked {
-        all.remove(server_id);
-    } else {
-        let failures = all.get(server_id).map_or(0, |(failures, _)| *failures) + 1;
-        all.insert(server_id.to_owned(), (failures, Instant::now() + wait_after(failures)));
-    }
-}
-
 async fn tell(engine: &Engine, server_id: &str, addresses: &[IpAddr]) -> Result<()> {
     let result = async { let_swarm_in(&shell(engine, server_id).await?, addresses).await }.await;
-    remember(server_id, result.is_ok());
+    tries::remember(LetIn, server_id, result.is_ok());
     result.inspect_err(|error| {
         tracing::error!("the server firewall of {server_id} for a Swarm: {error:?}");
     })
@@ -74,7 +51,7 @@ pub(super) async fn open(
         if all.iter().any(|(id, told)| id == server_id && *told == wanted) {
             return Ok(());
         }
-        if !may_try(server_id) {
+        if !tries::may_try(LetIn, server_id) {
             return Err(Error::conflict(why));
         }
     }
@@ -134,7 +111,7 @@ pub(super) async fn close(engine: &Engine) -> Result<()> {
             save(engine, &server_id, None).await?;
             continue;
         }
-        if may_try(&server_id) && tell(engine, &server_id, &[]).await.is_ok() {
+        if tries::may_try(LetIn, &server_id) && tell(engine, &server_id, &[]).await.is_ok() {
             save(engine, &server_id, None).await?;
         }
     }
@@ -162,16 +139,5 @@ mod tests {
         assert!(!is_needed(&told, &is_in("n7"), &[on("one")]));
         // The last project is gone, and the server does not answer.
         assert!(!is_needed(&told, &Now::Unknown, &[]));
-    }
-
-    #[test]
-    fn a_failure_is_not_tried_again_at_once() {
-        let minutes: Vec<u64> = (1..=5).map(|n| wait_after(n).as_secs() / 60).collect();
-        assert_eq!(minutes, [1, 5, 30, 30, 30]);
-        assert!(may_try("srv_a"));
-        remember("srv_a", false);
-        assert!(!may_try("srv_a") && may_try("srv_b"));
-        remember("srv_a", true);
-        assert!(may_try("srv_a"));
     }
 }
