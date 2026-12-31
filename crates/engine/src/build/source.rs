@@ -983,7 +983,8 @@ mod tests {
         assert_eq!(
             remote.config.expose(),
             format!(
-                "[http \"https://github.com/\"]\n\textraHeader = Authorization: Basic {header}\n"
+                "[http \"https://github.com/a/b.git\"]\n\textraHeader = Authorization: Basic \
+                 {header}\n"
             )
         );
         for secret in ["p%40ss+1", "p@ss+1", header.as_str()] {
