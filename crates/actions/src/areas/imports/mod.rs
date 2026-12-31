@@ -23,8 +23,9 @@ pub use found::*;
 pub use remove::{RemoveImport, RestoreImport};
 
 /// The change waits for nobody else while it runs, so it has to stay short.
-const MOST_SERVICES: usize = 500;
-const MOST_VARS: usize = 10_000;
+/// Importers should also check these before they do much work.
+pub const MOST_PLACES: usize = 200;
+pub const MOST_VARS: usize = 3_000;
 
 /// Creates everything that was found. It deploys no app; databases start empty.
 #[derive(Serialize, Deserialize)]
@@ -45,6 +46,27 @@ impl RunImport {
         }
     }
 
+    /// What it needs besides its own permission.
+    fn permissions(&self) -> Vec<&'static str> {
+        let mut needs = vec!["environments.create"];
+        let projects = &self.found.projects;
+        let environments = || projects.iter().flat_map(|project| &project.environments);
+        let services = || environments().flat_map(|environment| &environment.services);
+        if services().any(|service| matches!(service.what, What::App { .. })) {
+            needs.push("services.create");
+        }
+        if services().any(|service| matches!(service.what, What::Database { .. })) {
+            needs.push("databases.create");
+        }
+        let vars = projects.iter().any(|project| !project.env.is_empty())
+            || environments().any(|environment| !environment.env.is_empty())
+            || services().any(|service| !service.env.is_empty());
+        if vars {
+            needs.push("env_vars.create");
+        }
+        needs
+    }
+
     fn check_size(&self) -> Result<()> {
         let projects = &self.found.projects;
         let environments = || projects.iter().flat_map(|project| &project.environments);
@@ -56,7 +78,7 @@ impl RunImport {
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));
         }
-        if places > MOST_SERVICES || vars > MOST_VARS {
+        if places > MOST_PLACES || vars > MOST_VARS {
             let message = "This is too much for one import. Bring it over in several parts.";
             return Err(Error::invalid("", message));
         }
@@ -85,24 +107,8 @@ impl Action for RunImport {
     }
 
     async fn needs(&self, _tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let mut needs = vec!["environments.create"];
-        let projects = &self.found.projects;
-        let environments = || projects.iter().flat_map(|project| &project.environments);
-        let services = || environments().flat_map(|environment| &environment.services);
-        if services().any(|service| matches!(service.what, What::App { .. })) {
-            needs.push("services.create");
-        }
-        if services().any(|service| matches!(service.what, What::Database { .. })) {
-            needs.push("databases.create");
-        }
-        let vars = projects.iter().any(|project| !project.env.is_empty())
-            || environments().any(|environment| !environment.env.is_empty())
-            || services().any(|service| !service.env.is_empty());
-        if vars {
-            needs.push("env_vars.create");
-        }
         let target = target(&self.team_id, &self.id);
-        Ok(needs.into_iter().map(|need| (need.to_owned(), target.clone())).collect())
+        Ok(self.permissions().into_iter().map(|need| (need.to_owned(), target.clone())).collect())
     }
 
     /// Makes everything for a moment, without its secrets, and takes it back. Only so can each

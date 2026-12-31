@@ -3119,12 +3119,14 @@ dependencies = [
 name = "podnest-api"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
  "argon2",
  "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "flate2",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.4",
@@ -3140,6 +3142,8 @@ dependencies = [
  "podnest-db",
  "podnest-integrations",
  "rcgen",
+ "regex",
+ "scrypt",
  "serde",
  "serde_json",
  "sha2 0.11.3",

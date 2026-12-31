@@ -363,3 +363,51 @@ async fn an_import_that_is_too_large_or_empty_is_refused() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn it_stays_below_the_limits_of_the_team() {
+    use crate::areas::teams::limits::{Amounts, CreateLimit};
+    use podnest_db::kinds::ScopeType;
+
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        // Two apps with 512 MB each, and a database with 1024 MB.
+        for (memory_mb, fits) in [(2047, false), (2048, true)] {
+            let amounts = Amounts { memory_mb: Some(memory_mb), ..Default::default() };
+            let limit = CreateLimit::new(ScopeType::Team, &team.id, amounts);
+            let Outcome::Done { audit_event_id, .. } = run(&cx, &team.owner, limit).await.unwrap()
+            else {
+                panic!()
+            };
+            let shown = preview(&cx, &team.owner, RunImport::new(&team.id, shop())).await;
+            assert_eq!(shown.is_ok(), fits, "{memory_mb}");
+            let made = run(&cx, &team.owner, RunImport::new(&team.id, shop())).await;
+            assert_eq!(made.is_ok(), fits, "{memory_mb}");
+            if !fits {
+                undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_was_refused_is_not_recorded_and_notes_stay_short() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut web = app("Web");
+        let What::App { source, .. } = &mut web.what else { unreachable!() };
+        source.as_mut().unwrap().repo = Some("me:s3cr3t@git.example.com/o/shop.git".into());
+        web.notes = vec!["ü".repeat(5_000); 200];
+        let (_, event) = done(&cx, &team.owner, one(web), &team).await;
+        let event = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        let after = event.after.unwrap().0;
+        assert!(!after.to_string().contains("s3cr3t"), "{after}");
+        assert!(after.to_string().len() < 100_000);
+        let notes = after["items"][2]["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 51);
+        assert!(notes[0].as_str().unwrap().contains("address"), "{}", notes[0]);
+        assert_eq!(notes[50], "And 151 more like these.");
+    })
+    .await;
+}

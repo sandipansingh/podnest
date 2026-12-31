@@ -24,10 +24,14 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
+        teams::limits,
     },
 };
 
 const LONGEST_NAME: usize = 200;
+/// The audit log keeps these forever.
+const LONGEST_NOTE: usize = 500;
+const MOST_NOTES: usize = 50;
 
 #[derive(Default)]
 pub struct Made {
@@ -68,7 +72,24 @@ pub async fn all(run: &RunImport, tx: &WriteTx, cx: Option<&Cx>) -> Result<Made>
     for project in &run.found.projects {
         walk.project(project).await?;
     }
+    for item in &mut walk.made.items {
+        shorten(&mut item.notes);
+    }
     Ok(walk.made)
+}
+
+fn shorten(notes: &mut Vec<String>) {
+    let more = notes.len().saturating_sub(MOST_NOTES);
+    notes.truncate(MOST_NOTES);
+    for note in &mut *notes {
+        if let Some((end, _)) = note.char_indices().nth(LONGEST_NOTE) {
+            note.truncate(end);
+            note.push('…');
+        }
+    }
+    if more > 0 {
+        notes.push(format!("And {more} more like these."));
+    }
 }
 
 struct Walk<'a> {
@@ -274,6 +295,9 @@ impl Walk<'_> {
             }
             Err(reason) => {
                 item.state = State::LeftOut;
+                // Perhaps refused for a secret in them, and the audit log keeps this forever.
+                item.source = None;
+                item.settings = BTreeMap::new();
                 item.notes.insert(0, reason);
                 Ok((None, item))
             }
@@ -292,15 +316,30 @@ impl Walk<'_> {
             Ok(change) => change.after,
             Err(error) => return Ok(Err(refusal(error)?)),
         };
+        // Nobody asks for these here, so whoever adds one also has to name it in `RunImport`.
+        let declared = self.run.permissions();
+        for (need, _) in create.needs(self.tx).await? {
+            if !declared.contains(&need.as_str()) {
+                return Ok(Err(format!("It needs the permission {need}. Add it by hand.")));
+            }
+        }
         // Databases call it by what it is for people.
         let address = shown["slug"].as_str().or(shown["address"].as_str()).unwrap_or_default();
         if let Some(cx) = self.cx {
             create.apply(cx, self.tx).await?;
             let row = services::Entity::find().filter(services::Column::Slug.eq(address));
             let row = row.one(&**self.tx).await?.ok_or_else(|| Error::not_found("service"))?;
+            limits::hold(self.tx, &place.id, Some(&row.id)).await?;
             return Ok(Ok((row.id, row.slug)));
         }
         let id = new_id("svc");
+        let settings = match &shown["settings"] {
+            Value::Null => json!({
+                "memory_mb": shown["memory_mb"],
+                "cpu_milli": shown["cpu_milli"],
+            }),
+            settings => settings.clone(),
+        };
         services::Entity::insert(services::ActiveModel {
             id: Set(id.clone()),
             environment_id: Set(place.id.clone()),
@@ -308,11 +347,12 @@ impl Walk<'_> {
             kind: Set(kind),
             name: Set(name.to_owned()),
             slug: Set(address.to_owned()),
-            settings: Set(Json(json!({}))),
+            settings: Set(Json(settings)),
             ..Default::default()
         })
         .exec_without_returning(&**self.tx)
         .await?;
+        limits::hold(self.tx, &place.id, Some(&id)).await?;
         Ok(Ok((id, address.to_owned())))
     }
 
