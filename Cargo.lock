@@ -2746,6 +2746,7 @@ dependencies = [
  "ssh-key",
  "tempfile",
  "tokio",
+ "url",
  "utoipa",
 ]
 
@@ -2768,6 +2769,7 @@ dependencies = [
  "podnest-actions",
  "podnest-core",
  "podnest-db",
+ "podnest-integrations",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2775,6 +2777,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "url",
  "utoipa",
  "utoipa-axum",
 ]
@@ -2861,6 +2864,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "automod",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "chrono",
