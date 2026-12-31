@@ -30,7 +30,11 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   const source = app.source && sourceOf(app.source, form)
   if (source && !same(source, app.source)) edit.source = source
   const old = app.settings as Partial<AppSettings>
-  const saved: Record<string, unknown> = { copies: 1, ...old, base_images: inOrder(old.base_images ?? []) }
+  const saved: Record<string, unknown> = {
+    copies: 1,
+    ...old,
+    base_images: inOrder(old.base_images ?? []),
+  }
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
     // A switch that is off is not in the form, and off is the default.
     return !same(value, saved[name] || null)

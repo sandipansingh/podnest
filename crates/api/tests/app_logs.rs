@@ -411,3 +411,25 @@ async fn a_project_shows_what_each_of_its_services_does() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn each_copy_of_an_app_has_its_log() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = app(&web, &team).await;
+        let new = json!({ "name": "API_KEY", "value": "sk-the-key", "secret": true });
+        web.call(&owner, &format!("POST /services/{service}/env-vars"), new).await.is(200);
+        let deploy = go_live(&web, &db, &owner, &service).await;
+        engine.write(&deploy, 1, "the first");
+        engine.write(&format!("{deploy}-2"), 1, "the second has sk-the-key");
+        for (query, expected) in
+            [("", "the first"), ("?copy=1", "the first"), ("?copy=2", "the second has ***")]
+        {
+            let line = format!("GET /services/{service}/logs{query}");
+            let mut log = Events::open_at(&web, &owner, &line, None).await;
+            assert_eq!(log.texts(1).await, [expected]);
+        }
+    })
+    .await;
+}
