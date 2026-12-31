@@ -568,6 +568,7 @@ impl<'a> Way<'a> {
         let wanted = deploy::copies::wanted(self.engine, &row).await?;
         let missing = deploy::copies::missing(&*host, &wanted).await?;
         if !missing.is_empty() {
+            let row = deploy::renew_for(self.engine, found, &row, &missing).await?;
             deploy::start_these(self.engine, found, &row, &missing, &held).await?;
         }
         Ok(())

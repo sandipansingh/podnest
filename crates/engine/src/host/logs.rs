@@ -1,10 +1,46 @@
 //! Turns what Docker sends into log lines.
 
-use podnest_core::{LogLine, Stream};
+use std::{collections::VecDeque, time::Duration};
+
+use futures_util::TryStreamExt;
+use podnest_core::{LogLine, Result, Stream};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+use super::Host;
 
 /// A longer line is cut into pieces, so that one app cannot fill engine's memory.
 const LONGEST_LINE: usize = 256 * 1024;
+
+/// How long the last lines may take. They only help to explain something.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The newest lines of a container, oldest first. If reading them fails or takes too long, those that
+/// came until then. The server may be another one, so it is not trusted to send only so many.
+pub(crate) async fn newest_lines(host: &dyn Host, id: &str, count: usize) -> Vec<LogLine> {
+    let mut last = VecDeque::new();
+    let read = async {
+        let lines = host.last_logs(id, count.try_into().unwrap_or(u32::MAX)).await?;
+        keep_newest(lines, count, &mut last).await
+    };
+    if !matches!(tokio::time::timeout(PATIENCE, read).await, Ok(Ok(()))) {
+        tracing::debug!("the last lines of {id} could not be read to their end");
+    }
+    last.into()
+}
+
+async fn keep_newest(
+    mut lines: impl futures_util::Stream<Item = Result<LogLine>> + Unpin,
+    count: usize,
+    last: &mut VecDeque<LogLine>,
+) -> Result<()> {
+    while let Some(line) = lines.try_next().await? {
+        last.push_back(line);
+        if last.len() > count {
+            last.pop_front();
+        }
+    }
+    Ok(())
+}
 
 /// Docker cuts lines longer than 16 KB into parts, and sends the parts of both streams mixed.
 pub struct Lines {
@@ -74,6 +110,29 @@ fn split_time(message: &[u8]) -> (i64, &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_newest_lines_are_kept() {
+        let line = |text: usize| LogLine {
+            at_ms: 0,
+            source: String::new(),
+            stream: Stream::Out,
+            text: text.to_string(),
+        };
+        let texts = |last: VecDeque<LogLine>| -> Vec<String> {
+            last.into_iter().map(|line| line.text).collect()
+        };
+        let mut last = VecDeque::new();
+        let lines = futures_util::stream::iter((0..1000).map(|text| Ok(line(text))));
+        keep_newest(lines, 3, &mut last).await.unwrap();
+        assert_eq!(texts(last), ["997", "998", "999"]);
+
+        // It breaks off, and what came until then still helps.
+        let mut last = VecDeque::new();
+        let broken = [Ok(line(1)), Err(podnest_core::Error::conflict("gone"))];
+        assert!(keep_newest(futures_util::stream::iter(broken), 3, &mut last).await.is_err());
+        assert_eq!(texts(last), ["1"]);
+    }
 
     const AT: &str = "2026-12-31T00:00:01.234567891Z ";
     const AT_MS: i64 = 1_798_675_201_234;
