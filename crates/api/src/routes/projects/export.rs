@@ -4,7 +4,7 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::{Ref, areas::imports::RunImport};
+use podnest_actions::{Ref, Target, areas::imports::RunImport};
 use podnest_core::Error;
 use podnest_db::{
     entities::projects,
@@ -79,6 +79,15 @@ pub async fn import(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<ImportProject>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    // Before any work, so that nobody else can keep the server busy with it.
+    let team = Target {
+        team_id: new.team_id.clone(),
+        project_id: None,
+        environment_id: None,
+        kind: "project",
+        id: None,
+    };
+    caller.require("projects.create", &team)?;
     let mut file = new.export;
     if let Some(name) = new.name {
         file.name = name;

@@ -17,7 +17,11 @@ use podnest_db::{WriteTx, sea_orm::ConnectionTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
+    areas::crons::{IN_DATABASE, IN_SERVICE},
+    register_action,
+};
 
 pub use found::*;
 pub use remove::{RemoveImport, RestoreImport};
@@ -58,6 +62,13 @@ impl RunImport {
         if services().any(|service| matches!(service.what, What::Database { .. })) {
             needs.push("databases.create");
         }
+        let mut crons = services().filter(|service| !service.crons.is_empty()).peekable();
+        if crons.peek().is_some() {
+            needs.push(IN_SERVICE);
+        }
+        if crons.any(|service| matches!(service.what, What::Database { .. })) {
+            needs.push(IN_DATABASE);
+        }
         let vars = projects.iter().any(|project| !project.env.is_empty())
             || environments().any(|environment| !environment.env.is_empty())
             || services().any(|service| !service.env.is_empty());
@@ -73,7 +84,7 @@ impl RunImport {
         let services = || environments().flat_map(|environment| &environment.services);
         let vars = projects.iter().map(|project| project.env.len()).sum::<usize>()
             + environments().map(|environment| environment.env.len()).sum::<usize>()
-            + services().map(|service| service.env.len()).sum::<usize>();
+            + services().map(|service| service.env.len() + service.crons.len()).sum::<usize>();
         let places = projects.len() + environments().count() + services().count();
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));

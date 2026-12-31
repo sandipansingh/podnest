@@ -34,6 +34,10 @@ async fn an_exported_project_can_be_imported() {
         let line = format!("PUT /services/{app}/login-gate");
         web.call(&owner, &line, json!({ "on": true })).await.is(200);
 
+        let new = json!({ "name": "Bills", "schedule": "0 3 1 * *", "time_zone": "Asia/Kolkata",
+            "command": "node bills.js", "limit_minutes": 5 });
+        web.call(&owner, &format!("POST /services/{app}/crons"), new).await.is(200);
+
         let line = format!("GET /projects/{project}/export");
         let mut file = web.call(&owner, &line, Value::Null).await.is(200);
         let text = file.to_string();
@@ -41,10 +45,13 @@ async fn an_exported_project_can_be_imported() {
         assert!(!text.contains("svc_") && !text.contains("prj_"), "{text}");
         let web_app = &mut file["environments"][0]["services"][0];
         assert_eq!((&web_app["name"], &web_app["login_gate"]), (&json!("web"), &json!(true)));
-        assert_eq!(web_app["settings"], json!({ "memory_mb": 300 }));
+        assert_eq!(web_app["settings"]["memory_mb"], 300);
+        assert_eq!(web_app["cron_jobs"][0]["command"], "node bills.js");
         let vars = web_app["env_vars"].as_array_mut().unwrap();
         assert_eq!(vars[0]["value"], "db");
         assert_eq!((&vars[1]["name"], &vars[1]["value"]), (&json!("DATABASE_URL"), &Value::Null));
+
+        let first = file["environments"][0]["services"][0].clone();
 
         // Without the value, a look says what is missing.
         let new = json!({ "team_id": team.id, "name": "Second", "export": file });
@@ -58,6 +65,7 @@ async fn an_exported_project_can_be_imported() {
         vars[1]["value"] = json!("postgres://db:new-and-hidden@db:5432/db");
         let seen = web.call(&owner, "POST /projects/import?plan=true", new.clone()).await.is(200);
         assert!(!seen.to_string().contains("new-and-hidden"), "{seen}");
+        assert!(seen.to_string().contains("It runs: node bills.js"), "{seen}");
         let made = web.call(&owner, "POST /projects/import", new).await.is(200);
         let second = made["id"].as_str().unwrap();
         let line = format!("GET /projects/{second}");
@@ -74,7 +82,19 @@ async fn an_exported_project_can_be_imported() {
         );
         assert_eq!(services[0]["env_vars"][0]["value"], "db-2");
         assert_eq!(services[0]["login_gate"], true);
-        assert_eq!(services[0]["settings"], json!({ "memory_mb": 300 }));
+        assert_eq!(services[0]["settings"]["memory_mb"], 300);
+        assert_eq!(services[0]["cron_jobs"], first["cron_jobs"]);
+        let line = format!("GET /environments?project_id={second}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let line =
+            format!("GET /services?environment_id={}", list["items"][0]["id"].as_str().unwrap());
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let all = list["items"].as_array().unwrap();
+        let app = all.iter().find(|service| service["name"] == "web").unwrap();
+        // Only one of the two may send the bills.
+        let line = format!("GET /services/{}/crons", app["id"].as_str().unwrap());
+        let jobs = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(jobs["items"][0]["enabled"], false, "{jobs}");
 
         let line = format!("POST /audit-events/{}/undo", made["audit_event_id"].as_str().unwrap());
         web.call(&owner, &line, json!({})).await.is(200);
@@ -99,6 +119,7 @@ async fn a_file_is_only_for_people_who_see_all_of_it() {
         let mut file = web.call(&owner, &line, Value::Null).await.is(200);
         file["podnest"] = json!(2);
         let new = json!({ "team_id": team.id, "export": file });
+        web.call(&other, "POST /projects/import", new.clone()).await.is(404);
         web.call(&owner, "POST /projects/import", new).await.is(400);
     })
     .await;

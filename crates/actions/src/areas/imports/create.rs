@@ -18,6 +18,7 @@ use crate::{
     Action, Cx,
     areas::{
         copies::Renamed,
+        crons::{CreateCron, CronSpec},
         databases::{CreateDatabase, NewDatabase},
         env_vars::CreateEnvVar,
         environments::{CreateEnvironment, RenameEnvironment},
@@ -291,6 +292,7 @@ impl Walk<'_> {
                             .to_owned(),
                     );
                 }
+                self.crons(&id, &found.crons, &mut item).await?;
                 Ok((Some(id), item))
             }
             Err(reason) => {
@@ -438,6 +440,29 @@ impl Walk<'_> {
                 create.apply(cx, self.tx).await?;
             }
             item.env_vars.push(var.name.clone());
+        }
+        Ok(())
+    }
+
+    async fn crons(&self, service_id: &str, crons: &[CronSpec], item: &mut Item) -> Result<()> {
+        for cron in crons {
+            let spec = CronSpec { enabled: false, ..cron.clone() };
+            let (name, time) = (&spec.name, &spec.schedule);
+            // Whoever approves this has to see what would run.
+            let note = format!(
+                "Its scheduled job {name} ({time}) is switched off here. It runs: {}",
+                spec.command
+            );
+            let left_out = format!("Its scheduled job {name} is left out.");
+            let create = CreateCron::new(service_id, spec);
+            if let Err(error) = create.preview(self.tx).await {
+                item.notes.push(format!("{left_out} {}", refusal(error)?));
+                continue;
+            }
+            if let Some(cx) = self.cx {
+                create.apply(cx, self.tx).await?;
+            }
+            item.notes.push(note);
         }
         Ok(())
     }

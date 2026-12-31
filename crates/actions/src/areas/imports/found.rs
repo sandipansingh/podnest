@@ -10,7 +10,7 @@ use podnest_core::{Secret, secret::for_sealing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::areas::{databases::Limits, services::SourceSpec};
+use crate::areas::{crons::CronSpec, databases::Limits, services::SourceSpec};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Found {
@@ -53,6 +53,9 @@ pub struct FoundService {
     pub env: Vec<FoundVar>,
     pub domains: Vec<FoundDomain>,
     pub mounts: Vec<FoundMount>,
+    /// They come over switched off, so that nothing runs twice while the old one still goes on.
+    #[serde(default)]
+    pub crons: Vec<CronSpec>,
     /// Visitors had to sign in or give a password there. Then the login gate is on here.
     pub protected: bool,
     pub notes: Vec<String>,
@@ -67,6 +70,7 @@ impl FoundService {
             env: Vec::new(),
             domains: Vec::new(),
             mounts: Vec::new(),
+            crons: Vec::new(),
             protected: false,
             notes: Vec::new(),
         }

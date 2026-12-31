@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use podnest_actions::areas::{
+    crons::CronSpec,
     databases::{Limits, Settings},
     env_vars::open,
     environments::Place,
@@ -96,7 +97,7 @@ pub enum FileKind {
         #[serde(default)]
         private_source: bool,
         #[serde(default)]
-        settings: BTreeMap<String, Value>,
+        settings: AppSettings,
         #[serde(default = "yes")]
         auto_deploy: bool,
     },
@@ -107,7 +108,8 @@ pub enum FileKind {
         username: Option<String>,
         database_name: Option<String>,
         #[serde(default)]
-        settings: BTreeMap<String, Value>,
+        #[schema(value_type = Object)]
+        settings: Limits,
     },
     /// Podnest cannot put this into a file yet.
     Other { was: String },
@@ -125,6 +127,16 @@ pub struct FileCron {
     pub schedule: String,
     pub time_zone: String,
     pub command: String,
+    #[serde(default)]
+    pub overlap: bool,
+    #[serde(default)]
+    pub run_if_missed: bool,
+    #[serde(default = "an_hour")]
+    pub limit_minutes: i64,
+}
+
+fn an_hour() -> i64 {
+    60
 }
 
 fn yes() -> bool {
@@ -198,6 +210,9 @@ async fn write_service(
         schedule: row.schedule,
         time_zone: row.time_zone,
         command: row.command,
+        overlap: row.overlap,
+        run_if_missed: row.run_if_missed,
+        limit_minutes: row.limit_minutes,
     };
     Ok(FileService {
         what: write_kind(db, &service).await?,
@@ -220,11 +235,12 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
                 let one = json!({ name.as_str(): value });
                 AppSettings::read(&one).is_ok().then(|| (name.clone(), value.clone()))
             };
-            let settings = service.settings.0.as_object().into_iter().flatten();
+            let settings: Value =
+                service.settings.0.as_object().into_iter().flatten().filter_map(own).collect();
             return Ok(FileKind::App {
                 source,
                 private_source: connection.is_some(),
-                settings: settings.filter_map(own).collect(),
+                settings: AppSettings::read(&settings)?,
                 auto_deploy: service.auto_deploy_paused_at.is_none(),
             });
         }
@@ -239,7 +255,7 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
                     version: Some(row.version),
                     username: row.username,
                     database_name: row.database_name,
-                    settings: changed_limits(&Settings::read(service)?.limits),
+                    settings: Settings::read(service)?.limits,
                 });
             }
             "database"
@@ -250,8 +266,9 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
     Ok(FileKind::Other { was: was.to_owned() })
 }
 
-fn changed_limits(limits: &Limits) -> BTreeMap<String, Value> {
-    let (all, usual) = (json!(limits), json!(Limits::default()));
+/// Only what differs from the default, as it is saved.
+fn changed(settings: &AppSettings) -> BTreeMap<String, Value> {
+    let (all, usual) = (json!(settings), json!(AppSettings::default()));
     let all = all.as_object().into_iter().flatten();
     all.filter(|(name, value)| usual[name.as_str()] != **value)
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -312,7 +329,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
                 let text = "Its source is private. Choose a connection for it before you deploy.";
                 notes.push(text.to_owned());
             }
-            What::App { source, settings, auto_deploy }
+            What::App { source, settings: changed(&settings), auto_deploy }
         }
         FileKind::Database { engine, version, username, database_name, settings } => {
             let text = "It has a new password. Env vars that hold the old one need the new one.";
@@ -323,7 +340,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
                 username,
                 database_name,
                 password: new_token("")?.into(),
-                limits: Limits::default().with(&settings)?,
+                limits: settings,
             }
         }
         FileKind::Other { was } => {
@@ -334,12 +351,13 @@ fn read_service(service: FileService) -> Result<FoundService> {
     let env = read_vars(service.env_vars, &mut notes);
     // The one of a database is made with it.
     let mounts = if matches!(what, What::App { .. }) { service.volumes } else { Vec::new() };
-    for cron in service.cron_jobs {
-        notes.push(format!(
-            "Its cron job {} ({}) is not brought over. Add it again.",
-            cron.name, cron.schedule
-        ));
-    }
+    let cron = |cron: FileCron| CronSpec {
+        time_zone: cron.time_zone,
+        overlap: cron.overlap,
+        run_if_missed: cron.run_if_missed,
+        limit_minutes: cron.limit_minutes,
+        ..CronSpec::new(cron.name, cron.schedule, cron.command)
+    };
     Ok(FoundService {
         old_address: service.address,
         env,
@@ -347,6 +365,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
             .into_iter()
             .map(|one| FoundMount { path: one.path, what: MountKind::Volume { name: one.name } })
             .collect(),
+        crons: service.cron_jobs.into_iter().map(cron).collect(),
         protected: service.login_gate,
         notes,
         ..FoundService::new(service.name, what)
