@@ -20,8 +20,20 @@ test('the events are shown as a choice and sent back the same', () => {
 })
 
 test('an event that a script has set can still be ticked', () => {
-  const events = eventsToTick(['site.*', 'deploy.failed', '*']).map(({ event }) => event)
-  expect(events).toEqual(['site.*', 'server.*', 'disk.*', 'tunnel.*', 'deploy.failed'])
+  const events = eventsToTick(['site.*', 'deploy.failed', 'cron.failed', '*']).map(
+    ({ event }) => event,
+  )
+  expect(events).toEqual([
+    'site.*',
+    'app.*',
+    'backup.*',
+    'deploy.*',
+    'server.*',
+    'disk.*',
+    'tunnel.*',
+    'deploy.failed',
+    'cron.failed',
+  ])
 })
 
 test('what a place gets is one line', () => {
@@ -42,6 +54,10 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...alert, rule: 'tunnel.lost' }, undefined)).toBe(
     'The Cloudflare Tunnel is away',
   )
+  expect(describeAlert({ ...alert, rule: 'app.crashing' }, 'Shop')).toBe('Shop keeps crashing')
+  const backup = { ...alert, rule: 'backup.failed' }
+  expect(describeAlert({ ...backup, service_id: 'svc_1' }, 'Shop')).toBe('The backup of Shop fails')
+  expect(describeAlert(backup, undefined)).toBe('The backup of Podnest itself fails')
   expect(describeAlert({ ...alert, rule: 'new.rule' }, 'Berlin')).toBe('new.rule: Berlin')
 })
 

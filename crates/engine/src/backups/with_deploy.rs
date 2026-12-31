@@ -12,12 +12,13 @@ use podnest_actions::areas::{
     deploys::{DeployEnv, is_stopped, open_env, set_stopped},
     notifications,
     services::{AppSettings, Found},
+    volumes,
 };
 use podnest_core::{Error, OrInternal, Result, created_at_ms};
 use podnest_db::{
     WriteTx,
     entities::{backups, deploys, jobs, services},
-    kinds::{BackupState, JobState, ServiceKind},
+    kinds::{BackupState, JobState, ServiceKind, VolumeKind},
     queue::JobKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -132,7 +133,7 @@ pub async fn after(engine: &Engine, deploy_id: &str) {
     }
 }
 
-/// The database in the same environment that the app's env vars name. If there are several, one that
+/// The database in the same environment that the app's env vars name, or whose folder it has. If there are several, one that
 /// has a structure counts more than a cache, and `DATABASE_URL` counts more than other names.
 async fn database_of(
     engine: &Engine,
@@ -147,6 +148,12 @@ async fn database_of(
         .order_by_asc(services::Column::Id)
         .all(db)
         .await?;
+    let folders = volumes::of(db, &found.service.id).await?;
+    let folders: Vec<_> = folders
+        .iter()
+        .filter(|folder| folder.kind == VolumeKind::Database)
+        .filter_map(|folder| folder.marker_id.as_deref())
+        .collect();
     let mut best = None;
     for service in all {
         let named: Vec<_> = env
@@ -154,7 +161,7 @@ async fn database_of(
             .filter(|(_, value)| names(value.value.expose(), &service.slug))
             .map(|(name, _)| name.as_str())
             .collect();
-        if named.is_empty() {
+        if named.is_empty() && !folders.contains(&&*service.id) {
             continue;
         }
         let host = engine.host(&service.server_id).await?;
