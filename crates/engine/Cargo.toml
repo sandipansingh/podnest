@@ -17,6 +17,7 @@ bollard = "0.22"
 bytes = "1"
 flate2 = "1"
 futures-util = "0.3"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 inventory = "0.3"
