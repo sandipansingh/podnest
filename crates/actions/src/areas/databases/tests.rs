@@ -665,7 +665,7 @@ async fn only_someone_with_a_right_to_the_database_brings_a_folder_back() {
         let delete = DeleteVolume { service_id: app.clone(), id: id.clone() };
         done(run(&shop.cx, admin, delete).await);
         let restore = || RestoreVolume { id: id.clone() };
-        let error = run(&shop.cx, admin, restore()).await.err().expect("an error");
+        let error = run(&shop.cx, admin, restore()).await.expect_err("an error");
         assert_eq!(error.code(), "forbidden");
         may(&["*.read", "volumes.*", "databases.update"]).await;
         done(run(&shop.cx, admin, restore()).await);

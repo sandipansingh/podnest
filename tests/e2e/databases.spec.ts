@@ -116,35 +116,20 @@ test('opening a database to the internet warns first', async ({ page, podnest })
   await expect(question).toContainText('Open Shop DB to the internet?')
   await expect(question).toContainText('Anyone in the world')
   await expect(question).not.toContainText('Without TLS')
-  // PostgreSQL then refuses everybody who does not encrypt.
-  await expect(question).not.toContainText('Switch TLS on in every program')
+  await expect(question).toContainText('Switch TLS on in every program')
   await question.getByLabel('Encrypt connections (TLS)').uncheck()
   await expect(question).toContainText('Without TLS')
+  await expect(question).not.toContainText('Switch TLS on in every program')
   await question.getByLabel('Encrypt connections (TLS)').check()
   await question.getByRole('button', { name: 'Open to the internet' }).click()
   await expect(page.getByText('Open on port 20000')).toBeVisible()
-  await expect(page.getByText('are always encrypted (TLS)')).toBeVisible()
+  await expect(page.getByText('Switch TLS on in every program')).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download the certificate' }).click()
   expect((await download).suggestedFilename()).toBe('shop-db.pem')
   await page.getByRole('button', { name: 'Close it' }).click()
   await question.getByRole('button', { name: 'Close it' }).click()
   await expect(page.getByText('Closed.')).toBeVisible()
-})
-
-test('a kind that also lets others in says so before it is opened', async ({ page, podnest }) => {
-  await start(page, podnest)
-  await page.getByRole('link', { name: 'New database' }).click()
-  await page.getByLabel('Name', { exact: true }).fill('Shop DB')
-  await page.getByRole('radio', { name: 'MySQL' }).check({ force: true })
-  await page.getByRole('button', { name: 'Create database' }).click()
-  await page.getByRole('link', { name: 'Open the database' }).click()
-  await parts(page).getByRole('link', { name: 'Internet access' }).click()
-  await page.getByRole('button', { name: 'Open to the internet' }).click()
-  const question = page.getByRole('dialog')
-  await expect(question).toContainText('Switch TLS on in every program')
-  await question.getByLabel('Encrypt connections (TLS)').uncheck()
-  await expect(question).not.toContainText('Switch TLS on in every program')
 })
 
 test('a database whose image is still coming says so, and the page follows it', async ({
@@ -169,9 +154,7 @@ test('a database whose image is still coming says so, and the page follows it', 
   await expect(page.getByText('Downloading', { exact: true })).toBeVisible()
   // Soon, and not only after the 15 seconds between two looks at a database that runs.
   state = 'running'
-  await expect(page.getByText('Running', { exact: true })).toBeVisible({
-    timeout: 6_000,
-  })
+  await expect(page.getByText('Running', { exact: true })).toBeVisible({ timeout: 6_000 })
 })
 
 test('the list is searched, and a project opens the form with its place', async ({
