@@ -26,19 +26,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo, mark,
+    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
         environments::Place, projects::move_services, spread::refuse_several, teams::limits,
         volumes::beside_folders,
     },
-    register_action,
+    mark, register_action,
 };
 
 pub use docker::{DockerOptions, Ulimit};
 pub(crate) use dockerfile::seal_dockerfile;
-pub use dockerfile::{
-    FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile,
-};
+pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
 pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, copies};
 pub use source::SourceSpec;
 

@@ -61,8 +61,11 @@ fn a_stage_is_chosen_and_env_vars_reach_the_build() {
         let world = World::new().await;
         let text = format!(
             "{}FROM scratch AS other\n",
-            site("$(cat /run/x)").replace("FROM busybox:1.37\n", "FROM busybox:1.37 AS web\n\
-             RUN --mount=type=secret,id=WORD mkdir /www && cp /run/secrets/WORD /www/word\n")
+            site("$(cat /run/x)").replace(
+                "FROM busybox:1.37\n",
+                "FROM busybox:1.37 AS web\n\
+             RUN --mount=type=secret,id=WORD mkdir /www && cp /run/secrets/WORD /www/word\n"
+            )
         );
         let app = world.pasted_app("shop", &text).await;
         app.env("WORD", "sesame").await;

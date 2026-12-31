@@ -26,7 +26,10 @@ use podnest_actions::{
         domains::{ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, RemoveRecords},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
-        services::{AppSettings, ChangeService, CreateService, DeleteService, Found, ShowDockerfile, ShownDockerfile, SourceSpec},
+        services::{
+            AppSettings, ChangeService, CreateService, DeleteService, Found, ShowDockerfile,
+            ShownDockerfile, SourceSpec,
+        },
         templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
@@ -333,7 +336,9 @@ async fn create(
     Body(new): Body<NewService>,
 ) -> Result<ChangeAnswer<MadeService>, ApiError> {
     if new.dockerfile.is_some() && new.kind != ServiceKind::App {
-        return Err(Error::invalid("dockerfile", "This is only for a service of the kind app.").into());
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
     }
     if new.kind == ServiceKind::Database {
         return databases::create(&state, &caller, plan, new).await;
@@ -373,7 +378,9 @@ async fn change(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let kind = kind_of(&state, &caller, &id).await?;
     if edit.dockerfile.is_some() && kind != ServiceKind::App {
-        return Err(Error::invalid("dockerfile", "This is only for a service of the kind app.").into());
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
     }
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;

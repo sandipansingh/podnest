@@ -55,7 +55,10 @@ pub(super) fn check_settings(settings: &AppSettings) -> Result<()> {
         ("patch", &settings.patch),
     ] {
         if value.is_some() {
-            return wrong(name, "An app from a pasted Dockerfile cannot use this. Change its text.");
+            return wrong(
+                name,
+                "An app from a pasted Dockerfile cannot use this. Change its text.",
+            );
         }
     }
     if settings.build_on == BuildPlace::Github {
@@ -204,7 +207,8 @@ fn instructions(text: &str) -> Vec<Instruction> {
         let name = name.to_ascii_uppercase();
         if ["RUN", "COPY", "ADD"].contains(&&*name) {
             for (end, tabs) in words(rest).iter().filter_map(|word| here_document(word)) {
-                let is_end = |line: &str| end == if tabs { line.trim_start_matches('\t') } else { line };
+                let is_end =
+                    |line: &str| end == if tabs { line.trim_start_matches('\t') } else { line };
                 lines.by_ref().find(|(_, line)| is_end(line));
             }
         }
@@ -314,7 +318,11 @@ mod tests {
     fn a_copy_of_a_file_names_its_line() {
         for (text, line, file) in [
             ("FROM alpine\nCOPY . .", 2, "."),
-            ("FROM alpine\n\n# x\n copy --chown=1:1 package.json \\\n  a.json /app/", 4, "package.json"),
+            (
+                "FROM alpine\n\n# x\n copy --chown=1:1 package.json \\\n  a.json /app/",
+                4,
+                "package.json",
+            ),
             ("FROM alpine\nCOPY [\"a b\", \"/c\"]", 2, "a b"),
             ("FROM alpine\nADD app.tgz /", 2, "app.tgz"),
             ("FROM alpine\nADD https://example.com/a b /c/", 2, "b"),

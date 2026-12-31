@@ -470,32 +470,35 @@ async fn no_way_gets_around_the_limits() {
 
 #[tokio::test]
 async fn no_way_out_of_the_bin_gets_around_the_limits() {
-    each(&[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template], async |shop, way| {
-        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
-        let back = match way {
-            Way::App | Way::Pasted => {
-                shop.act(DeleteService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreService { id }).await
-            }
-            Way::Compose => {
-                shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreCompose { id }).await
-            }
-            Way::Template => {
-                shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreTemplateService { id }).await
-            }
-            _ => {
-                shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreDatabase { id }).await
-            }
-        };
-        assert_eq!(refused(back).code(), "conflict");
-    })
+    each(
+        &[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template],
+        async |shop, way| {
+            let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+            let back = match way {
+                Way::App | Way::Pasted => {
+                    shop.act(DeleteService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreService { id }).await
+                }
+                Way::Compose => {
+                    shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreCompose { id }).await
+                }
+                Way::Template => {
+                    shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreTemplateService { id }).await
+                }
+                _ => {
+                    shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreDatabase { id }).await
+                }
+            };
+            assert_eq!(refused(back).code(), "conflict");
+        },
+    )
     .await;
 }
 
