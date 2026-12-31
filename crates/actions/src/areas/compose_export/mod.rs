@@ -425,7 +425,7 @@ impl<'a> Writer<'a> {
         let engine =
             podnest_integrations::open::<dyn DatabaseEngine>(&row.engine, Default::default())?;
         // The same word as in the address that the dashboard shows.
-        let spec = database_area::spec(&service, &row, "", Secret::from("PASSWORD"))?;
+        let spec = database_area::spec(&service, &row, "", Secret::from("PASSWORD"), None)?;
         let Some(found) = databases::plain(&row.engine, &*engine, &spec)? else {
             self.skip(&service, "this kind of database cannot be exported yet");
             return Ok(());
