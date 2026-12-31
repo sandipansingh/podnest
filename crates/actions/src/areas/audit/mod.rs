@@ -23,6 +23,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::backups::service_removed;
 use crate::{Action, Actor, Change, Cx, Outcome, Risk, Target, Undo, register_action, run};
 
 /// How long something stays in the bin, in milliseconds.
@@ -135,6 +136,7 @@ impl Action for PurgeItem {
             .exec(&**tx)
             .await?;
 
+        service_removed(cx, tx, &removed.services).await?;
         // The database removes everything below it.
         match self.kind {
             BinKind::Project => projects::Entity::delete_by_id(&self.id).exec(&**tx).await?,

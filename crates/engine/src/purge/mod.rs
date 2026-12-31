@@ -1,7 +1,8 @@
-//! Removes from Docker what was removed from the bin for good.
+//! Empties the bin every hour, and removes from Docker what is gone for good.
 //!
 //! `bin.purge` deletes the rows and saves a job for each server in the same step. From then on only
-//! the job knows the IDs, so it stays until it worked: [`try_again`] starts a failed one again. Doing it twice is fine, because what is missing counts as removed.
+//! the job knows the IDs, so it stays until it worked: [`try_again`] starts a failed one again.
+//! Doing it twice is fine, because what is missing counts as removed.
 //!
 //! Something whose row is there is never touched, whatever the job says. That is looked up right
 //! before each step, because the database may have been replaced by an older copy meanwhile.
@@ -12,7 +13,7 @@ use anyhow::Context;
 use podnest_actions::{
     Action,
     areas::{
-        audit::{PurgeItem, Removed},
+        audit::{PurgeItem, Removed, empty_bin},
         servers::{OFFLINE, WAITING},
     },
 };
@@ -41,6 +42,19 @@ inventory::submit! {
             let removed = serde_json::from_value(job.payload["removed"].clone());
             let removed = removed.context("a job that does not say what to remove")?;
             purge(&engine, &job.server_id, &removed, &stop).await
+        }),
+    }
+}
+
+inventory::submit! {
+    Every {
+        name: "bin",
+        seconds: 60 * 60,
+        run: |engine| Box::pin(async move {
+            for (id, error) in empty_bin(&engine.cx).await?.failed {
+                tracing::warn!("{id} stays in the bin for now: {error}");
+            }
+            Ok(())
         }),
     }
 }

@@ -261,6 +261,41 @@ async fn a_single_service_or_volume_goes_alone() {
 }
 
 #[tokio::test]
+async fn backups_stay_for_a_while() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let gone = project(&cx, &team, "a").await;
+        project(&cx, &team, "b").await;
+        sql(
+            &db,
+            &format!(
+                "INSERT INTO backup_stores (id, team_id, kind, name, settings_sealed) \
+                 VALUES ('sto', '{}', 'local', 'Here', 'x'); \
+                 INSERT INTO backup_plans (id, service_id, store_id, schedule, time_zone) \
+                 VALUES ('pln_a', 'svc_a', 'sto', '0 3 * * *', 'UTC'), \
+                        ('pln_b', 'svc_b', 'sto', '0 3 * * *', 'UTC'); \
+                 INSERT INTO backups (id, plan_id, service_id, store_id, state, reason) \
+                 VALUES ('bak_a', 'pln_a', 'svc_a', 'sto', 'done', 'schedule'), \
+                        ('bak_b', 'pln_b', 'svc_b', 'sto', 'done', 'schedule'), \
+                        ('bak_hand', NULL, 'svc_a', 'sto', 'done', 'manual')",
+                team.id
+            ),
+        )
+        .await;
+        delete(&cx, &team, &gone).await;
+        team.clock.advance(KEPT);
+        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        let rows = backups::Entity::find().order_by_asc(backups::Column::Id).all(db.read()).await;
+        let ends: Vec<_> =
+            rows.unwrap().into_iter().map(|row| (row.id, row.expires_at.is_some())).collect();
+        // Nothing counts how many to keep any more, so what the plan made has an end now.
+        let expected = [("bak_a", true), ("bak_b", false), ("bak_hand", false)];
+        assert_eq!(ends, expected.map(|(id, end)| (id.to_owned(), end)));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn settings_with_its_id_in_the_name_go_too() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;

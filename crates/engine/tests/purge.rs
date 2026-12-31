@@ -8,7 +8,7 @@ use std::{process::Command, time::Duration};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        audit::{KEPT_MS, Removed, empty_bin},
+        audit::{KEPT_MS, Removed},
         projects::{CreateProject, DeleteProject},
         services::{DeleteService, RestoreService},
     },
@@ -25,6 +25,7 @@ use podnest_engine::{
     host::ENVIRONMENT,
     network,
     purge::{purge, try_again},
+    work::Every,
 };
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
@@ -156,8 +157,10 @@ async fn app(world: &World, name: &str) -> Traces {
 
 async fn empty(world: &World) {
     world.team.clock.advance(Duration::from_millis(KEPT_MS as u64));
-    let emptied = empty_bin(&world.cx).await.unwrap();
-    assert!(emptied.failed.is_empty() && emptied.removed.len() == 1, "{emptied:?}");
+    let mut all = inventory::iter::<Every>.into_iter();
+    let every = all.find(|every| every.name == "bin").expect("nothing empties the bin");
+    (every.run)(world.engine.clone()).await.unwrap();
+    assert_eq!(purge_jobs(world).await, [(JobState::Waiting, None)]);
 }
 
 async fn purge_jobs(world: &World) -> Vec<(JobState, Option<String>)> {
