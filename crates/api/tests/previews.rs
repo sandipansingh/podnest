@@ -100,13 +100,16 @@ async fn previews_are_switched_on_listed_and_closed() {
         let read = format!("GET {settings}");
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
-            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "data": null })
+            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
         let change = format!("PATCH {settings}");
         web.call(&shop.member, &change, json!({ "on": true })).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, json!({ "on": true })).await.is(200);
+        web.call(&shop.owner, &change, json!({ "comments": false })).await.is(200);
+        let now = web.call(&shop.member, &read, Value::Null).await.is(200);
+        assert_eq!((&now["on"], &now["comments"]), (&json!(true), &json!(false)));
         assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["on"], json!(true));
         assert_eq!(shop.hear(7, ONE, false).await, 1);
         assert_eq!(shop.hear(8, ONE, false).await, 1);
@@ -191,7 +194,7 @@ async fn branches_have_settings_of_their_own() {
         web.call(&shop.member, &change, body.clone()).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, body).await.is(200);
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
-        assert_eq!(now, json!({ "on": false, "branches": wanted, "data": null }));
+        assert_eq!(now, json!({ "on": false, "branches": wanted, "comments": true, "data": null }));
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
         web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
         // Leaving the names out would mean every branch.

@@ -31,7 +31,7 @@ use podnest_actions::{
     areas::{
         databases,
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
-        previews::is_fork,
+        previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
         volumes,
     },
@@ -412,7 +412,13 @@ async fn build(
         source: code.path().to_owned(),
         root_dir: source.root_dir,
         method: method(&settings.build),
-        args: BTreeMap::new(),
+        // Not a secret, so a Dockerfile can ask for it with a plain `ARG`.
+        args: env
+            .get_key_value(NUMBER)
+            .filter(|(_, value)| value.build_time && !value.secret)
+            .map(|(name, value)| (name.clone(), value.value.expose().to_owned()))
+            .into_iter()
+            .collect(),
         env: env
             .iter()
             .filter(|(_, value)| value.build_time)

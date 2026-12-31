@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use podnest_actions::areas::{
     deploys::DeployEnv,
-    services::{AppSettings, BuildMethod, Found},
+    services::{AppSettings, BuildMethod, Found, Reach},
 };
 use podnest_core::Result;
 use podnest_db::{
@@ -93,13 +93,19 @@ fn commands_among(
 }
 
 /// The app's oldest own domain, or else the address that every app has.
+/// None if visitors cannot open it.
 async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
+    if Reach::of(&found.service) != Reach::Public {
+        return Ok(None);
+    }
     let own = domains::Entity::find()
         .filter(domains::Column::ServiceId.eq(&found.service.id))
         // The other states wait for the person to prove that the domain is theirs.
         .filter(domains::Column::Status.eq("active"))
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Path.eq("/"))
+        // Such as `*.shop.com`, which nobody can open.
+        .filter(domains::Column::Host.not_like("*.%"))
         .order_by_asc(domains::Column::Id)
         .one(engine.cx.db.read())
         .await?;

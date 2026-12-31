@@ -125,17 +125,20 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
 
         // An own domain is what visitors see, and what the person says goes before all.
         let tx = world.cx.db.begin_write().await.unwrap();
-        let domain = domains::ActiveModel {
-            id: Set(new_id("dom")),
-            service_id: Set(app.id.clone()),
-            host: Set("shop.test".into()),
-            path: Set("/".into()),
-            headers: Set(Json(json!({}))),
-            access_rules: Set(Json(json!({}))),
-            status: Set("active".into()),
-            ..Default::default()
-        };
-        domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        // Nobody can open a star, so it is never the address.
+        for host in ["*.shop.test", "shop.test"] {
+            let domain = domains::ActiveModel {
+                id: Set(new_id("dom")),
+                service_id: Set(app.id.clone()),
+                host: Set(host.into()),
+                path: Set("/".into()),
+                headers: Set(Json(json!({}))),
+                access_rules: Set(Json(json!({}))),
+                status: Set("active".into()),
+                ..Default::default()
+            };
+            domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        }
         tx.commit().await.unwrap();
         app.env("PODNEST_BRANCH", "mine").await;
         assert_eq!(app.deploy().await.state, DeployState::Ready);

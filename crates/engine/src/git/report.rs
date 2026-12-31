@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{AGAIN_MS, host};
-use crate::{Engine, work::Handler};
+use crate::{Engine, previews, work::Handler};
 
 const HANDLER: &str = "git.report";
 
@@ -47,6 +47,7 @@ pub async fn tell(engine: &Engine, service_id: &str, deploy_id: &str) {
     if let Err(error) = later(engine, service_id, deploy_id).await {
         tracing::warn!("the Git host does not hear about {deploy_id}: {error}");
     }
+    previews::comment::tell(engine, service_id).await;
 }
 
 /// Only what comes through a connection has a host that Podnest may write to.

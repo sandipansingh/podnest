@@ -1192,6 +1192,12 @@
               }
             ]
           },
+          "comments": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "on": {
             "type": [
               "boolean",
@@ -1778,6 +1784,10 @@
               "branches": {
                 "$ref": "#/components/schemas/BranchPreviews"
               },
+              "comments": {
+                "description": "Whether a comment on each pull request says where its preview is",
+                "type": "boolean"
+              },
               "data": {
                 "oneOf": [
                   {
@@ -1796,7 +1806,8 @@
             },
             "required": [
               "on",
-              "branches"
+              "branches",
+              "comments"
             ],
             "type": "object"
           },
@@ -11498,6 +11509,10 @@
           "branches": {
             "$ref": "#/components/schemas/BranchPreviews"
           },
+          "comments": {
+            "description": "Whether a comment on each pull request says where its preview is",
+            "type": "boolean"
+          },
           "data": {
             "oneOf": [
               {
@@ -11516,7 +11531,8 @@
         },
         "required": [
           "on",
-          "branches"
+          "branches",
+          "comments"
         ],
         "type": "object"
       },
