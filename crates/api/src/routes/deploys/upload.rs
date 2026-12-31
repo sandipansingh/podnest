@@ -1,4 +1,4 @@
-//! Receives the files of an app from a computer, for `podnest up`.
+//! Receives the files of an app from a computer, for `podnest up` and the dashboard.
 
 use std::{
     collections::HashMap,
