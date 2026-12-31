@@ -144,9 +144,12 @@ const CHECK: &str = r#"
 check(connect(path))
 "#;
 
-/// Without what SQLite makes by itself, such as the numbers of ANALYZE.
+/// Without what SQLite makes by itself, such as the numbers of ANALYZE. Every deploy asks for it, so
+/// it does not wait long for an app that keeps the file locked.
 const STRUCTURE: &str = r#"
-for row in connect(path).execute(
+db = connect(path)
+db.execute("PRAGMA busy_timeout=3000")
+for row in db.execute(
     "SELECT type, name, sql FROM sqlite_schema"
     " WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY type, name"
 ):
@@ -573,7 +576,7 @@ db.execute('VACUUM'); db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO 
         with_a_row(&container);
         let copy = container.ok(&Sqlite.dump(&db), b"");
         run(&container, "db.execute('PRAGMA journal_mode=DELETE')");
-        let lock = "db.execute('BEGIN EXCLUSIVE'); print('locked', flush=True); time.sleep(25)";
+        let lock = "db.execute('BEGIN EXCLUSIVE'); print('locked', flush=True); time.sleep(35)";
         let mut app = app(&container, lock).stdout(std::process::Stdio::piped()).spawn().unwrap();
         std::io::Read::read_exact(app.stdout.as_mut().unwrap(), &mut [0; 6]).unwrap();
         let start = Instant::now();
@@ -585,6 +588,10 @@ db.execute('VACUUM'); db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO 
             assert!(said.contains("An app keeps the file locked"), "{said}");
         }
         assert!(start.elapsed() < Duration::from_secs(15));
+        // Every deploy asks for this, so it does not wait as long as a copy.
+        let start = Instant::now();
+        assert!(!container.run(&Sqlite.structure(&db).unwrap(), b"").status.success());
+        assert!(start.elapsed() < Duration::from_secs(8));
         assert_eq!(inside(&container, "ls /tmp"), "");
         app.wait().unwrap();
         assert_eq!(run(&container, READ), "7");

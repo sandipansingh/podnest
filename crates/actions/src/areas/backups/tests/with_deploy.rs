@@ -9,9 +9,11 @@ use podnest_db::{
 use super::*;
 use crate::{
     areas::{
+        databases::ConnectApp,
         deploys::{CreateDeploy, ResumeDeploys, Rollback},
         moves::{Left, MoveService, save_left},
         services::{CreateService, SourceSpec},
+        volumes::DeleteVolume,
     },
     preview,
 };
@@ -320,6 +322,48 @@ async fn it_names_other_apps_that_use_the_database() {
         let other = Site::new(&shop).await;
         other.version("b", "b", None).await;
         assert!(warnings().await.contains("Shop DB is also used by Site"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_that_is_a_file_follows_the_folders_of_the_apps() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let postgres = shop.service.clone();
+        let row = services::Entity::find_by_id(&postgres).one(shop.cx.db.read()).await;
+        let new = NewDatabase {
+            environment_id: row.unwrap().unwrap().environment_id,
+            server_id: LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "sqlite".into(),
+            ..Default::default()
+        };
+        let file = shop.run(CreateDatabase::new(new).unwrap()).await.0.id;
+        // The live version of this one was noted with the other database.
+        let other = Site::new(&shop).await;
+        other.version("a", "a", None).await;
+        let other = other.id;
+        shop.service = file.clone();
+
+        let site = Site::new(&shop).await;
+        let folder = shop.run(ConnectApp::new(&file, &site.id, None)).await.0.id;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "b", Some(&copy)).await;
+        let warnings = async || {
+            let back = GoBackWithDatabase::new(&one);
+            preview(&shop.cx, &shop.team.admin, back).await.unwrap().warnings.join(" ")
+        };
+        assert!(!warnings().await.contains("also used by"));
+        // It got the folder after its last deploy.
+        shop.run(ConnectApp::new(&file, &other, None)).await;
+        assert!(warnings().await.contains("Orders is also used by Site"));
+
+        // The earlier version would start without the file, and the others would lose their data.
+        shop.run(DeleteVolume { service_id: site.id.clone(), id: folder }).await;
+        let error = shop.fails(GoBackWithDatabase::new(&one)).await;
+        assert!(error.public_message().contains("no longer has the folder"), "{error}");
     })
     .await;
 }
