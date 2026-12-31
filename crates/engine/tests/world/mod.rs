@@ -353,11 +353,6 @@ impl World {
         info.peer_certificate().map(<[u8]>::to_vec)
     }
 
-    /// The name of Caddy's container.
-    pub fn caddy(&self) -> String {
-        format!("{}-caddy", self.id)
-    }
-
     /// A request that is not sent yet. It does not follow redirects.
     pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
         let (browser, site) = self.browser(host).unwrap();

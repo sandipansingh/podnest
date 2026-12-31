@@ -148,7 +148,7 @@ impl Builder {
 
     /// Deletes what BuildKit keeps to make the next builds quick, except what a running build uses.
     pub async fn clear_cache(&self) -> Result<()> {
-        self.kit.clear_cache().await
+        self.kit.clear_cache(&self.railpack_image).await
     }
 
     pub async fn build(

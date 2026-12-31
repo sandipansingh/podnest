@@ -105,7 +105,7 @@ impl BuildKit {
         Ok(())
     }
 
-    pub async fn clear_cache(&self) -> Result<()> {
+    pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
         // Nothing was ever built, so there is no cache, and no reason to download BuildKit.
         if self.0.inspect().await?.is_none() {
             return Ok(());
@@ -113,7 +113,7 @@ impl BuildKit {
         // It counts as a build, so BuildKit stays awake for it and sleeps afterwards.
         let work = self.work();
         let result = async {
-            work.start(CLEAR_MEMORY_MB).await?;
+            work.start(CLEAR_MEMORY_MB, railpack).await?;
             let (code, text) = self.0.run(&["buildctl", "prune", "--all"]).await?;
             match code {
                 Some(0) => Ok(()),
