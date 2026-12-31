@@ -31,7 +31,7 @@ pub const KEY: &str = "pn_test-key";
 
 /// Agreed with the threads that build them, but not in the API description yet. The description
 /// does not name its own address.
-const ASKED_FOR: [&str; 2] = ["GET /databases/{id}/tunnel", "GET /openapi.json"];
+const ASKED_FOR: [&str; 1] = ["GET /openapi.json"];
 
 #[derive(Clone, Debug)]
 pub struct Seen {

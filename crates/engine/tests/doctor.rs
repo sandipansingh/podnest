@@ -121,6 +121,50 @@ fn a_missing_network_is_made_again_without_a_restart() {
 }
 
 #[test]
+fn a_database_outside_its_network_is_left_to_the_person() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        let database = world.database("main").await;
+        let network = format!("podnest-{}", world.environment);
+        let name = format!("{database}-db");
+        let label = |name: &str, value: &str| format!("dev.podnest.{name}={value}");
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &name,
+            "--network",
+            &network,
+            "--label",
+            &label("managed", "true"),
+            "--label",
+            &label("environment", &world.environment),
+            "--label",
+            &label("service", &database),
+            "busybox:1.37",
+            "sleep",
+            "600",
+        ]);
+        assert!(finding(&world, "databases").await.ok);
+
+        docker(&["network", "disconnect", "-f", &network, &name]);
+        // The apps are fine, and a fix for them must not hide that the database is not.
+        assert!(finding(&world, "networks").await.ok);
+        fix(&world.engine, Fix::Networks).await.unwrap();
+        let lost = finding(&world, "databases").await;
+        assert!(!lost.ok && !lost.can_fix, "{lost:?}");
+        let by_hand = format!("docker network connect {network} {name}");
+        assert!(lost.fix.unwrap().contains(&by_hand));
+
+        docker(&["network", "connect", &network, &name]);
+        assert!(finding(&world, "databases").await.ok);
+    });
+}
+
+#[test]
 fn only_what_nobody_needs_is_deleted() {
     run(async {
         let world = World::new().await;

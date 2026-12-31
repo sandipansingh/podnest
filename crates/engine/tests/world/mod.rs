@@ -193,6 +193,25 @@ impl World {
         tx.commit().await.unwrap();
     }
 
+    /// The ID of a new service of the kind `database`, without a container.
+    pub async fn database(&self, name: &str) -> String {
+        let row = services::ActiveModel {
+            id: Set(new_id("svc")),
+            environment_id: Set(self.environment.clone()),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::Database),
+            name: Set(name.into()),
+            slug: Set(name.into()),
+            settings: Set(Json(json!({}))),
+            ..Default::default()
+        };
+        let id = row.id.clone().unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
     pub async fn act<A: Action>(&self, action: A) -> A::Output {
         match act(&self.cx, &self.team.owner, action).await.unwrap() {
             Outcome::Done { value, .. } => value,

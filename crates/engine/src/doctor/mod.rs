@@ -64,7 +64,11 @@ inventory::submit! {
 /// Looks at everything and changes nothing.
 pub async fn look(engine: &Engine) -> Result<Vec<Finding>> {
     let docker = docker()?;
-    Ok(vec![caddy::look(engine, &docker).await?, networks::look(engine, &docker).await?])
+    Ok(vec![
+        caddy::look(engine, &docker).await?,
+        networks::look(engine, &docker).await?,
+        networks::look_databases(engine, &docker).await?,
+    ])
 }
 
 /// Fixes one problem and checks that it is gone.
