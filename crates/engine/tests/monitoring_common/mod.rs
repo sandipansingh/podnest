@@ -29,7 +29,10 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
+    host::{
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage, SpaceOf,
+        SpaceUsed,
+    },
     monitoring::{self, Hosts, Meter, Watch},
     routes::Tls,
 };
@@ -45,6 +48,10 @@ pub struct FakeHost {
     pub usage: Mutex<Option<Vec<ContainerUsage>>>,
     pub server_usage: Mutex<ServerUsage>,
     pub measured: AtomicUsize,
+    /// `None` when the files cannot be counted.
+    pub space: Mutex<Option<SpaceUsed>>,
+    /// The services whose files were counted.
+    pub counted: Mutex<Vec<String>>,
     pub asked: AtomicUsize,
 }
 
@@ -94,6 +101,11 @@ impl Host for FakeHost {
         let usage = self.usage.lock().unwrap().clone();
         usage.ok_or_else(|| Error::conflict("Docker does not answer."))
     }
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        self.counted.lock().unwrap().push(of.service_id.to_owned());
+        let used = self.space.lock().unwrap().clone();
+        used.ok_or_else(|| Error::conflict("Too many files."))
+    }
     async fn server_usage(&self) -> Result<ServerUsage> {
         self.measured.fetch_add(1, Ordering::SeqCst);
         Ok(*self.server_usage.lock().unwrap())
@@ -141,6 +153,8 @@ impl Install {
                 usage: Mutex::new(Some(Vec::new())),
                 server_usage: Mutex::default(),
                 measured: 0.into(),
+                space: Mutex::default(),
+                counted: Mutex::default(),
                 asked: 0.into(),
             }),
             meter: Meter::default().into(),

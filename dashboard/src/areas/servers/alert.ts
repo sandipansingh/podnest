@@ -3,7 +3,11 @@ import type { Alert } from '../../api/schema'
 /** The groups of messages that Podnest sends. */
 export const GROUPS = [
   { event: 'site.*', label: 'A site is down, or back' },
-  { event: 'app.*', label: 'An app keeps crashing, runs again, or has a new security hole' },
+  {
+    event: 'app.*',
+    label:
+      'An app keeps crashing, takes too much disk space or has a new security hole, or is fine again',
+  },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
   { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
@@ -49,6 +53,10 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'site.down') return `${name ?? 'A site'} ${closed ? 'was' : 'is'} down`
   if (alert.rule === 'app.crashing') {
     return `${name ?? 'An app'} ${closed ? 'kept' : 'keeps'} crashing`
+  }
+  if (alert.rule === 'app.disk_almost') return `${name ?? 'An app'} almost reached its disk space`
+  if (alert.rule === 'app.disk_reached') {
+    return `${name ?? 'An app'} ${closed ? 'used' : 'uses'} too much disk space`
   }
   if (alert.rule === 'backup.failed') {
     // Without a service it is Podnest's own backup.

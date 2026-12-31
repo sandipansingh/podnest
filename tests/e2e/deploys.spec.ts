@@ -446,6 +446,17 @@ test('a person sees that Podnest went back by itself, and why', async ({ page, p
   await expect(page.getByRole('link', { name: 'Deploy 2' })).toBeVisible()
 })
 
+test('a deploy can be built again without the cache', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const { id } = await call(page, 'POST', `/services/${app}/deploys`, {})
+  await call(page, 'POST', `/deploys/${id}/cancel`)
+  await page.goto(`${podnest.url}/deploys/${id}`)
+  const asked = page.waitForRequest((one) => one.url().endsWith(`/services/${app}/deploys`))
+  await page.getByRole('button', { name: 'Build again without cache' }).click()
+  expect((await asked).postDataJSON()).toMatchObject({ no_cache: true })
+  await expect(page.getByRole('heading', { name: 'Deploy 2', exact: true })).toBeVisible()
+})
+
 test('a folder on this computer becomes an app, and other files deploy it again', async ({
   page,
   podnest,
