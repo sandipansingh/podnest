@@ -50,4 +50,4 @@ The **Backups** page can also back up Podnest itself, with everything you set up
 and request logs are left out.
 
 Together with a recovery file, that copy brings a lost server back. Set it up before you need it:
-[Bring back a lost server](/docs/guides/lost-server/).
+[Bring back a lost server](/docs/operate/lost-server/).
