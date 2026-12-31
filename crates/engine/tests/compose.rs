@@ -551,6 +551,20 @@ fn an_image_that_is_only_on_the_server_is_refused() {
     });
 }
 
+/// A cloud hands out the server's own keys at this address.
+#[test]
+fn an_image_cannot_name_an_address_that_only_the_server_reaches() {
+    run(async {
+        let world = World::new().await;
+        let file = "services:\n  web:\n    image: '169.254.169.254/latest/meta-data:1'\n";
+        let shop = Shop::new(&world, "shop", Stack::new(file.to_owned())).await;
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("on this server itself"), "{reason}");
+    });
+}
+
 /// `latest` moves on, and what did not change keeps running.
 #[test]
 fn a_ready_made_image_is_downloaded_again_and_can_come_back() {

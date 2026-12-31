@@ -14,12 +14,14 @@ use crate::{
     Engine,
     build::{Commit, fetch, is_on, newest},
     git,
-    host::Host,
+    host::{Host, registry},
 };
 
 /// Downloads the ready-made image of a service under the deploy's own name, so that it can come back
 /// after the first name has moved on. Returns the port it says it listens on.
 pub async fn take(
+    engine: &Engine,
+    found: &Found,
     host: &dyn Host,
     source: &SourceSpec,
     commit: Option<&str>,
@@ -33,7 +35,26 @@ pub async fn take(
         return Err(Error::NotBuiltYet);
     }
     host.disk().await?.check_room_for_build()?;
-    host.take_image(source.repo.as_deref().unwrap_or_default(), name).await
+    take_image(engine, found, host, source.repo.as_deref().unwrap_or_default(), name).await
+}
+
+/// Downloads an image whose name a person typed. Every such download goes through here, because
+/// Docker connects to its registry from inside the server.
+pub(crate) async fn take_image(
+    engine: &Engine,
+    found: &Found,
+    host: &dyn Host,
+    image: &str,
+    name: &str,
+) -> Result<Option<u16>> {
+    let reach = reach(engine, found).await?;
+    registry::check(image, reach).await?;
+    let taken = host.take_image(image, name).await;
+    if reach.first_team {
+        taken
+    } else {
+        taken.map_err(|error| registry::without_answer(error, image))
+    }
 }
 
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
@@ -70,8 +91,8 @@ pub async fn get(
     Ok(Commit { branch: wanted.branch, ..got })
 }
 
-/// What Git may connect to for a service. Only the team that owns the install may use Git servers in
-/// the server's own network.
+/// What Git and Docker may connect to for a service. Only the team that owns the install may use Git
+/// servers and registries in the server's own network.
 pub(crate) async fn reach(engine: &Engine, found: &Found) -> Result<Reach> {
     let owner = instance_team(engine.cx.db.read()).await?;
     Ok(Reach::new(owner == found.place.project.team_id))
