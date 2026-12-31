@@ -70,6 +70,12 @@ impl Meter {
             .await;
 
         let mut samples = Vec::new();
+        for (server, _, (containers, _)) in &readings {
+            match containers {
+                Ok(found) => eprintln!("PROBE {} {:?}", server.name, found.iter().map(|one| (&one.name, one.labels.get(SERVICE), one.memory_bytes)).collect::<Vec<_>>()),
+                Err(error) => eprintln!("PROBE {} failed: {error:?}", server.name),
+            }
+        }
         for (server, at, (containers, whole)) in readings {
             let last = self.last.entry(server.id.clone()).or_default();
             match containers {

@@ -740,10 +740,10 @@ impl Host for LocalHost {
                 ..Default::default()
             };
             match stats {
-                Ok(stats) => Ok(stats.and_then(|stats| of_container(container, stats))),
+                Ok(stats) => { if stats.as_ref().is_none_or(|stats| stats.memory_stats.as_ref().and_then(|memory| memory.usage).is_none()) { eprintln!("PROBE empty {} {stats:?}", container.name); } Ok(stats.and_then(|stats| of_container(container, stats))) }
                 // It was removed meanwhile.
                 Err(error) if status(&error) == Some(404) => Ok(None),
-                Err(error) => Err(container_error(error)),
+                Err(error) => { eprintln!("PROBE error {} {error:?}", container.name); Err(container_error(error)) }
             }
         };
         stream::iter(self.summaries(false).await?)

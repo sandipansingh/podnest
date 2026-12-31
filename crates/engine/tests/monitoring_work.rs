@@ -69,7 +69,8 @@ fn a_site_that_is_down_is_reported_and_its_usage_is_saved() {
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push_text("one");
-        app.deploy().await;
+        let live = app.deploy().await;
+        eprintln!("PROBE shop {} {}", app.id, live.id);
         let webhook = webhook(&world).await;
         // `shop.apps.test` has no DNS record, so visitors cannot reach it.
         let measuring = MEASURING.lock().await;
