@@ -7,7 +7,7 @@ use podnest_db::{
 
 use super::*;
 use crate::{
-    LOCAL_SERVER, Outcome,
+    Outcome,
     areas::{
         copies::DuplicateService,
         gate::SetLoginGate,
