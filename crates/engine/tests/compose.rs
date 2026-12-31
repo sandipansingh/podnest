@@ -396,6 +396,58 @@ services:
 }
 
 #[test]
+fn a_file_that_the_compose_file_mounts_and_nobody_added_is_named() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    command: [ "sh", "-c", "cat /app.conf && exec httpd -f -h /data" ]
+    expose: [80]
+    volumes: [ "./app.conf:/app.conf", "./there.conf:/there.conf", "./data:/data" ]
+"#;
+        repo.push(&[
+            ("compose.yaml", file),
+            ("there.conf", "x"),
+            (".gitignore", "app.conf"),
+            ("app.conf", "x"),
+        ]);
+        let mut stack = Stack::new("");
+        stack.timeout_seconds = 5;
+        let mut new = CreateCompose::new(&world.environment, "shop", stack.clone());
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+
+        let failed = shop.deploy().await;
+        let (reason, log) = (failed.reason.unwrap(), world.log(&failed.id).await.join("\n"));
+        assert_eq!(failed.state, DeployState::Failed);
+        assert!(reason.starts_with("\"./app.conf\" is missing"), "{reason}");
+        assert!(reason.contains("directory"), "{reason}");
+        let named = "the file \"./app.conf\" is not in the repository, so web gets";
+        assert!(log.contains(named), "{log}");
+        assert!(log.contains("\n\"./data\" is not in the repository"), "{log}");
+        assert!(!log.contains("there.conf"), "{log}");
+
+        // Now it is there. The folder that took its place goes away.
+        repo.push(&[("compose.yaml", file), ("there.conf", "x"), ("app.conf", "x")]);
+        let good = shop.works().await;
+        assert!(!world.log(&good.id).await.join("\n").contains("app.conf"));
+
+        stack.compose = file.into();
+        let pasted = Shop::new(&world, "pasted", stack).await;
+        let failed = pasted.deploy().await;
+        let log = world.log(&failed.id).await.join("\n");
+        assert!(log.contains("\"./app.conf\" is not among the files of the project"), "{log}");
+        assert!(failed.reason.unwrap().starts_with("\"./app.conf\" and \"./there.conf\" are"));
+    });
+}
+
+#[test]
 fn a_file_from_git_cannot_take_folders_of_the_server() {
     run(async {
         let world = World::new().await;
