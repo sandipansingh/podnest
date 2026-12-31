@@ -35,8 +35,9 @@ use crate::{
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
-        services::{Found, SourceSpec, free_slug, move_to},
+        services::{BaseImage, Found, SourceSpec, free_slug, move_to},
         teams::limits,
+        volumes,
     },
     instance_team, register_action,
 };
@@ -45,8 +46,8 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
-    for_sealing_map,
+    Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
+    folders_warning, for_sealing_map,
 };
 pub use state::{PartNow, PartState};
 
@@ -57,7 +58,7 @@ const MOUNT: &str = "servers.mount";
 const MOST_REGISTRIES: usize = 20;
 
 /// Folders of the server give control over it, so the owner of the install must agree.
-async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
+pub(super) async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
     let team_id = instance_team(db).await?;
     let target =
         Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
@@ -70,6 +71,9 @@ pub async fn needs_inside(
     db: &impl ConnectionTrait,
     service: &services::Model,
 ) -> Result<Option<(String, Target)>> {
+    if service.kind == ServiceKind::App && volumes::has_folders(db, &service.id).await? {
+        return mount_needed(db).await.map(|all| all.into_iter().next());
+    }
     if !is_stack(service.kind) {
         return Ok(None);
     }
@@ -161,6 +165,7 @@ impl Action for CreateCompose {
             needs.extend(mount_needed(&**tx).await?);
         }
         needs.extend(self.stack.registries.iter().map(|id| read_connection(&team_id, id)));
+        needs.extend(BaseImage::needs(&self.stack.base_images, &[], &team_id));
         Ok(needs)
     }
 
@@ -172,6 +177,7 @@ impl Action for CreateCompose {
             .ok_or_else(|| Error::not_found("server"))?;
         let checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
         check_registries(tx, &team_id, &self.stack.registries).await?;
+        BaseImage::check_connections(&self.stack.base_images, tx, &team_id).await?;
         let name = clean_name(&self.name)?;
         for var in self.env_vars() {
             var.check()?;
@@ -187,6 +193,7 @@ impl Action for CreateCompose {
             "open_ports": self.stack.open_ports,
             "server_folders": self.stack.server_folders,
             "registries": self.stack.registries,
+            "base_images": self.stack.base_images,
         });
         Ok(Change { after, warnings: checked.warnings, ..Default::default() })
     }
@@ -226,11 +233,11 @@ impl Action for CreateCompose {
 }
 
 /// Whoever chooses the images can read every one in the registry, as with code from Git.
-fn read_connection(team_id: &str, id: &str) -> (String, Target) {
+pub(super) fn read_connection(team_id: &str, id: &str) -> (String, Target) {
     ("connections.read".to_owned(), target_of(team_id, id))
 }
 
-async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
+pub(super) async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
     if ids.len() > MOST_REGISTRIES {
         let message = format!("There is room for {MOST_REGISTRIES} registries.");
         return Err(Error::invalid("registries", message));
@@ -247,16 +254,18 @@ async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result
     Ok(())
 }
 
-/// How many projects get images through this connection, counting the bin.
+/// How many projects and one-click services get images through this connection, counting the bin.
 pub async fn projects_with_registry(tx: &WriteTx, connection_id: &str) -> Result<u64> {
     let all = services::Entity::find()
-        .filter(services::Column::Kind.eq(ServiceKind::Compose))
+        .filter(services::Column::Kind.is_in([ServiceKind::Compose, ServiceKind::Template]))
         .all(&**tx)
         .await?;
     let mut count = 0;
     for service in all {
         let settings = StackSettings::read(&service.settings.0)?;
-        count += u64::from(settings.registries.iter().any(|id| id == connection_id));
+        let mut used =
+            settings.registries.iter().chain(settings.base_images.iter().map(|b| &b.connection_id));
+        count += u64::from(used.any(|id| id == connection_id));
     }
     Ok(count)
 }
@@ -281,7 +290,7 @@ async fn check_origin(
     Stack { compose: usual.compose, web: Vec::new(), ..stack.clone() }.check()?;
     let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
     settings.check()?;
-    let warnings = folders_warning(&stack.server_folders).into_iter().collect();
+    let warnings = folders_warning("project", &stack.server_folders).into_iter().collect();
     Ok(Checked { images: Default::default(), warnings })
 }
 
@@ -303,6 +312,9 @@ pub struct ChangeCompose {
     pub server_folders: Option<Vec<String>>,
     /// Replaces all of them.
     pub registries: Option<Vec<String>>,
+    /// Replaces all of them.
+    #[serde(default)]
+    pub base_images: Option<Vec<BaseImage>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
@@ -326,6 +338,7 @@ impl ChangeCompose {
             open_ports: None,
             server_folders: None,
             registries: None,
+            base_images: None,
             memory_mb: None,
             timeout_seconds: None,
             back_to: None,
@@ -342,6 +355,7 @@ impl ChangeCompose {
             && self.open_ports.is_none()
             && self.server_folders.is_none()
             && self.registries.is_none()
+            && self.base_images.is_none()
             && self.memory_mb.is_none()
             && self.timeout_seconds.is_none()
             && self.back_to.is_none()
@@ -352,8 +366,13 @@ impl ChangeCompose {
         if let Some(back) = &self.back_to {
             // Whether it runs is not part of the change that is taken back.
             let now = StackSettings::read(&service.settings.0)?;
-            let (stopped, restarted_at) = (now.stopped, now.restarted_at);
-            return Ok(StackSettings { stopped, restarted_at, ..StackSettings::read(back)? });
+            let StackSettings { swarm, stopped, restarted_at, .. } = now;
+            return Ok(StackSettings {
+                swarm,
+                stopped,
+                restarted_at,
+                ..StackSettings::read(back)?
+            });
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {
@@ -368,6 +387,9 @@ impl ChangeCompose {
         }
         if let Some(registries) = &self.registries {
             settings.registries.clone_from(registries);
+        }
+        if let Some(images) = &self.base_images {
+            settings.base_images.clone_from(images);
         }
         settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
         settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
@@ -418,15 +440,18 @@ impl Action for ChangeCompose {
             // What runs now still has the folders.
             needs.extend(needs_inside(&**tx, &found.service).await?);
         }
-        let now = StackSettings::read(&found.service.settings.0)?.registries;
+        let now = StackSettings::read(&found.service.settings.0)?;
+        let new = self.settings(&found.service)?;
+        let team_id = &found.place.project.team_id;
         // Other images could come through those it has already.
         let images = self.compose.is_some()
             || self.source.is_some()
             || self.path.is_some()
             || self.back_to.is_some();
-        let new = self.settings(&found.service)?.registries;
-        let new = new.iter().filter(|id| images || !now.contains(id));
-        needs.extend(new.map(|id| read_connection(&found.place.project.team_id, id)));
+        let read = new.registries.iter().filter(|id| images || !now.registries.contains(id));
+        needs.extend(read.map(|id| read_connection(team_id, id)));
+        // These are named one by one, so another Dockerfile reads no more than somebody allowed.
+        needs.extend(BaseImage::needs(&new.base_images, &now.base_images, team_id));
         Ok(needs)
     }
 
@@ -434,8 +459,16 @@ impl Action for ChangeCompose {
         let found = compose(tx, &self.id, false).await?;
         let settings = self.settings(&found.service)?;
         settings.check()?;
+        if settings.swarm && (settings.open_ports || !settings.server_folders.is_empty()) {
+            return Err(Error::conflict(
+                "This project is on a Docker Swarm, where it cannot open ports or use folders of a \
+                 server. Switch Docker Swarm off first.",
+            ));
+        }
         if !self.only_name() {
-            check_registries(tx, &found.place.project.team_id, &settings.registries).await?;
+            let team_id = &found.place.project.team_id;
+            check_registries(tx, team_id, &settings.registries).await?;
+            BaseImage::check_connections(&settings.base_images, tx, team_id).await?;
         }
         let before = self.state(tx).await?;
         let mut after = before.clone();
@@ -464,7 +497,7 @@ impl Action for ChangeCompose {
             // Its env vars are sealed, so it is not known here which are missing.
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
         } else if self.server_folders.is_some() {
-            warnings.extend(folders_warning(&settings.server_folders));
+            warnings.extend(folders_warning("project", &settings.server_folders));
         }
         if self.adds_folders(&found.service)? {
             let on = crons::on(tx, &self.id).await?;

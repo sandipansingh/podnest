@@ -358,17 +358,13 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   await page.goto(podnest.url + app.path)
   await page.getByRole('button', { name: 'What to do for shop.example' }).click()
   const window = page.getByRole('dialog', { name: 'shop.example' })
-  const account = window.getByRole('region', {
-    name: 'DNS account Our Cloudflare',
-  })
+  const account = window.getByRole('region', { name: 'DNS account Our Cloudflare' })
   await expect(account.getByText(lead)).toBeVisible()
   await expect(account.getByText(proof)).toBeVisible()
   await expect(window.getByText('Or add this record yourself')).toHaveCount(2)
   expect(sent).toEqual([])
 
-  const create = account.getByRole('button', {
-    name: 'Create the records at Our Cloudflare',
-  })
+  const create = account.getByRole('button', { name: 'Create the records at Our Cloudflare' })
   await create.click()
   await expect(account.getByText('Working', { exact: true })).toBeVisible()
   await expect(create).toHaveCount(0)
@@ -400,9 +396,7 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   await page.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Details for shop.example' }).click()
   await account.getByRole('button', { name: 'Remove from Our Cloudflare' }).click()
-  const question = page.getByRole('dialog', {
-    name: 'Remove the DNS records of shop.example?',
-  })
+  const question = page.getByRole('dialog', { name: 'Remove the DNS records of shop.example?' })
   await expect(question).toContainText(lead)
   expect(sent).toEqual(['POST', 'POST'])
   await question.getByRole('button', { name: 'Remove records' }).click()

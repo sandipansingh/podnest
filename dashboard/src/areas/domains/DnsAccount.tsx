@@ -116,9 +116,9 @@ export function RemoveRecords({ app, domain, dns, close }: Props & { close: () =
   const several = dns.made.length > 1
   return (
     <Confirm
+      look="danger"
       title={`Remove the DNS ${several ? 'records' : 'record'} of ${domain.host}?`}
       action={several ? 'Remove records' : 'Remove record'}
-      look="danger"
       pending={remove.isPending}
       error={remove.error}
       onConfirm={() => remove.mutate({ params: { path: { id: app.id, item: domain.id } } })}

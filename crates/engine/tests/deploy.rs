@@ -27,8 +27,8 @@ use podnest_actions::{
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{connections, deploys, domains, jobs, services, settings},
-    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, jobs, services, settings},
+    kinds::{DeployState, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -119,7 +119,16 @@ fn a_broken_app_never_goes_live() {
             (command(answers_500), DeployState::Checking, vec!["500"]),
             ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
-        for (dockerfile, step, words) in cases {
+        world.wants_messages().await;
+        app.env("API_KEY", "a-secret-value").await;
+        let mut told_before = 0;
+        let texts = [
+            "The new version started, but did not answer as it should.",
+            "The new version started, but did not answer as it should.",
+            "The new version started, but did not answer as it should.",
+            "It failed before the new version could start.",
+        ];
+        for ((dockerfile, step, words), text) in cases.into_iter().zip(texts) {
             app.push(&[("Dockerfile", &dockerfile)]);
             let deploy = app.deploy().await;
             let reason = deploy.reason.unwrap_or_default();
@@ -131,6 +140,24 @@ fn a_broken_app_never_goes_live() {
             assert_eq!(runs(&deploy.id), None, "it was left behind");
             assert_eq!(app.live().await, Some(good.id.clone()));
             assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+            // The team hears of it once. The reason can hold what the app printed, so it stays here.
+            let told = world.told_of_failures().await;
+            told_before += 1;
+            assert_eq!(told.len(), told_before);
+            let notice = told.last().unwrap();
+            assert_eq!(notice["title"], "shop did not deploy");
+            assert_eq!(
+                notice["text"],
+                format!(
+                    "{text} The version from before is still live. The page of the deploy says why."
+                )
+            );
+            let facts = notice["facts"].as_array().unwrap();
+            assert!(
+                facts
+                    .contains(&json!({ "name": "Deploy", "value": format!("#{}", deploy.number) }))
+            );
         }
     });
 }
@@ -225,6 +252,7 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 300\n")]);
+        world.wants_messages().await;
         let id = app.queue().await;
         world.work.look().await.unwrap();
         while world.deploy(&id).await.state != DeployState::Checking {
@@ -239,6 +267,9 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         }
         assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
         assert_eq!(app.live().await, None);
+        // Whoever stopped it knows.
+        world.finish().await;
+        assert!(world.told_of_failures().await.is_empty());
     });
 }
 
@@ -430,6 +461,17 @@ fn an_old_version_does_not_wake_while_its_database_is_restored() {
         world.finish().await;
         assert_eq!(runs(&old), Some(false));
         assert!(!world.log(&old).await.iter().any(|line| line.contains("could not wake up")));
+
+        // The same if a person stopped the app right after somebody asked.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let ways = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Restore));
+        ways.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.team.clock.advance(Duration::from_secs(61));
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
     });
 }
 
@@ -540,6 +582,38 @@ fn an_app_gets_the_file_of_a_database() {
         assert!(three.reason.unwrap().contains("Orders"));
         assert_eq!(app.live().await, Some(two));
     }));
+}
+
+/// An imported app can be paused from the start. Its visitors have nothing else to see.
+#[test]
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        world.pause(&app.id).await;
+        app.push_text("version zero");
+        let zero = world.pushed(&app.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(app.live().await, None, "nobody asked for it");
+        app.set("before_live_command", json!("echo looking")).await;
+        let zero = world.pushed(&app.id).await;
+        assert_eq!(zero.state, DeployState::Failed);
+        assert!(!world.log(&zero.id).await.contains(&"looking".to_owned()));
+        assert_eq!(app.live().await, None);
+
+        app.push_text("version one");
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.live().await, Some(one.id.clone()));
+        assert_eq!(app.visit("/").await, (200, "version one".to_owned()));
+
+        app.set("before_live_command", json!(null)).await;
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        assert_eq!(app.live().await, Some(one.id));
+        assert!(world.service(&app.id).await.auto_deploy_paused_at.is_some());
+    });
 }
 
 #[test]
@@ -934,28 +1008,6 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
     });
 }
 
-/// Saves a connection to a registry. Not with the action, because that refuses the address of this
-/// machine.
-async fn connect(world: &World, address: &str, password: &str) -> String {
-    let id = new_id("con");
-    let settings = json!({ "address": address, "username": USERNAME, "password": password });
-    let settings = settings.to_string();
-    let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-    let row = connections::ActiveModel {
-        id: Set(id.clone()),
-        team_id: Set(world.team.id.clone()),
-        kind: Set(ConnectionKind::Registry),
-        provider: Set("plain".into()),
-        name: Set("Our registry".into()),
-        settings_sealed: Set(sealed.unwrap().into()),
-        status: Set("unchecked".into()),
-    };
-    let tx = world.cx.db.begin_write().await.unwrap();
-    connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-    tx.commit().await.unwrap();
-    id
-}
-
 #[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {
@@ -968,7 +1020,7 @@ fn a_private_image_needs_the_login_of_its_connection() {
         assert!(without.contains("connection"), "{without}");
 
         let connection = async |address: &str, password: &str| {
-            let id = connect(&world, address, password).await;
+            let id = world.connect(address, password).await;
             let mut source = SourceSpec::of(SourceKind::Image);
             source.repo = Some(image.clone());
             source.connection_id = Some(id);
@@ -1129,7 +1181,7 @@ fn a_dockerfile_gets_the_private_images_of_its_app_and_no_others() {
         app.push(&[("Dockerfile", &start)]);
         assert_eq!(app.deploy().await.state, DeployState::Failed, "without a login");
 
-        let connection = connect(&world, &address, PASSWORD).await;
+        let connection = world.connect(&address, PASSWORD).await;
         app.set("base_images", json!([{ "image": base, "connection_id": connection }])).await;
         let deploy = app.deploy().await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
@@ -1153,7 +1205,7 @@ fn a_dockerfile_gets_the_private_images_of_its_app_and_no_others() {
             let failed = app.deploy().await;
             assert_eq!(failed.state, DeployState::Failed);
             let why = failed.reason.unwrap();
-            assert!(why.contains("not one of this app's private base images"), "{why}");
+            assert!(why.contains("not one of the private base images"), "{why}");
             assert!(why.contains("acme/payroll:1"), "{why}");
         }
 
@@ -1220,7 +1272,7 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
             let (log, _) = tokio::sync::mpsc::channel(1);
             let built = bench.1.build(&*host, &request, log, Default::default()).await;
             let why = built.unwrap_err().public_message().to_owned();
-            assert!(why.contains("not one of this app's private base images"), "{from}: {why}");
+            assert!(why.contains("not one of the private base images"), "{from}: {why}");
         }
     });
 }

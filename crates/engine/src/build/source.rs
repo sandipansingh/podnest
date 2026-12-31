@@ -17,7 +17,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
 use sha2::{Digest, Sha256};
-use tokio::process::Command;
+use tokio::{io::AsyncReadExt, process::Command};
 use url::Url;
 
 use super::gate::{self, Gate};
@@ -78,6 +78,41 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
             None => "The repository has no commit yet.".to_owned(),
         },
     ))
+}
+
+/// The branches of a repository, as its host lists them.
+pub struct Heads {
+    /// The main one. An old Git server may not say it.
+    pub main: Option<String>,
+    pub branches: Vec<Commit>,
+    /// Whether these are all of them.
+    pub whole: bool,
+}
+
+/// About 40,000 branches.
+const LONGEST_HEADS: usize = 4 << 20;
+
+/// Every branch with its newest commit.
+pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let args = ["ls-remote", "--symref", "--", &remote.address, "HEAD", "refs/heads/*"];
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run_up_to(&args, LONGEST_HEADS))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let (listed, whole) = listed.map_err(|failure| failure.explain(None))?;
+    let mut heads = Heads { main: None, branches: Vec::new(), whole };
+    for line in listed.lines() {
+        let Some((id, name)) = line.split_once('\t') else { continue };
+        if let Some(branch) = id.strip_prefix("ref: refs/heads/").filter(|_| name == "HEAD") {
+            heads.main = Some(branch.to_owned());
+        } else if let Some(branch) = name.strip_prefix("refs/heads/") {
+            let (id, branch) = (id.to_owned(), branch.to_owned());
+            heads.branches.push(Commit { id, branch, ..Default::default() });
+        }
+    }
+    Ok(heads)
 }
 
 /// The commits of all tags, the highest version first. `v2-rc1` comes after `v2`.
@@ -341,7 +376,7 @@ impl<'a> Git<'a> {
         Ok(Self { config, folder, remote, reach, gate, ssh })
     }
 
-    async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
         command.env_clear();
         if let Some(ssh) = &self.ssh {
@@ -358,7 +393,7 @@ impl<'a> Git<'a> {
                 command.env(name, value);
             }
         }
-        let out = command
+        command
             .args(args)
             .current_dir(self.folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -366,18 +401,66 @@ impl<'a> Git<'a> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|error| self.failure(format!("git did not start: {error}")))?;
+            .kill_on_drop(true);
+        command
+    }
+
+    async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
+        let out = self.command(args).output().await.map_err(|error| self.no_start(&error))?;
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
-        let mut text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(self.refused(&out.stderr))
+    }
+
+    /// Like `run`, for an answer that the server can make as long as it wants. Reads only whole lines
+    /// up to `most` bytes, and says whether that was all.
+    async fn run_up_to(&self, args: &[&str], most: usize) -> Result<(String, bool), GitFailure> {
+        let mut command = self.command(args);
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| self.no_start(&error))?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (mut out, mut errors) = (Vec::new(), Vec::new());
+        let answer = async {
+            if let Some(stdout) = stdout {
+                stdout.take(most as u64).read_to_end(&mut out).await?;
+            }
+            if out.len() >= most {
+                child.start_kill()?;
+            }
+            Ok::<_, std::io::Error>(())
+        };
+        let complaint = async {
+            match stderr {
+                Some(stderr) => stderr.take(64 << 10).read_to_end(&mut errors).await.map(drop),
+                None => Ok(()),
+            }
+        };
+        tokio::try_join!(answer, complaint).map_err(|error| self.failure(error.to_string()))?;
+        let status = child.wait().await.map_err(|error| self.failure(error.to_string()))?;
+        if out.len() >= most {
+            out.truncate(out.iter().rposition(|byte| *byte == b'\n').unwrap_or_default());
+            return Ok((String::from_utf8_lossy(&out).into_owned(), false));
+        }
+        if status.success() {
+            return Ok((String::from_utf8_lossy(&out).trim().to_owned(), true));
+        }
+        Err(self.refused(&errors))
+    }
+
+    fn no_start(&self, error: &std::io::Error) -> GitFailure {
+        self.failure(format!("git did not start: {error}"))
+    }
+
+    fn refused(&self, errors: &[u8]) -> GitFailure {
+        let mut text = String::from_utf8_lossy(errors).trim().to_owned();
         for secret in &self.remote.hidden {
             text = text.replace(secret, "***");
         }
-        Err(self.failure(text))
+        self.failure(text)
     }
 
     fn failure(&self, text: String) -> GitFailure {

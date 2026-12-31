@@ -8,6 +8,7 @@ mod action;
 #[cfg(test)]
 mod catalog_tests;
 mod databases;
+mod docker;
 #[cfg(test)]
 mod docker_tests;
 mod known;
@@ -311,10 +312,13 @@ impl<'a> Writer<'a> {
         env.retain(|(name, _)| name != "PORT");
         env.push(("PORT".to_owned(), Yaml::text(inside.to_string())));
         entries.push(("environment".to_owned(), Yaml::Map(env)));
-        let port = format!("127.0.0.1:{outside}:{inside}");
-        entries.push(("ports".to_owned(), Yaml::texts([port])));
+        let mut ports = vec![format!("127.0.0.1:{outside}:{inside}")];
+        ports.extend(self.open_ports(&service).await?);
+        entries.push(("ports".to_owned(), Yaml::texts(ports)));
+        self.storage(&service, &mut entries).await?;
         entries.extend(limits(settings.memory_mb, settings.cpu_milli));
-        entries.extend(protection(&[]));
+        entries.extend(protection(&settings.docker.extras().drop_rights));
+        entries.extend(docker::options(&settings.docker));
         entries.push(restart());
         self.services.push((service.slug, Yaml::Map(entries)));
         Ok(())

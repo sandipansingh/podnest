@@ -47,7 +47,7 @@ impl Action for ChangeEnvironment {
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let (found, to) = self.places(tx).await?;
         let services = [found.service.clone()];
-        let mut needs = of_original(&found.target(), &services);
+        let mut needs = of_original(tx, &found.target(), &services).await?;
         needs.push(("services.delete".to_owned(), found.target()));
         needs.extend(of_copy(&to.target("environment", &self.environment_id), &services));
         needs.extend(of_stores(tx, &found.target().team_id, [], &services).await?);
@@ -83,7 +83,7 @@ impl Action for ChangeEnvironment {
             .filter(previews::Column::ServiceId.eq(&*service.id))
             .filter(previews::Column::ClosedAt.is_null());
         if open.count(&**tx).await? > 0 {
-            return Err(Error::conflict("Close its previews of pull requests first."));
+            return Err(Error::conflict("Close its previews first."));
         }
         let running = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.eq(&*service.id))

@@ -7,10 +7,13 @@ mod tests;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, deploy_group},
-    github_builds::{FOLDER, Folder, WAITS_MS, WORKFLOW, address},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    Actor,
+    areas::{
+        deploys::{DeployEnv, RUNNING, deploy_group},
+        github_builds::{FOLDER, Folder, WAITS_MS, WORKFLOW, address, answered, is_waiting},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+    },
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
@@ -19,7 +22,7 @@ use podnest_db::{
     queue::{self, JobKind, NewJob},
     sea_orm::EntityTrait,
 };
-use podnest_integrations::git::StartWorkflow;
+use podnest_integrations::git::{StartWorkflow, WorkflowEnd};
 use serde_json::json;
 
 use crate::{
@@ -39,6 +42,14 @@ inventory::submit! {
         name: "github_builds.clean",
         seconds: 10 * 60,
         run: |engine| Box::pin(async move { clean(&engine).await }),
+    }
+}
+
+inventory::submit! {
+    Every {
+        name: "github_builds.watch",
+        seconds: 30,
+        run: |engine| Box::pin(async move { watch(&engine).await }),
     }
 }
 
@@ -139,6 +150,7 @@ pub(crate) async fn ask(
     tracing::debug!("GitHub sends the image of {} to {}", row.id, address(domain, &row.id));
     let team = &found.place.project.team_id;
     let url = git::host(engine, team, connection).await?.start_workflow(&start).await?;
+    std::fs::write(folder.run(), &url)?;
     let until = engine.cx.clock.now_ms() + WAITS_MS;
     std::fs::write(folder.until(), until.to_string())?;
     Ok(url)
@@ -230,17 +242,70 @@ fn script(
     Ok(script + SCRIPT)
 }
 
-async fn clean(engine: &Engine) -> Result<()> {
+/// The folders of all builds on GitHub, with their deploys.
+async fn all(engine: &Engine) -> Result<Vec<(PathBuf, Option<deploys::Model>)>> {
+    let mut all = Vec::new();
     let Ok(folders) = std::fs::read_dir(engine.config.data_dir.join(FOLDER)) else {
-        return Ok(());
+        return Ok(all);
     };
     for entry in folders {
         let entry = entry?;
         let id = entry.file_name().into_string().unwrap_or_default();
         let row = deploys::Entity::find_by_id(&id).one(engine.cx.db.read()).await?;
+        all.push((entry.path(), row));
+    }
+    Ok(all)
+}
+
+async fn clean(engine: &Engine) -> Result<()> {
+    for (path, row) in all(engine).await? {
         if !row.is_some_and(|row| RUNNING.contains(&row.state)) {
-            std::fs::remove_dir_all(entry.path()).internal()?;
+            std::fs::remove_dir_all(path).internal()?;
         }
     }
     Ok(())
+}
+
+/// Ends the deploys whose build ended at GitHub without an answer. The workflow waits for `web` to
+/// take its answer, so one that ended will not send any more.
+async fn watch(engine: &Engine) -> Result<()> {
+    for row in all(engine).await?.into_iter().filter_map(|(_, row)| row) {
+        // If GitHub cannot say it now, the next look or the time limit ends the deploy.
+        if let Err(error) = look(engine, &row).await {
+            tracing::warn!("GitHub does not say how the build of {} goes: {error}", row.id);
+        }
+    }
+    Ok(())
+}
+
+async fn look(engine: &Engine, row: &deploys::Model) -> Result<()> {
+    let folder = folder(engine, row);
+    let Ok(url) = std::fs::read_to_string(folder.run()) else { return Ok(()) };
+    if !is_waiting(&folder, row) {
+        return Ok(());
+    }
+    let db = engine.cx.db.read();
+    let found = Found::find_active(db, &row.service_id).await?;
+    let source = SourceSpec::find(db, &row.service_id).await?;
+    let Some((connection, repo)) = source.and_then(|it| Some((it.connection_id?, it.repo?))) else {
+        return Ok(());
+    };
+    let host = git::host(engine, &found.place.project.team_id, &connection).await?;
+    let Some(end) = host.ended_workflow(&repo, &url).await? else { return Ok(()) };
+    let reason = match end {
+        WorkflowEnd::NotStarted => {
+            "GitHub ended the build before it started. Often the free build minutes of the account \
+             are used up. GitHub says why"
+        }
+        WorkflowEnd::Canceled => "The build was canceled at GitHub",
+        WorkflowEnd::Ran => "The build on GitHub ended without sending the image. Its log says why",
+    };
+    // The answer may have come since the first look.
+    let now = deploys::Entity::find_by_id(&row.id).one(db).await?;
+    if !now.is_some_and(|now| is_waiting(&folder, &now)) {
+        return Ok(());
+    }
+    let leave = || std::fs::write(folder.failure(), format!("{reason}: {url}"));
+    let actor = Actor::system("github");
+    answered(&engine.cx, &actor, &folder, &row.id, "deploys.github_failed", leave).await
 }
