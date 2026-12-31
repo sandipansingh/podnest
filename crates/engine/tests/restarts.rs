@@ -78,10 +78,13 @@ async fn wait_for(what: &str, mut done: impl AsyncFnMut() -> bool) {
 
 /// Kills engine while it builds, and starts it again after the job counts as interrupted.
 async fn crash(world: &mut World, deploy_id: &str) {
+    // The last crash left the deploy as building, and a new build waits for the live sites.
+    let tries = world.deploy(deploy_id).await.tries;
     world.work.look().await.unwrap();
     wait_for("the build", async || {
         world.work.look().await.unwrap();
-        world.deploy(deploy_id).await.state == DeployState::Building
+        let deploy = world.deploy(deploy_id).await;
+        deploy.tries > tries && deploy.state == DeployState::Building
     })
     .await;
     sleep(Duration::from_millis(500)).await;
