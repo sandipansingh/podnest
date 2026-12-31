@@ -184,6 +184,14 @@ test('a restore asks first, and names the database, the time and what is lost', 
   expect(changes).toEqual([{ request: 'POST /backups/bkp_1/restore', body: null }])
 })
 
+test('a restore that worked says so', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const restored = { ...backup, restore: { state: 'done', finished_at: at } }
+  await standIn(page, { backups: [restored] })
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText(/^Restored on /)).toBeVisible()
+})
+
 test('a broken backup warns, and can be checked again', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const broken = { ...backup, verify_result: 'A table is missing.' }
