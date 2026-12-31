@@ -1,4 +1,4 @@
-import type { Connection, Repo, SourceSpec } from '../../api/schema'
+import type { Connection, SourceSpec } from '../../api/schema'
 
 /**
  * Where the code is, from what someone wrote or pasted: `owner/name`, or the address of a repo, also
@@ -32,17 +32,12 @@ export function sourceName(source: SourceSpec | null | undefined): string {
   return source.repo ?? 'No code yet'
 }
 
-/** The same for a repo that a connection reads. `repos` is what the connection can see. */
+/** The same for a repo that a connection reads. The server knows those by their name. */
 export function connectedSource(
   written: string,
-  connection: Pick<Connection, 'id' | 'provider'>,
-  repos: Repo[],
+  { id, provider }: Pick<Connection, 'id' | 'provider'>,
 ): SourceSpec {
-  // Only GitHub repos are saved by their name. The other hosts need the whole address.
-  const known = repos.find((repo) => repo.name === written.trim())
   const source =
-    known && connection.provider !== 'github'
-      ? { kind: 'git' as const, repo: known.url }
-      : gitSource(written)
-  return { ...source, connection_id: connection.id }
+    provider === 'github' ? gitSource(written) : { kind: 'git' as const, repo: written.trim() }
+  return { ...source, connection_id: id }
 }
