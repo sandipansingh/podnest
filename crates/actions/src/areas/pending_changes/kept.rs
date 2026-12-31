@@ -3,9 +3,9 @@
 use podnest_core::{OrInternal, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{env_vars, settings},
-    kinds::{SourceKind, VolumeKind},
-    sea_orm::{ActiveValue::Set, sea_query::OnConflict},
+    entities::{env_vars, services, settings},
+    kinds::{DeployState, SourceKind, VolumeKind},
+    sea_orm::{ActiveValue::Set, QuerySelect, TransactionTrait, sea_query::OnConflict},
     values::Json,
 };
 use serde::de::DeserializeOwned;
@@ -24,6 +24,8 @@ use crate::areas::{
 /// ends in the ID of a service goes when the service leaves the bin for good.
 const ASKED: &str = "asked_with:";
 const STORAGE: &str = "storage_of:";
+/// Of each service, besides the live one. More than the versions whose images are kept.
+pub(super) const NOTES_KEPT: u64 = 20;
 
 /// What was saved when a deploy began.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,7 +269,7 @@ pub async fn save_storage(cx: &Cx, deploy: &deploys::Model, storage: Result<Stor
     let saved = async {
         let tx = cx.db.begin_write().await?;
         if let Ok(storage) = &storage {
-            put(cx, &tx, &key, storage).await?;
+            put(cx, &*tx, &key, storage).await?;
         } else {
             let old = settings::Entity::delete_many().filter(settings::Column::Key.eq(&key));
             old.exec(&*tx).await?;
@@ -287,13 +289,44 @@ pub(crate) async fn remember(
     deploy_id: &str,
     env: &DeployEnv,
 ) {
+    let service_id = &found.service.id;
     let kept = async {
-        let asked = Asked::now(cx, &**tx, found, env).await?;
-        put(cx, tx, &key(ASKED, deploy_id, &found.service.id), &asked).await
+        // PostgreSQL ends a transaction at the first error in it. So only this part can be lost.
+        let part = tx.begin().await?;
+        let asked = Asked::now(cx, &part, found, env).await?;
+        forget_old(&part, service_id).await?;
+        put(cx, &part, &key(ASKED, deploy_id, service_id), &asked).await?;
+        part.commit().await.map_err(Error::from)
     };
     if let Err(error) = kept.await {
         tracing::warn!("what {deploy_id} began with is not kept: {error}");
     }
+}
+
+/// A service can have thousands of deploys. An old one that goes live again without its note is
+/// compared like one from before there were notes.
+async fn forget_old(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
+    let over = [DeployState::Failed, DeployState::Canceled];
+    let last = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .filter(deploys::Column::State.is_not_in(over))
+        .order_by_desc(deploys::Column::Number)
+        .limit(NOTES_KEPT)
+        .all(db)
+        .await?;
+    let live = services::Entity::find_by_id(service_id).one(db).await?;
+    let live = live.and_then(|service| service.live_deploy_id);
+    let used: Vec<String> = last.into_iter().map(|deploy| deploy.id).chain(live).collect();
+    for start in [ASKED, STORAGE] {
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.like(format!("{start}%:{service_id}")))
+            .filter(
+                settings::Column::Key.is_not_in(used.iter().map(|id| key(start, id, service_id))),
+            )
+            .exec(db)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn asked(
@@ -328,7 +361,7 @@ async fn get<T: DeserializeOwned>(
     serde_json::from_slice(&bytes).internal().map(Some)
 }
 
-async fn put<T: Serialize>(cx: &Cx, tx: &WriteTx, key: &str, value: &T) -> Result<()> {
+async fn put<T: Serialize>(cx: &Cx, db: &impl ConnectionTrait, key: &str, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec(value).internal()?;
     let sealed = cx.secrets.seal(&bytes, &format!("settings:{key}"))?;
     settings::Entity::insert(settings::ActiveModel {
@@ -340,7 +373,7 @@ async fn put<T: Serialize>(cx: &Cx, tx: &WriteTx, key: &str, value: &T) -> Resul
     .on_conflict(
         OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
     )
-    .exec_without_returning(&**tx)
+    .exec_without_returning(db)
     .await?;
     Ok(())
 }

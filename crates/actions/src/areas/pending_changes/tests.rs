@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use podnest_db::{
     Db,
-    entities::environments,
+    entities::{environments, jobs, settings},
     kinds::{DeployState, ScopeType},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, DbBackend, IntoActiveModel},
     testing::both,
     values::Json,
 };
@@ -508,6 +508,59 @@ async fn nothing_waits_without_a_live_version() {
         let app = CreateService::new(&shop.environment, ServiceKind::App, "New");
         shop.app = shop.go(app).await.0.id;
         assert_eq!(shop.pending().await, AllPending::default());
+    })
+    .await;
+}
+
+#[test]
+fn a_sealed_setting_only_shows_that_it_changed() {
+    let settings = |text: &str| BTreeMap::from([("dockerfile".to_owned(), json!(text))]);
+    let shown = differences(PendingKind::Setting, &settings("sealed-a"), &settings("sealed-b"));
+    let [change] = &shown[..] else { panic!("{shown:?}") };
+    assert_eq!((change.change, change.secret), (PendingChangeKind::Changed, true));
+    assert!(!format!("{shown:?}").contains("sealed-"), "{shown:?}");
+}
+
+#[tokio::test]
+async fn a_deploy_goes_on_if_the_database_refuses_its_note() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let rule = if shop.db.read().get_database_backend() == DbBackend::Postgres {
+            "ALTER TABLE settings ADD CHECK (key NOT LIKE 'asked_with:%') NOT VALID"
+        } else {
+            "CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.key LIKE 'asked_with:%' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        };
+        let tx = shop.db.begin_write().await.unwrap();
+        tx.execute_unprepared(rule).await.unwrap();
+        tx.commit().await.unwrap();
+        let id = shop.begin().await;
+        let row = deploys::Entity::find_by_id(&id).one(shop.db.read()).await.unwrap().unwrap();
+        assert!(kept::asked(&shop.cx, shop.db.read(), &row).await.unwrap().is_none());
+        let jobs = jobs::Entity::find().all(shop.db.read()).await.unwrap();
+        assert!(jobs.iter().any(|job| job.payload.0.to_string().contains(&id)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_notes_of_the_last_versions_stay() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let first = shop.found().await.service.live_deploy_id.unwrap();
+        let mut second = String::new();
+        for number in 0..kept::NOTES_KEPT + 2 {
+            let id = shop.deploy().await;
+            // Somebody went back to the first one each time.
+            shop.make_live(&first).await;
+            if number == 0 {
+                second = id;
+            }
+        }
+        let keys = settings::Entity::find().all(shop.db.read()).await.unwrap();
+        let notes = |id: &str| keys.iter().filter(|row| row.key.contains(id)).count();
+        assert_eq!((notes(&first), notes(&second)), (2, 0));
+        assert!(notes(&shop.app) <= 2 * (kept::NOTES_KEPT as usize + 1));
     })
     .await;
 }

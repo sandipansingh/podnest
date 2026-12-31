@@ -40,6 +40,8 @@ pub use who::By;
 const AT_ONCE: [&str; 1] = ["undo_on_errors"];
 /// Too long to show in a list.
 const LONG: [&str; 1] = ["patch"];
+/// These hold a sealed text, because it can hold passwords. They only show that they changed.
+const SEALED: [&str; 1] = ["dockerfile"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -258,14 +260,15 @@ fn differences(
             (_, None) => PendingChangeKind::Removed,
             _ => PendingChangeKind::Changed,
         };
-        let show = !LONG.contains(&&**name);
+        let secret = kind == PendingKind::Setting && SEALED.contains(&&**name);
+        let show = !secret && !LONG.contains(&&**name);
         changes.push(Pending {
             kind,
             name: name.clone(),
             change,
             before: before.filter(|_| show),
             after: after.filter(|_| show),
-            secret: false,
+            secret,
             by: None,
         });
     }

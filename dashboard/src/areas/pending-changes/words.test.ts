@@ -76,6 +76,8 @@ test('a note says why there is no value', () => {
   expect(noteOf(change({ ...env, before: 'a', after: 'a' }))).toMatch(/build/)
   expect(noteOf(change({ kind: 'volume', before: '/a', after: '/a' }))).toMatch(/text of this file/)
   expect(noteOf(change({ kind: 'volume', before: '/a', after: '/b' }))).toBeUndefined()
+  const dockerfile = change({ name: 'dockerfile', before: null, after: null, secret: true })
+  expect(noteOf(dockerfile)).toMatch(/passwords/)
   expect(noteOf(change({ name: 'patch', before: null, after: null }))).toMatch(/too long/)
 })
 
