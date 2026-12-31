@@ -71,8 +71,12 @@ earlier deploy that worked. The data in the volumes does not go back with it.
 You can stop, start and restart the whole project. Its data stays. Deleting it stops all services,
 and its addresses no longer answer. You can restore it from the bin for a while.
 
+## Backups
+
+The project's **Backups** tab saves its volumes, from version 0.1.5-preview.2. A newer version can
+also back up [one database inside the project](/docs/databases/backups/#a-database-inside-a-compose-project)
+while it runs.
+
 ## Not there yet
 
-- Database backups for a database that runs inside the project. Its volumes can be backed up from
-  version 0.1.5-preview.2, but for data that matters use a [Podnest database](/docs/databases/).
 - Switching a project between a pasted file and Git.

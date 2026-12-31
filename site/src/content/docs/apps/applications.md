@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-An app is a program that Podnest runs and gives an address. It comes from a Git repository, a ready
+An app is a program that Podnest runs. Most have an address, but [some need none](/docs/apps/private-apps/). It comes from a Git repository, a ready
 Docker image, a [Dockerfile that you paste](/docs/guides/dockerfile/#paste-a-dockerfile), or a folder on
 your computer.
 
@@ -18,6 +18,22 @@ your computer.
 5. Visitors move to the new version. The old one finishes its open requests.
 
 If a step fails, the old version stays live. The deploy shows the reason and the build log.
+
+## Changes that are not live yet
+
+Much of what you change counts only from the next deploy. The page of an app or a Compose project then
+says, for example, **3 changes wait for the next deploy**. **Show changes** lists what is live, what
+comes, and who changed it when. **Deploy now** makes them live. If automatic deploys are paused, the
+line says that the changes are not live.
+
+- A secret, or a file that may hold passwords, only shows that it changed.
+- Podnest cannot tell whether a value in a [secret store](/docs/apps/secret-stores/) changed.
+- For a version that was deployed before Podnest had this, only env vars are compared until the next
+  deploy.
+- Without the right to read env vars, you only see how many more changes there are.
+- Databases and one-click services do not show this.
+
+This is newer than version 0.1.5-preview.3.
 
 ## Start, stop and restart
 

@@ -1,11 +1,13 @@
 //! Docker, builds, deploy steps, routing and repair.
 
+mod app_sleep;
 pub mod autoscale;
 pub mod backups;
 pub mod build;
 mod build_servers;
 pub mod buildpacks;
 pub mod ci_runners;
+mod commands;
 pub mod compose;
 pub mod crons;
 pub mod databases;
@@ -17,6 +19,7 @@ pub mod git;
 mod github_builds;
 pub mod gpu;
 pub mod hide;
+pub mod hole_watch;
 pub mod host;
 pub mod inspect;
 pub mod log_export;

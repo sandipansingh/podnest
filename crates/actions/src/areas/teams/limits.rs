@@ -9,7 +9,10 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, environments, jobs, limits, projects, service_servers, services, teams},
+    entities::{
+        command_runs, deploys, environments, jobs, limits, projects, service_servers, services,
+        teams,
+    },
     kinds::{JobState, ScopeType},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -23,6 +26,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::ways_back,
+        commands,
         deploys::{RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
@@ -287,17 +291,24 @@ async fn of_scope(
 }
 
 /// The memory in MB that a service may use, from its settings, and its processor limit if it has
-/// one. All copies that a server can have together count. A Compose project saves the sum of its whole file as `total_memory_mb` and
-/// `total_cpu_milli`, because its `memory_mb` is what each of its services gets.
+/// one. All copies that a server can have together count. A Compose project saves the sum of its whole
+/// file as `total_memory_mb` and `total_cpu_milli`, because its `memory_mb` is what each of its
+/// services gets.
 fn amounts(settings: &Value) -> (i64, Option<i64>) {
     if let Some(total) = settings["total_memory_mb"].as_i64() {
         return (total, settings["total_cpu_milli"].as_i64());
     }
+    times(amounts_of_one(settings), i64::from(area::most_copies(settings)))
+}
+
+/// Of one container of an app.
+fn amounts_of_one(settings: &Value) -> (i64, Option<i64>) {
     let default = AppSettings::default().memory_mb as i64;
-    let copies = i64::from(area::most_copies(settings));
-    let memory = settings["memory_mb"].as_i64().unwrap_or(default);
-    let cpu = settings["cpu_milli"].as_i64();
-    (memory.saturating_mul(copies), cpu.map(|cpu| cpu.saturating_mul(copies)))
+    (settings["memory_mb"].as_i64().unwrap_or(default), settings["cpu_milli"].as_i64())
+}
+
+fn times((memory, cpu): (i64, Option<i64>), times: i64) -> (i64, Option<i64>) {
+    (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
 }
 
 /// Whether new settings let a service use more. Without its own processor limit it may take
@@ -382,6 +393,22 @@ async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<St
     Ok(found)
 }
 
+/// How many commands of each service run in a copy of their own, or are about to.
+async fn open_commands(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for some in services.chunks(500) {
+        let rows = command_runs::Entity::find()
+            .select_only()
+            .column(command_runs::Column::ServiceId)
+            .filter(command_runs::Column::ServiceId.is_in(some.iter().map(|one| &one.id)))
+            .filter(command_runs::Column::State.is_in(commands::OPEN));
+        for id in rows.into_tuple::<String>().all(&**tx).await? {
+            *found.entry(id).or_default() += 1;
+        }
+    }
+    Ok(found)
+}
+
 /// Without a processor limit, there is nothing larger.
 fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
     (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
@@ -415,14 +442,26 @@ async fn hold_all(
         // also when they are changed while it is still built.
         let versions = versions(tx, &services).await?;
         let copies = copies(tx, &services).await?;
+        // The limit of one service is for the app, and a command runs only for a while beside it.
+        let commands = match scope_type {
+            ScopeType::Service => HashMap::new(),
+            _ => open_commands(tx, &services).await?,
+        };
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
             let runs = versions.get(&service.id).into_iter().flatten();
             let runs = runs.chain(version.map(|version| &version.settings.0));
-            let (memory, cpu) = runs.map(amounts).fold(amounts(&service.settings.0), larger);
+            let runs = runs.chain([&service.settings.0]);
+            let most =
+                |of: fn(&Value) -> _| runs.clone().map(of).reduce(larger).unwrap_or_default();
             // Each server may use as much as the first one.
-            let times = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
-            (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
+            let servers = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
+            let (memory, cpu) = times(most(amounts), servers);
+            // A command gets as much as one container of the app.
+            let Some(commands) = commands.get(&service.id) else { return (memory, cpu) };
+            let (more_memory, more_cpu) = times(most(amounts_of_one), *commands);
+            let cpu = cpu.zip(more_cpu).map(|(cpu, more)| cpu.saturating_add(more));
+            (memory.saturating_add(more_memory), cpu)
         });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);

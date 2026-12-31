@@ -16,6 +16,7 @@ use std::{
 };
 
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     autoscale::{Choice, choice, choose},
     backups::is_going_back,
     deploys::is_stopped,
@@ -123,6 +124,7 @@ async fn asking(engine: &Engine) -> Result<Vec<deploys::Model>> {
 async fn is_resting(engine: &Engine, id: &str) -> Result<bool> {
     let db = engine.cx.db.read();
     Ok(is_stopped(db, id).await?
+        || is_asleep(db, id).await?
         || is_going_back(db, id).await?
         || backups::is_restoring(db, id).await?
         || is_moving(db, id).await?)

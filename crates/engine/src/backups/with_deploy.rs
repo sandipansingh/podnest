@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::{GO_BACK, Mark, is_going_back, is_held_back, moment, save_before_deploy, ways_back},
     databases::folders,
     deploys::{DeployEnv, is_stopped, open_env, set_stopped},
@@ -35,7 +36,7 @@ use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source, restore::sentence};
 use crate::{
-    Engine, compose,
+    Engine, commands, compose,
     databases::{self, Databases},
     deploy::{self, BeforeCommand},
     host::Host,
@@ -460,7 +461,9 @@ impl<'a> Way<'a> {
         // Whoever starts containers of the app now ends first, and whoever comes later sees that the
         // app goes back.
         let _held = compose::lock_soon(self.service_id).await?;
-        for state in host.list().await? {
+        let all = host.list().await?;
+        commands::make_way(self.engine, host, self.service_id, &all).await?;
+        for state in all {
             let own = state.labels.get(deploy::SERVICE).is_some_and(|id| id == self.service_id);
             if own && (state.running || state.restarting) {
                 deploy::stop_container(self.engine, host, &state).await?;
@@ -565,7 +568,8 @@ impl<'a> Way<'a> {
 
     async fn start_live(&self, found: &Found) -> Result<()> {
         let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-        if is_stopped(self.engine.cx.db.read(), self.service_id).await? {
+        let db = self.engine.cx.db.read();
+        if is_stopped(db, self.service_id).await? || is_asleep(db, self.service_id).await? {
             return Ok(());
         }
         let held = compose::lock(self.service_id).await;

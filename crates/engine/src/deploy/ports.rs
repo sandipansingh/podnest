@@ -5,6 +5,7 @@
 //! never takes them away from the one that does.
 
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::is_going_back,
     deploys::{RUNNING, deploy_group, is_stopped, switch_group},
     ports::{self, AppPort, PortProtocol, save_problem},
@@ -116,7 +117,7 @@ async fn is_wrong(
     let ports = wanted(engine, found, row).await?;
     let Some(state) = host.state(&row.id).await? else { return Ok(false) };
     let has = state.labels.get(PORTS).map(String::as_str).unwrap_or_default();
-    if has == label(&ports) || is_stopped(db, id).await? {
+    if has == label(&ports) || is_stopped(db, id).await? || is_asleep(db, id).await? {
         return Ok(false);
     }
     // Without this, an app would restart every minute while another program has its port.

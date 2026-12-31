@@ -108,7 +108,9 @@ impl Engine {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
-        let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
+        let sleep = |site: &Site| site.sleep.as_ref().map(|sleep| sleep.service_id.clone());
+        let gated = sites.iter().flat_map(|site| [site.gate.clone(), sleep(site)]);
+        let gated = gated.flatten().collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;

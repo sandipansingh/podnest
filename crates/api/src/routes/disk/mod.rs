@@ -52,7 +52,8 @@ pub struct MeasuredSpace {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VolumeSpace {
     pub id: String,
-    pub name: String,
+    /// Empty for those who may not see the volumes of the app
+    pub name: Option<String>,
     pub bytes: u64,
 }
 
@@ -68,7 +69,9 @@ async fn read(
     Path(id): Path<String>,
 ) -> Answer<DiskSpace> {
     let db = state.cx.db.read();
-    caller.require("usage.read", &Found::find_active(db, &id).await?.target())?;
+    let target = Found::find_active(db, &id).await?.target();
+    caller.require("usage.read", &target)?;
+    let names = caller.access.allows("volumes.read", &target);
     let watched = disk::of(db, &id).await?;
     let last = match watched {
         Some(_) => disk::measured(db, &id).await?.unwrap_or_default(),
@@ -80,7 +83,8 @@ async fn read(
         if row.kind == VolumeKind::Volume
             && let Some(bytes) = last.volumes.get(&row.id)
         {
-            volumes.push(VolumeSpace { id: row.id, name: row.name, bytes: *bytes });
+            let name = names.then_some(row.name);
+            volumes.push(VolumeSpace { id: row.id, name, bytes: *bytes });
         }
     }
     let container_bytes = last.container_bytes;
