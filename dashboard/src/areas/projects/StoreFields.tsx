@@ -125,6 +125,10 @@ function Places({ stores, saved, error }: PlacesProps) {
       <p className="text-muted">
         If the store does not answer, the deploy fails and the running version stays.
       </p>
+      <p className="text-muted">
+        An Admin of the team can read everything that the token of this store can read, by deploying
+        an app that shows it. Use a token that reads only what your apps need.
+      </p>
     </>
   )
 }
