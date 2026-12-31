@@ -46,10 +46,10 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await parts(page).getByRole('link', { name: 'Settings' }).click()
   // A new name counts at once. A new limit restarts the database, so it asks first.
   await page.getByLabel('Name', { exact: true }).fill('Orders')
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible()
   await page.getByLabel('Memory limit in MB').fill('2048')
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   const question = page.getByRole('dialog')
   await expect(question).toContainText('Orders')
   await question.getByRole('button', { name: 'Save and restart' }).click()
