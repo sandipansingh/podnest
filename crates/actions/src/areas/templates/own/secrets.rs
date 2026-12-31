@@ -8,6 +8,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+/// No more of a value is looked at, or a large text could hold up everybody else. A longer one counts
+/// as written out.
+const LONGEST: usize = 500;
+
 /// What a name has in it, in capitals and with `_` for `-` and `.`.
 const NAMES: &[&str] = &[
     "PASSWORD",
@@ -63,15 +67,18 @@ static PAIR: LazyLock<Regex> = LazyLock::new(|| {
 });
 static FLAG: LazyLock<Regex> =
     LazyLock::new(|| regex(r#"(?:^|[\s"'\[,])--?([A-Za-z][A-Za-z0-9_\-]*)["']?[\s,]+["']?"#));
-/// Programs that write a password in a way of their own.
+/// Files that write a password in a way of their own.
 static OWN_WAYS: LazyLock<Regex> = LazyLock::new(|| {
     regex(concat!(
         r#"(?m)(?:^\s*(requirepass|masterauth|password|passwd|secret|psk)[ \t]+["']?"#,
-        r#"|(redis-cli|valkey-cli)\b[^\n]*?\s["']?-a["',\s]+"#,
-        r#"|(mysql|mysqladmin|mysqldump|mariadb|mariadb-admin|mariadb-dump)\b[^\n]*?\s["']?-p"#,
         r#"|<([A-Za-z][A-Za-z0-9_.\-]*)>\s*)"#
     ))
 });
+/// Programs that take a password after a short flag: `-a` for the first two, `-p` for the others.
+static PROGRAM: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(redis-cli|valkey-cli)\b|(?:mysql|mariadb)(?:-?admin|-?dump)?\b"));
+static FLAG_A: LazyLock<Regex> = LazyLock::new(|| regex(r#"\s["']?-a["',\s]+"#));
+static FLAG_P: LazyLock<Regex> = LazyLock::new(|| regex(r#"\s["']?-p"#));
 static ADDRESS: LazyLock<Regex> =
     LazyLock::new(|| regex(r#"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/:@"']*:([^\s/"']+)@"#));
 static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -146,13 +153,23 @@ fn in_line(text: &str) -> Option<String> {
     for found in OWN_WAYS.captures_iter(text) {
         let value = value_at(&text[found.get(0).unwrap().end()..]);
         let name = found.iter().skip(1).flatten().next().unwrap().as_str();
-        let is_tag = found.get(4).is_some();
+        let is_tag = found.get(2).is_some();
         // What follows a tag is its value, unless that is another tag.
         if is_tag && (!is_secret_name(name) || value.is_empty()) {
             continue;
         }
         if !value.starts_with([':', '=']) && is_fixed(name, value) {
             return Some(value_of(name));
+        }
+    }
+    for found in PROGRAM.captures_iter(text) {
+        let rest = start_of(&text[found.get(0).unwrap().end()..]);
+        let line = rest.lines().next().unwrap_or_default();
+        let flag = if found.get(1).is_some() { &FLAG_A } else { &FLAG_P };
+        let Some(flag) = flag.find(line) else { continue };
+        let value = value_at(&line[flag.end()..]);
+        if !value.starts_with([':', '=']) && is_fixed(&found[0], value) {
+            return Some(value_of(&found[0]));
         }
     }
     if ADDRESS.captures_iter(text).any(|found| is_literal(&found[1])) {
@@ -176,12 +193,18 @@ fn in_line(text: &str) -> Option<String> {
     random.then(|| "a long random text, which looks like a key".to_owned())
 }
 
+/// Enough of it, and never less than `LONGEST` if there is more.
+fn start_of(text: &str) -> &str {
+    &text[..text.ceil_char_boundary(LONGEST)]
+}
+
 /// The start of a value, up to where it can end. Enough to see whether anything is there.
 fn value_at(text: &str) -> &str {
     if let Some(quote) = text.chars().next().filter(|c| "\"'`".contains(*c)) {
-        let inner = &text[1..];
+        let inner = start_of(&text[1..]);
         return &inner[..inner.find(quote).unwrap_or(inner.len())];
     }
+    let text = start_of(text);
     let mut inside = false;
     for (at, c) in text.char_indices() {
         match c {
@@ -199,6 +222,13 @@ fn value_at(text: &str) -> &str {
 
 /// Whether a value is written out, and is none of those that a name like this may have.
 fn is_fixed(name: &str, value: &str) -> bool {
+    // More of the file, or the name of a value that is looked at in its own place.
+    let more = value.starts_with(['[', '{', '*']) || ASKS.iter().any(|ask| value.starts_with(ask));
+    value.len() >= LONGEST || !more && is_written_out(name, value)
+}
+
+/// The same for a value that was read, so that all of its signs are a part of it.
+fn is_written_out(name: &str, value: &str) -> bool {
     let value = value.trim();
     let name = name.to_uppercase().replace(['-', '.'], "_");
     let word = |words: &[&str]| name.split('_').any(|part| words.contains(&part));
@@ -206,9 +236,6 @@ fn is_fixed(name: &str, value: &str) -> bool {
     let number = value.parse::<f64>().is_ok()
         || value.trim_end_matches(char::is_alphabetic).parse::<u32>().is_ok();
     let fine = PLAIN.contains(&value.to_lowercase().as_str())
-        || ASKS.iter().any(|start| value.starts_with(start))
-        // More of the file, or the name of a value that is looked at in its own place.
-        || value.starts_with(['[', '{', '*'])
         || number && word(NUMBERS)
         || last(PLACES) && !name.contains("PASS_KEY") && value.starts_with(['/', '.'])
         || last(&["FILE", "PATH", "DIR"]) && !value.contains(char::is_whitespace);
@@ -252,7 +279,7 @@ fn walk(value: &Value) -> Option<String> {
                     Value::Number(number) => number.to_string(),
                     _ => return walk(value),
                 };
-                if is_secret_name(name) && is_fixed(name, &text) {
+                if is_secret_name(name) && is_written_out(name, &text) {
                     return Some(format!("It has a fixed value for {name}"));
                 }
                 walk(value)
@@ -364,6 +391,47 @@ mod tests {
             json!({ "secrets": { "a": { "content": "${A}" }, "b": { "environment": "B" } } }),
         ] {
             assert_eq!(find_in_values(&file), None);
+        }
+    }
+
+    /// One team must not hold up the others: this runs while nothing else can be changed.
+    #[test]
+    fn a_large_text_is_read_in_one_go() {
+        for part in [
+            "x_KEY=$(",
+            "x_KEY=${A}",
+            "\"x_KEY=[",
+            "--x_KEY $(",
+            "<x_KEY>[",
+            "mysql <a>",
+            "redis-cli ${A:-b}",
+            "a://b:${A}@",
+            "${A:-$B",
+            "-----BEGIN ",
+        ] {
+            let text = part.repeat((512 << 10) / part.len());
+            let start = std::time::Instant::now();
+            find_in(&text);
+            find_in_values(&json!({ "a": text }));
+            // An optimised build is far faster than this one.
+            assert!(start.elapsed().as_secs() < 10, "{part}: {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_value_too_long_to_look_at_is_refused() {
+        let long = "${A}".repeat(200);
+        assert!(find_in(&format!("DB_PASSWORD: {long}")).is_some());
+        assert!(find_in(&format!("DB_PASSWORD: \"{long}\"")).is_some());
+        assert!(find_in(&format!("NAME: {long}")).is_none());
+    }
+
+    /// Nothing more follows a value that was read, so these signs are a part of it.
+    #[test]
+    fn a_read_value_can_start_with_any_sign() {
+        for value in ["*hunter2", "[hunter2", "{hunter2", "$(hunter2"] {
+            let file = json!({ "environment": { "DB_PASSWORD": value } });
+            assert!(find_in_values(&file).is_some(), "{value}");
         }
     }
 }

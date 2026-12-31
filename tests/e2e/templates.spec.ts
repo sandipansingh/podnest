@@ -192,6 +192,33 @@ test('an update that breaks says why, and that the old version runs', async ({ p
   await expect(page.getByRole('button', { name: 'Update to 2.0' })).toBeVisible()
 })
 
+test('an update to a version of the team says what it runs', async ({ page, podnest }) => {
+  const { service } = await installed(page, await start(page, podnest))
+  service.settings = { template: 'otpl_1' }
+  await page.route(/\/api\/v1\/templates\/otpl_1$/, (route) =>
+    route.fulfill({ json: { ...details, slug: 'otpl_1', team_id: 'team_1' } }),
+  )
+  const sent: string[] = []
+  await page.route(/\/api\/v1\/services\/svc_1\/update(\?|$)/, (route) => {
+    const { search } = new URL(route.request().url())
+    sent.push(search)
+    const after = { images: { app: 'example/blog:2' }, open_ports: true }
+    const json = search
+      ? { plan_id: 'plan_1', change: { before: {}, after, warnings: [] } }
+      : { id: 'svc_1', audit_event_id: 'evt_2' }
+    return route.fulfill({ json })
+  })
+  await page.goto(`${podnest.url}/templates/installed/svc_1`)
+  await page.getByRole('button', { name: 'Update to 2.0' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question.getByText('app: example/blog:2')).toBeVisible()
+  await expect(question.getByText(/opens ports on the server/)).toBeVisible()
+  expect(sent).toEqual(['?plan=true'])
+  await question.getByRole('button', { name: 'Update to 2.0' }).click()
+  await expect(question).toHaveCount(0)
+  expect(sent).toEqual(['?plan=true', ''])
+})
+
 test('an installation that did not work can be tried again', async ({ page, podnest }) => {
   const { service, deploys } = await installed(page, await start(page, podnest))
   Object.assign(service, { live_deploy_id: null, version: null })

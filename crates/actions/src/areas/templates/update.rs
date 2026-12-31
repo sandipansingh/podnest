@@ -18,7 +18,7 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::find,
-    install::{count, is_busy, new_seed, start},
+    install::{OPENS_PORTS, count, is_busy, new_seed, start},
     own,
     stack::{Filled, Own, fill, is_secret, newest},
 };
@@ -118,7 +118,7 @@ impl Action for UpdateTemplateService {
         {
             return Err(Error::conflict("It is still being installed or updated."));
         }
-        let there: BTreeSet<_> =
+        let there: BTreeSet<String> =
             rows(tx, &self.id).await?.into_iter().map(|row| row.name).collect();
         let missing: Vec<_> = template
             .variables
@@ -141,6 +141,20 @@ impl Action for UpdateTemplateService {
         after["version"] = json!(template.version);
         after.as_object_mut().unwrap().remove("live_deploy_id");
         let mut warnings = Vec::new();
+        // Podnest tested what is in its list. This can run anything, as an install of it can.
+        if template.is_own() {
+            // Env vars that a person added or changed win over the template.
+            let mut own = TemplateSettings::of(&found.service)?.own;
+            own.extend(
+                there.into_iter().filter(|n| !template.variables.iter().any(|v| v.name == *n)),
+            );
+            let open_ports = template.needs.iter().any(|need| need == "ports");
+            after["images"] = json!(own::images(&template, &own));
+            after["open_ports"] = json!(open_ports);
+            if open_ports {
+                warnings.push(OPENS_PORTS.to_owned());
+            }
+        }
         if found.service.live_deploy_id.is_some() {
             warnings.push(
                 "It is offline while its data is copied and the new version starts. If the new \
@@ -216,18 +230,29 @@ impl Action for UpdateTemplateService {
         }
 
         for (name, value) in &stack.env {
+            let variable = template.variables.iter().find(|v| v.name == *name);
             match rows.remove(name) {
-                Some(_) if now.get(name) == Some(value) => {}
                 Some(row) => {
+                    // The new version can put a password where there was none. A value that a person
+                    // chose stays as visible as they made it.
+                    let secret = row.secret
+                        || !settings.own.contains(name)
+                            && variable.is_some_and(|variable| is_secret(&template, variable));
+                    let same = now.get(name) == Some(value);
+                    if same && secret == row.secret {
+                        continue;
+                    }
                     let sealed = cx.secrets.seal(value.expose().as_bytes(), &place(&row.id))?;
                     let mut row = row.into_active_model();
-                    row.value_sealed = Set(sealed.into());
+                    if !same {
+                        row.value_sealed = Set(sealed.into());
+                    }
+                    row.secret = Set(secret);
                     row.update(&**tx).await?;
                 }
                 None => {
                     let scope = ScopeType::Service;
                     let mut new = CreateEnvVar::new(scope, &self.id, name, value.clone());
-                    let variable = template.variables.iter().find(|v| v.name == *name);
                     new.secret = variable.is_none_or(|variable| is_secret(&template, variable));
                     new.apply(cx, tx).await?;
                 }

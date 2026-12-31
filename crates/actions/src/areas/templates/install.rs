@@ -115,6 +115,8 @@ impl InstallTemplate {
     }
 }
 
+pub(super) const OPENS_PORTS: &str = "It opens ports on the server that anyone can reach.";
+
 register_action!(InstallTemplate);
 
 #[async_trait]
@@ -167,7 +169,7 @@ impl Action for InstallTemplate {
         let images = stack.check()?.images;
         let mut warnings = Vec::new();
         if stack.open_ports {
-            warnings.push("It opens ports on the server that anyone can reach.".to_owned());
+            warnings.push(OPENS_PORTS.to_owned());
         }
         let after = json!({
             "name": clean_name(&self.name)?,

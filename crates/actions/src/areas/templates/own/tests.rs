@@ -284,6 +284,57 @@ async fn a_change_is_a_new_version_that_people_choose_to_take() {
     .await;
 }
 
+/// An address that holds a password from now on is hidden from now on.
+#[tokio::test]
+async fn an_update_hides_what_became_secret() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, admin) = (&shop.cx, &shop.team.admin);
+        let (id, _) = shop.save(blog()).await;
+        let service = done(run(cx, admin, shop.install(&id)).await).0.id;
+        shop.goes_live("1").await;
+        let is_secret = async || {
+            let row = env_vars::Entity::find().filter(env_vars::Column::Name.eq("DB"));
+            row.one(cx.db.read()).await.unwrap().unwrap().secret
+        };
+        assert!(!is_secret().await);
+        for (version, value) in [("2", "mysql://app:${DB_PASSWORD}@db/app"), ("3", "ghost")] {
+            let mut content = blog();
+            content.variables[3].value = Some(value.into());
+            done(run(cx, admin, ChangeTeamTemplate { id: id.clone(), content }).await);
+            done(run(cx, admin, shop.update(&service)).await);
+            // It never becomes visible again by itself.
+            assert!(is_secret().await, "{version}");
+            shop.goes_live(version).await;
+        }
+    })
+    .await;
+}
+
+/// Whoever presses Update, or says yes to an AI, sees what will run.
+#[tokio::test]
+async fn the_plan_of_an_update_shows_what_it_brings() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, admin) = (&shop.cx, &shop.team.admin);
+        let (id, _) = shop.save(blog()).await;
+        let service = done(run(cx, admin, shop.install(&id)).await).0.id;
+        shop.goes_live("1").await;
+        let mut content = blog();
+        content.open_ports = true;
+        content.compose = COMPOSE
+            .replace("ghost:6", "ghost:${VERSION:-7}")
+            .replace("mysql:8", "${DB}:${DB_PASSWORD}");
+        done(run(cx, admin, ChangeTeamTemplate { id, content }).await);
+        let plan = preview(cx, admin, shop.update(&service)).await.unwrap();
+        // A value that is not in the template goes by its name.
+        let images = json!({ "web": "ghost:7", "db": "ghost:${DB_PASSWORD}" });
+        assert_eq!((&plan.after["images"], &plan.after["open_ports"]), (&images, &json!(true)));
+        assert!(plan.warnings.iter().any(|text| text.contains("opens ports")));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn it_stays_in_its_team() {
     both(|db| async move {

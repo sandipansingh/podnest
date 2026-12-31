@@ -27,12 +27,13 @@ use utoipa::ToSchema;
 
 use super::{
     Definition, File, Make, Origin, Values, Variable, WebPort,
+    install::OPENS_PORTS,
     stack::{Filled, Own, fill},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::{Project, Web},
+        compose::{Project, Web, fill as fill_text},
         deploys::{Hidden, open_env, scopes},
         env_vars::{CreateEnvVar, open},
         services::Found,
@@ -367,7 +368,7 @@ impl TeamTemplateContent {
                 .push("It gets no web address. Add a page if visitors should open it.".to_owned());
         }
         if new.open_ports {
-            warnings.push("It opens ports on the server that anyone can reach.".to_owned());
+            warnings.push(OPENS_PORTS.to_owned());
         }
         for variable in &new.variables {
             let service = variable.service.as_deref().filter(|name| !name.is_empty());
@@ -494,6 +495,28 @@ impl TeamTemplateContent {
         }
         Ok(())
     }
+}
+
+/// The images of a template by service, as its next version would use them. What the template does
+/// not know goes by its name, such as `ghost:${VERSION}`.
+pub(super) fn images(template: &Definition, own: &BTreeSet<String>) -> BTreeMap<String, String> {
+    let options = serde_saphyr::options! { with_snippet: false };
+    let file = serde_saphyr::from_str_with_options::<Value>(&template.compose, options);
+    let file = file.unwrap_or_default();
+    let env = |name: &str| {
+        let variable = template.variables.iter().find(|one| one.name == name);
+        let known = variable.filter(|one| one.make.is_none() && !own.contains(name));
+        match known.and_then(|one| one.value.clone()) {
+            Some(value) => Some(value),
+            None if variable.is_some() || own.contains(name) => Some(format!("${{{name}}}")),
+            None => None,
+        }
+    };
+    let services = file["services"].as_object().into_iter().flatten();
+    services
+        .filter_map(|(name, service)| Some((name.clone(), service["image"].as_str()?)))
+        .map(|(name, image)| (name, fill_text(image, &env).unwrap_or_else(|_| image.to_owned())))
+        .collect()
 }
 
 struct Shown {

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { allows } from '../../api/access'
 import { api, client } from '../../api/client'
@@ -41,6 +41,18 @@ export function useTeamsForTemplates() {
     .filter(([team_id]) => allows(roles, 'services.update', { team_id }))
     .map(([id, name]) => ({ id, name }))
 }
+
+/** Asks what the next version of a service made from a team's own template brings. */
+export const useUpdatePlan = (id: string) =>
+  useMutation({
+    mutationFn: async () => {
+      const { data } = await client.POST('/services/{id}/update', {
+        params: { path: { id }, query: { plan: true } },
+      })
+      if (!data || !('change' in data)) throw new Error('Podnest did not say what it brings.')
+      return data.change.after as { images: Record<string, string>; open_ports: boolean }
+    },
+  })
 
 const isRunning = ({ state }: Deploy) =>
   ['queued', 'building', 'starting', 'checking'].includes(state)
