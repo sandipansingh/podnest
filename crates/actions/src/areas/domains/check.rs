@@ -20,6 +20,11 @@ pub struct Check {
     /// What the DNS of the domain has to say, such as `A shop.com 203.0.113.7`. Empty if Podnest
     /// does not know the public address of the server.
     pub record: Option<String>,
+    /// The record that shows whose the name is, such as `TXT _podnest.shop.com podnest-team=1f…`.
+    /// Empty if it is there or not needed.
+    pub proof: Option<String>,
+    /// Since when that record is missing, in milliseconds.
+    pub unproven_since: Option<i64>,
     /// What is wrong and what helps, for the person.
     pub problem: Option<String>,
     /// Whether there is a certificate for it, or none is needed.

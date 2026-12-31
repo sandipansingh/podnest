@@ -79,7 +79,8 @@ async fn one_name_has_one_owner() {
         let (shop, blog) = (app(&cx, &team, "shop").await, app(&cx, &team, "blog").await);
         let other = Team::add(&cx, "other").await;
         let theirs = app(&cx, &other, "theirs").await;
-        act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        activate(&db, &id).await;
 
         let again = |service: &str| CreateDomain::new(service, "SHOP.com");
         let said = run(&cx, &team.owner, again(&shop)).await.unwrap_err().public_message();
@@ -94,6 +95,29 @@ async fn one_name_has_one_owner() {
         let said = run(&cx, &team.owner, again(&blog)).await.unwrap_err().public_message();
         assert!(said.contains("bin"), "{said}");
         assert_eq!(rows(&db).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_name_that_only_waits_does_not_stand_in_the_way_of_another_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        assert!(!needs_proof(db.read()).await.unwrap(), "there is nobody else");
+        let other = Team::add(&cx, "other").await;
+        assert!(needs_proof(db.read()).await.unwrap());
+        let (shop, theirs) = (app(&cx, &team, "shop").await, app(&cx, &other, "theirs").await);
+        act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await;
+        act(&cx, &other.owner, CreateDomain::new(&theirs, "shop.com")).await;
+        let both = rows(&db).await;
+        assert_eq!(both.len(), 2);
+        // Only one of them can get the visitors.
+        activate(&db, &both[0].id).await;
+        let tx = db.begin_write().await.unwrap();
+        let mut second = both[1].clone().into_active_model();
+        second.status = Set(ACTIVE.to_owned());
+        assert!(second.update(&*tx).await.is_err());
+        assert_ne!(proof_value(&team.id), proof_value(&other.id));
     })
     .await;
 }

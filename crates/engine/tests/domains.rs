@@ -7,20 +7,38 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use hickory_resolver::proto::{
     op::{Message, ResponseCode},
     rr::{Name, RData, Record, RecordType, rdata},
 };
-use podnest_actions::areas::domains::{
-    ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks,
+use podnest_actions::{
+    Actor, Outcome,
+    areas::{
+        domains::{
+            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
+            proof_value, save,
+        },
+        projects::CreateProject,
+    },
+    run as run_action,
+    testing::Team,
 };
-use podnest_db::{entities::domains, sea_orm::EntityTrait};
+use podnest_db::{
+    entities::{domains, environments, services},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+};
 use podnest_engine::domains::{Dns, Outside, Silent, look};
-use tokio::{net::UdpSocket, time::sleep};
-use world::{World, run};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
+    net::{TcpListener, TcpStream, UdpSocket},
+    time::sleep,
+};
+use world::{App, World, run};
 
 /// The public address of the server in these tests. Nobody can reach it.
 const SERVER: &str = "203.0.113.7";
@@ -64,6 +82,11 @@ impl Names {
         self.set(name, RecordType::AAAA, all.iter().filter_map(six).collect());
     }
 
+    fn text(&self, name: &str, text: &str) {
+        let data = RData::TXT(rdata::TXT::try_new([text.as_bytes()].into_iter()).unwrap());
+        self.set(name, RecordType::TXT, vec![data]);
+    }
+
     fn answer(&self, question: &[u8]) -> Option<Vec<u8>> {
         let question = Message::from_vec(question).ok()?;
         let query = question.queries.first()?.clone();
@@ -99,10 +122,30 @@ async fn world() -> (World, Names) {
     let (names, address) = Names::start().await;
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
-    let port = world.caddy(80).port();
-    world.see(Outside { dns: Dns::only(address), port, anywhere: true });
+    let (port, secure_port) = (world.caddy(80).port(), world.caddy(443).port());
+    world.see(Outside { dns: Dns::only(address), port, secure_port, anywhere: true });
     world.engine.apply_routes("srv_local").await.unwrap();
     (world, names)
+}
+
+/// Gives the app to a new team, and returns the team's ID.
+async fn give_away(world: &World, app: &App<'_>) -> String {
+    let other = Team::add(&world.cx, "other").await;
+    let project = CreateProject::new(&other.id, "theirs");
+    let Outcome::Done { value, .. } = run_action(&world.cx, &other.owner, project).await.unwrap()
+    else {
+        panic!("it waits for approval");
+    };
+    let db = world.cx.db.read();
+    let place = environments::Entity::find().filter(environments::Column::ProjectId.eq(value.id));
+    let place = place.one(db).await.unwrap().unwrap();
+    let service = services::Entity::find_by_id(&app.id).one(db).await.unwrap().unwrap();
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let mut service = service.into_active_model();
+    service.environment_id = Set(place.id);
+    service.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    other.id
 }
 
 async fn row(world: &World, id: &str) -> (String, Check) {
@@ -133,7 +176,7 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
         let (status, check) = row(&world, &id).await;
         assert_eq!(status, WAITING);
         let problem = check.problem.unwrap();
-        assert!(problem.contains("127.0.0.99") && problem.contains(SERVER), "{problem}");
+        assert!(problem.contains("private address"), "{problem}");
 
         // Through a proxy or another address of the same server.
         names.leads("shop.test", &["127.0.0.1"]);
@@ -160,6 +203,170 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
         world.act(DeleteDomain { id }).await;
         world.finish().await;
         assert_ne!(world.visit("shop.test", "/").await.map_or(404, |answer| answer.0), 200);
+    });
+}
+
+#[test]
+fn a_name_belongs_to_the_team_that_proves_it() {
+    run(async {
+        let (world, names) = world().await;
+        let (squatter, owner) = (world.app("squatter").await, world.app("shop").await);
+        let team = give_away(&world, &owner).await;
+        let add = async |app: &App<'_>, host: &str| {
+            let action = CreateDomain::new(&app.id, host);
+            match run_action(&world.cx, &Actor::system("test"), action).await.unwrap() {
+                Outcome::Done { value, .. } => value.id,
+                Outcome::Waiting { .. } => panic!("it waits for approval"),
+            }
+        };
+        let first = add(&squatter, "shop.test").await;
+        let second = add(&owner, "shop.test").await;
+        names.leads("shop.test", &[SERVER]);
+        look(&world.engine, None).await.unwrap();
+        for (id, team) in [(&first, &world.team.id), (&second, &team)] {
+            let (status, check) = row(&world, id).await;
+            assert_eq!(status, WAITING, "it leads here, but that does not say whose it is");
+            let record = format!("TXT _podnest.shop.test {}", proof_value(team));
+            assert_eq!(check.proof.as_deref(), Some(&*record));
+            assert!(check.problem.unwrap().contains(&proof_value(team)));
+        }
+
+        names.text("_podnest.shop.test", &proof_value(&team));
+        for app in [&squatter, &owner, &squatter] {
+            look(&world.engine, Some(&app.id)).await.unwrap();
+        }
+        assert_eq!(row(&world, &first).await.0, WAITING);
+        let (status, check) = row(&world, &second).await;
+        assert_eq!((&*status, check.proof, check.unproven_since), (ACTIVE, None, None));
+
+        // The names below are the owner's too, and nobody else's.
+        for name in ["admin.shop.test", "a.b.shop.test"] {
+            names.leads(name, &[SERVER]);
+            let (theirs, ours) = (add(&squatter, name).await, add(&owner, name).await);
+            for app in [&squatter, &owner] {
+                look(&world.engine, Some(&app.id)).await.unwrap();
+            }
+            assert_eq!(row(&world, &theirs).await.0, WAITING, "{name}");
+            assert_eq!(row(&world, &ours).await.0, ACTIVE, "{name}");
+        }
+
+        // Whoever comes later with a proof does not take it away.
+        names.text("_podnest.shop.test", &proof_value(&world.team.id));
+        look(&world.engine, Some(&squatter.id)).await.unwrap();
+        let (status, check) = row(&world, &first).await;
+        assert_eq!(status, WAITING);
+        assert!(check.problem.unwrap().contains("Another team"));
+        assert_eq!(row(&world, &second).await.0, ACTIVE);
+    });
+}
+
+#[test]
+fn a_name_without_proof_goes_away_after_some_days() {
+    run(async {
+        let (world, _names) = world().await;
+        let (app, other) = (world.app("shop").await, world.app("other").await);
+        give_away(&world, &other).await;
+        let old = world.act(CreateDomain::new(&app.id, "old.test")).await.id;
+        let new = world.act(CreateDomain::new(&app.id, "new.test")).await.id;
+        look(&world.engine, None).await.unwrap();
+        let mut check = row(&world, &old).await.1;
+        let day = 24 * 60 * 60 * 1000;
+        check.unproven_since = Some(world.cx.clock.now_ms() - PROOF_DAYS * day - 1);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        save(&tx, &old, &check).await.unwrap();
+        tx.commit().await.unwrap();
+
+        look(&world.engine, None).await.unwrap();
+        let db = world.cx.db.read();
+        let left = domains::Entity::find().all(db).await.unwrap();
+        assert_eq!(left.iter().map(|row| &row.id).collect::<Vec<_>>(), [&new]);
+    });
+}
+
+/// Takes connections at this address, and does nothing else.
+async fn never_answers(address: SocketAddr) {
+    let listener = TcpListener::bind(address).await.unwrap();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok(one) = listener.accept().await {
+            open.push(one);
+        }
+    });
+}
+
+#[test]
+fn a_name_with_many_slow_addresses_holds_up_nobody() {
+    run(async {
+        let (world, names) = world().await;
+        let (slow, quick) = (world.app("slow").await, world.app("quick").await);
+        let port = world.engine.outside.port;
+        let all: Vec<String> = (10..18).map(|last| format!("127.0.0.{last}")).collect();
+        for ip in &all {
+            never_answers(SocketAddr::new(ip.parse().unwrap(), port)).await;
+        }
+        names.leads("slow.test", &all.iter().map(|ip| &**ip).collect::<Vec<_>>());
+        names.leads("quick.test", &[SERVER]);
+        let far: Vec<String> = (1..13).map(|last| format!("192.0.2.{last}")).collect();
+        names.leads("many.test", &far.iter().map(|ip| &**ip).collect::<Vec<_>>());
+        let slow = world.act(CreateDomain::new(&slow.id, "slow.test")).await.id;
+        let many = world.act(CreateDomain::new(&quick.id, "many.test")).await.id;
+        let quick = world.act(CreateDomain::new(&quick.id, "quick.test")).await.id;
+
+        let start = Instant::now();
+        let engine = world.engine.clone();
+        let all = tokio::spawn(async move { look(&engine, None).await });
+        while row(&world, &quick).await.0 != ACTIVE {
+            assert!(start.elapsed() < Duration::from_secs(4), "it waits for the slow one");
+            sleep(Duration::from_millis(50)).await;
+        }
+        all.await.unwrap().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+        assert_eq!(row(&world, &slow).await.0, WAITING);
+        assert!(row(&world, &many).await.1.problem.unwrap().contains("12 addresses"));
+    });
+}
+
+#[test]
+fn a_proxy_that_always_uses_https_is_followed() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        app.domain("shop.test").await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_eq!(world.visit("shop.test", "/").await.unwrap().0, 200);
+
+        // Port 80 leads every visitor to HTTPS, and HTTPS goes on to Caddy.
+        let outside = &world.engine.outside;
+        let proxy: IpAddr = "127.0.0.20".parse().unwrap();
+        let plain = TcpListener::bind(SocketAddr::new(proxy, outside.port)).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut visitor, _)) = plain.accept().await {
+                let mut question = [0; 1024];
+                let _ = visitor.read(&mut question).await;
+                let answer = "HTTP/1.1 301 Moved Permanently\r\n\
+                              Location: https://shop.test/.well-known/podnest\r\n\
+                              Connection: close\r\n\r\n";
+                visitor.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let secure = TcpListener::bind(SocketAddr::new(proxy, outside.secure_port)).await.unwrap();
+        let caddy = world.caddy(443);
+        tokio::spawn(async move {
+            while let Ok((mut visitor, _)) = secure.accept().await {
+                let mut there = TcpStream::connect(caddy).await.unwrap();
+                tokio::spawn(async move {
+                    copy_bidirectional(&mut visitor, &mut there).await.ok();
+                });
+            }
+        });
+
+        names.leads("shop.test", &["127.0.0.20"]);
+        look(&world.engine, None).await.unwrap();
+        let db = world.cx.db.read();
+        let id = domains::Entity::find().one(db).await.unwrap().unwrap().id;
+        assert_eq!(row(&world, &id).await.1.problem, None);
     });
 }
 

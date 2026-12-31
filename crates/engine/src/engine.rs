@@ -60,7 +60,7 @@ impl Engine {
     }
 
     pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config)))
+        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config, server_id)))
     }
 
     /// Makes Caddy send visitors where the database says.
