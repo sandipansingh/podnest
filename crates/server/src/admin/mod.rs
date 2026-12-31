@@ -47,7 +47,7 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
 async fn tunnel_off(config: &Config, cx: &Cx) -> Result<()> {
     change(cx, SwitchTunnelOff { server_id: LOCAL_SERVER.to_owned() }).await?;
     println!(
-        "The tunnel is switched off. Within a minute, visitors can reach this server directly."
+        "The tunnel is switched off. Usually within a minute, visitors can reach this server directly."
     );
     if let Some(domain) = &config.dashboard_domain {
         println!(
