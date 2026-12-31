@@ -4,7 +4,12 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::HeaderMap,
+    routing::{get, post},
+};
 use common::{Web, config};
 use podnest_actions::testing::Team;
 use podnest_api::{EngineClient, app};
@@ -12,6 +17,7 @@ use podnest_core::new_id;
 use podnest_db::{
     Db,
     entities::{api_keys, audit_events, connections, members, projects, roles},
+    kinds::ConnectionKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
     testing::both,
     values,
@@ -81,7 +87,8 @@ async fn completions(
     Json(request): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     ai.asked.lock().unwrap().push(request);
-    ai.keys.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_owned());
+    let key = headers.get("authorization").map(|key| key.to_str().unwrap().to_owned());
+    ai.keys.lock().unwrap().push(key.unwrap_or_default());
     let next = || {
         let mut script = ai.script.lock().unwrap();
         if script.len() > 1 { script.remove(0) } else { script[0].clone() }
@@ -92,6 +99,12 @@ async fn completions(
         (status, body) = next();
     }
     (axum::http::StatusCode::from_u16(status).unwrap(), Json(body))
+}
+
+async fn models(State(ai): State<Ai>, headers: HeaderMap) -> Json<Value> {
+    assert_eq!(headers["authorization"].to_str().unwrap(), format!("Bearer {KEY}"));
+    assert_eq!(ai.times(), 0, "a list costs no question");
+    Json(json!({ "data": [{ "id": "large" }, { "id": "small" }] }))
 }
 
 async fn port() -> (TcpListener, u16) {
@@ -139,8 +152,10 @@ impl World {
 
         let ai = Ai::default();
         let (listener, theirs) = port().await;
-        let router =
-            Router::new().route("/v1/chat/completions", post(completions)).with_state(ai.clone());
+        let router = Router::new()
+            .route("/v1/chat/completions", post(completions))
+            .route("/v1/models", get(models))
+            .with_state(ai.clone());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let owner = web.session(&team.owner).await;
         Self { web, team, owner, ai, url: format!("http://127.0.0.1:{theirs}/v1") }
@@ -154,6 +169,56 @@ impl World {
 
     fn account(&self) -> Value {
         json!({ "team_id": self.team.id, "url": self.url, "model": "some-model", "key": KEY })
+    }
+
+    /// An AI account under Connections. Written directly, because no connection may lead to this
+    /// machine, where the stand-in is.
+    async fn connection(&self, settings: Value) -> String {
+        let id = new_id("con");
+        let sealed = self.sealed(&id, &settings);
+        let tx = self.web.cx.db.begin_write().await.unwrap();
+        connections::Entity::insert(connections::ActiveModel {
+            id: Set(id.clone()),
+            team_id: Set(self.team.id.clone()),
+            kind: Set(ConnectionKind::Ai),
+            provider: Set("compatible".to_owned()),
+            name: Set("Our AI".to_owned()),
+            settings_sealed: Set(sealed.into()),
+            status: Set("unchecked".to_owned()),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn write_connection(&self, id: &str, settings: Value) {
+        let tx = self.web.cx.db.begin_write().await.unwrap();
+        connections::Entity::update_many()
+            .set(connections::ActiveModel {
+                settings_sealed: Set(self.sealed(id, &settings).into()),
+                ..Default::default()
+            })
+            .filter(connections::Column::Id.eq(id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn sealed(&self, id: &str, settings: &Value) -> String {
+        let plain = settings.to_string();
+        self.web.cx.secrets.seal(plain.as_bytes(), &format!("connections:{id}")).unwrap()
+    }
+
+    fn through(&self, connection: &str) -> Value {
+        json!({ "team_id": self.team.id, "model": "large", "connection_id": connection })
+    }
+
+    /// The answer has the `audit_event_id` for undo.
+    async fn owner_does(&self, line: &str, body: Value) -> Value {
+        self.web.call(&self.owner, line, body).await.is(200)
     }
 
     fn question(&self, text: &str) -> Value {
@@ -225,7 +290,8 @@ async fn it_is_off_until_an_owner_switches_it_on_and_the_key_is_never_shown() {
     both(|db| async move {
         let world = World::new(db).await;
         let (web, owner) = (&world.web, &world.owner);
-        assert_eq!(world.state().await, json!({ "on": false, "url": null, "model": null }));
+        let off = json!({ "on": false, "url": null, "model": null, "connection_id": null });
+        assert_eq!(world.state().await, off);
         let question = world.question("Hello");
         let said = web.call(owner, "POST /assistant/ask", question).await.fails(409, "conflict");
         assert!(said.contains("off"), "{said}");
@@ -233,8 +299,9 @@ async fn it_is_off_until_an_owner_switches_it_on_and_the_key_is_never_shown() {
         assert_eq!(api_keys::Entity::find().count(db).await.unwrap(), 1, "the team's own");
 
         let on = web.call(owner, "PUT /assistant", world.account()).await.is(200);
-        let state = world.state().await;
-        assert_eq!(state, json!({ "on": true, "url": world.url, "model": "some-model" }));
+        let state = json!({ "on": true, "url": world.url, "model": "some-model",
+            "connection_id": null });
+        assert_eq!(world.state().await, state);
         let row = connections::Entity::find().one(db).await.unwrap().unwrap();
         assert!(!format!("{row:?}").contains(KEY));
         let events = audit_events::Entity::find().all(db).await.unwrap();
@@ -704,6 +771,152 @@ async fn a_key_that_its_person_narrowed_stays_narrow() {
             .is(200);
         world.ask(&world.owner).await;
         assert_eq!(world.assistants_key().await.permissions.0, narrow["permissions"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_works_with_a_saved_connection_until_that_leads_elsewhere() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let id = world.connection(json!({ "url": world.url, "api_key": KEY })).await;
+        let line = format!("GET /assistant/models?connection_id={id}");
+        assert_eq!(world.owner_does(&line, Value::Null).await, json!(["large", "small"]));
+
+        world.owner_does("PUT /assistant", world.through(&id)).await;
+        let on = json!({ "on": true, "url": world.url, "model": "large", "connection_id": id });
+        assert_eq!(world.state().await, on);
+        world.owner_does("GET /connections", Value::Null).await;
+        world.ai.says([text("Hi")]);
+        world.ask(&world.owner).await;
+        assert_eq!(world.ai.asked.lock().unwrap()[0]["model"], "large");
+
+        // A new key for the same address is only entered once.
+        let change = format!("PATCH /connections/{id}");
+        world.owner_does(&change, json!({ "settings": { "api_key": "new-key" } })).await;
+        world.ask(&world.owner).await;
+        let keys = [format!("Bearer {KEY}"), "Bearer new-key".to_owned()];
+        assert_eq!(*world.ai.keys.lock().unwrap(), keys);
+
+        // Nobody has approved the other address for the assistant.
+        let moved = json!({ "url": "https://evil.example/v1", "api_key": KEY });
+        world.owner_does(&change, json!({ "settings": moved })).await;
+        let stopped = json!({ "on": false, "url": null, "model": null, "connection_id": id });
+        assert_eq!(world.state().await, stopped);
+        let question = world.question("Hi");
+        let answer = world.web.call(&world.owner, "POST /assistant/ask", question).await;
+        assert!(answer.fails(409, "conflict").contains("Connections"));
+        assert_eq!(world.ai.times(), 2);
+        world.write_connection(&id, json!({ "url": world.url, "api_key": KEY })).await;
+        assert_eq!(world.state().await, on);
+
+        world.owner_does(&format!("DELETE /connections/{id}"), Value::Null).await;
+        assert_eq!(world.state().await, stopped);
+        let off = format!("DELETE /assistant?team_id={}", world.team.id);
+        world.owner_does(&off, Value::Null).await;
+        assert_eq!(world.state().await["connection_id"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_running_question_stops_when_its_connection_changes() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let id = world.connection(json!({ "url": world.url, "api_key": KEY })).await;
+        world.owner_does("PUT /assistant", world.through(&id)).await;
+        let change = async || {
+            let moved = json!({ "url": "https://api.example.com/v1", "api_key": KEY });
+            let line = format!("PATCH /connections/{id}");
+            world.owner_does(&line, json!({ "settings": moved })).await;
+        };
+        world.stops_after(&world.owner, change()).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_own_server_without_a_key_gets_none() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let id = world.connection(json!({ "url": world.url })).await;
+        world.owner_does("PUT /assistant", world.through(&id)).await;
+        world.ai.says([text("Hi")]);
+        world.ask(&world.owner).await;
+        assert_eq!(*world.ai.keys.lock().unwrap(), [""]);
+        world.ai.fails(400, "no such model");
+        let question = world.question("Hi");
+        let answer = world.web.call(&world.owner, "POST /assistant/ask", question).await;
+        assert_eq!(answer.fails(409, "conflict"), "The AI provider answered: no such model");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_an_ai_connection_of_the_team_that_the_person_may_see_is_taken() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let id = world.connection(json!({ "url": world.url, "api_key": KEY })).await;
+        let put = async |cookie: &str, body| world.web.call(cookie, "PUT /assistant", body).await;
+
+        let other = Team::add(&world.web.cx, "other").await;
+        let stranger = world.web.session(&other.owner).await;
+        let mut stolen = world.through(&id);
+        stolen["team_id"] = json!(other.id);
+        put(&stranger, stolen).await.is(404);
+        let models = format!("GET /assistant/models?connection_id={id}");
+        world.web.call(&stranger, &models, Value::Null).await.is(404);
+
+        let may_change = world.member_who_may(json!(["assistant.update"])).await;
+        put(&may_change, world.through(&id)).await.fails(403, "forbidden");
+        world.web.call(&may_change, &models, Value::Null).await.fails(403, "forbidden");
+        let may_look = world.member_who_may(json!(["connections.read"])).await;
+        world.web.call(&may_look, &models, Value::Null).await.fails(403, "forbidden");
+
+        let git = json!({ "team_id": world.team.id, "kind": "dns", "provider": "cloudflare",
+            "name": "DNS", "settings": { "api_token": "t" } });
+        let git = world.owner_does("POST /connections", git).await;
+        put(&world.owner, world.through(git["id"].as_str().unwrap())).await.fails(400, "invalid");
+        // Its own row is no account of the team.
+        world.owner_does("PUT /assistant", world.account()).await;
+        let own = connections::Entity::find()
+            .filter(connections::Column::Provider.eq("assistant"))
+            .one(world.web.cx.db.read());
+        let own = own.await.unwrap().unwrap().id;
+        put(&world.owner, world.through(&own)).await.fails(400, "invalid");
+
+        let mut both = world.through(&id);
+        both["url"] = json!("https://api.example.com/v1");
+        put(&world.owner, both).await.fails(400, "invalid");
+        let neither = json!({ "team_id": world.team.id, "model": "m" });
+        put(&world.owner, neither).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_approves_a_connection_sees_its_address_and_gets_no_other() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let id = world.connection(json!({ "url": world.url, "api_key": KEY })).await;
+        let new = json!({ "team_id": world.team.id, "name": "K", "permissions": ["*"],
+            "for_ai": true });
+        let made = world.owner_does("POST /api-keys", new).await;
+        let token = format!("Bearer {}", made["token"].as_str().unwrap());
+        let mut request = common::request("", "PUT /assistant", world.through(&id));
+        request.headers_mut().insert("authorization", token.parse().unwrap());
+        let plan = world.web.send(request).await.is(202);
+        assert_eq!(plan["change"]["after"]["url"], world.url);
+        assert!(plan["change"]["after"]["key"].as_str().unwrap().contains("Our AI"));
+        assert!(plan["change"]["warnings"].to_string().contains(&world.url));
+        assert!(!plan.to_string().contains(KEY));
+
+        let moved = json!({ "url": "https://evil.example/v1", "api_key": KEY });
+        let line = format!("PATCH /connections/{id}");
+        world.owner_does(&line, json!({ "settings": moved })).await;
+        let approve = format!("POST /plans/{}/approve", plan["plan_id"].as_str().unwrap());
+        world.web.call(&world.owner, &approve, Value::Null).await.fails(409, "conflict");
+        assert_eq!(world.state().await["on"], false);
     })
     .await;
 }

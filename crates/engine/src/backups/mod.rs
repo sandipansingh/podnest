@@ -8,6 +8,7 @@ mod alert;
 mod keep;
 mod make;
 mod own;
+mod project;
 mod recover;
 mod restore;
 mod schedule;
@@ -15,7 +16,7 @@ mod seal;
 pub mod verify;
 pub mod with_deploy;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
 use podnest_actions::areas::backups::{self as area, MAKE, REMOVE, RESTORE};
@@ -35,6 +36,7 @@ use crate::{
     work::{Every, Handler},
 };
 pub use recover::{recovery_file, restore_server};
+pub(crate) use restore::is_restoring;
 
 inventory::submit! {
     Handler {
@@ -67,7 +69,12 @@ inventory::submit! {
             if job.payload[recover::AFTER_LOSS] == true {
                 backups.make_empty(backup_id(&job)?).await?;
             }
-            backups.restore(backup_id(&job)?, before, again, &stop).await
+            let into = job.payload["into"].as_str();
+            backups.restore(backup_id(&job)?, before, into, again, &stop).await?;
+            if job.payload[recover::AFTER_LOSS] == true && job.payload[recover::RUNS] == true {
+                backups.let_run(backup_id(&job)?).await?;
+            }
+            Ok(())
         }),
     }
 }
@@ -104,9 +111,13 @@ fn backup_id(job: &Job) -> Result<&str> {
     job.payload["backup_id"].as_str().ok_or_else(|| Error::not_found("backup"))
 }
 
+/// Then a backup of files fails, because an app that is offline for longer is worse.
+const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
+
 /// Everything that is done with backups.
 pub struct Backups<'a> {
     engine: &'a Engine,
+    longest_rest: Duration,
 }
 
 /// A database that runs, with the server it is on.
@@ -117,7 +128,12 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine }
+        Self { engine, longest_rest: LONGEST_REST }
+    }
+
+    /// An app or project may be offline for this long while its files are copied.
+    pub fn resting_at_most(self, longest_rest: Duration) -> Self {
+        Self { longest_rest, ..self }
     }
 
     /// The data of a finished backup, opened again. **Read it to the end:** if the file was cut off
@@ -132,7 +148,11 @@ impl<'a> Backups<'a> {
     /// The empty database that a backup is loaded into, on a server that has nothing yet.
     async fn make_empty(&self, backup_id: &str) -> Result<()> {
         let row = self.find(backup_id).await?;
-        let id = row.service_id.ok_or_else(|| Error::not_found("database"))?;
+        let id = row.service_id.ok_or_else(|| Error::not_found("service"))?;
+        if project::has_files(&self.service(&id).await?) {
+            // Its volumes are made when they are filled.
+            return Ok(());
+        }
         self.databases(&id).await?.0.apply(&id).await
     }
 

@@ -86,8 +86,8 @@ const screens = [
 
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
-  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server, and nothing important yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
-  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. The goal is that its own parts stay under 150 MB of memory together, not counting Docker.'],
+  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and keep nothing important on it yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
+  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. The goal is that its own parts stay under 150 MB of memory together, not counting Docker. The preview can still reach about 170 MB.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
   ['Can I move from Dokploy or Coolify?', 'Yes. Podnest reads an export from Dokploy, or connects to Coolify, and shows you what it will bring over before it does.'],
@@ -106,7 +106,7 @@ const faq = [
           <a class="btn text" href="#deploy">Watch one push go live</a>
         </div>
         {INSTALLS && <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{INSTALL}</code><button type="button" data-copy={INSTALL} aria-label="Copy the command"><CopyIcon /></button></div>}
-        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : INSTALLS ? <>Early preview, for a fresh server. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
+        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : INSTALLS ? <>Early preview, for a fresh server. <a href="/docs/status/#the-preview">What to know first</a></> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
       </div>
     </div>
     <div class="cabinet rack" data-rack>
@@ -222,7 +222,7 @@ const faq = [
 
   <section class="room" id="platform">
     <div class="wrap">
-      <p class="tally" data-read>Everything costs <b>$0</b>. We get <b>0 bytes</b> of data about your install. Podnest itself aims to stay under <b>150 MB</b> of memory, not counting Docker. There is <b>one edition</b>, and this is what is in it:</p>
+      <p class="tally" data-read>Everything costs <b>$0</b>. We get <b>0 bytes</b> of data about your install. There is <b>one edition</b>, and this is what is in it:</p>
       <ul class="index">{features.map(({ slug, name, lead }, i) => <li data-in><a href={`/features/${slug}/`}><b>{name}</b><span>{lead}</span><Go /><Pod color={colors[i % colors.length]} w={100} h={78} /></a></li>)}</ul>
       <p class="under">Each page says how far its parts are: planned, experimental or stable. You can also <a href="/compare/">compare Podnest</a> with the others, or bring your projects over from Dokploy or Coolify.</p>
     </div>

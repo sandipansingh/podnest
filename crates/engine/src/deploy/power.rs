@@ -8,8 +8,8 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result};
 use podnest_db::queue::JobKind;
 
-use super::{rollback, sleep::STOP};
-use crate::{Engine, server_moves, work::Handler};
+use super::{find, rollback, sleep::STOP};
+use crate::{Engine, server_moves, spread, work::Handler};
 
 inventory::submit! {
     Handler {
@@ -30,7 +30,7 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,
     };
-    let Some(live) = found.service.live_deploy_id else { return Ok(()) };
+    let Some(live) = found.service.live_deploy_id.clone() else { return Ok(()) };
     let server = &found.service.server_id;
     let stopped = is_stopped(db, service_id).await?;
     if stopped {
@@ -42,6 +42,7 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
             Error::NotFound { .. } => Ok(()),
             error => Err(error),
         })?;
+        spread::sleep(engine, &find(engine, &live).await?).await?;
     }
     if stopped {
         return server_moves::follow(engine, service_id).await;
@@ -51,6 +52,7 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
     let woken = rollback::wake(engine, &live, "start").await;
     // Also if it does not answer: it is live, and repair goes on trying.
     engine.apply_routes(server).await?;
+    spread::follow(engine, &found).await?;
     server_moves::follow(engine, service_id).await?;
     woken.map(drop)
 }

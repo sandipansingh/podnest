@@ -870,9 +870,11 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     let real = told_with_https(&world, "direct.test", &[visitor]).await;
     let real = address_in(&real, "x-forwarded-for");
     assert_ne!(real, visitor.1);
-    // A program at Cloudflare, and a request without the header.
+    // A program at Cloudflare, a request without the header, and two that name more than one.
     let program = [visitor, ("Cf-Worker", "program.example")];
-    for headers in [&program[..], &[]] {
+    let twice = [visitor, ("Cf-Connecting-Ip", "203.0.113.8")];
+    let list = [("Cf-Connecting-Ip", "203.0.113.7, 203.0.113.8")];
+    for headers in [&program[..], &[], &twice, &list] {
         let told = told_with_https(&world, "behind.test", headers).await;
         assert_eq!(address_in(&told, "x-forwarded-for"), real);
         assert_eq!(address_in(&told, "cf-connecting-ip"), real);

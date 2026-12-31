@@ -1,6 +1,6 @@
-import { Copy as CopyIcon, Check } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Button, Panel, Problem } from '../../ui'
+import { CopyButton } from '../../ui/Copy'
 import { type Look, Status } from '../../ui/Status'
 import { Window } from '../../ui/Window'
 import type { State } from './data'
@@ -48,33 +48,11 @@ export function Values({
             <dt className="font-medium">{name}</dt>
             <dd className="flex min-h-10 min-w-0 items-center justify-between gap-3 rounded-md border border-line-strong/60 bg-page py-1 pr-1 pl-3">
               <span className="min-w-0 font-mono text-[13px] break-all select-all">{value}</span>
-              <Copy name={name} value={String(value)} />
+              <CopyButton text={String(value)} label={name} className="h-8 py-0" />
             </dd>
           </div>
         ))}
     </dl>
-  )
-}
-
-function Copy({ name, value }: { name: string; value: string }) {
-  const [copied, setCopied] = useState(false)
-  // Browsers only allow it on a safe address (https). A click on the value selects all of it.
-  if (!window.isSecureContext) return null
-  const Icon = copied ? Check : CopyIcon
-  return (
-    <Button
-      look="plain"
-      className="h-8 shrink-0 py-0"
-      aria-label={copied ? `${name} copied` : `Copy ${name}`}
-      onClick={async () => {
-        await navigator.clipboard.writeText(value)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2_000)
-      }}
-    >
-      <Icon size={14} />
-      {copied ? 'Copied' : 'Copy'}
-    </Button>
   )
 }
 

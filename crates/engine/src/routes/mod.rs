@@ -42,6 +42,9 @@ pub enum SiteTarget {
         port: u16,
     },
     Dashboard,
+    /// The single deploys, each at its own name below a `*`. `web` tells for each request which
+    /// one it is, so that a new deploy changes nothing here.
+    Deploys,
     /// Another host. The path and query are kept.
     Redirect(String),
     Page(StaticPage),
@@ -57,7 +60,7 @@ pub struct StaticPage {
     pub refresh_seconds: Option<u32>,
 }
 
-/// One that a person brought. Caddy uses it for every site whose name is in it.
+/// One that a person brought, or that Podnest got for the apps domain. Caddy uses it for every site whose name is in it.
 #[derive(Clone, Debug)]
 pub struct Certificate {
     pub id: String,

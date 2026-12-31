@@ -88,6 +88,7 @@ class Install {
   port = 0
   browser!: Browser
   log: string[] = []
+  pages: Page[] = []
 
   async start() {
     if (quiet('container', 'inspect', 'podnest-caddy')) throw new Error('Podnest runs here already')
@@ -242,7 +243,12 @@ class Install {
 
   async person() {
     const context = await this.browser.newContext({ ignoreHTTPSErrors: true })
-    return context.newPage()
+    const page = await context.newPage()
+    this.pages.push(page)
+    page.on('requestfailed', (lost) =>
+      this.log.push(`browser: ${lost.method()} ${lost.url()} ${lost.failure()?.errorText}`),
+    )
+    return page
   }
 
   async stop() {
@@ -305,6 +311,22 @@ async function call(page: Page, method: string, path: string, data?: unknown) {
   return text ? JSON.parse(text) : null
 }
 
+/**
+ * Chromium ends all requests when an address of the machine changes. A new container brings one, and
+ * with IPv6 it changes again about 2 seconds later, once the machine knows that nobody else has it.
+ */
+async function quietNetwork() {
+  const addresses = () => readFile('/proc/net/if_inet6', 'utf8').catch(() => '')
+  let before = await addresses()
+  await expect(async () => {
+    await new Promise((done) => setTimeout(done, 2_500))
+    const now = await addresses()
+    const same = now === before
+    before = now
+    expect(same).toBe(true)
+  }).toPass({ timeout: 30_000 })
+}
+
 async function deploy(page: Page, app: string) {
   const made = await call(page, 'POST', `/services/${app}/deploys`, {})
   for (;;) {
@@ -357,21 +379,35 @@ const podnest = new Install()
 test.setTimeout(240_000)
 test.afterAll(() => podnest.stop())
 
-test('the login gate lets members into a deployed app and nobody else', async () => {
-  try {
-    await podnest.start()
-    await theWholeStory()
-  } catch (error) {
-    console.log(podnest.log.slice(-40).join('\n'))
-    throw error
-  }
-})
+// Its containers come and go, which would end requests of tests that run beside it. So it runs alone.
+test(
+  'the login gate lets members into a deployed app and nobody else',
+  { tag: '@alone' },
+  async () => {
+    try {
+      await podnest.start()
+      await theWholeStory()
+    } catch (error) {
+      const known = (line: string) => line.includes('is not offered')
+      console.log(
+        podnest.log
+          .filter((line) => !known(line))
+          .slice(-40)
+          .join('\n'),
+      )
+      for (const page of podnest.pages)
+        console.log(page.url(), await page.locator('body').innerText().catch(String))
+      throw error
+    }
+  },
+)
 
 async function theWholeStory() {
   const admin = await podnest.person()
   await expect(async () => {
     expect((await open(`${DASHBOARD}/api/v1/system/health`)).status).toBe(200)
   }).toPass({ timeout: 30_000 })
+  await quietNetwork()
   await setUp(admin, { url: DASHBOARD, token: 'a-setup-token-for-tests' })
   const team = (await call(admin, 'GET', '/me')).teams[0].id
   const project = await call(admin, 'POST', '/projects', { team_id: team, name: 'Shop' })
@@ -396,9 +432,7 @@ async function theWholeStory() {
   // The gate closes every address, at once.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: true })
   const start = Date.now()
-  await expect
-    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
-    .toBe(302)
+  await expect.poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 }).toBe(302)
   console.log(`closed after ${Date.now() - start} ms`)
   // The two new domains get their certificates in the background.
   for (const host of [OWN_DOMAIN, REDIRECT]) {
@@ -416,9 +450,11 @@ async function theWholeStory() {
     }
   }
   await closed()
-  // A deploy has no address of its own yet, not even a certificate. It must never be a way in.
-  const ofDeploy = await open(`https://shop-${first.url_id}.apps.test/`).catch(() => null)
-  expect(ofDeploy?.text ?? '').not.toContain('<h1>')
+  // The address of a single version is no way around the gate.
+  expect(first.url).toMatch(/^https:\/\/shop-[^.]+\.apps\.test$/)
+  const ofDeploy = await open(first.url)
+  expect(ofDeploy.status).toBe(302)
+  expect(ofDeploy.text).not.toContain('<h1>')
 
   // A member signs in on the way, and comes out where they wanted to go.
   const member = await podnest.person()
@@ -488,9 +524,7 @@ async function theWholeStory() {
 
   // Off again: everybody sees it, at every address.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: false })
-  await expect
-    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
-    .toBe(200)
+  await expect.poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 }).toBe(200)
   await visitor.goto(`${REDIRECT}/help`)
   await expect(visitor).toHaveURL(`${OWN_DOMAIN}/help`)
   await expect(visitor.getByRole('heading', { name: 'two' })).toBeVisible()
