@@ -178,6 +178,7 @@ impl World {
                 port: 8080,
             },
             headers: BTreeMap::new(),
+            gate: None,
         };
         let start = Instant::now();
         while let Err(error) =
