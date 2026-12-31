@@ -79,7 +79,10 @@ async fn a_sandbox_from_start_to_end() {
         finish(&db, &id(&read), "hello").await;
         let runs = web.call(&member, &format!("GET {at}/runs"), Value::Null).await.is(200);
         // A file is only in its own run.
-        assert_eq!((&runs["items"][0]["kind"], &runs["items"][0]["output"]), (&json!("read"), &Value::Null));
+        assert_eq!(
+            (&runs["items"][0]["kind"], &runs["items"][0]["output"]),
+            (&json!("read"), &Value::Null)
+        );
         assert_eq!(runs["items"][2]["output"], "a.txt");
         let read = format!("GET {at}/runs/{}", id(&read));
         assert_eq!(web.call(&member, &read, Value::Null).await.is(200)["output"], "hello");

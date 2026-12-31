@@ -231,8 +231,8 @@ async fn list(
     caller: Caller,
     Query(page): Query<PageQuery>,
 ) -> Answer<Page<Sandbox>> {
-    let rows = sandboxes::Entity::find()
-        .filter(sandboxes::Column::TeamId.is_in(caller.access.team_ids()));
+    let rows =
+        sandboxes::Entity::find().filter(sandboxes::Column::TeamId.is_in(caller.access.team_ids()));
     let show = |row: sandboxes::Model| {
         let target = target("sandbox", &row.team_id, Some(&row.id));
         caller.access.allows("sandboxes.read", &target).then(|| row.into())
