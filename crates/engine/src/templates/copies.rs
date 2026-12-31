@@ -13,17 +13,40 @@ use crate::host::{Host, RESERVED_BYTES};
 const IMAGE: &str = "busybox:1.37";
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 
-/// Replaces everything in `/to<n>` with what is in `/from<n>`: owners, rights, links and times too.
-/// Only a link's own time is new.
-const COPY: &str = r#"
+/// Fills the folder `$2` with what is in `$1`: owners, rights, links and times too. Only a link's
+/// own time is new.
+const FILL: &str = r#"
 set -e
+fill() {
+  find "$2" -mindepth 1 -delete
+  cp -a "$1/." "$2/"
+  chown "$(stat -c %u:%g "$1")" "$2"
+  chmod "$(stat -c %a "$1")" "$2"
+}
+"#;
+
+/// A copy lies in the folder `data` of its volume. The file `whole` is written last, when all of
+/// them are on the disk.
+const SAVE: &str = r#"
+rm -f /to*/whole
+sync
 for from in /from*; do
-  to=/to${from#/from}
-  find "$to" -mindepth 1 -delete
-  cp -a "$from/." "$to/"
-  chown "$(stat -c %u:%g "$from")" "$to"
-  chmod "$(stat -c %a "$from")" "$to"
+  to=/to${from#/from}/data
+  mkdir -p "$to"
+  fill "$from" "$to"
 done
+sync
+for to in /to*; do touch "$to/whole"; done
+sync
+"#;
+
+/// Docker makes an empty volume where one is missing, so nothing is touched before every copy is
+/// known to be whole.
+const PUT_BACK: &str = r#"
+for from in /from*; do
+  if [ ! -e "$from/whole" ]; then echo "the copy is not complete" >&2; exit 1; fi
+done
+for from in /from*; do fill "$from/data" "/to${from#/from}"; done
 sync
 "#;
 
@@ -61,12 +84,13 @@ impl Copies<'_> {
 
     /// Copies the volumes. An older copy is replaced.
     pub async fn save(&self, volumes: &[String]) -> Result<()> {
-        self.copy(volumes.iter().map(|volume| (volume.clone(), copy_of(volume)))).await
+        self.copy(SAVE, volumes.iter().map(|volume| (volume.clone(), copy_of(volume)))).await
     }
 
-    /// Replaces the volumes with their copies, and keeps the copies.
+    /// Replaces the volumes with their copies, and keeps the copies. If one of them is missing or
+    /// was not finished, this fails and changes nothing.
     pub async fn put_back(&self, volumes: &[String]) -> Result<()> {
-        self.copy(volumes.iter().map(|volume| (copy_of(volume), volume.clone()))).await
+        self.copy(PUT_BACK, volumes.iter().map(|volume| (copy_of(volume), volume.clone()))).await
     }
 
     pub async fn remove(&self, volumes: &[String]) -> Result<()> {
@@ -78,7 +102,11 @@ impl Copies<'_> {
         Ok(())
     }
 
-    async fn copy(&self, pairs: impl Iterator<Item = (String, String)>) -> Result<()> {
+    async fn copy(
+        &self,
+        script: &str,
+        pairs: impl Iterator<Item = (String, String)>,
+    ) -> Result<()> {
         let mounts: Vec<_> = pairs
             .enumerate()
             .flat_map(|(n, (from, to))| {
@@ -88,7 +116,7 @@ impl Copies<'_> {
         if mounts.is_empty() {
             return Ok(());
         }
-        self.run(COPY, mounts).await.map(drop)
+        self.run(&format!("{FILL}{script}"), mounts).await.map(drop)
     }
 
     fn name(&self) -> String {

@@ -42,7 +42,11 @@ impl Place {
     }
 
     fn copies(&self) -> Copies<'_> {
-        Copies { host: &self.host, environment_id: &self.environment, service_id: "svc_copies" }
+        Copies {
+            host: &self.host,
+            environment_id: &self.environment,
+            service_id: &self.environment,
+        }
     }
 
     /// Runs a script in the folder of the volume.
@@ -107,4 +111,28 @@ async fn a_service_without_volumes_has_nothing_to_copy() {
     copies.save(&[]).await.unwrap();
     copies.put_back(&[]).await.unwrap();
     copies.remove(&[]).await.unwrap();
+}
+
+/// Docker would make an empty volume for a copy that is missing, and the data would be gone.
+#[tokio::test]
+async fn an_incomplete_copy_is_never_put_back() {
+    let place = Place::new("10.211.240.128/26").await;
+    let volumes = [place.volume.clone()];
+    let copies = place.copies();
+    place.sh("echo one > a");
+    let refused = copies.put_back(&volumes).await.unwrap_err().public_message();
+    assert!(refused.ends_with("the copy is not complete"), "{refused}");
+    assert_eq!(place.sh("cat a"), "one");
+
+    // As if the server had stopped in the middle of copying.
+    copies.save(&volumes).await.unwrap();
+    let copy = format!("{}.before-update:/copy", place.volume);
+    docker(&["run", "--rm", "-v", &copy, "busybox:1.37", "rm", "/copy/whole", "/copy/data/a"]);
+    copies.put_back(&volumes).await.unwrap_err();
+    assert_eq!(place.sh("cat a"), "one");
+
+    copies.save(&volumes).await.unwrap();
+    place.sh("rm a");
+    copies.put_back(&volumes).await.unwrap();
+    assert_eq!(place.sh("cat a"), "one");
 }
