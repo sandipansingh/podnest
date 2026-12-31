@@ -1,7 +1,10 @@
 //! Which copy of the database goes back with an app, and who may do that.
 
 use podnest_core::created_at_ms;
-use podnest_db::kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind};
+use podnest_db::{
+    entities::limits,
+    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+};
 
 use super::*;
 use crate::{
@@ -344,6 +347,55 @@ async fn a_failed_build_does_not_count_as_the_next_version() {
         let weeks_later = site.copy().await;
         site.version("a", "a", Some(&weeks_later)).await;
         assert_eq!(site.chosen(&one).await.unwrap(), weeks_later);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_larger_version_needs_room_in_the_limits() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        let two = site.version("a", "a", Some(&copy)).await;
+        let set = async |small: bool, memory_mb: Option<i64>| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            if small {
+                let settings = Set(Json(json!({ "memory_mb": 16 })));
+                deploys::ActiveModel {
+                    id: Set(two.clone()),
+                    settings: settings.clone(),
+                    ..Default::default()
+                }
+                .update(&*tx)
+                .await
+                .unwrap();
+                services::ActiveModel { id: Set(site.id.clone()), settings, ..Default::default() }
+                    .update(&*tx)
+                    .await
+                    .unwrap();
+            }
+            limits::Entity::delete_many().exec(&*tx).await.unwrap();
+            limits::Entity::insert(limits::ActiveModel {
+                id: Set(new_id("lim")),
+                scope_type: Set(ScopeType::Team),
+                scope_id: Set(shop.team.id.clone()),
+                memory_mb: Set(memory_mb),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        };
+        // The database may use its 512 MB as well.
+        set(true, Some(612)).await;
+        let error = shop.fails(GoBackWithDatabase::new(&one)).await;
+        assert!(error.public_message().contains("MB"), "{error}");
+        assert!(!is_going_back(shop.cx.db.read(), &site.id).await.unwrap());
+        set(false, Some(2000)).await;
+        shop.run(GoBackWithDatabase::new(&one)).await;
     })
     .await;
 }
