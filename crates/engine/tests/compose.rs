@@ -18,6 +18,7 @@ use podnest_actions::{
         deploys::{CreateDeploy, Rollback},
         gate,
         services::SourceSpec,
+        site_rules::ChangeSiteRules,
     },
 };
 use podnest_core::{Result, Secret, new_id};
@@ -392,6 +393,21 @@ fn repair_follows_the_database() {
         assert_eq!(visit("shop.example.com").await, "page");
         assert_eq!(visit("extra.example.com").await, "extra");
         assert_eq!(visit("shop--extra.apps.test").await, "extra");
+
+        // Its rules hold at every address too, also at the one that a domain brought.
+        let mut block = ChangeSiteRules::new(&shop.id);
+        block.maintenance = Some(true);
+        world.act(block).await;
+        world.finish().await;
+        for host in
+            ["shop.example.com", "extra.example.com", "shop.apps.test", "shop--extra.apps.test"]
+        {
+            assert_eq!(world.visit(host, "/").await.unwrap().0, 503, "{host}");
+        }
+        let mut open = ChangeSiteRules::new(&shop.id);
+        open.maintenance = Some(false);
+        world.act(open).await;
+        world.finish().await;
 
         // The login gate is in front of every address of the project, and only while it is on.
         let gates = async || {

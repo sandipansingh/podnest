@@ -1,9 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
-import type { Connection, Environment, NewCompose as New, Project } from '../../api/schema'
+import type { Environment, NewCompose as New, Project } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { GitFields } from '../projects/AppFields'
@@ -59,8 +59,15 @@ const MORE = ['branch', 'root_dir', 'path', 'web', ...SETTINGS]
 type Made = { id: string; failed?: unknown }
 
 function NewForm({ project, environments }: { project: Project; environments: Environment[] }) {
-  const [kind, setKind] = useState<'paste' | 'git'>('paste')
-  const [connection, setConnection] = useState<Connection>()
+  // Set when somebody comes back from connecting their GitHub.
+  const search: { connection?: string } = useSearch({ strict: false })
+  const [kind, setKind] = useState<'paste' | 'git'>(search.connection ? 'git' : 'paste')
+  const [connectionId, setConnectionId] = useState(search.connection ?? '')
+  const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
+  const usable = connections.data?.items.filter(
+    (one) => one.kind === 'git' && one.team_id === project.team_id,
+  )
+  const connection = usable?.find((one) => one.id === connectionId)
   const [pages, setPages] = useState<PageRow[]>([])
   const [files, setFiles] = useState<FileRow[]>([])
   const [more, setMore] = useState(false)
@@ -197,7 +204,13 @@ function NewForm({ project, environments }: { project: Project; environments: En
         </>
       ) : (
         <>
-          <Account team_id={project.team_id} chosen={connection} choose={setConnection} />
+          <Account
+            project={project}
+            here={`/compose/new/${project.id}`}
+            connections={usable ?? []}
+            chosen={connection?.id ?? ''}
+            choose={setConnectionId}
+          />
           <Field
             label="Repository"
             name="repo"

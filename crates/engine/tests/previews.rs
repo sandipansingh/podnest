@@ -66,7 +66,7 @@ fn from_fork(shop: &Shop<'_>, commit: &str) {
 }
 
 async fn tell(shop: &Shop<'_>, commit: &str, from: &str, open: bool) {
-    let pull = Pull { number: 7, branch: "blue", commit, from, open };
+    let pull = Pull { number: 7, branch: "blue", commit, from, open, at: None };
     let message = pull_message(shop.provider, HOOK_SECRET, &shop.repo, &pull);
     assert_eq!(shop.send(message).await, (200, json!({ "accepted": true })));
     let (row, details) = preview(shop).await;
@@ -308,8 +308,14 @@ fn closing_stops_a_build_and_removes_what_it_made() {
         git(folder, &["checkout", "-q", "-B", "blue"]);
         let slow = format!("{SITE}RUN sleep 60\n");
         let commit = shop.app.push(&[("Dockerfile", &slow), ("www/index.html", "slow")]);
-        let pull =
-            Pull { number: 7, branch: "blue", commit: &commit, from: &shop.repo, open: true };
+        let pull = Pull {
+            number: 7,
+            branch: "blue",
+            commit: &commit,
+            from: &shop.repo,
+            open: true,
+            at: None,
+        };
         shop.send(pull_message("github", HOOK_SECRET, &shop.repo, &pull)).await;
         let (row, details) = preview(&shop).await;
         world.more.lock().unwrap().push(row.environment_id);
@@ -326,5 +332,45 @@ fn closing_stops_a_build_and_removes_what_it_made() {
         let all = deploys_of(&shop, &details.copy_id).await;
         assert_eq!(all.iter().map(|one| one.state).collect::<Vec<_>>(), [DeployState::Canceled]);
         shop.shows("/", "main").await;
+    });
+}
+
+#[test]
+fn a_late_message_does_not_bring_back_a_closed_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        let mut pull = Pull {
+            number: 7,
+            branch: "blue",
+            commit: &commit,
+            from: &shop.repo,
+            open: true,
+            at: Some("2026-12-31T00:00:01Z"),
+        };
+        let send = async |pull: &Pull<'_>| {
+            let answer = shop.send(pull_message("github", HOOK_SECRET, &shop.repo, pull)).await;
+            if let Some(environment) = previews::Entity::find()
+                .one(world.cx.db.read())
+                .await
+                .unwrap()
+                .map(|row| row.environment_id)
+            {
+                world.more.lock().unwrap().push(environment);
+            }
+            world.finish().await;
+            answer.1["accepted"] == json!(true)
+        };
+        assert!(send(&pull).await);
+        assert_eq!(preview(&shop).await.1.author.as_deref(), Some("ada"));
+        assert_eq!(preview(&shop).await.1.from_repo.as_deref(), Some("acme/shop"));
+        pull.open = false;
+        pull.at = Some("2026-12-31T00:00:03Z");
+        assert!(send(&pull).await);
+        pull.open = true;
+        pull.at = Some("2026-12-31T00:00:02Z");
+        assert!(!send(&pull).await);
+        assert_eq!(left(&shop).await, ["", "", ""]);
     });
 }

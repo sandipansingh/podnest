@@ -1,0 +1,151 @@
+//! What was found in another platform, in Podnest's words. Each importer turns what it reads into
+//! this, and [`RunImport`](super::RunImport) creates it.
+//!
+//! Notes are for people: plain sentences about what is different or cannot come over. They are
+//! saved in the audit log, so they must never hold a secret value.
+
+use std::collections::BTreeMap;
+
+use podnest_core::{Secret, secret::for_sealing};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::areas::{databases::Limits, services::SourceSpec};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Found {
+    /// The platform, such as "Dokploy".
+    pub from: String,
+    pub projects: Vec<FoundProject>,
+    /// About things that belong to no project, such as servers and keys.
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FoundProject {
+    pub name: String,
+    pub env: Vec<FoundVar>,
+    pub environments: Vec<FoundEnvironment>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FoundEnvironment {
+    pub name: String,
+    /// The first one that says so becomes the project's production environment. If none does, it is
+    /// the first of all.
+    pub production: bool,
+    pub env: Vec<FoundVar>,
+    pub services: Vec<FoundService>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FoundService {
+    pub name: String,
+    /// The host name under which other services reached it. Env vars that name it get the new one.
+    pub old_address: Option<String>,
+    pub what: What,
+    pub env: Vec<FoundVar>,
+    pub domains: Vec<FoundDomain>,
+    pub mounts: Vec<FoundMount>,
+    /// Visitors had to sign in or give a password there. Then the login gate is on here.
+    pub protected: bool,
+    pub notes: Vec<String>,
+}
+
+impl FoundService {
+    pub fn new(name: impl Into<String>, what: What) -> Self {
+        Self {
+            name: name.into(),
+            old_address: None,
+            what,
+            env: Vec::new(),
+            domains: Vec::new(),
+            mounts: Vec::new(),
+            protected: false,
+            notes: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum What {
+    App {
+        source: Option<SourceSpec>,
+        /// As in `AppSettings`, only what differs from the default.
+        settings: BTreeMap<String, Value>,
+        /// Whether a push deployed it. If not, automatic deploys are paused here too.
+        auto_deploy: bool,
+    },
+    Database {
+        engine: String,
+        version: Option<String>,
+        username: Option<String>,
+        database_name: Option<String>,
+        #[serde(with = "for_sealing")]
+        password: Secret,
+        limits: Limits,
+    },
+    Compose {
+        #[serde(with = "for_sealing")]
+        compose: Secret,
+        /// Instead of `compose`, for a stack whose file is in Git.
+        source: Option<SourceSpec>,
+    },
+    /// Something Podnest cannot create. It is only listed.
+    LeftOut {
+        /// Such as "app" or "database".
+        kind: String,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FoundVar {
+    pub name: String,
+    #[serde(with = "for_sealing")]
+    pub value: Secret,
+    pub secret: bool,
+    pub build_time: bool,
+}
+
+impl FoundVar {
+    /// Secret and also there while building, as for a new env var.
+    pub fn new(name: impl Into<String>, value: Secret) -> Self {
+        Self { name: name.into(), value, secret: true, build_time: true }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FoundDomain {
+    pub host: String,
+    pub path: String,
+    pub port: Option<u16>,
+    /// The part of a Compose stack that answers.
+    pub service: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FoundMount {
+    /// Where it is inside the container.
+    pub path: String,
+    pub what: MountKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MountKind {
+    Volume {
+        name: String,
+    },
+    File {
+        #[serde(with = "for_sealing")]
+        content: Secret,
+    },
+    /// A folder of the old server.
+    Folder {
+        host_path: String,
+    },
+}

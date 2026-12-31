@@ -1,8 +1,8 @@
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
-import { ApiError, api, client, codeOf } from '../../api/client'
+import { ApiError, api, client } from '../../api/client'
 import type { Connection, Environment, Project, SourceSpec } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
@@ -67,7 +67,14 @@ const steps = {
 function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const { project, environments } = props
   const [kind, setKind] = useState<'git' | 'image'>('git')
-  const [connection, setConnection] = useState<Connection>()
+  const [repo, setRepo] = useState('')
+  const search: { connection?: string } = useSearch({ strict: false })
+  const [connectionId, setConnectionId] = useState(search.connection ?? '')
+  const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
+  const usable = connections.data?.items.filter(
+    (one) => one.kind === 'git' && one.team_id === project.team_id,
+  )
+  const connection = usable?.find((one) => one.id === connectionId)
   const [more, setMore] = useState(false)
   const [envProblem, setEnvProblem] = useState<string>()
   const navigate = useNavigate()
@@ -92,10 +99,18 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     { enabled: connection !== undefined },
   )
 
+  const known = repos.data?.items.some((one) => one.name === repo) ?? false
+  const branches = api.useQuery(
+    'get',
+    '/connections/{id}/branches',
+    { params: { path: { id: connection?.id ?? '' }, query: { repo } } },
+    { enabled: known },
+  )
+
   const sourceOf = (form: Form): SourceSpec => {
-    const repo = form.repo ?? ''
-    if (kind === 'image') return { kind, repo }
-    const found = connection ? connectedSource(repo, connection) : gitSource(repo)
+    const written = form.repo ?? ''
+    if (kind === 'image') return { kind, repo: written }
+    const found = connection ? connectedSource(written, connection) : gitSource(written)
     return {
       ...found,
       branch: form.branch || found.branch || null,
@@ -187,22 +202,34 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
         />
       ) : (
         <>
-          <Account team_id={project.team_id} chosen={connection} choose={setConnection} />
+          <Account
+            project={project}
+            here={`/projects/${project.id}/new-app`}
+            connections={usable ?? []}
+            chosen={connection?.id ?? ''}
+            choose={setConnectionId}
+          />
           <Field
             key="repo"
             label="Repository"
             name="repo"
             required
+            value={repo}
+            onChange={(event) => setRepo(event.target.value)}
             autoCapitalize="none"
             list="repos"
             placeholder="https://github.com/owner/name"
-            hint="An address, or owner/name for GitHub."
+            hint={
+              connection
+                ? 'Git submodules must be public.'
+                : 'An address, or owner/name for GitHub.'
+            }
             error={create.error}
           />
           <datalist id="repos">
-            {repos.data?.items.map((repo) => (
-              <option key={repo.name} value={repo.name}>
-                {repo.name}
+            {repos.data?.items.map((one) => (
+              <option key={one.name} value={one.name}>
+                {one.name}
               </option>
             ))}
           </datalist>
@@ -217,7 +244,12 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       >
         <summary className="cursor-pointer">More settings</summary>
         <div className="mt-4 flex flex-col gap-4">
-          {kind === 'git' && <GitFields error={create.error} />}
+          {kind === 'git' && (
+            <GitFields
+              error={create.error}
+              branches={(known && branches.data?.items.map((one) => one.name)) || []}
+            />
+          )}
           <AppFields error={create.error} builds={kind === 'git'} />
         </div>
       </details>
@@ -250,37 +282,47 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 }
 
 type AccountProps = {
-  team_id: string
-  chosen?: Connection
-  choose: (connection?: Connection) => void
+  project: Project
+  /** The page to come back to after connecting. */
+  here: string
+  connections: Connection[]
+  chosen: string
+  choose: (id: string) => void
 }
 
 /** Chooses the connection that may read a private repository. */
-export function Account({ team_id, chosen, choose }: AccountProps) {
-  const all = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
-  const usable = all.data?.items.filter((one) => one.kind === 'git' && one.team_id === team_id)
-  if (!usable?.length) {
-    const planned = codeOf(all.error) === 'not_built_yet'
-    return (
-      <p className="text-muted">
-        {planned
-          ? 'This works for public repositories. Private ones are planned.'
-          : 'This works for public repositories. Private ones need a connection to the Git host.'}
-      </p>
-    )
-  }
+export function Account({ project, here, connections, chosen, choose }: AccountProps) {
+  const can = useCan()
+  const github = connections.some((one) => one.provider === 'github')
   return (
-    <Select
-      label="Read it with"
-      value={chosen?.id ?? ''}
-      onChange={(event) => choose(usable.find((one) => one.id === event.target.value))}
-    >
-      <option value="">Nothing, it is public</option>
-      {usable.map((one) => (
-        <option key={one.id} value={one.id}>
-          {one.name}
-        </option>
-      ))}
-    </Select>
+    <>
+      {connections.length > 0 ? (
+        <Select
+          label="Read it with"
+          value={chosen}
+          onChange={(event) => choose(event.target.value)}
+        >
+          <option value="">Nothing, it is public</option>
+          {connections.map((one) => (
+            <option key={one.id} value={one.id}>
+              {one.name}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <p className="text-muted">
+          A public repository works right away. A private one needs a connection to its Git host.
+        </p>
+      )}
+      {!github && can('connections.create', { team_id: project.team_id }) && (
+        <Link
+          to="/connect"
+          search={{ team: project.team_id, next: here }}
+          className="self-start underline"
+        >
+          Connect GitHub
+        </Link>
+      )}
+    </>
   )
 }

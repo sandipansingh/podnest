@@ -1,13 +1,17 @@
 //! Podnest itself: is it well, which version is it, and updates.
 
 mod doctor;
+mod fix;
 
 use std::path::Path;
 
-use axum::{Json, extract::State, http::Method};
+use axum::{Json, extract::State};
 use podnest_actions::{
     Ref,
-    areas::system::{self, UpdatePodnest},
+    areas::{
+        doctor::FixProblem,
+        system::{self, UpdatePodnest},
+    },
 };
 use podnest_db::sea_orm::ConnectionTrait;
 use serde::{Deserialize, Serialize};
@@ -16,9 +20,7 @@ use utoipa_axum::routes;
 
 use crate::{
     Answer, ApiError, AppState, Caller, ChangeAnswer, Changed, EngineClient, PlanOnly, Query,
-    Routes,
-    engine_client::EngineHealth,
-    later::{self, Id},
+    Routes, engine_client::EngineHealth, later::Id,
 };
 
 pub use doctor::Finding;
@@ -29,11 +31,7 @@ pub fn routes() -> Routes {
         .read(routes!(version))
         .change::<UpdatePodnest>(routes!(update))
         .read(routes!(doctor))
-        .planned([later::act::<Id>(
-            Method::POST,
-            "/system/doctor/{name}/fix",
-            "Let Podnest fix a problem by itself",
-        )])
+        .change::<FixProblem>(routes!(fix::fix))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
