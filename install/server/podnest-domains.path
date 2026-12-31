@@ -1,0 +1,8 @@
+[Unit]
+Description=Notice when Podnest's dashboard asks for other domains
+
+[Path]
+PathExists=/var/lib/podnest/run/engine/domains-request
+
+[Install]
+WantedBy=multi-user.target

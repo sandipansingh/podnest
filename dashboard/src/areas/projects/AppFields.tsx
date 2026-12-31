@@ -59,7 +59,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           label="Start command"
           name="start_command"
           defaultValue={settings.start_command ?? ''}
-          hint="Empty means the one that the build finds."
+          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
           error={error}
         />
         <Field

@@ -5,6 +5,7 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Field, Load, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { offerUndo } from '../../ui/changes'
+import { inSentence } from '../servers/move'
 import { useRefresh } from './data'
 import { MOST, withLinks } from './gpus'
 import { Time } from './parts'
@@ -127,7 +128,7 @@ function OfServer({ id }: { id: string }) {
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h3 className="font-medium">On the server {server.data.name}</h3>
+                <h3 className="font-medium">Cards of {inSentence(server.data.name)}</h3>
                 <output className="block text-muted">
                   {waiting && late ? (
                     'There is no answer yet. Please look again.'
