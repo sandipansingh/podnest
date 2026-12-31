@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.38.0",
+  "checked_at": "2026-12-30T23:35:54.044Z",
+  "seconds": 11,
+  "reason": "not tested: it raises a system limit that this test machine does not allow (seen: did not start: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error duri)"
+}

@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "13.2.4",
+  "checked_at": "2026-12-30T23:22:58.591Z",
+  "seconds": 0,
+  "reason": "not tested: it needs devices, host_path, host_pid, privileged"
+}
