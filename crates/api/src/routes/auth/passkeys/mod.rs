@@ -3,11 +3,6 @@
 //! A passkey proves two things at once, having the device and a finger, face or PIN, so no
 //! two-factor code is asked for after it.
 
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex, PoisonError},
-};
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -15,7 +10,7 @@ use axum::{
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use podnest_actions::areas::passkeys::{AddPasskey, PasskeyRef, RemovePasskey};
-use podnest_core::{Error, OrInternal, Result, new_id};
+use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::{passkeys, users},
     sea_orm::{
@@ -199,26 +194,9 @@ async fn remove(
     caller.change(&state, plan, RemovePasskey { user_id, id }).await
 }
 
-/// Changes with every start of the program. An answer from before is refused, because the list of
-/// used ones is gone then.
-static THIS_START: LazyLock<String> = LazyLock::new(|| new_id("start"));
-
-/// Challenges that were answered right, and when they end. Only a real passkey can add one, so
-/// strangers cannot fill it.
-static USED: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
-
-/// False if the challenge was already used.
-fn use_up(challenge: &str, now_ms: i64) -> bool {
-    let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
-    let used = used.get_or_insert_default();
-    used.retain(|_, ends_at| *ends_at > now_ms);
-    used.insert(challenge.to_owned(), now_ms + LASTS_MS).is_none()
-}
-
 #[derive(Serialize, Deserialize)]
 struct SigningIn {
-    id: String,
-    start: String,
+    once: ticket::Once,
     state: DiscoverableAuthentication,
 }
 
@@ -232,7 +210,7 @@ async fn start_sign_in(State(state): State<AppState>) -> Answer<Challenge> {
     if let Some(options) = options.as_object_mut() {
         options.remove("mediation");
     }
-    let signing_in = SigningIn { id: new_id("chl"), start: THIS_START.clone(), state: started };
+    let signing_in = SigningIn { once: ticket::Once::new(), state: started };
     let id = ticket::seal(&state.cx, SIGN_IN, signing_in, LASTS_MS)?;
     Ok(Json(Challenge { id, options }))
 }
@@ -275,9 +253,7 @@ async fn check(
     now_ms: i64,
 ) -> Result<Option<(String, passkeys::ActiveModel)>> {
     let signing_in = ticket::open::<SigningIn>(&state.cx, SIGN_IN, &given.challenge_id);
-    let Some(signing_in) = signing_in.filter(|step| step.start == *THIS_START) else {
-        return Ok(None);
-    };
+    let Some(signing_in) = signing_in else { return Ok(None) };
     let Some(answer) = parse::<PublicKeyCredential>(given.credential) else { return Ok(None) };
     let Ok((owner, credential_id)) = webauthn.identify_discoverable_authentication(&answer) else {
         return Ok(None);
@@ -298,7 +274,8 @@ async fn check(
     let Some(result) = result.ok().filter(|result| result.user_verified()) else {
         return Ok(None);
     };
-    if !use_up(&signing_in.id, now_ms) {
+    // Only now, so that strangers cannot fill the list of used ones.
+    if !signing_in.once.use_up(now_ms + LASTS_MS, now_ms) {
         return Ok(None);
     }
     passkey.update_credential(&result);
