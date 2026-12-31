@@ -48,7 +48,8 @@ Podnest back on a new server. `restore-server FILE` does the same on a new insta
 
 `change-domain` gives Podnest other domains. It keeps the old ones in `/opt/podnest/domains-before`, and
 `change-domain --back` uses them again. It refuses names that an app has as its own domain. If Podnest does not
-start with the new ones, it goes back by itself.
+start with the new ones, it goes back by itself. With `--or-go-back` it also does so if the dashboard does not
+answer at its new address in the end.
 
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
@@ -60,6 +61,11 @@ its socket. systemd notices, and `podnest-admin requested-update` runs the same 
 known. `web` sees that folder read-only, but it shares the database with
 `engine`. So whatever makes `engine` write a request must go through `podnest_actions::run`, which checks the
 permission.
+
+The settings change the domains in the same way. `engine` writes `domains-request`, with the domain of the
+dashboard in the first line and the one of the apps in the second. `podnest-admin requested-domains` checks both
+again, runs `change-domain --or-go-back`, and answers in `domains-status.json`. There, `tried` is the new domain of
+the dashboard. Behind a tunnel it refuses, because the server cannot tell whether the new address works.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 

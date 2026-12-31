@@ -18,7 +18,8 @@ mod work;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use podnest_core::{Clock, Result};
+use podnest_actions::areas::system::OwnDomains;
+use podnest_core::{Clock, Error, Result};
 use podnest_db::{
     Db,
     entities::{servers::Entity as Servers, settings},
@@ -27,12 +28,17 @@ use podnest_db::{
 
 pub use usage::Meter;
 
-use crate::{host::Host, routes::Tls};
+use crate::{domains::own::OwnName, host::Host, routes::Tls};
 
 /// Finds the Docker of a server.
 #[async_trait]
 pub trait Hosts: Send + Sync {
     async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>>;
+
+    /// Whether these names for Podnest itself lead to its server.
+    async fn own_names(&self, _names: &OwnDomains) -> Result<Vec<OwnName>> {
+        Err(Error::conflict("Podnest cannot look at domains here."))
+    }
 }
 
 /// What a check needs.

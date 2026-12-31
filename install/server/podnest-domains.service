@@ -1,0 +1,9 @@
+[Unit]
+Description=Change the domains of Podnest, because the dashboard asked for it
+Documentation=https://github.com/sandipansingh/podnest
+Requires=docker.service
+After=docker.service podnest-recover.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/podnest/podnest-admin requested-domains

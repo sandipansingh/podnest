@@ -42,7 +42,7 @@ projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
 new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
 
 # Where there is a systemd, it would be faster than this test. on-server.sh tries that part. An update starts it again.
-without_systemd() { [ ! -d /run/systemd/system ] || systemctl stop podnest-update.path; }
+without_systemd() { [ ! -d /run/systemd/system ] || systemctl stop podnest-update.path podnest-domains.path; }
 wait_for_request() { for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done; }
 
 first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)

@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use podnest_actions::areas::system::OwnDomains;
 use podnest_core::{Config, Error, Result};
 use podnest_db::Db;
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
+    domains::own::{self, OwnName},
     host::{Host, LocalHost},
     monitoring::Hosts,
     routes::Caddy,
@@ -26,6 +28,11 @@ impl Hosts for AllServers {
     async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
         let starting = || Error::conflict("Podnest is still starting. Try again in a moment.");
         self.0.get().ok_or_else(starting)?.host(server_id).await
+    }
+
+    async fn own_names(&self, names: &OwnDomains) -> Result<Vec<OwnName>> {
+        let starting = || Error::conflict("Podnest is still starting. Try again in a moment.");
+        own::check(self.0.get().ok_or_else(starting)?, names).await
     }
 }
 

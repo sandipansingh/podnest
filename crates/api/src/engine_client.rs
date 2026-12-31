@@ -6,7 +6,7 @@ use futures_util::{Stream, StreamExt, stream};
 use http_body_util::{BodyExt, BodyStream, Empty, Limited};
 use hyper::{Method, Request, Response, body::Bytes, body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
-use podnest_actions::areas::compose::PartNow;
+use podnest_actions::areas::{compose::PartNow, system::OwnDomains};
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{net::UnixStream, time::timeout};
@@ -15,6 +15,8 @@ use utoipa::ToSchema;
 const WAIT: Duration = Duration::from_secs(3);
 /// The first connection to another server takes longer.
 const WAIT_FOR_SERVER: Duration = Duration::from_secs(20);
+/// Longer than engine gives slow DNS servers.
+const WAIT_FOR_NAMES: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Debug)]
 pub struct EngineClient {
@@ -28,6 +30,20 @@ pub struct EngineHealth {
     pub status: String,
     /// What is wrong, for people.
     pub message: Option<String>,
+}
+
+/// A name for Podnest itself, and whether it leads to this server.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct OwnName {
+    /// Such as `deploy.example.com` or `*.apps.example.com`.
+    pub name: String,
+    /// The kind of DNS record it needs, `A` or `AAAA`. Empty if the server's address is not known.
+    pub kind: Option<String>,
+    /// What the record must say.
+    pub value: Option<String>,
+    pub ok: bool,
+    /// What is wrong, for people.
+    pub problem: Option<String>,
 }
 
 impl EngineClient {
@@ -90,6 +106,19 @@ impl EngineClient {
         }
     }
 
+    /// Whether new names for Podnest itself lead here. The dashboard's comes first.
+    pub async fn own_names(&self, names: &OwnDomains) -> Result<Vec<OwnName>> {
+        // Checked when they were read: letters, digits, dots and dashes only.
+        let path = format!("/own-names?dashboard={}&apps={}", names.dashboard, names.apps);
+        let gone = |_| Error::conflict("The part of Podnest that runs apps does not answer.");
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_NAMES).await.map_err(gone)?;
+        match answer.status().as_u16() {
+            200 => read(answer).await,
+            409 => Err(refusal(answer).await?),
+            status => Err(anyhow::anyhow!("engine answered {status} for its own names").into()),
+        }
+    }
+
     async fn read_logs(
         &self,
         server_id: &str,
@@ -107,11 +136,7 @@ impl EngineClient {
             200 => Ok(lines(answer.into_body())),
             404 => Err(Error::not_found("container")),
             // Such as a server that cannot be reached. The message is written for people.
-            409 => {
-                let refusal: serde_json::Value = read(answer).await?;
-                let message = refusal["error"]["message"].as_str().unwrap_or_default();
-                Err(Error::conflict(message))
-            }
+            409 => Err(refusal(answer).await?),
             status => Err(anyhow::anyhow!("engine answered {status} for logs").into()),
         }
     }
@@ -142,6 +167,12 @@ impl EngineClient {
         };
         timeout(wait, answer).await.internal()?
     }
+}
+
+/// The message is written for people.
+async fn refusal(answer: Response<Incoming>) -> Result<Error> {
+    let refusal: serde_json::Value = read(answer).await?;
+    Ok(Error::conflict(refusal["error"]["message"].as_str().unwrap_or_default()))
 }
 
 async fn read<T: DeserializeOwned>(answer: Response<Incoming>) -> Result<T> {
