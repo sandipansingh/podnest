@@ -175,36 +175,6 @@ pub struct EditVolume {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Cron {
-    pub id: String,
-    pub name: String,
-    pub schedule: String,
-    pub time_zone: String,
-    pub command: String,
-    pub run_if_missed: bool,
-    pub enabled: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewCron {
-    pub name: String,
-    pub schedule: String,
-    pub time_zone: Option<String>,
-    pub command: String,
-    pub run_if_missed: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditCron {
-    pub name: Option<String>,
-    pub schedule: Option<String>,
-    pub time_zone: Option<String>,
-    pub command: Option<String>,
-    pub run_if_missed: Option<bool>,
-    pub enabled: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DeployHook {
     pub id: String,
     pub name: String,
@@ -260,7 +230,6 @@ pub fn routes() -> Routes {
         .planned(
             later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes").split_off(1),
         )
-        .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([
             later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),
             later::change::<NewDeployHook, MadeDeployHook>(

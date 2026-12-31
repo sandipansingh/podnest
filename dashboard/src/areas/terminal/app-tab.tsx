@@ -4,6 +4,6 @@ import type { AppTab } from '../projects/tabs'
 export const tab: AppTab = {
   path: 'terminal',
   title: 'Terminal',
-  order: 45,
+  order: 47,
   Component: lazy(() => import('./AppTerminal')),
 }
