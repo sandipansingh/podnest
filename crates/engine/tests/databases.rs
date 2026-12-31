@@ -230,11 +230,6 @@ struct Shop {
 
 impl Shop {
     async fn new(db: Db, sample: &'static Sample) -> Self {
-        for image in [sample.image, "busybox:1.37"] {
-            if docker(&["image", "inspect", image]).is_err() {
-                docker(&["pull", "-q", image]).unwrap();
-            }
-        }
         let folder = tempfile::tempdir().unwrap();
         let secrets = Arc::new(SecretBox::load_or_create(&folder.path().join("key")).unwrap());
         let config = Config {
@@ -445,6 +440,36 @@ impl Drop for Shop {
             }
         }
     }
+}
+
+/// No other test uses these images, so this one can remove them first. That a real server has
+/// none of the usual images either is tested by the first run of all these tests on a machine.
+#[tokio::test]
+async fn a_missing_image_is_downloaded() {
+    let image = "postgres:16-alpine";
+    both(|db| async move {
+        docker(&["rmi", image]).ok();
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+
+        // The old database runs on when the new image does not exist.
+        let first = shop.container().await.unwrap();
+        let wrong = "postgres:there-is-no-such-tag";
+        shop.settings(json!({ "memory_mb": 512, "image": wrong })).await;
+        let error = shop.apply().await.unwrap_err().to_string();
+        assert!(error.contains("was not found"), "{error}");
+        assert_eq!(shop.container().await.unwrap(), first);
+        // The repair does not ask the registry for it every minute, because registries count.
+        let repaired = shop.databases.repair(&shop.server).await.unwrap();
+        assert!(repaired.failed.is_empty() && repaired.repaired.is_empty(), "{repaired:?}");
+
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        shop.apply().await.unwrap();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -838,6 +863,11 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
         assert!(start.elapsed() < Duration::from_secs(10), "{} are left", helpers());
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // PostgreSQL gets the processes that others leave behind. It takes a killed one for a crash of
+    // its own, and then ends the connections of every app.
+    let log = Command::new("docker").args(["logs", &shop.name]).output().unwrap().stderr;
+    let log = String::from_utf8_lossy(&log);
+    assert!(!log.contains("terminated by signal"), "{log}");
 
     let refusal = tunnel(&socket, &path("env_other", 5432)).await.unwrap_err();
     assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");

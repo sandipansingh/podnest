@@ -81,10 +81,15 @@ fn kind(provider: &Provider<dyn DatabaseEngine>) -> Result<Kind> {
     })
 }
 
+/// `engine` sets this in the payload of a job while it downloads the database's image.
+pub const DOWNLOADING: &str = "downloading";
+
 /// What `engine` did last with a database. It does not say whether the database crashed later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Starting,
+    /// Its image is not on the server yet.
+    Downloading,
     Running,
     Stopped,
     Failed,
@@ -134,10 +139,13 @@ pub async fn overviews(
     for row in rows {
         let stopped = Settings::read(services[row.service_id.as_str()])?.stopped;
         let job = jobs.remove(&row.service_id);
-        let (state, problem) = match job.map(|job| (job.state, job.error)) {
-            Some((JobState::Failed, error)) => (State::Failed, error),
+        let (state, problem) = match job.map(|job| (job.state, job.error, job.payload.0)) {
+            Some((JobState::Failed, error, _)) => (State::Failed, error),
             _ if stopped => (State::Stopped, None),
-            Some((JobState::Waiting | JobState::Running, _)) => (State::Starting, None),
+            Some((JobState::Running, _, payload)) if payload[DOWNLOADING] == true => {
+                (State::Downloading, None)
+            }
+            Some((JobState::Waiting | JobState::Running, ..)) => (State::Starting, None),
             _ => (State::Running, None),
         };
         let name = providers::<dyn DatabaseEngine>().find(|kind| kind.id == row.engine);

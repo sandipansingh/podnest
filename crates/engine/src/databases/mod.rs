@@ -4,6 +4,7 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
+mod download;
 mod jobs;
 mod port;
 pub mod tunnel;
@@ -219,7 +220,7 @@ impl Databases {
 
     async fn repair_one(&self, state: Option<&ContainerState>, id: &str) -> Result<bool> {
         let rows = self.rows(id).await?;
-        if rows.fits(state) || rows.keeps_crashing(state) {
+        if rows.fits(state) || rows.keeps_crashing(state) || download::failed_lately(id) {
             return Ok(false);
         }
         self.apply(id).await?;
@@ -310,6 +311,7 @@ impl Databases {
         if !current {
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
+            download::image(&self.db, &*self.host, &rows.service.id, &spec.image).await?;
             crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
