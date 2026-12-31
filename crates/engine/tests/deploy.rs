@@ -249,12 +249,26 @@ fn a_person_stops_starts_and_restarts_an_app() {
         world.finish().await;
         assert_eq!(app.visit("/").await, (200, "version one".into()));
 
-        // A new version starts it too.
+        // A new version does not start it, also not one that was on its way when a person stopped it.
+        // A push or an AI made it, and nobody who may start the app was asked.
+        app.push_text("version two");
+        world.act(StopApp { id: app.id.clone() }).await;
+        let two = app.deploy().await.id;
+        assert_eq!(app.live().await, Some(two.clone()));
+        assert_eq!(runs(&two), Some(false));
+        assert_eq!(app.visit("/").await.0, 503);
+        let log = world.log(&two).await;
+        assert!(log.last().unwrap().contains("the app is stopped"), "{log:?}");
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // Going back does: a person chose that version.
         world.act(StopApp { id: app.id.clone() }).await;
         world.finish().await;
-        app.push_text("version two");
-        app.deploy().await;
-        assert_eq!(app.visit("/").await, (200, "version two".into()));
+        world.act(Rollback { deploy_id: one }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
     }));
 }
 

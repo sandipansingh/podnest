@@ -401,7 +401,7 @@ async fn restart(
     caller.change(&state, plan, RestartApp { id }).await
 }
 
-/// Stop. Its visitors see that it is stopped, until it starts again or a new version goes live
+/// Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(

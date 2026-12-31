@@ -23279,7 +23279,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Stop. Its visitors see that it is stopped, until it starts again or a new version goes live",
+        "summary": "Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it",
         "x-podnest-action": "databases.stop",
         "x-podnest-permission": "databases.update"
       }

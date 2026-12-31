@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::{DeployEnv, RUNNING, open_env},
+        deploys::{DeployEnv, RUNNING, is_stopped, open_env},
         services::{AppSettings, BuildMethod, Found, SourceSpec},
         volumes,
     },
@@ -152,7 +152,9 @@ async fn steps(
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
     }
-    if live {
+    if live && is_stopped(engine.cx.db.read(), &found.service.id).await? {
+        log.say("This version is ready, but the app is stopped. Start the app to see it").await;
+    } else if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;

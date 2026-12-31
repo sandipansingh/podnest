@@ -41,7 +41,14 @@ pub async fn is_stopped(db: &impl ConnectionTrait, service_id: &str) -> Result<b
     Ok(row.one(db).await?.is_some())
 }
 
-/// Only for the actions here, and for `engine` when a new version starts a stopped app.
+/// The warning for a new version of a stopped app.
+pub(super) async fn stays_stopped(tx: &WriteTx, service_id: &str) -> Result<Vec<String>> {
+    let stopped = is_stopped(&**tx, service_id).await?;
+    let text = "This app is stopped. The new version is seen once someone starts the app.";
+    Ok(stopped.then(|| text.to_owned()).into_iter().collect())
+}
+
+/// Only for the actions here, and for `engine` when a person chose a version of a stopped app.
 pub async fn set_stopped(tx: &WriteTx, service_id: &str, stopped: bool) -> Result<()> {
     settings::Entity::delete_many()
         .filter(settings::Column::Key.eq(key(service_id)))
@@ -156,7 +163,7 @@ switch!(
     StartApp,
     "This app is already stopped.",
     vec![
-        "Visitors see that it is stopped, until someone starts it or a new version goes live."
+        "Visitors see that it is stopped, until someone starts it or goes back to a version."
             .into()
     ]
 );

@@ -67,6 +67,10 @@ async fn an_app_stops_starts_and_restarts() {
             format!("POST /audit-events/{}/undo", started["audit_event_id"].as_str().unwrap());
         web.call(&owner, &undo, Value::Null).await.is(200);
         assert_eq!(web.call(&owner, &app, Value::Null).await.is(200)["stopped"], true);
+        // Whoever deploys now hears that nobody sees it yet.
+        let plan = format!("{}?plan=true", line("deploys"));
+        let plan = web.call(&owner, &plan, json!({})).await.is(200);
+        assert!(plan["change"]["warnings"][0].as_str().unwrap().contains("is stopped"), "{plan}");
 
         let jobs = jobs::Entity::find().all(web.cx.db.read()).await.unwrap();
         let jobs: Vec<_> = jobs.iter().filter(|job| job.payload.0["handler"] == "power").collect();
