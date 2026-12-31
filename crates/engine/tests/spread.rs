@@ -21,12 +21,14 @@ use machine::{CADDY, Elsewhere, IMAGE, Machine, more_dockers};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        audit::{BinKind, KEPT_MS, PurgeItem},
         backups::GO_BACK,
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
         moves::MoveService,
         servers::{AddServer, CheckServer},
+        services::DeleteService,
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
     },
 };
@@ -38,7 +40,7 @@ use podnest_db::{
     sea_orm::EntityTrait,
     testing::both,
 };
-use podnest_engine::{repair::repair, servers::Places, spread::look};
+use podnest_engine::{purge::try_again, repair::repair, servers::Places, spread::look};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, SITE, World, docker, run, runs};
@@ -546,5 +548,50 @@ fn leaving_a_server_removes_nothing_that_a_move_needs() {
         assert_eq!((b.runs(&one.id), b.images(&app)), (None, 0));
         assert!(!is_leaving().await);
         assert_eq!(c.runs(&one.id), Some(true));
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn emptying_the_bin_removes_an_app_from_all_of_its_servers() {
+    run(async {
+        let mut world = World::new().await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, c] = &servers;
+        let (gone, stay) = (world.app("gone").await, world.app("stay").await);
+        let mut deploys = Vec::new();
+        for app in [&gone, &stay] {
+            app.push_text("version one");
+            deploys.push(app.deploy().await.id);
+            world.act(Spread::new(&app.id, [&b.id, &c.id])).await;
+        }
+        world.finish().await;
+        gone.push_text("version two");
+        assert_eq!(gone.deploy().await.state, DeployState::Ready);
+        world.act(DeleteService { id: gone.id.clone() }).await;
+        world.finish().await;
+        // In the bin it can still come back.
+        assert_eq!((b.images(&gone), c.images(&gone)), (2, 2));
+
+        // One of the servers is away when the bin is emptied.
+        b.go_away();
+        world.team.clock.advance(Duration::from_millis(KEPT_MS as u64));
+        let row = services::Entity::find_by_id(&gone.id).one(world.cx.db.read()).await;
+        let deleted_at = row.unwrap().unwrap().deleted_at.unwrap();
+        let bin = PurgeItem { kind: BinKind::Service, id: gone.id.clone(), deleted_at };
+        world.act(bin).await;
+        world.finish().await;
+        assert_eq!((b.images(&gone), c.images(&gone)), (2, 0));
+        assert_eq!(c.runs(&deploys[0]), None);
+
+        b.come_back().await;
+        world.team.clock.advance(Duration::from_secs(60 * 60));
+        try_again(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!((b.images(&gone), b.runs(&deploys[0])), (0, None));
+        for server in &servers {
+            assert_eq!((server.images(&stay), server.runs(&deploys[1])), (1, Some(true)));
+        }
     });
 }
