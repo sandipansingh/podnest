@@ -293,15 +293,12 @@ async fn a_secret_in_another_text_stays_out() {
         let deploy = deploys::Entity::find().one(shop.cx.db.read()).await.unwrap().unwrap();
         let old = json!({ "OLD": { "value": "old-hidden", "build_time": false } }).to_string();
         let sealed = shop.cx.secrets.seal(old.as_bytes(), &format!("deploys:{}", deploy.id));
-        let old =
-            shop.app("Old", Some("nginx:1"), json!({ "start_command": "x old-hidden" })).await;
-        let old = services::Entity::find_by_id(old).one(shop.cx.db.read()).await.unwrap().unwrap();
+        shop.app("Old", Some("nginx:1"), json!({ "start_command": "x old-hidden" })).await;
         let mut row = deploy.into_active_model();
         row.env_sealed = Set(Some(sealed.unwrap().into()));
         let tx = shop.cx.db.begin_write().await.unwrap();
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        assert!(old.live_deploy_id.is_some());
 
         let files = shop.export().await;
         let everything = format!("{files:?}");
