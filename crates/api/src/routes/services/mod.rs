@@ -1,6 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
 mod logs;
+mod usage;
 mod volumes;
 
 use std::collections::{BTreeMap, HashSet};
@@ -178,16 +179,6 @@ pub struct NewFile {
     pub content_base64: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Usage {
-    pub at: i64,
-    pub cpu_milli: i64,
-    pub memory_bytes: i64,
-    pub disk_bytes: i64,
-    pub net_in: i64,
-    pub net_out: i64,
-}
-
 pub fn routes() -> Routes {
     let base = "/services/{id}";
     let at = |end: &str| format!("{base}{end}");
@@ -195,6 +186,7 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(read))
         .read(routes!(logs::logs))
+        .read(routes!(usage::usage))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
@@ -203,7 +195,6 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .planned([
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
             later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])
         .read(routes!(list_env_vars))

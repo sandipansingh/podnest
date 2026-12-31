@@ -7210,6 +7210,63 @@
         ],
         "type": "object"
       },
+      "Page_Usage": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "cpu_milli": {
+                  "description": "Thousandths of one core that were busy",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "disk_bytes": {
+                  "description": "Not measured for services yet, so always 0",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "memory_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_in": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_out": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "at",
+                "cpu_milli",
+                "memory_bytes",
+                "disk_bytes",
+                "net_in",
+                "net_out"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Volume": {
         "properties": {
           "items": {
@@ -9422,10 +9479,12 @@
             "type": "integer"
           },
           "cpu_milli": {
+            "description": "Thousandths of one core that were busy",
             "format": "int64",
             "type": "integer"
           },
           "disk_bytes": {
+            "description": "Not measured for services yet, so always 0",
             "format": "int64",
             "type": "integer"
           },
@@ -23564,7 +23623,8 @@
     },
     "/services/{id}/usage": {
       "get": {
-        "operationId": "get_services_id_usage",
+        "description": "The newest first, one for each minute. It is empty while monitoring is switched off.",
+        "operationId": "list_service_usage",
         "parameters": [
           {
             "in": "path",
@@ -23575,14 +23635,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -23596,36 +23660,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Usage"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Usage"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Memory, CPU, disk and network over time",
-        "x-podnest-planned": true
+        "summary": "Memory, CPU and network over time"
       }
     },
     "/services/{id}/volumes": {
