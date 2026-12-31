@@ -2,13 +2,18 @@
 
 mod world;
 
-use std::process::Command;
+use std::{process::Command, time::Duration};
 
 use podnest_actions::areas::{
-    copies::ChangeEnvironment, deploys::Rollback, environments::CreateEnvironment,
+    commands::RunCommand, copies::ChangeEnvironment, deploys::Rollback,
+    environments::CreateEnvironment,
 };
-use podnest_db::{entities::environments, sea_orm::EntityTrait};
+use podnest_db::{
+    entities::{command_runs, environments},
+    sea_orm::EntityTrait,
+};
 use podnest_engine::moves::moved;
+use tokio::time::sleep;
 use world::{World, docker, run, runs};
 
 /// The world removes only what is in its own environment.
@@ -54,8 +59,22 @@ fn a_moved_app_answers_from_its_new_network() {
         let two = app.deploy().await.id;
         assert_eq!(networks(&two), format!("podnest-{}", world.environment));
 
+        // A command that runs meanwhile could still reach the databases of the old one.
+        let command = world.act(RunCommand::new(&app.id, "sleep 300", 60)).await.id;
+        world.work.look().await.unwrap();
+        for _ in 0..100 {
+            if runs(&command) == Some(true) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(networks(&command), format!("podnest-{}", world.environment));
+
         move_to(&world, &app.id, &other.0).await;
         world.finish().await;
+        let row = command_runs::Entity::find_by_id(&command).one(world.cx.db.read()).await;
+        assert!(row.unwrap().unwrap().message.unwrap().contains("moved to another environment"));
+        assert_eq!(runs(&command), None);
         assert_eq!(app.visit("/").await, (200, "two".into()));
         assert_eq!(networks(&two), format!("podnest-{}", other.0));
         // The old one still ran, for its last requests. It must not stay in the old network.

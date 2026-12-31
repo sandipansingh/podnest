@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     deploys::{RUNNING, is_stopped, switch_group},
     services::{AppSettings, Found},
 };
@@ -135,7 +136,8 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
 /// Whether it has to run.
 async fn is_live(engine: &Engine, service: &services::Model, row: &deploys::Model) -> Result<bool> {
     let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
-    Ok(live && !is_stopped(engine.cx.db.read(), &service.id).await?)
+    let db = engine.cx.db.read();
+    Ok(live && !is_stopped(db, &service.id).await? && !is_asleep(db, &service.id).await?)
 }
 
 /// Only the last versions can come back, because images are what fills a disk.

@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The name of the log, which tells its lines from Caddy's own messages.
-pub(super) const NAME: &str = "podnest_requests";
+pub(crate) const NAME: &str = "podnest_requests";
 pub(super) const LOGGER: &str = "http.log.access.podnest_requests";
 
 /// The first step of a site whose requests are logged. Who does not get as far as [`steps`] is not

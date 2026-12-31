@@ -65,7 +65,10 @@ export const REASONS = {
 } satisfies Record<CronRun['reason'], string>
 
 /** How long it took, such as `2 min 5 s`. */
-export function took({ started_at, finished_at }: CronRun): string | undefined {
+export function took({
+  started_at,
+  finished_at,
+}: Pick<CronRun, 'started_at' | 'finished_at'>): string | undefined {
   if (started_at == null || finished_at == null) return undefined
   const seconds = Math.max(0, Math.round((finished_at - started_at) / 1000))
   const minutes = Math.floor(seconds / 60)

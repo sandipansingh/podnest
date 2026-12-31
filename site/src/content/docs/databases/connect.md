@@ -11,7 +11,28 @@ Only apps in the same environment of the same project can reach a database, unti
 Open the database and the **Connect** tab. It shows the address, host, port, username and database
 name. Where the address says `PASSWORD`, put the password you saved.
 
-Give the address to your app as an [environment variable](/docs/apps/env-vars/), for example `DATABASE_URL`.
+## Connect a database to an app
+
+Podnest can give an app the address and password as [env vars](/docs/apps/env-vars/), so that nobody
+copies a password.
+
+1. Open the app and choose **Env vars**, then **Connect a database**. Or open the database, choose
+   **Connect**, and under **Connected apps** choose **Connect an app**.
+2. Choose what the app gets, such as the whole address, and the name of each env var.
+3. Choose **Connect**, then deploy the app.
+
+- The app can read, change and delete everything in the database.
+- The app and the database must be in the same environment and on the same server.
+- After the password changes, the next deploy or restart uses the new one. Until then, new
+  connections of the running app fail.
+- Disconnecting counts from the next deploy. To lock an app out at once, change the password.
+- [Previews](/docs/apps/previews/) get it only if they have their own copy of the database, and then
+  it leads to the copy.
+- If the database is deleted, the next deploy fails and says why.
+- SQLite is [given to an app](/docs/databases/sqlite/) as a folder instead.
+
+This is **experimental**, newer than version 0.1.5-preview.3. Without it, copy the address from the
+**Connect** tab into an env var such as `DATABASE_URL` yourself.
 
 ## From your own computer
 

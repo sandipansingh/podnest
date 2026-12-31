@@ -269,7 +269,8 @@
       },
       {
         "name": "A masked copy of the database for previews",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Several servers over SSH",
@@ -278,7 +279,8 @@
       },
       {
         "name": "A separate build server",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests; tried with two Dockers on one machine, not on real servers"
       },
       {
         "name": "Create servers at Hetzner, DigitalOcean, Vultr or Hostinger",

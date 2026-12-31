@@ -202,6 +202,27 @@ async fn a_heartbeat_keeps_a_long_job() {
 }
 
 #[tokio::test]
+async fn a_job_that_cannot_run_yet_waits_again() {
+    both(|db| async move {
+        add_server(&db).await;
+        let clock = TestClock::new(1_000);
+        let id = add(&db, job(0)).await;
+        let job = claim(&db, &clock, "a", 1).await.unwrap();
+        assert!(!queue::postpone(&db, &job, "b", 6_000).await.unwrap());
+        assert!(queue::postpone(&db, &job, "a", 6_000).await.unwrap());
+        // Its worker says that the handler is done, and that changes nothing.
+        assert!(!queue::finish(&db, &clock, &id, "a", 1, None).await.unwrap());
+        assert!(claim(&db, &clock, "a", 1).await.is_none());
+        clock.advance(Duration::from_secs(5));
+        let again = claim(&db, &clock, "a", 1).await.unwrap();
+        assert_eq!((&*again.id, again.tries), (&*id, 2));
+        assert!(queue::finish(&db, &clock, &id, "a", 2, None).await.unwrap());
+        assert_eq!(saved(&db, &id).await.state, JobState::Done);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_slow_worker_learns_it_lost_the_job() {
     both(|db| async move {
         add_server(&db).await;
