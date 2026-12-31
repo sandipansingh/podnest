@@ -1,17 +1,19 @@
 ---
 import CopyIcon from '../site/CopyIcon.astro';
-import Skyline from '../site/Skyline.astro';
+import Crowd from '../site/Crowd.astro';
 const { entry } = Astro.locals.starlightRoute;
 const { title, description } = entry.data;
 ---
 <div class="docs-title">
-  <Skyline of={title} />
+  <Crowd of={title} count={3} />
   <div><h1 id="_top">{title}</h1>
   {entry.body && <button type="button" data-markdown={`/${entry.id}.md`}><CopyIcon size={14} /><span aria-live="polite" data-words>Copy as Markdown</span></button>}</div>
   {description && <p>{description}</p>}
 </div>
 <script>
+  import { start } from '../../scripts/pods';
   import { copy } from '../../scripts/copy';
+  start();
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-markdown]')) {
     const words = button.querySelector('[data-words]')!;
     // The button keeps its width, so that nothing jumps.

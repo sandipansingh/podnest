@@ -4,7 +4,7 @@ import Site from '../../layouts/Site.astro';
 import ServiceCard from '../../components/site/ServiceCard.astro';
 import Go from '../../components/site/Go.astro';
 import Mark from '../../components/site/Mark.astro';
-import Skyline from '../../components/site/Skyline.astro';
+import Crowd from '../../components/site/Crowd.astro';
 import Cta from '../../components/site/Cta.astro';
 import { services } from '../../data/services';
 
@@ -13,7 +13,7 @@ const { service } = Astro.props;
 const related = services.filter((other) => other !== service && other.kind === service.kind).slice(0, 6);
 ---
 <Site title={`${service.name} on your own server`} description={(service.about || `Install ${service.name} on your own server with Podnest.`).slice(0, 180)}>
-  <section class="top one"><Skyline of={service.name} /><div class="wrap">
+  <section class="top one"><Crowd of={service.name} count={5} /><div class="wrap">
     <a class="back up" href="/templates/"><Go back />All services</a>
     <div class="one-top up" style="--d: 80ms"><span class="tile big">{service.mark ? <Mark of={service.mark} size={28} /> : <b>{service.name[0].toUpperCase()}</b>}</span><div><h1>{service.name}</h1><p>{service.about}</p>
       <p class="tags"><code>{service.version}</code>{service.tags.map((tag) => <span>{tag}</span>)}</p>

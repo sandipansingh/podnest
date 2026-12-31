@@ -1,11 +1,11 @@
 ---
-// The top of every page except the start page. Each page has its own small skyline of blocks.
-import Skyline from './Skyline.astro';
+// The top of every page except the start page. Each page has its own small group of pods.
+import Crowd from './Crowd.astro';
 const { label, title } = Astro.props;
 const lines: string[] = [title].flat();
 ---
 <section class="top">
-  <Skyline of={lines.join(' ')} />
+  <Crowd of={lines.join(' ')} count={5} />
   <div class="wrap">
     {label && <p class="eyebrow up">{label}</p>}
     <h1 class="title up" style="--d: 80ms">{lines.map((line) => <span class="line">{line}{' '}</span>)}</h1>

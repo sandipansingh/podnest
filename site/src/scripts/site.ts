@@ -1,7 +1,8 @@
 // Motion and small controls of the website. Without JavaScript, or with less motion switched on,
 // everything is simply there.
 import { copy } from './copy';
-import { dock } from './dock';
+import { dots } from './dots';
+import { hop, start } from './pods';
 
 const all = <T extends Element = HTMLElement>(what: string, from: ParentNode = document) => [...from.querySelectorAll<T>(what)];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -24,7 +25,7 @@ function loop(el: Element, round: (seen: () => boolean) => Promise<void>) {
   });
 }
 
-// Titles: the words come down one after another.
+// Titles: light goes over the words, one after another.
 for (const title of all('[data-fall]')) {
   if (calm) break;
   const words = title.textContent!.split(' ');
@@ -42,6 +43,11 @@ for (const el of all('[data-in]')) watch(el, (seen) => seen && el.classList.add(
 for (const scene of all('[data-play]')) {
   if (calm) continue;
   const parts = all('[data-at]', scene);
+  const rest = (part: HTMLElement) => {
+    part.classList.remove('here');
+    if ('wakes' in part.dataset) part.querySelector<HTMLElement>('[data-pod]')!.dataset.asleep = '';
+  };
+  parts.forEach(rest);
   scene.classList.add('playing');
   loop(scene, async (seen) => {
     let now = 0;
@@ -50,10 +56,11 @@ for (const scene of all('[data-play]')) {
       await wait(at - now);
       now = at;
       part.classList.add('here');
+      if ('wakes' in part.dataset) (delete part.querySelector<HTMLElement>('[data-pod]')!.dataset.asleep, hop(part.querySelector('[data-pod]')));
       if (!seen()) break;
     }
     await wait(Math.max(Number(scene.dataset.play) - now, 2500));
-    parts.forEach((part) => part.classList.remove('here'));
+    parts.forEach(rest);
     await wait(350);
   });
 }
@@ -80,41 +87,63 @@ for (const box of all('[data-tabs]')) {
   });
 }
 
-// The dock at the top: a click deploys a block again or fills a free place. Now and then one goes by itself.
-for (const quay of all('[data-quay]')) {
-  const blocks = all('[data-block]', quay);
-  const again = async (block: HTMLElement) => {
-    if (block.classList.contains('up-again')) return;
-    const say = block.querySelector('[data-say]')!;
-    if ('free' in block.dataset) {
-      delete block.dataset.free;
-      block.classList.replace('free', 'came');
-      say.textContent = 'Live';
-      block.setAttribute('aria-label', block.ariaLabel!.replace('Add ', '') + '. Deploy again');
-      return;
-    }
-    block.classList.remove('came');
-    block.classList.add('up-again');
-    say.textContent = 'Building';
-    await wait(1300);
-    say.textContent = 'Live';
-    await wait(300);
-    block.classList.remove('up-again');
+start();
+
+// The cabinet at the top: a click deploys a pod again behind its door, or brings one into a free place.
+// Now and then one goes by itself.
+for (const rack of all('[data-rack]')) {
+  const show = dots(rack.querySelector<HTMLCanvasElement>('[data-dots]')!);
+  const bays = all('[data-place]', rack);
+  let turn = 0;
+  const say = async (words: string, tone?: string, stay = 0) => {
+    const mine = ++turn;
+    show(words, tone);
+    if (stay && (await wait(stay), mine === turn)) show('Hello');
   };
-  blocks.forEach((block) => block.addEventListener('click', () => again(block)));
-  // Only blocks with nothing standing on them.
-  const top = blocks.filter((block) => /^(2|3 \/ (5|7))/.test(block.style.getPropertyValue('--at')));
-  top.forEach((block) => block.style.setProperty('--lift', '-46px'));
+  const deploy = async (bay: HTMLElement) => {
+    if (bay.classList.contains('busy')) return;
+    const { place } = bay.dataset;
+    const tag = bay.querySelector('[data-tag]')!;
+    const pod = bay.querySelector<HTMLElement>('[data-pod]')!;
+    bay.classList.add('busy');
+    if ('free' in bay.dataset) {
+      delete bay.dataset.free;
+      bay.classList.remove('free');
+      pod.classList.add('arrives');
+      tag.textContent = place!;
+      bay.setAttribute('aria-label', `${place}, live. Deploy it again`);
+      await wait(700);
+    } else {
+      bay.classList.add('shut');
+      tag.textContent = 'building';
+      say('Building');
+      await wait(1700);
+      bay.classList.remove('shut');
+      tag.textContent = place!;
+      await wait(330);
+    }
+    bay.classList.remove('busy');
+    hop(pod);
+    say(`${place} is up`, '#4ade80', 2600);
+  };
+  bays.forEach((bay) => bay.addEventListener('click', () => deploy(bay)));
   let n = 0;
-  if (!calm) loop(quay, async (seen) => {
-    await wait(n ? 3800 : 3000);
+  if (!calm) loop(rack, async (seen) => {
+    await wait(n ? 5200 : 3200);
     if (!seen()) return;
-    const ready = top.filter((block) => !('free' in block.dataset));
-    again(ready[n++ % ready.length]);
+    const ready = bays.filter((bay) => !('free' in bay.dataset) && bay.offsetParent && !bay.matches(':hover'));
+    await deploy(ready[(n++ * 3) % ready.length]);
   });
 }
+for (const canvas of all<HTMLCanvasElement>('[data-dots]')) if (!canvas.closest('[data-rack]')) dots(canvas);
 
-// One push on its way down: the block follows the page, and says where it is.
+// Whoever comes near the last button is welcome.
+for (const part of all('[data-cheer]')) {
+  const button = part.querySelector('.btn')!;
+  for (const [event, mood] of [['pointerenter', 'glad'], ['focus', 'glad'], ['pointerleave', 'look'], ['blur', 'look']]) button.addEventListener(event, () => (part.dataset.mood = mood));
+}
+
+// One push on its way down: the pod follows the page, and says where it is.
 for (const way of all('[data-way]')) {
   const lift = way.querySelector<HTMLElement>('[data-lift]')!;
   const stops = all('.stop', way);
@@ -128,7 +157,7 @@ for (const way of all('[data-way]')) {
     asked = false;
     const { top, height } = way.getBoundingClientRect();
     const line = innerHeight * 0.55;
-    lift.parentElement!.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
+    way.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
     let says = stops[0];
     for (const stop of stops) {
       const here = stop.getBoundingClientRect().top < line + 40;
@@ -143,7 +172,10 @@ for (const way of all('[data-way]')) {
 }
 for (const box of all('[data-pull]')) {
   const buttons = all<HTMLButtonElement>('button', box);
-  buttons.forEach((button) => button.addEventListener('click', () => buttons.forEach((other) => other.setAttribute('aria-pressed', String(other === button)))));
+  buttons.forEach((button) => button.addEventListener('click', () => buttons.forEach((other) => {
+    other.setAttribute('aria-pressed', String(other === button));
+    other.classList.toggle('shut', other !== button);
+  })));
 }
 
 // The question of an AI.
@@ -153,6 +185,8 @@ for (const box of all('[data-ask]')) {
   const question = text.innerHTML;
   const say = (state: string, words: string) => {
     box.dataset.ask = state;
+    box.dataset.mood = state === 'no' ? 'glad' : 'look';
+    all('.held .bay', box).forEach((bay) => bay.classList.toggle('shut', state === 'yes'));
     text.innerHTML = words;
     yes.hidden = no.hidden = state !== 'wait';
     undo.hidden = state === 'wait';
@@ -162,9 +196,11 @@ for (const box of all('[data-ask]')) {
   yes.addEventListener('click', () => say('yes', 'Done. It stays in the bin for 7 days, in case you change your mind.'));
   no.addEventListener('click', () => say('no', 'Then it stays. Nothing was touched, and the history says who refused.'));
   undo.addEventListener('click', () => say('wait', question));
+  // They know what a yes would mean.
+  for (const [event, mood] of [['pointerenter', 'afraid'], ['pointerleave', 'look']]) yes.addEventListener(event, () => box.dataset.ask === 'wait' && (box.dataset.mood = mood));
 }
 
-// The wall of services: type to find, and the bricks near the pointer light up.
+// The wall of services: type to find, and those that fit light up.
 for (const wall of all('[data-wall]')) {
   const field = document.querySelector<HTMLInputElement>('[data-wall-find]')!;
   const says = document.querySelector('[data-wall-says]')!;
@@ -196,7 +232,9 @@ for (const table of all('[data-role]')) {
   const buttons = all<HTMLButtonElement>('button', table);
   const says = document.querySelector('[data-role-says]')!;
   buttons.forEach((button) => button.addEventListener('click', () => {
-    button.setAttribute('aria-pressed', String(button.ariaPressed !== 'true'));
+    const open = button.ariaPressed !== 'true';
+    button.setAttribute('aria-pressed', String(open));
+    button.classList.toggle('shut', !open);
     const on = buttons.filter((other) => other.ariaPressed === 'true').length;
     says.textContent = on ? `This role has ${on} of ${buttons.length} rights.` : 'This role may do nothing.';
   }));
@@ -233,5 +271,3 @@ burger?.addEventListener('click', () => {
 phone?.addEventListener('click', (event) => {
   if ((event.target as Element).closest('a')) burger!.click();
 });
-
-for (const box of all('[data-dock]')) dock(box, calm, watch);
