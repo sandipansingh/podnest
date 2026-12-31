@@ -74,8 +74,7 @@ function screenOf(projectId: string, { id, kind }: MapService) {
   if (kind === 'app') return `/projects/${projectId}/apps/${id}`
   if (kind === 'database') return `/databases/${id}`
   if (kind === 'template') return `/templates/installed/${id}`
-  // Compose stacks have no page yet.
-  return undefined
+  return `/compose/${id}`
 }
 
 const nameOf = ({ host, path }: MapDomain) => (path === '/' ? host : host + path)
