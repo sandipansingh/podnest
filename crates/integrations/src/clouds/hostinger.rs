@@ -202,10 +202,10 @@ impl Hostinger {
         }
         if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) {
             let answer: Value = answer.json().await.unwrap_or_default();
-            let words = answer["message"].as_str().unwrap_or("The order was refused.");
+            let words = answer["message"].as_str().unwrap_or_default();
             let words = words.replace(self.token.expose(), "***");
             let words: String = words.chars().take(300).collect();
-            return Err(self.http.error(&format!("answered: {words}")));
+            return Err(self.http.answered(status, &words));
         }
         if !status.is_success() {
             return Err(unclear(&format!("answered with the error {}.", status.as_u16())));
