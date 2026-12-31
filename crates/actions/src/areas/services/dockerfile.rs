@@ -134,6 +134,15 @@ pub(super) fn about(text: &Secret) -> String {
 
 /// Refuses a text that can never be built. There is nothing beside it, so it cannot copy files.
 pub(super) fn check(text: &Secret) -> Result<()> {
+    check_as(text, |file| format!("\"{file}\""))
+}
+
+/// Why this text can never be built, without a word of it. For places that keep it forever.
+pub(crate) fn refused_dockerfile(text: &Secret) -> Option<String> {
+    check_as(text, |_| "a file".to_owned()).err().map(|error| error.public_message())
+}
+
+fn check_as(text: &Secret, shown: impl Fn(&str) -> String) -> Result<()> {
     let text = text.expose();
     let wrong = |message: String| Err(Error::invalid(KEY, message));
     if text.trim().is_empty() {
@@ -152,11 +161,12 @@ pub(super) fn check(text: &Secret) -> Result<()> {
     for one in &all {
         if let Some(file) = one.local_file() {
             return wrong(format!(
-                "Line {} of the Dockerfile takes \"{file}\" from a folder, but a pasted Dockerfile \
+                "Line {} of the Dockerfile takes {} from a folder, but a pasted Dockerfile \
                  has no files beside it. Get the files with RUN git clone or with ADD and a web \
                  address, write them with COPY <<EOF, or choose a Git repository or your files as \
                  the source.",
-                one.line
+                one.line,
+                shown(&file)
             ));
         }
     }

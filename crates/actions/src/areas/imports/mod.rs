@@ -39,7 +39,7 @@ pub const MOST_PLACES: usize = 200;
 pub const MOST_VARS: usize = 3_000;
 /// All Compose files together, because reading them is slow.
 const MOST_COMPOSE: usize = 1024 * 1024;
-/// The files next to them.
+/// The files next to them, and Dockerfiles.
 const MOST_FILES: usize = 8 * 1024 * 1024;
 
 /// Creates everything that was found. It deploys no app; databases start empty.
@@ -122,9 +122,13 @@ impl RunImport {
         }
         let (mut compose, mut files) = (0, 0);
         for service in services() {
-            if let What::Compose { stack, .. } = &service.what {
-                compose += stack.compose.expose().len();
-                files += stack.files.values().map(|text| text.expose().len()).sum::<usize>();
+            match &service.what {
+                What::Compose { stack, .. } => {
+                    compose += stack.compose.expose().len();
+                    files += stack.files.values().map(|text| text.expose().len()).sum::<usize>();
+                }
+                What::App { dockerfile: Some(text), .. } => files += text.expose().len(),
+                _ => {}
             }
         }
         let texts = services().filter_map(|service| match &service.what {
@@ -199,6 +203,9 @@ impl Action for RunImport {
                     add(&place, &service.env);
                     let own = service.rules.pages.iter();
                     pages.extend(own.map(|(status, page)| format!("{place}: {status}: {page}")));
+                    if let What::App { dockerfile: Some(text), .. } = &service.what {
+                        files.push(format!("{place}: Dockerfile\n{}", text.expose()));
+                    }
                     let What::Compose { stack, .. } = &service.what else { continue };
                     let more = stack.files.iter().map(|(path, text)| (path.as_str(), text));
                     let all = [("Compose file", &stack.compose)].into_iter().chain(more);

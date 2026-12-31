@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{check_place, given, keeps_an_owner, roles, undo_with};
-use crate::{Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo,
+    areas::two_factor::team::before_joining, register_action,
+};
 
 /// One role of one person. There can be several in a team, each for another place.
 #[derive(Clone, Serialize, Deserialize)]
@@ -117,6 +120,7 @@ impl From<members::Model> for Membership {
 /// so they never start to work again.
 pub(super) async fn join(tx: &WriteTx, new: &Membership) -> Result<()> {
     delete_keys_of_strangers(tx, &new.team_id, &new.user_id).await?;
+    before_joining(tx, &new.team_id, &new.user_id).await?;
     members::Entity::insert(members::ActiveModel {
         id: Set(new.id.clone()),
         team_id: Set(new.team_id.clone()),

@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use super::password::{
-    Fresh, SignedIn, Visitor, counted_names, record_failed, refused, sign_in_done, ticket,
+    Fresh, SignedIn, Visitor, counted_names, let_in_from, record_failed, refused, signed_in, ticket,
 };
 use crate::{
     Answer, ApiError, AppState, Body, ChangeAnswer, Changed, PlanOnly, Query, Routes, guard,
@@ -85,6 +85,8 @@ pub struct RecoveryCodes {
 }
 
 /// Switch two-factor codes on with a first code
+///
+/// It ends your other sessions.
 #[utoipa::path(post, path = "/me/two-factor/confirm", operation_id = "confirm_two_factor",
     request_body = FirstCode, responses((status = 200, body = Changed<RecoveryCodes>)))]
 async fn confirm(
@@ -97,7 +99,12 @@ async fn confirm(
     let setup = ticket::open::<Setup>(&state.cx, SETUP, &given.id);
     let setup = setup.filter(|setup| setup.user_id == user_id);
     let setup = setup.ok_or_else(|| Error::invalid("id", "This took too long. Start again."))?;
-    let action = EnableTwoFactor { user_id, secret: setup.secret.into(), code: given.code };
+    let action = EnableTwoFactor {
+        user_id,
+        secret: setup.secret.into(),
+        code: given.code,
+        keep_session: caller.session_id.clone(),
+    };
     caller.change(&state, plan, action).await
 }
 
@@ -135,6 +142,9 @@ struct FirstStep {
     password: String,
     /// How they passed it, such as "password".
     with: String,
+    /// The team whose company login it was.
+    #[serde(default)]
+    company: Option<String>,
 }
 
 fn fingerprint(user: &users::Model) -> String {
@@ -143,8 +153,26 @@ fn fingerprint(user: &users::Model) -> String {
 
 /// For someone whose first step was right, but who also needs a code.
 pub(super) fn first_step(state: &AppState, user: &users::Model, with: &str) -> Result<String> {
-    let step =
-        FirstStep { user_id: user.id.clone(), password: fingerprint(user), with: with.to_owned() };
+    seal_step(state, user, with, None)
+}
+
+/// The same after the company login of a team.
+pub(super) fn after_company_login(
+    state: &AppState,
+    user: &users::Model,
+    team_id: &str,
+) -> Result<String> {
+    seal_step(state, user, "company login", Some(team_id.to_owned()))
+}
+
+fn seal_step(
+    state: &AppState,
+    user: &users::Model,
+    with: &str,
+    company: Option<String>,
+) -> Result<String> {
+    let password = fingerprint(user);
+    let step = FirstStep { user_id: user.id.clone(), password, with: with.to_owned(), company };
     ticket::seal(&state.cx, SIGN_IN, step, SIGN_IN_LASTS_MS)
 }
 
@@ -190,7 +218,9 @@ async fn sign_in(
         Used::App => format!("{} and code", step.with),
         Used::Recovery => format!("{} and recovery code", step.with),
     };
-    let answer = sign_in_done(&tx, &user.id, &visitor, &with, now).await?;
+    let company = step.company.as_deref();
+    let session = let_in_from(&tx, &user.id, &visitor, &with, company, now).await?;
+    let answer = signed_in(session, &user.id);
     tx.commit().await?;
     state.tries.clear(&account);
     names.iter().skip(1).for_each(|ip| state.tries.right(ip));

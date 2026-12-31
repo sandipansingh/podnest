@@ -3276,6 +3276,7 @@ dependencies = [
  "podnest-db",
  "podnest-integrations",
  "rcgen",
+ "regex",
  "rustls",
  "serde",
  "serde-saphyr",

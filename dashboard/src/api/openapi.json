@@ -1900,6 +1900,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_OldLogsState": {
+        "allOf": [
+          {
+            "properties": {
+              "days": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "days"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Option_CopiedDatabase": {
         "allOf": [
           {
@@ -4404,6 +4437,23 @@
         },
         "type": "object"
       },
+      "EditOldLogs": {
+        "properties": {
+          "days": {
+            "description": "From 1 to 30",
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days"
+        ],
+        "type": "object"
+      },
       "EditProject": {
         "properties": {
           "name": {
@@ -4589,6 +4639,17 @@
             "type": [
               "array",
               "null"
+            ]
+          },
+          "bots": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteBots",
+                "description": "Replaces all of it. What is left out is off or empty"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "compress": {
@@ -5259,6 +5320,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots"
           },
           "compress": {
             "type": "boolean"
@@ -6126,6 +6190,9 @@
             },
             "type": "array"
           },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots"
+          },
           "compress": {
             "type": "boolean"
           },
@@ -6891,7 +6958,12 @@
           "name": {
             "type": "string"
           },
+          "needs_two_factor": {
+            "description": "The team requires two-factor codes, and you have none. You reach nothing of the team until\nyou set them up.",
+            "type": "boolean"
+          },
           "permissions": {
+            "description": "None while `needs_two_factor` is true.",
             "items": {
               "type": "string"
             },
@@ -8302,6 +8374,28 @@
         ],
         "type": "object"
       },
+      "NewTeamTemplate": {
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/TeamTemplateContent"
+          },
+          "from_service_id": {
+            "description": "The Compose project it is made from. It is refused if one of the project's secret values\nstands in it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "content"
+        ],
+        "type": "object"
+      },
       "NewVolume": {
         "properties": {
           "mount_path": {
@@ -8378,6 +8472,136 @@
           "events",
           "only",
           "settings"
+        ],
+        "type": "object"
+      },
+      "OldLogLine": {
+        "description": "One line that a service wrote to its log",
+        "properties": {
+          "at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploy_id": {
+            "description": "The deploy that wrote it. A database has none",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy_number": {
+            "description": "The number of that deploy",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The name of the app, or of the service in the Compose file",
+            "type": "string"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Stream"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at_ms",
+          "source",
+          "stream",
+          "text"
+        ],
+        "type": "object"
+      },
+      "OldLogPage": {
+        "properties": {
+          "items": {
+            "description": "The newest first",
+            "items": {
+              "$ref": "#/components/schemas/OldLogLine"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to go on. It can be there with few items or none, because one search\nlooks at a limited number of lines. Empty when everything was searched",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "searched_to": {
+            "description": "How far back this search looked",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OldLogs": {
+        "description": "Whether the log of a service is kept, and what is saved",
+        "properties": {
+          "bytes": {
+            "description": "What is saved now",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "days": {
+            "description": "How many days lines stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "disk_full": {
+            "description": "Too little is free on the server's disk, so nothing more is saved until there is room",
+            "type": "boolean"
+          },
+          "most_bytes": {
+            "description": "What it can be at most. The oldest lines go first",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "most_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days",
+          "most_days",
+          "bytes",
+          "most_bytes",
+          "disk_full"
+        ],
+        "type": "object"
+      },
+      "OldLogsState": {
+        "properties": {
+          "days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "days"
         ],
         "type": "object"
       },
@@ -11977,6 +12201,57 @@
         ],
         "type": "object"
       },
+      "Page_TeamTemplate": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "changed_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Goes up with every change",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "name",
+                "description",
+                "version",
+                "changed_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Template": {
         "properties": {
           "items": {
@@ -14879,6 +15154,34 @@
         ],
         "type": "object"
       },
+      "SiteBots": {
+        "description": "A simple filter by names and paths. A bot that lies about its name gets through",
+        "properties": {
+          "ai": {
+            "description": "Those that collect pages to train AI, such as GPTBot",
+            "type": "boolean"
+          },
+          "names": {
+            "description": "Parts of the names of other programs, as they stand in `User-Agent`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "description": "Such as `/admin`, with all below it. Nobody gets there, not even people",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "probes": {
+            "description": "Known break-in tries, such as requests for `/.env`",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "SiteLogin": {
         "properties": {
           "username": {
@@ -14927,6 +15230,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bots": {
+            "$ref": "#/components/schemas/SiteBots",
+            "description": "Which programs do not get in"
           },
           "compress": {
             "description": "Texts such as HTML, CSS and JSON get smaller on their way to visitors. Off at first, because\nwhere a page shows a secret next to text that somebody else wrote, its size can help to guess\nthe secret",
@@ -14982,7 +15289,8 @@
           "block_ips",
           "headers",
           "redirects",
-          "compress"
+          "compress",
+          "bots"
         ],
         "type": "object"
       },
@@ -15483,6 +15791,188 @@
         ],
         "type": "object"
       },
+      "TeamTemplate": {
+        "properties": {
+          "changed_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "version": {
+            "description": "Goes up with every change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "description",
+          "version",
+          "changed_at"
+        ],
+        "type": "object"
+      },
+      "TeamTemplateContent": {
+        "additionalProperties": false,
+        "description": "What a person writes. It has no `Debug`, because it may hold a password until it is checked.",
+        "properties": {
+          "compose": {
+            "description": "The Compose file. It starts ready-made images, and uses `${NAME}` for what differs",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Files next to the Compose file, by path. `${NAME}` in them is filled in",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "memory_mb": {
+            "description": "For each container without a limit of its own",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_ports": {
+            "description": "Opens the ports in the file on the server. Websites do not need it",
+            "type": "boolean"
+          },
+          "timeout_seconds": {
+            "description": "How long a new version may take until it works",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "variables": {
+            "description": "What each `${NAME}` gets with an install",
+            "items": {
+              "$ref": "#/components/schemas/TeamTemplateVariable"
+            },
+            "type": "array"
+          },
+          "web": {
+            "description": "The pages visitors can open. Empty means the only one there is",
+            "items": {
+              "$ref": "#/components/schemas/Web"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "compose"
+        ],
+        "type": "object"
+      },
+      "TeamTemplateDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TeamTemplate"
+          },
+          {
+            "properties": {
+              "content": {
+                "$ref": "#/components/schemas/TeamTemplateContent"
+              }
+            },
+            "required": [
+              "content"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TeamTemplateVariable": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/ValueFrom"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "description": "For `person`: an install needs it",
+            "type": "boolean"
+          },
+          "service": {
+            "description": "For `address`: the service with that page. Empty means the first page",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "For `person` what the field holds at first, and for `fixed` the value. It may use other\nvariables, as in `https://${HOST}`. Never a secret",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "from"
+        ],
+        "type": "object"
+      },
+      "TeamTwoFactor": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          },
+          "without_codes": {
+            "description": "Who has no codes and so could not reach the team. Only for those who may change the rule,\nempty for everyone else.",
+            "items": {
+              "$ref": "#/components/schemas/WithoutCodes"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "required",
+          "without_codes"
+        ],
+        "type": "object"
+      },
+      "TeamTwoFactorRule": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "TellAbout": {
         "description": "Which holes a team hears about. Always only those that a newer version closes: nobody can do\nanything about the others yet.",
         "enum": [
@@ -15559,11 +16049,19 @@
                 ]
               },
               "license": {
+                "description": "Empty for a team's own",
                 "type": "string"
               },
               "source": {
-                "description": "The page it was made from",
+                "description": "The page it was made from. Empty for a team's own",
                 "type": "string"
+              },
+              "team_id": {
+                "description": "The team whose own template it is. Empty for those in Podnest's list",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "variables": {
                 "description": "What a person can fill in. Passwords and addresses are made by Podnest",
@@ -16229,6 +16727,16 @@
           }
         ]
       },
+      "ValueFrom": {
+        "description": "Where the value of a variable comes from.",
+        "enum": [
+          "person",
+          "password",
+          "address",
+          "fixed"
+        ],
+        "type": "string"
+      },
       "Version": {
         "properties": {
           "engine": {
@@ -16648,6 +17156,21 @@
         },
         "required": [
           "state"
+        ],
+        "type": "object"
+      },
+      "WithoutCodes": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -24000,6 +24523,7 @@
     },
     "/me/two-factor/confirm": {
       "post": {
+        "description": "It ends your other sessions.",
         "operationId": "confirm_two_factor",
         "parameters": [
           {
@@ -34637,6 +35161,308 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/old-logs": {
+      "delete": {
+        "description": "This cannot be undone. New lines are still saved if it is on.",
+        "operationId": "clear_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_OldLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete all saved lines of a service",
+        "x-podnest-action": "old_logs.clear",
+        "x-podnest-permission": "services.update"
+      },
+      "get": {
+        "operationId": "read_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldLogs"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the log of a service is kept"
+      },
+      "put": {
+        "description": "Lines are saved on Podnest's own server, without the values of secrets. After switching it off,\nsaved lines stay until they are too old.",
+        "operationId": "set_old_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditOldLogs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_OldLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Keep the log of a service for some days, or stop it",
+        "x-podnest-action": "old_logs.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/old-logs/lines": {
+      "get": {
+        "description": "A database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
+        "operationId": "list_old_log_lines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A text in the line. Capital letters do not matter",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`err` for the error output only, `out` for the rest",
+            "in": "query",
+            "name": "stream",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Stream"
+            }
+          },
+          {
+            "description": "The name of one service in the Compose file",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what this version wrote",
+            "in": "query",
+            "name": "deploy_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Lines from this time on, in milliseconds",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Lines up to this time, in milliseconds",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many at most, up to 200, which is also the default",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldLogPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Search the older logs of a service, the newest lines first"
+      }
+    },
     "/services/{id}/pending-changes": {
       "get": {
         "description": "Only for apps and Compose projects.",
@@ -39570,6 +40396,306 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/team-templates": {
+      "get": {
+        "description": "Install one with its ID at `POST /templates/{slug}/install`. The list has no further pages.",
+        "operationId": "list_team_templates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TeamTemplate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Templates that your teams made"
+      },
+      "post": {
+        "description": "It never holds a password, key or token: one that is found in it is refused.",
+        "operationId": "create_team_template",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTeamTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Save a Compose file as a template of your team",
+        "x-podnest-action": "team_templates.create",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/team-templates/{id}": {
+      "delete": {
+        "description": "Services that were installed from it keep running, but get no more updates.",
+        "operationId": "delete_team_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a template of your team",
+        "x-podnest-action": "team_templates.delete",
+        "x-podnest-permission": "services.update"
+      },
+      "get": {
+        "operationId": "read_team_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTemplateDetails"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One template of a team, as it was written"
+      },
+      "put": {
+        "description": "Services that were installed from it stay as they are until someone updates them.",
+        "operationId": "change_team_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTemplateContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Replace what a template of your team holds",
+        "x-podnest-action": "team_templates.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/teams": {
       "get": {
         "operationId": "list_teams",
@@ -39888,6 +41014,124 @@
         "x-podnest-permission": "teams.update"
       }
     },
+    "/teams/{id}/two-factor": {
+      "get": {
+        "operationId": "read_team_two_factor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTwoFactor"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether everyone in the team needs two-factor codes"
+      },
+      "put": {
+        "description": "Whoever has none can still sign in, but reaches nothing of the team until they set them up. That\ngoes for their API keys too.",
+        "operationId": "require_team_two_factor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamTwoFactorRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Require two-factor codes of everyone in a team",
+        "x-podnest-action": "teams.require_two_factor",
+        "x-podnest-permission": "teams.update"
+      }
+    },
     "/templates": {
       "get": {
         "description": "Only those that were started and tested in this version. They are the same for everyone.",
@@ -39947,6 +41191,7 @@
     },
     "/templates/{slug}": {
       "get": {
+        "description": "The ID of a team's own template works here and for an install, too.",
         "operationId": "read_template",
         "parameters": [
           {
