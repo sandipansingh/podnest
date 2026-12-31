@@ -505,11 +505,22 @@ fn database(
     if row.yes("replicaSets") {
         notes.push("It was a replica set there. It is a single database here.".into());
     }
+    if engine == "mongodb" {
+        notes.push(
+            "The file does not name the database inside MongoDB, so it is called app here. If \
+             your apps use another name, backups will miss it."
+                .into(),
+        );
+    }
     let password = row.text("databasePassword").unwrap_or_default().to_owned();
     let what = What::Database {
         engine: engine.into(),
         version,
-        username: row.owned("databaseUser"),
+        username: match engine {
+            // Dokploy has no other user, and its addresses name this one.
+            "redis" => Some("default".into()),
+            _ => row.owned("databaseUser"),
+        },
         database_name: row.owned("databaseName"),
         password: password.into(),
         limits,
