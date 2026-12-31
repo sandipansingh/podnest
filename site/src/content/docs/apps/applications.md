@@ -33,7 +33,7 @@ line says that the changes are not live.
 - Without the right to read env vars, you only see how many more changes there are.
 - Databases and one-click services do not show this.
 
-This is newer than version 0.1.5-preview.3.
+This works from version 0.1.5-preview.4.
 
 ## Start, stop and restart
 
