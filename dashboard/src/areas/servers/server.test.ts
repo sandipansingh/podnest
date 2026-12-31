@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Server } from '../../api/schema'
-import { addressOf, commandFor, editOf, newServerOf, stateOf } from './server'
+import { addressOf, commandFor, editOf, finds, newServerOf, stateOf } from './server'
 
 const server: Server = {
   id: 'srv_1',
@@ -51,10 +51,19 @@ test('only what changed is sent', () => {
   const same = { name: 'Berlin', host: '203.0.113.7', port: '22', username: 'root' }
   expect(editOf(server, same)).toBeUndefined()
   expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
+  expect(editOf(server, { ...same, builds_at_once: '1' })).toBeUndefined()
+  expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
 })
 
 test('the command keeps the key inside its quotes', () => {
   expect(commandFor("ssh-ed25519 AAAA pod'nest\n")).toContain("echo 'ssh-ed25519 AAAA podnest' >>")
+})
+
+test('a server is found by its name or address', () => {
+  expect(finds(server, ' ber ')).toBe(true)
+  expect(finds(server, '113.7')).toBe(true)
+  expect(finds(server, '')).toBe(true)
+  expect(finds(server, 'paris')).toBe(false)
 })

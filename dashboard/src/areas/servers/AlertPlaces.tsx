@@ -1,3 +1,4 @@
+import { ArrowLeft, Plus, Send, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -5,6 +6,8 @@ import type { NotificationTarget, Provider } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, Select } from '../../ui/fields'
+import { Tools } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
 import { useTeams } from '../connections/data'
 import {
   changedSettings,
@@ -17,50 +20,116 @@ import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
 import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick } from './alert'
 import { useAlertPlaces, useNotifiers } from './data'
-import { Buttons, Tabs } from './parts'
+import { Buttons, Details, Tabs } from './parts'
 
+const NEW = 'new'
+
+/** The places on the left, and the chosen one beside them. On a phone only one of both shows. */
 export default function AlertPlaces() {
   const places = useAlertPlaces()
   const kinds = useNotifiers()
   const can = useCan()
   const teams = useTeams().filter(({ id }) => can('notifications.create', { team_id: id }))
-  const [adding, setAdding] = useState(false)
+  const [picked, pick] = useState<string>()
+  const [text, find] = useState('')
+  const nameOf = ({ provider }: NotificationTarget) =>
+    kinds.data?.find(({ id }) => id === provider)?.name ?? provider
   return (
     <Screen
       title="Where alerts go"
+      about="Places that get a message when something breaks, and when it works again."
       actions={
         places.data &&
-        !adding &&
-        teams.length > 0 && <Button onClick={() => setAdding(true)}>Add a place</Button>
+        picked !== NEW &&
+        teams.length > 0 && (
+          <Button onClick={() => pick(NEW)}>
+            <Plus size={16} />
+            Add a place
+          </Button>
+        )
       }
     >
       <Tabs />
-      {adding && (
-        <Load query={kinds}>
-          {(found) => <NewPlace kinds={found} teams={teams} close={() => setAdding(false)} />}
-        </Load>
-      )}
       <Load query={places}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>No place gets alerts yet. They are only shown in the dashboard.</Empty>
-          ) : (
-            <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-              {items.map((place) => (
-                <li key={place.id} className="px-4 py-3">
-                  <Place place={place} kind={kinds.data?.find(({ id }) => id === place.provider)} />
-                </li>
-              ))}
-            </ul>
+        {(all) => {
+          if (all.length === 0 && picked !== NEW) {
+            return <Empty>No place gets alerts yet. They are only shown in the dashboard.</Empty>
+          }
+          const place = picked === NEW ? undefined : (all.find(({ id }) => id === picked) ?? all[0])
+          const open = picked === NEW || all.some(({ id }) => id === picked)
+          const wanted = text.trim().toLowerCase()
+          const found = all.filter((one) =>
+            [one.name, nameOf(one)].some((name) => name.toLowerCase().includes(wanted)),
           )
-        }
+          return (
+            <div className="grid overflow-hidden rounded-lg border border-line bg-panel shadow-card md:grid-cols-[18rem_minmax(0,1fr)]">
+              <div
+                className={`flex min-w-0 flex-col gap-3 border-line p-3 md:border-r ${open ? 'max-md:hidden' : ''}`}
+              >
+                <Tools label="Find a place" text={text} find={find} />
+                {found.length === 0 && <p className="px-2 text-muted">Nothing found.</p>}
+                <ul aria-label="Places" className="flex flex-col gap-1">
+                  {found.map((one) => (
+                    <li key={one.id}>
+                      <button
+                        type="button"
+                        aria-current={one.id === place?.id}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-raised aria-[current=true]:bg-selected"
+                        onClick={() => pick(one.id)}
+                      >
+                        <Tile of={[one.provider]} name={nameOf(one)} size="small" />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{one.name}</span>
+                          <span className="block truncate text-[13px] text-muted">
+                            {nameOf(one)}
+                            {one.events.length === 0 && ', paused'}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className={`min-w-0 bg-raised/50 p-6 max-md:p-4 ${open ? '' : 'max-md:hidden'}`}>
+                {open && (
+                  <Button
+                    look="quiet"
+                    className="mb-4 -ml-3 md:hidden"
+                    onClick={() => pick(undefined)}
+                  >
+                    <ArrowLeft size={16} />
+                    All places
+                  </Button>
+                )}
+                {place ? (
+                  <Place
+                    key={JSON.stringify(place)}
+                    place={place}
+                    kind={kinds.data?.find(({ id }) => id === place.provider)}
+                  />
+                ) : (
+                  <Load query={kinds}>
+                    {(items) => (
+                      <NewPlace
+                        kinds={items}
+                        teams={teams}
+                        close={() => pick(undefined)}
+                        done={pick}
+                      />
+                    )}
+                  </Load>
+                )}
+              </div>
+            </div>
+          )
+        }}
       </Load>
     </Screen>
   )
 }
 
 function Place({ place, kind }: { place: NotificationTarget; kind: Provider | undefined }) {
-  const [open, setOpen] = useState<'edit' | 'delete'>()
+  const [deleting, setDeleting] = useState(false)
   const can = useCan()
   const refresh = useRefresh()
   const path = { params: { path: { id: place.id } } }
@@ -71,66 +140,49 @@ function Place({ place, kind }: { place: NotificationTarget; kind: Provider | un
       await refresh()
     },
   })
-  if (open === 'edit' && kind) {
-    return <EditPlace place={place} kind={kind} close={() => setOpen(undefined)} />
-  }
+  const change = can('notifications.update', place)
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="flex min-w-0 grow flex-col gap-1 wrap-anywhere">
-        <p className="font-medium">{place.name}</p>
-        <p className="text-muted">{kind?.name ?? place.provider}</p>
-        <p className="text-muted">{describeEvents(place.events)}</p>
-        <dl className="text-muted">
-          {place.settings.map(({ name, secret, value }) => (
-            <div key={name} className="flex flex-wrap gap-x-2">
-              <dt>{kind?.fields.find(({ id }) => id === name)?.name ?? name}:</dt>
-              <dd>{secret ? 'saved' : value}</dd>
-            </div>
-          ))}
-        </dl>
-        <output>
-          {test.isPending && 'Sending a test message…'}
-          {test.data &&
-            'arrived' in test.data &&
-            (test.data.arrived
-              ? 'The test message arrived.'
-              : 'The test message is still on its way. Look for it there in a moment.')}
-        </output>
-        <Problem error={test.error} />
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {can('notifications.update', place) && (
-          <>
-            <Button
-              look="plain"
-              aria-label={`Send a test message to ${place.name}`}
-              disabled={test.isPending}
-              onClick={() => test.mutate(path)}
-            >
-              Send test
-            </Button>
-            {kind && (
-              <Button
-                look="plain"
-                aria-label={`Change ${place.name}`}
-                onClick={() => setOpen('edit')}
-              >
-                Change
-              </Button>
-            )}
-          </>
+    <section aria-label={place.name} className="flex max-w-120 flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <Tile of={[place.provider]} name={kind?.name ?? place.provider} />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold wrap-anywhere">{place.name}</h2>
+          <p className="text-muted">{kind?.name ?? place.provider}</p>
+        </div>
+        {change && (
+          <Button
+            look="plain"
+            aria-label={`Send a test message to ${place.name}`}
+            disabled={test.isPending}
+            onClick={() => test.mutate(path)}
+          >
+            <Send size={16} />
+            Send test
+          </Button>
         )}
         {can('notifications.delete', place) && (
           <Button
             look="plain"
+            className="h-9 px-2.5"
             aria-label={`Delete ${place.name}`}
-            onClick={() => setOpen('delete')}
+            title="Delete"
+            onClick={() => setDeleting(true)}
           >
-            Delete
+            <Trash2 size={16} />
           </Button>
         )}
       </div>
-      {open === 'delete' && (
+      <output className="empty:hidden">
+        {test.isPending && 'Sending a test message…'}
+        {test.data &&
+          'arrived' in test.data &&
+          (test.data.arrived
+            ? 'The test message arrived.'
+            : 'The test message is still on its way. Look for it there in a moment.')}
+      </output>
+      <Problem error={test.error} />
+      {change && kind ? <EditPlace place={place} kind={kind} /> : <Saved {...{ place, kind }} />}
+      {deleting && (
         <Confirm
           title={`Delete ${place.name}?`}
           action="Delete place"
@@ -139,13 +191,28 @@ function Place({ place, kind }: { place: NotificationTarget; kind: Provider | un
           onConfirm={() => remove.mutate(path)}
           close={() => {
             remove.reset()
-            setOpen(undefined)
+            setDeleting(false)
           }}
         >
           <p>It gets no more alerts, so your team may miss that a site is down.</p>
         </Confirm>
       )}
-    </div>
+    </section>
+  )
+}
+
+/** What is saved, for people who may not change it. */
+function Saved({ place, kind }: { place: NotificationTarget; kind: Provider | undefined }) {
+  return (
+    <Details
+      items={[
+        ...place.settings.map(({ name, secret, value }) => ({
+          title: kind?.fields.find(({ id }) => id === name)?.name ?? name,
+          value: secret ? 'Saved' : value,
+        })),
+        { title: 'What it gets', value: describeEvents(place.events) },
+      ]}
+    />
   )
 }
 
@@ -153,9 +220,10 @@ type NewPlaceProps = {
   kinds: Provider[]
   teams: { id: string; name: string }[]
   close: () => void
+  done: (id: string) => void
 }
 
-function NewPlace({ kinds, teams, close }: NewPlaceProps) {
+function NewPlace({ kinds, teams, close, done }: NewPlaceProps) {
   const refresh = useRefresh()
   const [teamId, setTeamId] = useState('')
   const [kindId, setKindId] = useState('')
@@ -170,7 +238,8 @@ function NewPlace({ kinds, teams, close }: NewPlaceProps) {
     onSuccess: async (answer) => {
       offerUndo(`${name} was added.`, answer)
       await refresh()
-      close()
+      if ('id' in answer) done(answer.id)
+      else close()
     },
   })
   if (!kind || !team_id) return <Problem error={new Error('There is no place to choose.')} />
@@ -178,13 +247,14 @@ function NewPlace({ kinds, teams, close }: NewPlaceProps) {
   return (
     <form
       aria-label="Add a place"
-      className="flex max-w-lg flex-col gap-4"
+      className="flex max-w-120 flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         const settings = newSettings(kind.fields, values)
         create.mutate({ body: { team_id, provider: kind.id, name, settings, events } })
       }}
     >
+      <h2 className="text-lg font-semibold">Add a place</h2>
       {teams.length > 1 && (
         <Select
           label="Team"
@@ -240,9 +310,9 @@ function NewPlace({ kinds, teams, close }: NewPlaceProps) {
   )
 }
 
-type EditPlaceProps = { place: NotificationTarget; kind: Provider; close: () => void }
+type EditPlaceProps = { place: NotificationTarget; kind: Provider }
 
-function EditPlace({ place, kind, close }: EditPlaceProps) {
+function EditPlace({ place, kind }: EditPlaceProps) {
   const refresh = useRefresh()
   const [name, setName] = useState(place.name)
   const [events, setEvents] = useState(place.events)
@@ -253,7 +323,6 @@ function EditPlace({ place, kind, close }: EditPlaceProps) {
     onSuccess: async (answer) => {
       offerUndo(`${name} was changed.`, answer)
       await refresh()
-      close()
     },
   })
   const { error } = save
@@ -264,13 +333,13 @@ function EditPlace({ place, kind, close }: EditPlaceProps) {
       ...(Object.keys(settings).length > 0 && { settings }),
       ...(events.join() !== place.events.join() && { events }),
     }
-    if (Object.keys(body).length === 0) return close()
+    if (Object.keys(body).length === 0) return
     save.mutate({ params: { path: { id: place.id } }, body })
   }
   return (
     <form
       aria-label={`Change ${place.name}`}
-      className="flex max-w-lg flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -294,7 +363,9 @@ function EditPlace({ place, kind, close }: EditPlaceProps) {
       />
       <Events events={events} change={setEvents} />
       <Problem error={error} fields={shown(kind)} />
-      <Buttons action="Save" disabled={save.isPending} close={close} />
+      <Button type="submit" look="plain" disabled={save.isPending} className="self-start">
+        Save
+      </Button>
     </form>
   )
 }
@@ -320,7 +391,7 @@ function Events({ events, change }: { events: string[]; change: (events: string[
   ]
   return (
     <fieldset className="flex flex-col gap-2">
-      <legend className="mb-1">What it gets</legend>
+      <legend className="mb-2 font-medium">What it gets</legend>
       {choices.map(([value, label]) => (
         <Check
           key={value}

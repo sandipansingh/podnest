@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
-import { Button, Field, Panel, Problem } from '../../ui'
+import { Button, Field, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { focus, Select } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
@@ -52,76 +52,74 @@ export function NewConnection({ groups, teams, close, done }: Props) {
   }
 
   return (
-    <Panel>
-      <form
-        aria-label="New connection"
-        className="flex max-w-lg flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!chosen) return
-          const { kind, provider } = chosen
-          const settings = newSettings(fields, values)
-          create.mutate({ body: { team_id: team, kind, provider: provider.id, name, settings } })
-        }}
+    <form
+      aria-label="New connection"
+      className="flex max-w-120 flex-col gap-5"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!chosen) return
+        const { kind, provider } = chosen
+        const settings = newSettings(fields, values)
+        create.mutate({ body: { team_id: team, kind, provider: provider.id, name, settings } })
+      }}
+    >
+      <Select
+        ref={focus}
+        label="Provider"
+        required
+        value={key}
+        onChange={(event) => choose(event.target.value)}
       >
-        <Select
-          ref={focus}
-          label="Provider"
-          required
-          value={key}
-          onChange={(event) => choose(event.target.value)}
-        >
-          <option value="" disabled>
-            Choose one
-          </option>
-          {groups.map((group) => (
-            <optgroup key={group.kind} label={group.title}>
-              {group.providers.map((provider) => (
-                <option key={provider.id} value={`${group.kind}/${provider.id}`}>
-                  {provider.name}
+        <option value="" disabled>
+          Choose one
+        </option>
+        {groups.map((group) => (
+          <optgroup key={group.kind} label={group.title}>
+            {group.providers.map((provider) => (
+              <option key={provider.id} value={`${group.kind}/${provider.id}`}>
+                {provider.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+      {chosen && (
+        <>
+          {chosen.provider.experimental && (
+            <p className="text-muted">
+              Experimental: {chosen.provider.name} was not tried with a real account yet.
+            </p>
+          )}
+          {teams.length > 1 && (
+            <Select label="Team" value={team} onChange={(event) => setTeam(event.target.value)}>
+              {teams.map((one) => (
+                <option key={one.id} value={one.id}>
+                  {one.name}
                 </option>
               ))}
-            </optgroup>
-          ))}
-        </Select>
-        {chosen && (
-          <>
-            {chosen.provider.experimental && (
-              <p className="text-muted">
-                Experimental: {chosen.provider.name} was not tried with a real account yet.
-              </p>
-            )}
-            {teams.length > 1 && (
-              <Select label="Team" value={team} onChange={(event) => setTeam(event.target.value)}>
-                {teams.map((one) => (
-                  <option key={one.id} value={one.id}>
-                    {one.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <Field
-              label="Name"
-              name="name"
-              hint="How your team will recognize it."
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              error={error}
-            />
-            <ProviderFields fields={fields} values={values} change={setValues} error={error} />
-          </>
-        )}
-        <Problem error={error} fields={['name', ...fields.map((field) => field.id)]} />
-        <div className="flex gap-2">
-          <Button type="submit" disabled={!chosen || create.isPending}>
-            Save connection
-          </Button>
-          <Button look="plain" onClick={close}>
-            Cancel
-          </Button>
-        </div>
-      </form>
-    </Panel>
+            </Select>
+          )}
+          <Field
+            label="Name"
+            name="name"
+            hint="How your team will recognize it."
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            error={error}
+          />
+          <ProviderFields fields={fields} values={values} change={setValues} error={error} />
+        </>
+      )}
+      <Problem error={error} fields={['name', ...fields.map((field) => field.id)]} />
+      <div className="flex justify-end gap-2">
+        <Button look="plain" onClick={close}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={!chosen || create.isPending}>
+          Save connection
+        </Button>
+      </div>
+    </form>
   )
 }
