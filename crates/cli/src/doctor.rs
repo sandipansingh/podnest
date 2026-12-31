@@ -55,8 +55,11 @@ pub async fn doctor(args: Doctor) -> Result<u8> {
             }
             let open: Vec<_> = found.iter().filter(|one| !one.ok).collect();
             problems += open.len();
-            if !args.fix && open.iter().any(|one| one.can_fix) {
+            let can_fix = open.iter().any(|one| one.can_fix);
+            if can_fix && !args.fix {
                 say("\nPodnest can fix some of this by itself: podnest doctor --fix");
+            } else if args.fix && !can_fix && !open.is_empty() {
+                say("\nPodnest cannot fix this by itself. What to do is written above.");
             }
         }
     }

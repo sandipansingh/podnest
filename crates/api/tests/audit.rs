@@ -359,15 +359,21 @@ async fn a_broken_record_is_reported() {
 }
 
 #[tokio::test]
-async fn a_look_at_an_undo_never_makes_it() {
+async fn a_look_at_an_undo_shows_it_and_never_makes_it() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
         let id = web.new_project(&owner, &team, "Shop").await;
         let event = events(&web, &owner, "").await[0]["id"].as_str().unwrap().to_owned();
         let line = format!("POST /audit-events/{event}/undo?plan=true");
-        web.call(&owner, &line, Value::Null).await.fails(501, "not_built_yet");
+        let shown = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(shown["plan_id"], Value::Null);
+        assert_eq!(shown["change"]["before"]["name"], "Shop");
+        assert_eq!(shown["change"]["after"]["in_bin"], true);
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
         web.call(&owner, &format!("GET /projects/{id}"), Value::Null).await.is(200);
+        assert_eq!(events(&web, &owner, "").await.len(), 1);
     })
     .await;
 }

@@ -76,5 +76,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/immich"
-  }
+  },
+  "fixed": true
 }

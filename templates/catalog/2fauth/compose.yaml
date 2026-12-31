@@ -10,5 +10,9 @@ services:
       - 2fauth_data:/2fauth
     expose:
       - "8000"
+    entrypoint:
+      - sh
+      - -c
+      - sed '/listen \[::\]/d' /etc/nginx/nginx.conf > /tmp/nginx.conf && cat /tmp/nginx.conf > /etc/nginx/nginx.conf && exec /usr/local/bin/entrypoint.sh
 volumes:
   2fauth_data: null

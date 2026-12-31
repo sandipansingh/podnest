@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.1.0",
+  "checked_at": "2026-12-30T22:36:50.392Z",
+  "seconds": 0,
+  "reason": "not tested: it needs host_path"
+}
