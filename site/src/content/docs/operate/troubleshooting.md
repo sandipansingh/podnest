@@ -32,6 +32,11 @@ Check the DNS record, that ports 80 and 443 are open, and see [your own domain](
 Open the deploy and read its build log. Check that the app listens on `0.0.0.0` at `PORT`, and that
 the health check path answers.
 
+## An app cannot reach another service
+
+Apps and Compose projects use IPv4 only. If the address of an outside database or API has only IPv6,
+the connection fails. Use an IPv4 address of that service, or a connection pooler that has one.
+
 ## The disk is full
 
 Hosted sites keep running, but nothing can be saved. Podnest keeps 256 MB back and frees it when the

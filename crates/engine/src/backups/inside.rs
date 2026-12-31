@@ -26,7 +26,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{
     Backups, BoxRead,
     feed::{Limits, Overdue, counted},
-    restore::NotLoaded,
+    restore::{LOCKED, NotLoaded},
 };
 use crate::{
     Engine,
@@ -175,13 +175,10 @@ async fn load(
     match limits.watch(host, container, &moved, work).await {
         Ok(loaded) => Ok(loaded?),
         Err(Overdue { error, still }) => {
-            let why = if still {
-                " An app may keep a table locked. Stop the apps that use this database, and try \
-                 again."
-            } else {
-                ""
+            let error = match still {
+                true => Error::conflict(format!("{} {LOCKED}", error.public_message())),
+                false => error,
             };
-            let error = Error::conflict(format!("{}{why}", error.public_message()));
             Err(NotLoaded { error, overdue: true })
         }
     }

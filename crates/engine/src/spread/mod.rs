@@ -34,7 +34,7 @@ use podnest_db::{
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use share::SHARED;
+pub(crate) use share::{CLOSED, SHARED};
 pub use share::{Shared, Shares, Way, WayIn, address_of};
 
 use crate::{
@@ -83,9 +83,9 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         by_service.entry(service).or_default().insert(server);
     }
     live.retain(|(service, row)| {
-        let several = area::copies(&row.settings.0) > 1 || by_service.contains_key(&*service.id);
+        let several = area::most_copies(&row.settings.0) > 1;
         // Without visitors, there is nobody to share.
-        several && Reach::lets_visitors_in(service, row)
+        (several || by_service.contains_key(&*service.id)) && Reach::lets_visitors_in(service, row)
     });
     if copies.is_empty() && live.is_empty() {
         return Ok(Shares::default());
@@ -113,9 +113,14 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         .collect();
     let mut used = BTreeSet::new();
     for (service, row) in live {
-        let copies = area::copies(&row.settings.0);
         let there = by_service.get(&*service.id).filter(|_| mine.contains(&service.id));
         let there: Vec<&str> = there.into_iter().flatten().copied().collect();
+        // Also those that only run while it is busy: Caddy leaves them out as long as they do not
+        // answer.
+        let copies = match there.is_empty() {
+            true => area::most_copies(&row.settings.0),
+            false => area::copies(&row.settings.0),
+        };
         if copies == 1 && there.is_empty() {
             continue;
         }
@@ -246,7 +251,7 @@ async fn copy(
     }
     let host = engine.host(&server.id).await?;
     // It has no volumes, so all of them run.
-    let names = deploy::copies::names(row);
+    let names = deploy::copies::least(row);
     let mut missing = Vec::new();
     let result = async {
         missing = away(&*host, found, &names).await?;
@@ -492,7 +497,7 @@ async fn look_on(
     server: &servers::Model,
     old: Option<&CopyState>,
 ) -> (Option<CopyState>, bool) {
-    let names = deploy::copies::names(row);
+    let names = deploy::copies::least(row);
     let missing = async { away(&*engine.host(&server.id).await?, found, &names).await };
     match timeout(ANSWER, missing).await {
         Ok(Ok(missing)) if missing.is_empty() => {

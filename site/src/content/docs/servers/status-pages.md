@@ -8,7 +8,7 @@ sidebar:
 A status page shows your customers the apps that you choose, under names that you type, with 30 days
 of uptime and your notes. It is off until you make it public.
 
-**Experimental**, newer than version 0.1.5-preview.3.
+**Experimental**, from version 0.1.5-preview.4.
 
 ## Make one
 
