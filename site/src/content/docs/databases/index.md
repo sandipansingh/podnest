@@ -6,7 +6,8 @@ description: Create a database, choose its kind and version, and manage it.
 Podnest runs a database for your apps in its own container, with its data in a volume. There is
 nothing to install on the server.
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 ## Create a database
 

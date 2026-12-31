@@ -2,6 +2,7 @@
 
 pub mod backups;
 pub mod build;
+pub mod buildpacks;
 pub mod ci_runners;
 pub mod compose;
 pub mod crons;
@@ -33,6 +34,7 @@ pub mod server_safety;
 pub mod servers;
 pub mod site_rules;
 pub mod sites;
+pub mod spread;
 pub mod start;
 pub mod swarm;
 pub mod templates;

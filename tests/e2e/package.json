@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "playwright test",
+    "test": "playwright test --grep-invert @alone; others=$?; playwright test --grep @alone && exit $others",
     "check": "tsc"
   },
   "devDependencies": {

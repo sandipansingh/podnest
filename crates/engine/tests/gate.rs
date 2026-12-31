@@ -17,13 +17,14 @@ use podnest_actions::{
 use podnest_api::{EngineClient, guard};
 use podnest_core::{Config, new_id};
 use podnest_db::{
-    entities::{environments, services, sessions},
-    kinds::ServiceKind,
+    entities::{deploys, environments, services, sessions},
+    kinds::{DeployState, DeployTrigger, ServiceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    values::Json,
 };
-use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
+use podnest_engine::routes::{Caddy, Site, SiteTarget, Tls};
 use reqwest::{Client, RequestBuilder, Response, header::HeaderMap, redirect::Policy};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -33,7 +34,7 @@ use tokio::{
 const CADDY: &str = "caddy:2.11.9-alpine";
 const PYTHON: &str = "python:3.14-alpine";
 const DASHBOARD: &str = "deploy.test";
-/// The live address and the address of one deploy.
+/// The address of the app, and the address of one deploy, which no list of Caddy names.
 const GATED: [&str; 2] = ["shop.test", "shop-k3x9q2mf7a.test"];
 const ASLEEP: &str = "shop-p7w2c4nd1b.test";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{}}"#;
@@ -100,6 +101,7 @@ struct World {
     cx: Cx,
     team: Team,
     service_id: String,
+    environment: String,
 }
 
 impl World {
@@ -120,6 +122,8 @@ impl World {
         let config = Config {
             data_dir: folder.path().to_owned(),
             dashboard_domain: Some(DASHBOARD.to_owned()),
+            apps_domain: Some("test".to_owned()),
+            tls_internal: true,
             ..Config::default()
         };
         let engine = EngineClient::new(folder.path().join("engine.sock"));
@@ -143,6 +147,13 @@ impl World {
         let host = "host.docker.internal:host-gateway";
         let web = ["--network-alias", "podnest-web.podnest", "--add-host", host];
         start("web", &web, &[PYTHON, "python", "-c", WEB, &web_port]);
+        let environment = environment_of(&cx, &service_id).await;
+        docker(&["network", "create", "--subnet", "10.213.78.0/28", &network_of(&environment)]);
+        docker(&["network", "connect", &network_of(&environment), &name("shop")]);
+        // The second one has no container, like a version that sleeps.
+        for (deploy, host) in [(name("shop"), GATED[1]), (name("asleep"), ASLEEP)] {
+            new_deploy(&cx, &service_id, &deploy, host).await;
+        }
         let owner = folder.path().metadata().unwrap();
         let user = format!("{}:{}", owner.uid(), owner.gid());
         let mount = |from: &str, to: &str| format!("{}:{to}", folder.path().join(from).display());
@@ -152,6 +163,7 @@ impl World {
             ["--user", &user, "-p", "127.0.0.1::80", "-v", &run, "-v", &saved, "-v", &first];
         let command = [CADDY, "caddy", "run", "--config", "/etc/caddy/caddy.json"];
         start("caddy", &options, &command);
+        docker(&["network", "connect", &network_of(&environment), &name("caddy")]);
         let port = docker(&["port", &name("caddy"), "80/tcp"]);
         let port = port.lines().next().unwrap().rsplit_once(':').unwrap().1.parse().unwrap();
         // A new connection for each request. Caddy closes the old ones a moment after a change, and
@@ -159,7 +171,8 @@ impl World {
         let client =
             Client::builder().redirect(Policy::none()).no_proxy().pool_max_idle_per_host(0);
         let client = client.build().unwrap();
-        let world = Self { id: id.clone(), folder, caddy, port, client, cx, team, service_id };
+        let world =
+            Self { id: id.clone(), folder, caddy, port, client, cx, team, service_id, environment };
         world.route(false).await;
         world.until(DASHBOARD, "/api/v1/system/health", 200).await;
         world.until(GATED[0], "/", 200).await;
@@ -183,17 +196,10 @@ impl World {
             container: format!("{}-shop", self.id),
             port: 8080,
         };
-        let page = StaticPage {
-            status: 503,
-            title: "Waking up".into(),
-            message: "One moment.".into(),
-            refresh_seconds: None,
-        };
         let sites = [
             site(DASHBOARD, SiteTarget::Dashboard, None),
-            site(GATED[0], app(), gate.clone()),
-            site(GATED[1], app(), gate.clone()),
-            site(ASLEEP, SiteTarget::Page(page), gate),
+            site(GATED[0], app(), gate),
+            site("*.test", SiteTarget::Deploys, None),
         ];
         let start = Instant::now();
         while let Err(error) = self.caddy.apply(&sites, &Tls::Off).await {
@@ -288,10 +294,41 @@ impl Drop for World {
             }
             Command::new("docker").args(["rm", "-f", "-v", container]).output().ok();
         }
-        let network = format!("podnest-{}", self.id);
-        Command::new("docker").args(["network", "rm", &network]).output().ok();
+        for network in [&self.id, &self.environment].map(|id| network_of(id)) {
+            Command::new("docker").args(["network", "rm", &network]).output().ok();
+        }
         let _ = &self.folder;
     }
+}
+
+fn network_of(environment: &str) -> String {
+    format!("podnest-{environment}")
+}
+
+async fn environment_of(cx: &Cx, service_id: &str) -> String {
+    let row = services::Entity::find_by_id(service_id).one(cx.db.read()).await.unwrap();
+    row.unwrap().environment_id
+}
+
+/// A deploy that was built, at `shop-<url_id>.test`.
+async fn new_deploy(cx: &Cx, service_id: &str, id: &str, host: &str) {
+    let url_id = host.strip_prefix("shop-").unwrap().strip_suffix(".test").unwrap();
+    let tx = cx.db.begin_write().await.unwrap();
+    deploys::Entity::insert(deploys::ActiveModel {
+        id: Set(id.to_owned()),
+        service_id: Set(service_id.to_owned()),
+        number: Set(url_id.bytes().map(i64::from).sum()),
+        state: Set(DeployState::Ready),
+        image: Set(Some("podnest-app/shop:1".to_owned())),
+        url_id: Set(url_id.to_owned()),
+        settings: Set(Json(json!({ "port": 8080 }))),
+        trigger: Set(DeployTrigger::Manual),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn new_service(cx: &Cx, team: &Team) -> String {
@@ -425,8 +462,12 @@ async fn a_member_reaches_everything(world: &World) {
         assert!(!text.contains("podnest"), "the app learns nothing about Podnest: {text}");
     }
     let pass = world.enter(ASLEEP, "/", &session).await;
-    let answer = world.ask("GET", ASLEEP, "/").header("cookie", pass).send().await.unwrap();
+    let answer = world.ask("GET", ASLEEP, "/").header("cookie", &pass).send().await.unwrap();
     assert_eq!(answer.status(), 503);
+    assert!(answer.text().await.unwrap().contains("Waking up"));
+    // The pass for one deploy opens no other.
+    let answer = world.ask("GET", GATED[1], "/").header("cookie", pass).send().await.unwrap();
+    assert_eq!(answer.status(), 302);
 }
 
 async fn websockets_need_a_pass_too(world: &World) {

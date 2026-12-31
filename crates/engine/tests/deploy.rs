@@ -13,10 +13,11 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        backups::GO_BACK,
         databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
-            UploadDeploy, upload_file, uploads,
+            UploadDeploy, Waking, upload_file, uploads, wake,
         },
         gate::SetLoginGate,
         services::{ChangeService, CreateService, SourceSpec},
@@ -28,11 +29,13 @@ use podnest_core::new_id;
 use podnest_db::{
     entities::{connections, deploys, domains, jobs, services, settings},
     kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter, sea_query::Expr,
     },
     testing::both,
+    values::Json,
 };
 use podnest_engine::{deploy::take_with_builder, repair::repair};
 use podnest_integrations::registries::Login;
@@ -291,6 +294,139 @@ fn a_person_stops_starts_and_restarts_an_app() {
         world.finish().await;
         assert_eq!(app.visit("/").await, (200, "version one".into()));
     }));
+}
+
+#[test]
+fn an_old_version_wakes_for_a_while_and_only_a_few_at_once() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "hello")).await;
+        let mut old = vec![];
+        for _ in 0..7 {
+            old.push(app.deploy().await.id);
+        }
+        let live = old.pop().unwrap();
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        let awake = || old.iter().map(|id| runs(id) == Some(true)).collect::<Vec<_>>();
+        assert_eq!(awake(), [false; 6]);
+
+        let service = world.service(&app.id).await;
+        let visit = async |id: &str| {
+            assert_eq!(wake(&world.cx, &service, id).await.unwrap(), Waking::Soon);
+            world.finish().await;
+            world.team.clock.advance(Duration::from_secs(1));
+        };
+        for id in &old {
+            visit(id).await;
+        }
+        // The first one made room for the last one.
+        assert_eq!(awake(), [false, true, true, true, true, true]);
+        repair(&world.engine).await.unwrap();
+        world.team.clock.advance(Duration::from_secs(29 * 60));
+        world.finish().await;
+        assert_eq!(awake(), [false, true, true, true, true, true]);
+        world.team.clock.advance(Duration::from_secs(61));
+        world.finish().await;
+        assert_eq!(awake(), [false; 6]);
+
+        // Whoever is live stays, even if someone just opened its own address.
+        visit(&live).await;
+        world.team.clock.advance(Duration::from_secs(31 * 60));
+        world.finish().await;
+        assert_eq!(runs(&live), Some(true));
+        assert_eq!(app.live().await, Some(live));
+    });
+}
+
+#[test]
+fn an_old_version_that_hangs_does_not_hold_up_a_person() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "hello")).await;
+        let one = app.deploy().await.id;
+        let two = app.deploy().await.id;
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        // It starts, but does not answer any more.
+        let mut broken = world.deploy(&one).await.into_active_model();
+        broken.settings = Set(Json(json!({ "port": 81 })));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        broken.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let service = world.service(&app.id).await;
+        wake(&world.cx, &service, &one).await.unwrap();
+        world.work.look().await.unwrap();
+        sleep(Duration::from_secs(2)).await;
+        let start = Instant::now();
+        world.act(Rollback { deploy_id: two.clone() }).await;
+        world.finish().await;
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+        assert_eq!(app.live().await, Some(two));
+
+        // Without a person who waits, it says why.
+        wake(&world.cx, &service, &one).await.unwrap();
+        world.finish().await;
+        assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Failed);
+        let log = world.log(&one).await;
+        assert!(log.last().unwrap().contains("could not wake up"), "{log:?}");
+    });
+}
+
+/// The other tests of the way back are in `rollback_with_database.rs`.
+#[test]
+fn an_old_version_does_not_wake_while_its_database_is_restored() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "hello")).await;
+        let old = app.deploy().await.id;
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
+        // It starts, but does not answer, so it is still busy when the way back begins.
+        let mut broken = world.deploy(&old).await.into_active_model();
+        broken.settings = Set(Json(json!({ "port": 81 })));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        broken.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let service = world.service(&app.id).await;
+        let go_back = async || {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let job = NewJob {
+                kind: JobKind::Restore,
+                payload: json!({ "handler": GO_BACK, "service_id": app.id }),
+                server_id: service.server_id.clone(),
+                group_key: None,
+                // Only waiting counts here. Nothing does this job.
+                run_at_ms: world.cx.clock.now_ms() + 3_600_000,
+            };
+            enqueue(&tx, job).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.work.look().await.unwrap();
+        while runs(&old) != Some(true) {
+            sleep(Duration::from_millis(100)).await;
+        }
+        go_back().await;
+        let start = Instant::now();
+        world.finish().await;
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+        assert_eq!(runs(&old), Some(false));
+
+        // Somebody asked right before.
+        world.team.clock.advance(Duration::from_secs(61));
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
+        assert!(!world.log(&old).await.iter().any(|line| line.contains("could not wake up")));
+    });
 }
 
 #[test]

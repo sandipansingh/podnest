@@ -36,7 +36,10 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
-use tokio::{sync::OwnedMutexGuard, time::Instant};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -46,6 +49,7 @@ use crate::{
         switch::{self, Who},
         until, values,
     },
+    host::Host,
     swarm,
 };
 
@@ -54,7 +58,7 @@ pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say};
-pub(crate) use sites::{addresses, own_domains};
+pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
 pub(crate) use state::state as part_state;
 pub(crate) use version::Version;
@@ -77,6 +81,20 @@ fn lock_of(service_id: &str) -> Arc<tokio::sync::Mutex<()>> {
 /// live version in the middle of an update.
 pub async fn lock(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
+}
+
+/// How long a job waits for others that work on the same service. A backup can hold it for an hour, and
+/// only a few jobs run at once on a server, also those of other teams.
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Like `lock`, for a job of its own that a person can order again.
+pub(crate) async fn lock_soon(service_id: &str) -> Result<OwnedMutexGuard<()>> {
+    timeout(LONGEST_WAIT, lock(service_id)).await.map_err(|_| {
+        Error::conflict(
+            "Podnest is still busy with this service after 5 minutes, such as copying its files for \
+             a backup. Try again when that is done.",
+        )
+    })
 }
 
 pub(crate) fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
@@ -110,7 +128,13 @@ async fn go_live(
     let change = || row.clone().into_active_model();
     advance(engine, &row.id, DeployState::Starting, change()).await?;
     let version = Version::open(engine, found, row)?;
-    let _lock = until(stop, async { Ok(lock(&row.service_id).await) }).await?;
+    let _lock = until(stop, lock_soon(&row.service_id)).await?;
+    let now = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    if now.service.server_id != found.service.server_id {
+        return Err(Error::conflict(
+            "It moved to another server meanwhile. Please deploy it again.",
+        ));
+    }
     // Only one version can run at a time, so this is known before the live one is touched.
     if !may_go_live(engine, row).await? {
         if switch::finish(engine, row).await? {
@@ -180,7 +204,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
 }
 
 /// Makes the containers what the database says: the live version, or none.
-async fn bring_back(engine: &Engine, service_id: &str) {
+pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
     let result = async {
         let db = engine.cx.db.read();
         let live = match Found::find_active(db, service_id).await {
@@ -205,7 +229,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
-    let _lock = lock(&row.service_id).await;
+    let _lock = lock_soon(&row.service_id).await?;
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     if found.service.kind != ServiceKind::Compose {
         return Err(Error::NotBuiltYet);
@@ -317,6 +341,40 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
 }
 
+/// Starts the live version on the server that `found` names, and waits until it works. Nothing if
+/// there is none, or a person stopped it. The caller holds `lock`.
+pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
+    if StackSettings::read(&found.service.settings.0)?.stopped {
+        return Ok(());
+    }
+    let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let end = version.end();
+    run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
+    run::check(engine, found, &version, end).await
+}
+
+/// The images of a version that are on the server.
+pub(crate) async fn images(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<Vec<String>> {
+    let version = Version::open(engine, found, row)?;
+    if !version.project.server_folders().is_empty() {
+        return Err(Error::conflict(
+            "This project uses folders of its server, which cannot move with it.",
+        ));
+    }
+    let mut all = host.images(&format!("podnest-app/{}", found.service.id)).await?;
+    let own = format!(":{}-", row.id);
+    all.retain(|image| {
+        image.contains(&own) || version.settings.images.values().any(|i| i == image)
+    });
+    Ok(all)
+}
+
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
 pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), service_id).await?.service;
@@ -413,5 +471,19 @@ impl Version {
     /// When it must work.
     pub(crate) fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_does_not_wait_an_hour_for_a_backup() {
+        let copying = lock("svc_busy").await;
+        let error = lock_soon("svc_busy").await.unwrap_err().public_message();
+        assert!(error.contains("still busy"), "{error}");
+        drop(copying);
+        lock_soon("svc_busy").await.unwrap();
     }
 }

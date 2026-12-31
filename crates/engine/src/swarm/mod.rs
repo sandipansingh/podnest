@@ -55,7 +55,7 @@ use network::{explain, status};
 use spec::Wanted;
 
 use crate::{
-    Engine,
+    Engine, backups,
     compose::{self, MADE_FROM, Mode, Planned, Version, files, say},
     deploy::{SERVICE, log},
     host::{ENVIRONMENT, labels},
@@ -500,6 +500,11 @@ async fn repair_one(engine: &Engine, service_id: &str, placed: &Placed) -> Resul
         }
         Err(error) => return Err(error),
     };
+    // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
+    // then starts the project.
+    if backups::is_restoring(db, service_id).await? {
+        return Ok(());
+    }
     if StackSettings::read(&found.service.settings.0)?.stopped {
         return stop(engine, &found.service).await;
     }

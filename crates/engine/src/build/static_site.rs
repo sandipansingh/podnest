@@ -49,10 +49,10 @@ pub fn recipe(root: &Path, dir: &str) -> Result<Recipe> {
     Ok(Recipe {
         context: source::folder(root, dir)?,
         extra: vec![
-            ("Dockerfile", DOCKERFILE.into()),
+            ("Dockerfile".into(), DOCKERFILE.into()),
             // Takes the place of the app's own, which often leaves out the finished files.
-            ("Dockerfile.dockerignore", b".git\n.env*\n".to_vec()),
-            ("Caddyfile", CADDYFILE.into()),
+            ("Dockerfile.dockerignore".into(), b".git\n.env*\n".to_vec()),
+            ("Caddyfile".into(), CADDYFILE.into()),
         ],
         args: vec![
             "--frontend=dockerfile.v0".into(),

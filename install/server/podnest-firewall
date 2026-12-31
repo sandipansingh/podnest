@@ -85,7 +85,7 @@ rules6() {
 
 # Which packets go through our chains. The new line comes first, so there is no moment without.
 hook() { # chain, bridge, our chain
-  tables -C "$1" -i "$2" -j "$3" 2>/dev/null || tables -I "$1" -i "$2" -j "$3"
+  tables -C "$1" -i "$2" -j "$3" >/dev/null 2>&1 || tables -I "$1" -i "$2" -j "$3"
 }
 set_hooks() {
   for bridge in $(bridges); do

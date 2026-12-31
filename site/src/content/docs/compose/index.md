@@ -6,7 +6,8 @@ description: Run several services from one Compose file, pasted in or from Git.
 A Compose project runs the services of one Compose file together. Use it when your app needs more
 than one container.
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 ## Create one
 
