@@ -66,7 +66,7 @@ async fn program(engine: &Engine, host: &dyn Host, image: &str, state: &mut Stat
             return Ok(());
         }
     }
-    match host.take_image(image, IMAGE_NAME).await {
+    match host.take_image(image, None, IMAGE_NAME).await {
         Ok(_) => {}
         Err(error) if old.is_some() => {
             tracing::warn!("no newer program for GitHub's jobs: {error}");

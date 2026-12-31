@@ -1,31 +1,31 @@
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { BellOff } from 'lucide-react'
 import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
-import type { Alert } from '../../api/schema'
-import { Button, Empty, Load, Panel, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Problem, Screen } from '../../ui'
+import { Section } from '../../ui/Card'
 import { offerUndo } from '../../ui/changes'
-import { describeAlert, duration } from './alert'
-import { useAlertPlaces, useAlerts, useSubjects } from './data'
+import { Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
+import { ClosedAlerts, OpenAlerts } from './AlertLists'
+import { useAlertPlaces, useAlerts } from './data'
 import { Tabs } from './parts'
 
 export default function Alerts() {
-  const open = useAlerts('open')
-  const closed = useAlerts('closed')
-  const planned = codeOf(open.error) === 'not_built_yet'
+  const planned = codeOf(useAlerts('open').error) === 'not_built_yet'
   return (
-    <Screen title="Alerts">
+    <Screen title="Alerts" about="What is wrong with your sites and servers, and what was.">
       <Tabs />
       <NobodyHears />
       <Section title="Now">
-        <Pages query={open} empty="Nothing is wrong right now." />
+        <OpenAlerts />
       </Section>
       {!planned && (
         <>
           <Section title="Earlier">
-            <Pages query={closed} empty="There were no alerts yet." />
+            <ClosedAlerts />
           </Section>
-          <SiteChecks />
+          <Checks />
         </>
       )}
     </Screen>
@@ -37,85 +37,20 @@ function NobodyHears() {
   const places = useAlertPlaces()
   if (!places.data || places.data.some(({ events }) => events.length > 0)) return null
   return (
-    <Panel>
-      <p>
-        Alerts are only shown here, because no place gets them.{' '}
-        <Link to="/servers/alert-places" className="underline">
-          Choose where they go
-        </Link>
-      </p>
-    </Panel>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-raised px-5 py-4 shadow-card">
+      <BellOff size={18} className="shrink-0 text-muted" />
+      <div className="min-w-0 flex-1 basis-60">
+        <p className="font-medium">Nobody gets a message</p>
+        <p className="text-muted">Alerts are only shown here, because no place gets them.</p>
+      </div>
+      <Link to="/servers/alert-places" className={buttonLook('plain')}>
+        Choose where they go
+      </Link>
+    </div>
   )
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-3">
-      <h2 className="font-medium">{title}</h2>
-      {children}
-    </section>
-  )
-}
-
-function Pages({ query, empty }: { query: ReturnType<typeof useAlerts>; empty: string }) {
-  const subjects = useSubjects()
-  return (
-    <Load query={query}>
-      {({ pages }) => {
-        const items = pages.flatMap((page) => page.items)
-        if (items.length === 0) return <Empty>{empty}</Empty>
-        return (
-          <>
-            <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-              {items.map((alert) => (
-                <Row
-                  key={alert.id}
-                  alert={alert}
-                  subject={subjects.get(alert.service_id ?? alert.server_id ?? '')}
-                />
-              ))}
-            </ul>
-            {query.hasNextPage && (
-              <Button
-                look="plain"
-                className="self-start"
-                disabled={query.isFetchingNextPage}
-                onClick={() => query.fetchNextPage()}
-              >
-                Show more
-              </Button>
-            )}
-          </>
-        )
-      }}
-    </Load>
-  )
-}
-
-function Row({ alert, subject }: { alert: Alert; subject?: { name: string; to: string } }) {
-  const text = describeAlert(alert, subject?.name)
-  const at = new Date(alert.opened_at).toLocaleString()
-  return (
-    <li className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3">
-      <span className="mr-auto min-w-0 break-words">
-        {subject ? (
-          <Link to={subject.to} className="hover:underline">
-            {text}
-          </Link>
-        ) : (
-          text
-        )}
-      </span>
-      <span className="text-muted">
-        {alert.closed_at
-          ? `${at}, for ${duration(alert.closed_at - alert.opened_at)}`
-          : `Since ${at}`}
-      </span>
-    </li>
-  )
-}
-
-function SiteChecks() {
+function Checks() {
   const can = useCan()
   const settings = api.useQuery('get', '/settings', {}, { enabled: can('settings.read') })
   const change = api.useMutation('patch', '/settings', {
@@ -128,25 +63,30 @@ function SiteChecks() {
   const on = settings.data?.values['monitoring.enabled'] === true
   return (
     <Section title="What is checked">
-      <p className="text-muted">
-        Podnest always notices a server that does not answer and a disk that is more than 80% full.
-        Checking every site and measuring how much CPU and memory apps use is a switch, because it
-        costs a little work.
-      </p>
-      {settings.data && (
-        <p className="flex flex-wrap items-center gap-3">
-          <span>Site checks and usage are {on ? 'on' : 'off'}.</span>
-          {can('settings.update') && (
+      <List>
+        <Row
+          title="Servers and disks"
+          about="A server that does not answer, and a disk that is more than 80% full."
+        >
+          <Status look="live">Always on</Status>
+        </Row>
+        <Row
+          title="Site checks and usage"
+          about="Opens every site, and measures CPU and memory. It is a switch, because it costs a little work."
+        >
+          {settings.data && <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>}
+          {settings.data && can('settings.update') && (
             <Button
               look="plain"
               disabled={change.isPending}
+              aria-label={`${on ? 'Switch off' : 'Switch on'} site checks and usage`}
               onClick={() => change.mutate({ body: { values: { 'monitoring.enabled': !on } } })}
             >
               {on ? 'Switch off' : 'Switch on'}
             </Button>
           )}
-        </p>
-      )}
+        </Row>
+      </List>
       <Problem error={change.error} />
     </Section>
   )

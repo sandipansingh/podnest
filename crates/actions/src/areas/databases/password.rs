@@ -63,6 +63,7 @@ impl Action for SetPassword {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find_active(&**tx, &self.id).await?;
+        folder::must_be_a_server(&found.database, "given a password")?;
         check(&self.password)?;
         Ok(Change {
             before: json!({ "password": mark(newest(&found.database)?) }),
