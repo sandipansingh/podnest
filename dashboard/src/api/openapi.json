@@ -3615,6 +3615,17 @@
         },
         "type": "object"
       },
+      "EditSwarm": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EditTag": {
         "properties": {
           "color": {
@@ -12825,6 +12836,82 @@
           "podnest"
         ],
         "type": "string"
+      },
+      "Swarm": {
+        "properties": {
+          "available": {
+            "description": "`false` while this version of Podnest cannot run projects on a Docker Swarm",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "What the next deploy does",
+            "type": "boolean"
+          },
+          "servers": {
+            "description": "The servers it is on now. Empty if it is not on a Docker Swarm",
+            "items": {
+              "$ref": "#/components/schemas/SwarmServer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "on",
+          "servers"
+        ],
+        "type": "object"
+      },
+      "SwarmCopy": {
+        "description": "One container of a project",
+        "properties": {
+          "exit_code": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "The name in the Compose file",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PartState"
+          }
+        },
+        "required": [
+          "service",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SwarmServer": {
+        "properties": {
+          "answers": {
+            "description": "`false` if the server does not say what runs there",
+            "type": "boolean"
+          },
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmCopy"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "answers",
+          "copies"
+        ],
+        "type": "object"
       },
       "Tag": {
         "properties": {
@@ -30479,6 +30566,124 @@
         "summary": "Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it",
         "x-podnest-action": "databases.stop",
         "x-podnest-permission": "databases.update"
+      }
+    },
+    "/services/{id}/swarm": {
+      "get": {
+        "operationId": "read_swarm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Swarm"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether a Compose project runs on a Docker Swarm, and where its copies are"
+      },
+      "put": {
+        "description": "The next deploy does it. Podnest uses a Swarm that exists, and never makes one.",
+        "operationId": "set_swarm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditSwarm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Run a Compose project on the Docker Swarm of its server, or only on its server",
+        "x-podnest-action": "swarm.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/tags": {

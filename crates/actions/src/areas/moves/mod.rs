@@ -24,6 +24,7 @@ use crate::{
         ports,
         servers::{OFFLINE, WAITING},
         services::Found,
+        swarm,
         templates::TemplateSettings,
     },
     register_action,
@@ -234,6 +235,12 @@ impl Action for MoveService {
         if service.settings.0["server_folders"].as_array().is_some_and(|all| !all.is_empty()) {
             return Err(Error::conflict(
                 "This project uses folders of its server, which cannot move with it.",
+            ));
+        }
+        let on_swarm = service.settings.0["swarm"] == json!(true);
+        if on_swarm || swarm::placed(&**tx, &service.id).await?.is_some() {
+            return Err(Error::conflict(
+                "This project runs on a Docker Swarm. Switch that off and deploy it first.",
             ));
         }
         // Also those in the bin, because someone may want them back.

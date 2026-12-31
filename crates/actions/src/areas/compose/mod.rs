@@ -356,8 +356,13 @@ impl ChangeCompose {
         if let Some(back) = &self.back_to {
             // Whether it runs is not part of the change that is taken back.
             let now = StackSettings::read(&service.settings.0)?;
-            let (stopped, restarted_at) = (now.stopped, now.restarted_at);
-            return Ok(StackSettings { stopped, restarted_at, ..StackSettings::read(back)? });
+            let StackSettings { swarm, stopped, restarted_at, .. } = now;
+            return Ok(StackSettings {
+                swarm,
+                stopped,
+                restarted_at,
+                ..StackSettings::read(back)?
+            });
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {

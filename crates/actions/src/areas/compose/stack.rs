@@ -274,6 +274,9 @@ pub struct StackSettings {
     /// Also empty if one of the services has no processor limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_cpu_milli: Option<u64>,
+    /// Runs on all servers of the Docker Swarm that its server is in. Only `swarm.set` changes it,
+    /// for the next deploy.
+    pub swarm: bool,
     /// Only in a service: a person stopped it.
     pub stopped: bool,
     /// Only in a service. A newer time makes all containers again.
@@ -306,6 +309,7 @@ impl Default for StackSettings {
             timeout_seconds: 300,
             total_memory_mb: None,
             total_cpu_milli: None,
+            swarm: false,
             stopped: false,
             restarted_at: None,
             images: BTreeMap::new(),
@@ -338,7 +342,7 @@ impl StackSettings {
 
     /// Saves what the services of a file may use together, or that this is not known.
     pub fn count(&mut self, project: Option<&Project>) {
-        let totals = project.map(|project| project.totals(self.memory_mb));
+        let totals = project.map(|project| project.totals(self.memory_mb, self.swarm));
         self.total_memory_mb = totals.map(|(memory, _)| memory);
         self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
     }

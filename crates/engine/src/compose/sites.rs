@@ -9,7 +9,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use super::{plan::container_name, repair::live};
+use super::{plan::container_name, repair::seen_at};
 use crate::{
     Engine,
     routes::{Site, SiteTarget, StaticPage},
@@ -30,10 +30,12 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
             refresh_seconds: None,
         });
     }
-    let doors = StackSettings::read(&live.settings.0).map(|settings| settings.doors);
-    let door = doors.ok().and_then(|mut doors| doors.remove(&web.service));
+    let settings = StackSettings::read(&live.settings.0).unwrap_or_default();
+    // On a Docker Swarm, a project has a network of its own.
+    let network = if settings.swarm { &service.id } else { &service.environment_id };
+    let door = settings.doors.get(&web.service).cloned();
     SiteTarget::App {
-        environment_id: service.environment_id.clone(),
+        environment_id: network.clone(),
         container: door.unwrap_or_else(|| container_name(&service.id, &web.service)),
         port: web.port,
     }
@@ -83,7 +85,7 @@ pub(crate) async fn own_domains(
     server_id: &str,
     guards: &Guards,
 ) -> Result<Vec<Site>> {
-    let live = live(engine, server_id).await?;
+    let live = seen_at(engine, server_id).await?;
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let rows = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -118,7 +120,7 @@ pub(crate) async fn addresses(
 ) -> Result<Vec<Site>> {
     let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
     let mut sites = Vec::new();
-    for (service, deploy) in live(engine, server_id).await? {
+    for (service, deploy) in seen_at(engine, server_id).await? {
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {

@@ -29,6 +29,7 @@ use crate::{
     },
     host::{ContainerState, Health, Host},
     network,
+    swarm::{self, SWARM},
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -42,7 +43,7 @@ const STOP_SECONDS: u32 = 10;
 const LAST_REQUESTS: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     /// Like `Deploy`, but pages that keep no data start next to the ones that run. The caller
     /// leads visitors to them and calls `take_over`.
     Update,
@@ -52,12 +53,14 @@ pub(super) enum Mode {
     Repair,
 }
 
-/// The containers of all projects on a server, by service.
-pub(super) async fn containers(host: &dyn Host) -> Result<HashMap<String, Vec<ContainerState>>> {
+/// The containers of all projects on a server, by service. Those of a Docker Swarm are not here,
+/// because only the Swarm may touch them.
+pub(crate) async fn containers(host: &dyn Host) -> Result<HashMap<String, Vec<ContainerState>>> {
     let mut all: HashMap<String, Vec<_>> = HashMap::new();
     for state in host.list().await? {
         // An image can bring the label, but only without a value.
-        let ours = state.labels.get(COMPOSE).is_some_and(|name| !name.is_empty());
+        let ours = state.labels.get(COMPOSE).is_some_and(|name| !name.is_empty())
+            && state.labels.get(SWARM).is_none_or(String::is_empty);
         if let (true, Some(service)) = (ours, state.labels.get(SERVICE).cloned()) {
             all.entry(service).or_default().push(state);
         }
@@ -65,7 +68,7 @@ pub(super) async fn containers(host: &dyn Host) -> Result<HashMap<String, Vec<Co
     Ok(all)
 }
 
-async fn say(log: Option<&log::Writer>, text: impl AsRef<str>) {
+pub(crate) async fn say(log: Option<&log::Writer>, text: impl AsRef<str>) {
     if let Some(log) = log {
         log.say(text.as_ref()).await;
     }
@@ -91,6 +94,14 @@ pub(super) async fn apply(
     end: Instant,
     log: Option<&log::Writer>,
 ) -> Result<Beside> {
+    if version.settings.swarm {
+        // A Swarm brings each update to its copies by itself, so nothing starts beside.
+        let mode = if mode == Mode::Update { Mode::Deploy } else { mode };
+        swarm::apply(engine, found, version, mode, end, log).await?;
+        return Ok(Beside::new());
+    }
+    // Two containers must never use one volume, so what is on a Swarm goes first.
+    swarm::remove(engine, &found.service).await?;
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
     let volumes = files::ensure_volumes(engine, found, version).await?;
@@ -156,7 +167,7 @@ pub(super) async fn apply(
     if start.contains(&true)
         && let Some(folder) = volumes.get(files::FOLDER)
     {
-        files::put(engine, found, version, &folder.id).await?;
+        files::put(&*host, found, version, &folder.id).await?;
     }
     for (plan, start) in planned.iter_mut().zip(start) {
         if !start {
@@ -235,7 +246,7 @@ fn is_right(state: &ContainerState, plan: &Planned, mode: Mode) -> bool {
 }
 
 /// Stops and removes containers, each with the names it needs to be gone after it.
-pub(super) async fn remove(
+pub(crate) async fn remove(
     host: &dyn Host,
     mut left: Vec<(String, Vec<String>)>,
     log: Option<&log::Writer>,
@@ -265,7 +276,7 @@ pub(super) async fn remove(
     Ok(())
 }
 
-fn about(name: &str, error: Error) -> Error {
+pub(crate) fn about(name: &str, error: Error) -> Error {
     match error {
         error @ (Error::Internal(_) | Error::Forbidden { .. }) => error,
         error => Error::conflict(format!("{name}: {}", error.public_message())),
@@ -351,6 +362,9 @@ pub(super) async fn check(
     beside: &Beside,
     end: Instant,
 ) -> Result<()> {
+    if version.settings.swarm {
+        return swarm::check(engine, found, version, end).await;
+    }
     let host = engine.host(&found.service.server_id).await?;
     settle(&*host, (found, beside), version, end).await?;
     for web in &version.settings.web {
@@ -438,25 +452,30 @@ async fn page(
             sleep(LOOK_EVERY).await;
             continue;
         }
-        let seen = seen?;
-        let open = seen.open.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
-        return Err(Error::conflict(if let Some(status) = seen.status {
-            format!("{name} answered {path} with the error {status} for {seconds} seconds.")
-        } else if seen.open.contains(port) {
-            format!("{name} opened port {port}, but did not answer {path} in {seconds} seconds.")
-        } else if seen.inside.contains(port) {
-            format!(
-                "{name} listens on port {port} only at 127.0.0.1, where visitors cannot reach it. \
-                 Make it listen on 0.0.0.0."
-            )
-        } else if open.is_empty() {
-            format!("{name} did not open port {port} in {seconds} seconds.")
-        } else {
-            format!(
-                "{name} did not open port {port} in {seconds} seconds. It listens on {open}. \
-                 Choose the right port in the settings of the page."
-            )
-        }));
+        return Err(Error::conflict(problem(web, &seen?, seconds)));
+    }
+}
+
+/// Why a page does not count as working.
+pub(crate) fn problem(web: &Web, seen: &Seen, seconds: u32) -> String {
+    let Web { service: name, port, path, .. } = web;
+    let open = seen.open.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+    if let Some(status) = seen.status {
+        format!("{name} answered {path} with the error {status} for {seconds} seconds.")
+    } else if seen.open.contains(port) {
+        format!("{name} opened port {port}, but did not answer {path} in {seconds} seconds.")
+    } else if seen.inside.contains(port) {
+        format!(
+            "{name} listens on port {port} only at 127.0.0.1, where visitors cannot reach it. \
+             Make it listen on 0.0.0.0."
+        )
+    } else if open.is_empty() {
+        format!("{name} did not open port {port} in {seconds} seconds.")
+    } else {
+        format!(
+            "{name} did not open port {port} in {seconds} seconds. It listens on {open}. \
+             Choose the right port in the settings of the page."
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import { List, Row } from '../../ui/Table'
 import { GitFields } from '../projects/AppFields'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
+import SwarmSetting from '../swarm/SwarmSetting'
 import {
   editOf,
   type FileRow,
@@ -53,6 +54,7 @@ export default function Settings({ service, project }: Props) {
         project={project}
         mayEdit={can('services.update', place)}
       />
+      <SwarmSetting service={service} mayEdit={can('services.update', place)} />
       {can('services.delete', place) && <Delete service={service} />}
     </>
   )

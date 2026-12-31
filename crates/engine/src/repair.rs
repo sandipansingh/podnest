@@ -32,7 +32,7 @@ use crate::{
     host::{ENVIRONMENT, Host},
     server_moves,
     sites::live,
-    spread,
+    spread, swarm,
     work::{Every, Handler},
 };
 
@@ -87,16 +87,19 @@ inventory::submit! {
         name: "routes.apply",
         run: |engine, job, _| Box::pin(async move {
             // The job itself always runs here, but the app's Caddy is on the app's server.
-            let service = job.payload["service_id"].as_str().unwrap_or_default();
-            let left = left(engine.cx.db.read(), service).await?;
-            let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+            let id = job.payload["service_id"].as_str().unwrap_or_default();
+            let left = left(engine.cx.db.read(), id).await?;
+            let service = services::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
             let server = service.map_or(job.server_id, |service| service.server_id);
-            engine.apply_routes(&server).await?;
+            let own = engine.apply_routes(&server).await;
+            // A login or a blocked address counts on every server that visitors can come through.
+            let others = swarm::lead_visitors(&engine, id).await;
+            own?;
             // Those that the app has just left still send visitors to it.
             for left in left {
                 engine.apply_routes(&left.server_id).await?;
             }
-            Ok(())
+            others
         }),
     }
 }

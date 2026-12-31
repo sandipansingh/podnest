@@ -19,7 +19,7 @@ use super::{
 use crate::{deploy::SERVICE, host::ContainerState};
 
 /// The label with a fingerprint of everything a container was made from.
-pub(super) const MADE_FROM: &str = "dev.podnest.made-from";
+pub(crate) const MADE_FROM: &str = "dev.podnest.made-from";
 /// The label with a fingerprint of the project's files that a container sees.
 pub(super) const FILES: &str = "dev.podnest.files";
 /// The label with the network name of one container, if visitors reach it by that.
@@ -27,7 +27,7 @@ pub(super) const DOOR: &str = "dev.podnest.door";
 /// The longest name that Caddy can look up.
 const LONGEST_NAME: usize = 63;
 
-pub(super) struct Planned {
+pub(crate) struct Planned {
     /// Its name in the file.
     pub name: String,
     pub spec: ContainerSpec,
@@ -64,7 +64,7 @@ pub(crate) fn is_beside(state: &ContainerState) -> bool {
 }
 
 /// The containers of a version, in the order in which they start.
-pub(super) fn plan(
+pub(crate) fn plan(
     found: &Found,
     version: &Version,
     volumes: &BTreeMap<String, volumes::Model>,

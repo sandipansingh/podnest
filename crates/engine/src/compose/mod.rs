@@ -6,7 +6,7 @@
 //! work. A page that keeps no data starts next to the one that runs, and visitors move over when
 //! everything works, so they notice nothing.
 
-mod files;
+pub(crate) mod files;
 mod plan;
 mod prepare;
 mod repair;
@@ -51,16 +51,19 @@ use crate::{
         until, values,
     },
     host::Host,
+    swarm,
 };
-use run::{Beside, Mode};
-use version::Version;
+use run::Beside;
 
-pub(crate) use plan::is_beside;
+pub(crate) use plan::{MADE_FROM, Planned, container_name, is_beside, plan};
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
+pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
+pub(crate) use state::state as part_state;
+pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";
@@ -227,6 +230,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
     change.settings = Set(Json(settings));
     change.update(&*tx).await?;
     tx.commit().await?;
+    swarm::lead_visitors(engine, service_id).await.ok();
     engine.apply_routes(&server).await
 }
 
@@ -408,6 +412,7 @@ pub(crate) async fn images(
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
 pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), service_id).await?.service;
+    swarm::stop(engine, &service).await?;
     let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
@@ -448,6 +453,8 @@ async fn now_live(engine: &Engine, service_id: &str) {
     if let Err(error) = saved.await {
         tracing::warn!("the limits of {service_id} still count the version before: {error}");
     }
+    // It works on the project's own server. Repair tries again for another one that is away.
+    swarm::lead_visitors(engine, service_id).await.ok();
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {
@@ -462,6 +469,7 @@ async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
         let host = engine.host(&found.service.server_id).await?;
         for image in StackSettings::read(&row.settings.0)?.images.values() {
             host.remove_image(image).await?;
+            swarm::remove_image(engine, &row.service_id, image).await?;
         }
         Ok::<_, Error>(())
     };
@@ -495,7 +503,7 @@ async fn remove_old(engine: &Engine, found: &Found) -> Result<()> {
 
 impl Version {
     /// When it must work.
-    fn end(&self) -> Instant {
+    pub(crate) fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
     }
 }
