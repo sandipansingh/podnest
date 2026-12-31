@@ -26,7 +26,6 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    WriteTx,
     entities::{deploys, volumes},
     kinds::{DeployState, ServiceKind},
     sea_orm::{
@@ -246,6 +245,8 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
     };
     log.finish().await;
     if row.state != DeployState::Ready {
+        // A version that no job knows is saved as canceled.
+        let started = row.state != DeployState::Canceled;
         let mut change = row.into_active_model();
         change.state = Set(if result.is_ok() { DeployState::Ready } else { DeployState::Failed });
         change.reason = Set(result.as_ref().err().map(Error::public_message));
@@ -253,7 +254,8 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
         let tx = engine.cx.db.begin_write().await?;
-        if version_state(&tx, version_id).await? == Some(DeployState::Canceled) {
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
+        if started && now == Some(DeployState::Canceled) {
             // A person was faster. What they chose stays.
             return Err(stopped());
         }
@@ -261,10 +263,6 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
         tx.commit().await?;
     }
     result
-}
-
-async fn version_state(tx: &WriteTx, id: &str) -> Result<Option<DeployState>> {
-    Ok(deploys::Entity::find_by_id(id).one(&**tx).await?.map(|row| row.state))
 }
 
 /// Leads visitors to a version that `up` started. The caller holds `lock`.
