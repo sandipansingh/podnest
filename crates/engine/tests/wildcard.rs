@@ -69,6 +69,14 @@ impl DnsProvider for Account {
         Ok(vec![Zone { id: "z1".into(), name: self.zone.into() }])
     }
 
+    async fn has(&self, _: &Zone, _: &Record) -> Result<bool> {
+        unreachable!("only people's own domains need it")
+    }
+
+    async fn add(&self, _: &Zone, _: &Record) -> Result<()> {
+        unreachable!("only people's own domains need it")
+    }
+
     async fn found_at(&self, _: &Zone, _: &str) -> Result<Vec<String>> {
         unreachable!("only a domain of an app needs it")
     }

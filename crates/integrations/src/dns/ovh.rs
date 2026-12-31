@@ -241,6 +241,18 @@ impl Ovh {
     }
 }
 
+/// What OVHcloud is told to change a record, and to create it.
+fn bodies(zone: &Zone, record: &Record) -> Result<(Value, Value)> {
+    let sub = sub_domain(zone, record)?;
+    let mut body = json!({ "subDomain": sub, "target": target(record) });
+    if let Some(ttl) = record.ttl_seconds {
+        body["ttl"] = ttl.max(60).into();
+    }
+    let mut create = body.clone();
+    create["fieldType"] = record.kind.as_str().into();
+    Ok((body, create))
+}
+
 #[async_trait]
 impl DnsProvider for Ovh {
     async fn zones(&self) -> Result<Vec<Zone>> {
@@ -257,36 +269,41 @@ impl DnsProvider for Ovh {
         Ok(all)
     }
 
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
+        Ok(self.existing(zone, record).await?.iter().any(|found| is_same(found, record)))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if !self.has(zone, record).await? {
+            let (path, (_, create)) =
+                (["domain", "zone", &zone.id, "record"], bodies(zone, record)?);
+            self.call::<IgnoredAny>(Method::POST, &path, &[], Some(create)).await?;
+        }
+        // Also when nothing changed: an earlier try may have stopped before this.
+        self.refresh(zone).await
+    }
+
     async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
         let mut existing = self.existing(zone, record).await?;
         let same = existing.iter().position(|found| is_same(found, record));
-        let sub = sub_domain(zone, record)?;
-        let mut body = json!({ "subDomain": sub, "target": target(record) });
-        if let Some(ttl) = record.ttl_seconds {
-            body["ttl"] = ttl.max(60).into();
-        }
+        let (body, create) = bodies(zone, record)?;
         let records = ["domain", "zone", &zone.id, "record"];
-        let mut create = body.clone();
-        create["fieldType"] = record.kind.as_str().into();
-        if record.kind == RecordKind::Txt {
-            if same.is_none() {
-                self.call::<IgnoredAny>(Method::POST, &records, &[], Some(create)).await?;
-            }
+        // The new value is there before an old one goes, so the name always leads somewhere.
+        if let Some(same) = same {
+            existing.remove(same);
+        } else if existing.is_empty() {
+            self.call::<IgnoredAny>(Method::POST, &records, &[], Some(create)).await?;
         } else {
-            // The new value is there before an old one goes, so the name always leads somewhere.
-            if let Some(same) = same {
-                existing.remove(same);
-            } else if existing.is_empty() {
-                self.call::<IgnoredAny>(Method::POST, &records, &[], Some(create)).await?;
-            } else {
-                let id = existing.remove(0).id.to_string();
-                let path = ["domain", "zone", &zone.id, "record", &id];
-                // A change answers with nothing, which OVHcloud writes as `null`.
-                self.call::<IgnoredAny>(Method::PUT, &path, &[], Some(body)).await?;
-            }
-            for old in existing {
-                self.delete(zone, old.id).await?;
-            }
+            let id = existing.remove(0).id.to_string();
+            let path = ["domain", "zone", &zone.id, "record", &id];
+            // A change answers with nothing, which OVHcloud writes as `null`.
+            self.call::<IgnoredAny>(Method::PUT, &path, &[], Some(body)).await?;
+        }
+        for old in existing {
+            self.delete(zone, old.id).await?;
         }
         // Also when nothing changed: an earlier try may have stopped before this.
         self.refresh(zone).await
@@ -511,5 +528,18 @@ mod tests {
         let found = ovh(&server).found_at(&zone(), "x.example.com").await.unwrap();
         assert_eq!(found, ["CNAME x.example.com a.test"]);
         assert!(changes(&server).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = stand_in("A", &[(1, "1.1.1.1")]).await;
+        let (old, new) = (record(RecordKind::A, "1.1.1.1"), record(RecordKind::A, "2.2.2.2"));
+        assert!(ovh(&server).has(&zone(), &old).await.unwrap());
+        ovh(&server).add(&zone(), &old).await.unwrap();
+        ovh(&server).add(&zone(), &new).await.unwrap();
+        let body = json!({ "fieldType": "A", "subDomain": "x", "target": "2.2.2.2" });
+        let refresh = change("POST", "refresh", Value::Null);
+        let expected = [refresh.clone(), change("POST", "record", body), refresh];
+        assert_eq!(changes(&server).await, expected);
     }
 }

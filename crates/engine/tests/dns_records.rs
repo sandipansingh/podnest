@@ -14,18 +14,22 @@ use podnest_actions::{
     areas::{
         connections::{CreateConnection, DeleteConnection},
         domains::{
-            ACTIVE, CreateDomain, CreateRecords, DeleteDomain, Records, RemoveRecords, proof_value,
-            records,
+            ACTIVE, Check, CreateDomain, CreateRecords, DeleteDomain, Records, RemoveRecords,
+            proof_value, records, save,
         },
     },
     testing::Team,
 };
 use podnest_core::{Error, Result, Secret, new_id};
-use podnest_db::{entities::domains, kinds::ConnectionKind, sea_orm::EntityTrait};
+use podnest_db::{
+    entities::{audit_events, domains},
+    kinds::ConnectionKind,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use podnest_engine::domains::{Dns, Outside, look, look_after_records};
 use podnest_integrations::{
     Field, Label, Provider,
-    dns::{DnsProvider, Record, RecordKind, Zone},
+    dns::{DnsProvider, Record, Zone},
 };
 use world::{Names, World, run};
 
@@ -41,8 +45,20 @@ struct Account {
     names: Names,
     /// Like `A shop.test 203.0.113.7`.
     held: Arc<Mutex<Vec<String>>>,
+    mood: Arc<Mutex<Mood>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    Fine,
     /// Says no to every change.
-    refuses: Arc<Mutex<bool>>,
+    Refuses,
+    /// Makes the record, and then neither says so nor answers anything else.
+    Dies,
+    /// Never answers when it should make a record.
+    Hangs,
+    /// Answers nothing any more.
+    Dead,
 }
 
 impl Account {
@@ -68,11 +84,16 @@ impl Account {
         }
     }
 
-    fn check(&self) -> Result<()> {
-        if *self.refuses.lock().unwrap() {
-            return Err(Error::conflict("The stand-in says no."));
+    fn is(&self, mood: Mood) {
+        *self.mood.lock().unwrap() = mood;
+    }
+
+    fn check(&self, is_change: bool) -> Result<()> {
+        match *self.mood.lock().unwrap() {
+            Mood::Refuses if is_change => Err(Error::conflict("The stand-in says no.")),
+            Mood::Dead => Err(Error::conflict("The stand-in is away.")),
+            _ => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -101,28 +122,37 @@ impl DnsProvider for Account {
     }
 
     async fn found_at(&self, _: &Zone, name: &str) -> Result<Vec<String>> {
+        self.check(false)?;
         let leads = |text: &String| {
             !text.starts_with("TXT ") && text.split(' ').nth(1).is_some_and(|there| there == name)
         };
         Ok(self.held().into_iter().filter(leads).collect())
     }
 
-    /// Replaces what is there, as the real ones do.
-    async fn put(&self, _: &Zone, record: &Record) -> Result<()> {
-        self.check()?;
-        let mut held = self.held.lock().unwrap();
-        if record.kind != RecordKind::Txt {
-            let same = format!("{} {} ", record.kind.as_str(), record.name);
-            held.retain(|text| !text.starts_with(&same));
+    async fn has(&self, _: &Zone, record: &Record) -> Result<bool> {
+        self.check(false)?;
+        Ok(self.held().contains(&text(record)))
+    }
+
+    async fn add(&self, _: &Zone, record: &Record) -> Result<()> {
+        self.check(true)?;
+        let mood = *self.mood.lock().unwrap();
+        if mood == Mood::Hangs {
+            std::future::pending::<()>().await;
         }
-        held.push(text(record));
-        drop(held);
-        self.publish();
-        Ok(())
+        self.by_hand(&text(record));
+        if mood == Mood::Dies {
+            self.is(Mood::Dead);
+        }
+        self.check(true)
+    }
+
+    async fn put(&self, _: &Zone, _: &Record) -> Result<()> {
+        unreachable!("it could replace what somebody else made")
     }
 
     async fn remove(&self, _: &Zone, record: &Record) -> Result<()> {
-        self.check()?;
+        self.check(true)?;
         self.held.lock().unwrap().retain(|there| *there != text(record));
         self.publish();
         Ok(())
@@ -142,7 +172,11 @@ impl Install {
         let (names, address) = Names::start().await;
         names.leads("deploy.test", &[SERVER]);
         world.config.dashboard_domain = Some("deploy.test".into());
-        world.see(Outside { dns: Dns::only(address), ..Outside::default() });
+        world.see(Outside {
+            dns: Dns::only(address),
+            patience: Duration::from_secs(5),
+            ..Outside::default()
+        });
         world.engine.apply_routes("srv_local").await.unwrap();
         let service = world.app("shop").await.id;
         Self { world, names, service }
@@ -162,7 +196,7 @@ impl Install {
             zone,
             names: self.names.clone(),
             held: Arc::default(),
-            refuses: Arc::default(),
+            mood: Arc::new(Mutex::new(Mood::Fine)),
         };
         ACCOUNTS.lock().unwrap().insert(token.clone(), account.clone());
         let settings = BTreeMap::from([("token".to_owned(), Some(Secret::from(token)))]);
@@ -266,13 +300,13 @@ fn a_removal_that_fails_is_tried_again() {
         let id = install.add_domain().await;
         install.look().await;
         install.world.act(CreateRecords { id: id.clone() }).await;
-        *account.refuses.lock().unwrap() = true;
+        account.is(Mood::Refuses);
         install.look().await;
         let known = install.known(&id).await.unwrap();
         assert!(known.problem.unwrap().contains("says no"));
         assert!(known.made.is_empty(), "nothing was made, so nothing is Podnest's");
 
-        *account.refuses.lock().unwrap() = false;
+        account.is(Mood::Fine);
         install.world.act(CreateRecords { id: id.clone() }).await;
         install.look().await;
         assert_eq!(account.held(), [RECORD]);
@@ -283,11 +317,11 @@ fn a_removal_that_fails_is_tried_again() {
 
         install.world.act(CreateRecords { id: id.clone() }).await;
         install.look().await;
-        *account.refuses.lock().unwrap() = true;
+        account.is(Mood::Refuses);
         install.world.act(DeleteDomain { id: id.clone() }).await;
         install.look().await;
         assert_eq!(account.held(), [RECORD]);
-        *account.refuses.lock().unwrap() = false;
+        account.is(Mood::Fine);
         install.look().await;
         assert_eq!(account.held(), [RECORD], "it is too early");
         install.world.team.clock.advance(Duration::from_secs(60));
@@ -305,6 +339,15 @@ fn a_removal_that_fails_is_tried_again() {
         install.look().await;
         assert_eq!(account.held(), [RECORD]);
         assert_eq!(install.known(&id).await, None);
+        let left = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("domains.records_left"))
+            .one(install.world.cx.db.read())
+            .await
+            .unwrap()
+            .expect("people can find out that it stays");
+        assert_eq!(left.team_id.as_deref(), Some(&*install.world.team.id));
+        let before = left.before.unwrap().0;
+        assert_eq!(before["records"][0], format!("{RECORD} at Our DNS"));
     });
 }
 
@@ -329,5 +372,123 @@ fn with_several_teams_only_the_own_account_counts_and_shows_whose_the_name_is() 
         install.world.act(DeleteDomain { id }).await;
         install.look().await;
         assert!(account.held().is_empty());
+    });
+}
+
+/// Nobody saw the end of the first try, so nobody knows yet whether something was made.
+#[test]
+fn a_try_without_an_answer_is_looked_at_again() {
+    run(async {
+        for mood in [Mood::Dies, Mood::Hangs] {
+            let install = Install::new().await;
+            let (_, account) = install.connect("shop.test").await;
+            let id = install.add_domain().await;
+            install.look().await;
+            install.world.act(CreateRecords { id: id.clone() }).await;
+            account.is(mood);
+            install.look().await;
+            let known = install.known(&id).await.unwrap();
+            assert_eq!((known.sure().count(), known.wanted.len()), (0, 1), "{known:?}");
+
+            account.is(Mood::Fine);
+            install.world.team.clock.advance(Duration::from_secs(60));
+            install.look().await;
+            assert_eq!(account.held(), [RECORD]);
+            let known = install.known(&id).await.unwrap();
+            assert_eq!((known.sure().count(), known.wanted.len()), (1, 0), "{known:?}");
+            assert_eq!(known.problem, None);
+            install.world.act(DeleteDomain { id }).await;
+            install.look().await;
+            assert!(account.held().is_empty());
+        }
+    });
+}
+
+#[test]
+fn what_podnest_is_not_sure_about_stays_and_does_not_block() {
+    run(async {
+        let install = Install::new().await;
+        let (_, account) = install.connect("shop.test").await;
+        let id = install.add_domain().await;
+        install.look().await;
+        install.world.act(CreateRecords { id: id.clone() }).await;
+        account.is(Mood::Hangs);
+        install.look().await;
+        account.is(Mood::Dead);
+        for _ in 0..10 {
+            install.world.team.clock.advance(Duration::from_secs(5 * 60 * 60));
+            install.look().await;
+        }
+        let known = install.known(&id).await.unwrap();
+        assert!(known.wanted.is_empty(), "it does not try for ever: {known:?}");
+
+        // The person gives up on it and writes the same record.
+        account.is(Mood::Fine);
+        account.by_hand(RECORD);
+        install.world.act(DeleteDomain { id: id.clone() }).await;
+        install.look().await;
+        assert_eq!(account.held(), [RECORD]);
+        assert_eq!(install.known(&id).await, None);
+    });
+}
+
+#[test]
+fn after_a_move_the_old_record_goes_last() {
+    run(async {
+        let install = Install::new().await;
+        let (_, account) = install.connect("shop.test").await;
+        let id = install.add_domain().await;
+        install.look().await;
+        install.world.act(CreateRecords { id: id.clone() }).await;
+        install.look().await;
+        assert_eq!(account.held(), [RECORD]);
+
+        let tx = install.world.cx.db.begin_write().await.unwrap();
+        let new = "A shop.test 203.0.113.8";
+        let check = Check { record: Some(new.into()), leads_here: false, ..Default::default() };
+        save(&tx, &id, &check).await.unwrap();
+        tx.commit().await.unwrap();
+        let choose = async || {
+            install.world.act(CreateRecords { id: id.clone() }).await;
+            look_after_records(&install.world.engine, None).await.unwrap();
+        };
+        account.is(Mood::Refuses);
+        choose().await;
+        assert_eq!(account.held(), [RECORD], "the provider says no");
+        account.is(Mood::Fine);
+        account.by_hand("AAAA shop.test 2001:db8::9");
+        choose().await;
+        assert_eq!(account.held(), [RECORD, "AAAA shop.test 2001:db8::9"]);
+        account.held.lock().unwrap().pop();
+        choose().await;
+        assert_eq!(account.held(), [new]);
+        let made: Vec<_> = install.known(&id).await.unwrap().made;
+        assert_eq!((made.len(), &*made[0].record), (1, new));
+    });
+}
+
+#[test]
+fn a_proof_that_the_person_added_a_moment_ago_is_not_podnests() {
+    run(async {
+        let install = Install::new().await;
+        Team::add(&install.world.cx, "other").await;
+        let (_, account) = install.connect("shop.test").await;
+        let id = install.add_domain().await;
+        install.look().await;
+        // A refusal leaves nothing behind, also for a text.
+        install.world.act(CreateRecords { id: id.clone() }).await;
+        account.is(Mood::Refuses);
+        install.look().await;
+        assert!(install.known(&id).await.unwrap().made.is_empty());
+        account.is(Mood::Fine);
+        // The public DNS does not know it yet.
+        let proof = format!("TXT _podnest.shop.test {}", proof_value(&install.world.team.id));
+        account.held.lock().unwrap().push(proof.clone());
+        install.world.act(CreateRecords { id: id.clone() }).await;
+        install.look().await;
+        assert_eq!(account.held(), [proof.clone(), RECORD.to_owned()]);
+        install.world.act(DeleteDomain { id }).await;
+        install.look().await;
+        assert_eq!(account.held(), [proof]);
     });
 }

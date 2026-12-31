@@ -87,12 +87,16 @@ pub struct DomainDns {
 impl DomainDns {
     fn new(check: &Check, found: Records, tunnel: bool) -> Option<Self> {
         let missing = if tunnel { Vec::new() } else { found.missing(check) };
-        let account = found.account.or_else(|| Some(found.made.first()?.account.clone()))?;
+        let account = found
+            .account
+            .as_ref()
+            .or_else(|| found.sure().next().map(|made| &made.account))?
+            .clone();
         let state = match () {
             () if found.remove || !found.wanted.is_empty() => "working",
             () if found.problem.is_some() => "failed",
             () if !missing.is_empty() => "possible",
-            () if !found.made.is_empty() => "made",
+            () if found.sure().next().is_some() => "made",
             () => return None,
         };
         Some(Self {
@@ -100,7 +104,7 @@ impl DomainDns {
             zone: account.zone,
             state: state.to_owned(),
             missing,
-            made: found.made.into_iter().map(|made| made.record).collect(),
+            made: found.sure().map(|made| made.record.clone()).collect(),
             problem: found.problem,
         })
     }

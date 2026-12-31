@@ -36,8 +36,8 @@ pub use check::{Check, checks, forget, save};
 pub use names::{check_headers, read_host};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
-    CreateRecords, DnsAccount, MadeRecord, Records, RemoveRecords, all_records, forget_records,
-    records, save_records,
+    CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
+    forget_records, records, save_records,
 };
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{ACTIVE, Check, LOOK, check, checks, find, target, tell_engine};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{services::Found, tunnel},
+    areas::{connections, services::Found, tunnel},
     register_action,
 };
 
@@ -25,13 +25,16 @@ const KEY: &str = "domain_records:";
 /// All records here are written like `A shop.com 203.0.113.7`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Records {
+    /// Whose domain it is, also when the domain is gone.
+    #[serde(default)]
+    pub team_id: String,
     /// The account of the team that holds the domain.
     pub account: Option<DnsAccount>,
     /// What a person chose to have made.
     pub wanted: Vec<String>,
     /// A person chose to have those in `made` removed.
     pub remove: bool,
-    /// Saved before the provider is asked, so that none is forgotten.
+    /// What Podnest made, and what it may have made.
     pub made: Vec<MadeRecord>,
     /// Why the last try failed and what helps, for the person.
     pub problem: Option<String>,
@@ -56,15 +59,23 @@ pub struct DnsAccount {
 pub struct MadeRecord {
     pub record: String,
     pub account: DnsAccount,
+    /// The provider said yes. It is saved before the provider is asked, so that none is forgotten,
+    /// and without an answer nobody knows whose the record is that is there later.
+    pub sure: bool,
 }
 
 impl Records {
     /// What an account of the team could make now, so that visitors find the domain.
     pub fn missing(&self, check: &Check) -> Vec<String> {
-        let is_made = |record: &String| self.made.iter().any(|made| made.record == *record);
+        let is_made = |record: &String| self.sure().any(|made| made.record == *record);
         let leads = (!check.leads_here).then_some(&check.record);
         let all = leads.into_iter().chain([&check.proof]).flatten();
         all.filter(|record| !is_made(record)).cloned().collect()
+    }
+
+    /// What Podnest made for certain.
+    pub fn sure(&self) -> impl Iterator<Item = &MadeRecord> {
+        self.made.iter().filter(|made| made.sure)
     }
 
     /// Those that are there or will be.
@@ -72,8 +83,23 @@ impl Records {
         if self.remove {
             return Vec::new();
         }
-        let new = self.wanted.iter().filter(|new| self.made.iter().all(|old| old.record != **new));
-        self.made.iter().map(|made| &*made.record).chain(new.map(|new| &**new)).collect()
+        let new = self.wanted.iter().filter(|new| self.sure().all(|old| old.record != **new));
+        self.sure().map(|made| &*made.record).chain(new.map(|new| &**new)).collect()
+    }
+
+    /// The accounts that hold these records. Whoever may only change one project may not write
+    /// into a domain of the team.
+    fn needs(&self, team_id: &str, offered: bool) -> Vec<(String, Target)> {
+        let offered = self.account.iter().filter(|_| offered || !self.wanted.is_empty());
+        let mut ids: Vec<_> = offered
+            .chain(self.made.iter().map(|made| &made.account))
+            .map(|account| &*account.connection_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .map(|id| ("connections.read".to_owned(), connections::target_of(team_id, id)))
+            .collect()
     }
 
     fn describe(&self) -> Value {
@@ -110,7 +136,7 @@ async fn of(tx: &WriteTx, id: &str) -> Result<Records> {
 pub(super) async fn warning(tx: &WriteTx, id: &str) -> Result<Option<String>> {
     let records = of(tx, id).await?;
     let own = records.own();
-    let Some(account) = records.made.first().map(|made| &made.account) else { return Ok(None) };
+    let Some(account) = records.sure().next().map(|made| &made.account) else { return Ok(None) };
     Ok(Some(format!(
         "Podnest also removes what it made at {}: {}.",
         account.name,
@@ -168,6 +194,11 @@ impl Action for CreateRecords {
         target(tx, &self.id).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let team = target(tx, &self.id).await?.team_id;
+        Ok(of(tx, &self.id).await?.needs(&team, true))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
         let (wanted, account, _) = self.wanted(tx, &row).await?;
@@ -214,6 +245,11 @@ impl Action for RemoveRecords {
         target(tx, &self.id).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let team = target(tx, &self.id).await?.team_id;
+        Ok(of(tx, &self.id).await?.needs(&team, false))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
         let records = of(tx, &self.id).await?;
@@ -243,6 +279,54 @@ impl Action for RemoveRecords {
         save_records(tx, &self.id, &records).await?;
         tell_engine(cx, tx, LOOK, &found).await?;
         let reason = "The page of the domain can create the record again.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// Tells people that records stay at their DNS account although the domain is gone. Only `engine`
+/// does this, after it tried for hours.
+#[derive(Serialize, Deserialize)]
+pub struct RecordsLeft {
+    pub team_id: String,
+    /// The ID that the domain had.
+    pub id: String,
+    /// Each with the account that holds it.
+    pub records: Vec<String>,
+}
+
+register_action!(RecordsLeft);
+
+#[async_trait]
+impl Action for RecordsLeft {
+    const NAME: &'static str = "domains.records_left";
+    const PERMISSION: &'static str = "domains.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, _: &WriteTx) -> Result<Target> {
+        Ok(Target {
+            team_id: self.team_id.clone(),
+            project_id: None,
+            environment_id: None,
+            kind: "domain",
+            id: Some(self.id.clone()),
+        })
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        if of(tx, &self.id).await?.made.is_empty() {
+            return Err(Error::conflict("Podnest has no record there any more."));
+        }
+        Ok(Change {
+            before: json!({ "records": self.records }),
+            warnings: vec!["Podnest could not remove these. Remove them at the provider.".into()],
+            ..Default::default()
+        })
+    }
+
+    async fn apply(&self, _: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        forget_records(tx, &self.id).await?;
+        let reason = "The domain is gone.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }

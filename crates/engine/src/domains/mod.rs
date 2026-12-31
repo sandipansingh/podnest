@@ -100,6 +100,8 @@ pub struct Outside {
     /// Also asks addresses that are not on the internet. For tests.
     pub anywhere: bool,
     pub acme: Acme,
+    /// How long one DNS account may take for everything it is asked at once.
+    pub patience: Duration,
 }
 
 impl Default for Outside {
@@ -110,6 +112,7 @@ impl Default for Outside {
             secure_port: 443,
             anywhere: false,
             acme: Acme::default(),
+            patience: Duration::from_secs(60),
         }
     }
 }
