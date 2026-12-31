@@ -596,7 +596,7 @@ fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
     Ok(OLDEST + u64::from(number) % YEARS)
 }
 
-/// All files in a small tar archive.
+/// All files in a small tar archive. A file may say that it is larger than the archive.
 pub fn unpack_all(tar: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = BTreeMap::new();
     for file in tar::Archive::new(tar).entries().internal()? {
@@ -607,6 +607,9 @@ pub fn unpack_all(tar: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         let path = file.path().internal()?.into_owned();
         let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
         let name = path.to_str().filter(|_| plain).context("a file with a strange name")?;
+        if file.size() > tar.len() as u64 {
+            return Err(anyhow!("{name} is larger than its archive").into());
+        }
         let mut bytes = vec![];
         file.read_to_end(&mut bytes)?;
         files.insert(name.to_owned(), bytes);
@@ -634,6 +637,25 @@ mod tests {
 
     fn parse(url: &str) -> Remote {
         Remote::parse(&url.into()).unwrap()
+    }
+
+    #[test]
+    fn only_plain_files_come_out_of_a_build() {
+        let mut tar = tar::Builder::new(vec![]);
+        for (kind, name, size) in [
+            (tar::EntryType::Directory, "assets/", 0),
+            (tar::EntryType::Regular, "assets/a.conf", 5),
+            (tar::EntryType::Symlink, "link", 0),
+        ] {
+            let mut header = header(kind, 0o644);
+            header.set_size(size);
+            if kind == tar::EntryType::Symlink {
+                header.set_link_name("/etc/passwd").unwrap();
+            }
+            tar.append_data(&mut header, name, &b"hello"[..size as usize]).unwrap();
+        }
+        let found = unpack_all(&tar.into_inner().unwrap()).unwrap();
+        assert_eq!(found, [("assets/a.conf".to_owned(), b"hello".to_vec())].into());
     }
 
     #[test]

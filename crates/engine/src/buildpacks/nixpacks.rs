@@ -99,9 +99,16 @@ fn rewrite(
     let mounts = mounts(secrets);
     let mut seen = (names.is_empty(), names.is_empty());
     let mut text = String::new();
+    // As Nixpacks has it, the steps before the arguments and those of a later stage do not get the
+    // values. BuildKit would not notice there that one changed.
+    let mut gets_values = false;
     for line in dockerfile.lines() {
+        if line.starts_with("FROM ") {
+            gets_values = false;
+        }
         if !seen.0 && line.trim_end() == arguments {
             seen.0 = true;
+            gets_values = true;
             text.push_str(&format!("ARG {VALUES}\n"));
         } else if !seen.1 && line.trim_end() == copies {
             seen.1 = true;
@@ -117,6 +124,7 @@ fn rewrite(
         } else if let Some(rest) = line.strip_prefix("COPY .nixpacks/") {
             text.push_str(&format!("COPY --from=podnest {rest}\n"));
         } else if let Some(rest) = line.strip_prefix("RUN ") {
+            let mounts = if gets_values { mounts.as_str() } else { "" };
             text.push_str(&format!("RUN {mounts}{rest}\n"));
             // Nixpacks puts these folders into the profile of its own shell only. A person's start
             // command and scheduled jobs use another one.
@@ -151,6 +159,8 @@ ARG CI KEY
 ENV CI=$CI KEY=$KEY
 RUN --mount=type=cache,id=app-/root/npm,target=/root/.npm npm ci
 RUN printf '\\nPATH=/app/node_modules/.bin:$PATH' >> /root/.profile
+FROM ubuntu:noble
+RUN true
 CMD [\"npm run start\"]
 ";
 
@@ -168,13 +178,15 @@ CMD [\"npm run start\"]
                 "\
 FROM ghcr.io/railwayapp/nixpacks:ubuntu-1745885067
 COPY --from=podnest nixpkgs-1.nix .nixpacks/nixpkgs-1.nix
-RUN {mount} nix-env -if .nixpacks/nixpkgs-1.nix
+RUN nix-env -if .nixpacks/nixpkgs-1.nix
 COPY --from=podnest assets /assets/
 ARG PODNEST_VALUES
 ENV CI=\"tr\\\"ue\"
 RUN {mount} --mount=type=cache,id=app-/root/npm,target=/root/.npm npm ci
 RUN {mount} printf '\\nPATH=/app/node_modules/.bin:$PATH' >> /root/.profile
 ENV PATH=/app/node_modules/.bin:$PATH
+FROM ubuntu:noble
+RUN true
 CMD [\"npm run start\"]
 "
             )
