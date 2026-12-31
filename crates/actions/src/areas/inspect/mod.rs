@@ -72,6 +72,11 @@ impl FoundVolume {
                  a backup or a connection to it instead.",
             ));
         }
+        if self.volume.kind == VolumeKind::File {
+            return Err(Error::conflict(
+                "This is a config file. It is read and changed under Volumes.",
+            ));
+        }
         if self.volume.kind != VolumeKind::Volume {
             return Err(Error::conflict(
                 "This is a folder of the server itself, so its files cannot be opened here.",

@@ -161,7 +161,7 @@ pub fn check_file(
         );
         return Err(Error::invalid("server_folders", message));
     }
-    warnings.extend(folders_warning(server_folders));
+    warnings.extend(folders_warning("project", server_folders));
     if let Some(web) = web.iter().find(|web| !project.services.contains_key(&web.service)) {
         let message = format!("The file has no service {}.", web.service);
         return Err(Error::invalid("web", message));
@@ -207,12 +207,12 @@ pub fn check_server_folders(all: &[String]) -> Result<()> {
 }
 
 /// What the owner agrees to with these folders.
-pub fn folders_warning(server_folders: &[String]) -> Option<String> {
+pub fn folders_warning(what: &str, server_folders: &[String]) -> Option<String> {
     (!server_folders.is_empty()).then(|| {
         format!(
-            "Everyone who can deploy this project, push to its repository or change its env vars \
-             can use these folders of the server: {}. Do not give another project a folder inside \
-             one of them, because this project could replace it.",
+            "Everyone who can deploy this {what}, go back to another version of it, push to its \
+             repository or change its env vars can use these folders of the server: {}. Do not give \
+             another {what} a folder inside one of them, because this {what} could replace it.",
             server_folders.join(", ")
         )
     })

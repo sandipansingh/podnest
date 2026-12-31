@@ -18,7 +18,7 @@ use podnest_db::{
 use super::{
     deploy_id, log,
     ports::follow,
-    rollback::{is_stack, wake},
+    rollback::{is_stack, wake_to_go_live},
     sleep_later, values,
 };
 use crate::{Engine, work::Handler};
@@ -34,7 +34,7 @@ inventory::submit! {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
-            let row = wake(&engine, &row.id, "go live").await?;
+            let row = wake_to_go_live(&engine, &row.id, "go live").await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),
     }

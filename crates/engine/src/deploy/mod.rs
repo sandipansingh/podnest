@@ -40,6 +40,7 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -67,6 +68,9 @@ pub use upload::remove_old as remove_old_uploads;
 pub const DEPLOY: &str = "dev.podnest.deploy";
 /// The label with a service's ID on each of its containers.
 pub const SERVICE: &str = "dev.podnest.service";
+
+/// The label that says which volumes, files and folders a container has.
+const STORAGE: &str = "dev.podnest.storage";
 
 /// Where an app listens if neither its settings nor its image say something else.
 const PORT: u16 = 8080;
@@ -387,6 +391,10 @@ pub(crate) async fn spec(
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
+    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -402,6 +410,7 @@ pub(crate) async fn spec(
         labels: BTreeMap::from([
             (DEPLOY.to_owned(), row.id.clone()),
             (SERVICE.to_owned(), found.service.id.clone()),
+            (STORAGE.to_owned(), storage),
         ]),
         restart: true,
         extras: Extras { parts, ..settings.docker.extras() },

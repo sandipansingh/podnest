@@ -12,7 +12,7 @@ use crate::areas::{compose::USUAL_RIGHTS, volumes::clean_path};
 const MOST: usize = 20;
 const LONGEST: usize = 255;
 /// The queue of the app waits for it at each new version.
-const LONGEST_STOP: u32 = 120;
+const LONGEST_STOP: u32 = 60;
 
 /// Options for the app's container. They count for each new version from its deploy on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -104,7 +104,7 @@ impl DockerOptions {
             return Err(wrong("stop_signal", "It looks like SIGINT."));
         }
         if self.stop_seconds.is_some_and(|seconds| !(1..=LONGEST_STOP).contains(&seconds)) {
-            return Err(wrong("stop_seconds", "It must be between 1 and 120."));
+            return Err(wrong("stop_seconds", "It must be between 1 and 60."));
         }
         for (name, limit) in &self.ulimits {
             if !["core", "memlock", "nofile", "nproc", "stack"].contains(&&**name) {

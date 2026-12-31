@@ -3,6 +3,7 @@
 
 use podnest_actions::areas::{
     backups::refuse_while_going_back, deploys::open_env, services::Found,
+    volumes::is_from_before_folders,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -12,7 +13,7 @@ use podnest_db::{
 };
 
 use super::{
-    check, deploy_id, find, log, start,
+    STORAGE, check, deploy_id, find, log, spec, start,
     switch::{Who, switch_to},
     values,
 };
@@ -37,7 +38,7 @@ pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Res
     if row.service_id == service_id && is_stack(engine, service_id).await? {
         return crate::compose::switch_to(engine, &row, Who::Chosen).await;
     }
-    wake(engine, deploy_id, "go live again").await?;
+    wake_to_go_live(engine, deploy_id, "go live again").await?;
     switch_to(engine, service_id, deploy_id).await
 }
 
@@ -49,14 +50,41 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
 
 /// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.
 /// `goal` completes "It could not …".
+///
+/// Refuses one that is older than a folder of the server that the app has now. It would get that
+/// folder, and nobody with `servers.mount` agreed to its code.
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
+    let row = find(engine, deploy_id).await?;
+    let db = engine.cx.db.read();
+    let service = Found::find_active(db, &row.service_id).await?.service;
+    let is_live = service.live_deploy_id.as_ref() == Some(&row.id);
+    if !is_live && is_from_before_folders(db, &service.id, &row.id).await? {
+        return Err(Error::conflict(
+            "This version is older than a folder of the server that the app has now, so it only \
+             runs again if the owner of the install goes back to it.",
+        ));
+    }
+    wake_to_go_live(engine, deploy_id, goal).await
+}
+
+/// The same for a version that a person makes live. The action asked for what that needs.
+pub(super) async fn wake_to_go_live(
+    engine: &Engine,
+    deploy_id: &str,
+    goal: &str,
+) -> Result<deploys::Model> {
     let row = find(engine, deploy_id).await?;
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
-    let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
+    let state = host.state(&row.id).await?.filter(|state| state.running);
+    // One that did not sleep yet has the volumes and folders that the app had when it started.
+    let awake = match state.as_ref().and_then(|state| state.labels.get(STORAGE)) {
+        Some(has) => spec(engine, &found, &row).await?.labels.get(STORAGE) == Some(has),
+        None => state.is_some(),
+    };
     let result = async {
         if !awake {
             start(engine, &found, &row).await?;

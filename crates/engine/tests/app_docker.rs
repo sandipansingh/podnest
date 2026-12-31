@@ -12,7 +12,7 @@ use std::{
 use podnest_actions::areas::{
     deploys::Rollback,
     ports::{self, PortProtocol, SetPorts, WantedPort},
-    volumes::{AddServerFolder, CreateFile, WriteConfigFile},
+    volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
 };
 use podnest_core::Secret;
 use podnest_db::{kinds::DeployState, testing::both};
@@ -156,10 +156,13 @@ fn folders_and_options_reach_docker() {
     run(both(|db| async move {
         let world = World::on(db).await;
         let app = world.app("shop").await;
+        app.push_text("old");
+        let old = app.deploy().await.id;
         let folder = tempfile::Builder::new().prefix("films").tempdir_in("/mnt").unwrap();
         std::fs::File::create(folder.path().join("film")).unwrap().write_all(b"cat").unwrap();
         let path = folder.path().to_str().unwrap();
-        world.act(AddServerFolder::new(&app.id, "Films", path, true, "/films")).await;
+        let films = AddServerFolder::new(&app.id, "Films", path, true, "/films");
+        let films = world.act(films).await.id;
         let options = json!({
             "user": "0:0", "working_dir": "/app", "shm_mb": 32, "tmpfs": { "/cache": 8 },
             "read_only": true, "init": true, "stop_signal": "SIGINT", "stop_seconds": 3,
@@ -189,5 +192,17 @@ fn folders_and_options_reach_docker() {
             &id,
         ]);
         assert_eq!(host.trim(), "true false SIGINT");
+
+        // The owner of the install can go back to a version from before.
+        world.act(Rollback { deploy_id: old.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "old".into()));
+        assert_eq!(docker(&["exec", &old, "cat", "/films/film"]), "cat");
+        // It is gone at once, without a new version.
+        world.act(DeleteVolume { service_id: app.id.clone(), id: films }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "old".into()));
+        let look = "cat /films/film 2>/dev/null || echo gone";
+        assert_eq!(docker(&["exec", &old, "sh", "-c", look]).trim(), "gone");
     }));
 }

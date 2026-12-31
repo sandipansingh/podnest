@@ -1,11 +1,13 @@
 //! A folder of the server itself, such as `/mnt/films`. It gives a way to the server, so only the
 //! owner of the install can give it to an app.
 
-use podnest_core::container::is_private_folder;
+use podnest_core::{container::is_private_folder, created_at_ms};
+use podnest_db::entities::deploys;
 
 use super::*;
 use crate::areas::{
     compose::{check_server_folders, folders_warning, mount_needed, server_folder},
+    deploys::RUNNING,
     moves::is_moving,
 };
 
@@ -32,6 +34,31 @@ pub(in crate::areas) async fn beside_folders(
     service_id: &str,
 ) -> Result<Vec<(String, Target)>> {
     if has_folders(&**tx, service_id).await? { mount_needed(&**tx).await } else { Ok(Vec::new()) }
+}
+
+/// Whether a version is older than a folder of the server that its app has now. Then whoever made it
+/// did not need `servers.mount`.
+pub async fn is_from_before_folders(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+    deploy_id: &str,
+) -> Result<bool> {
+    let made = created_at_ms(deploy_id);
+    let mut rows = of(db, service_id).await?.into_iter();
+    Ok(rows.any(|row| row.kind == VolumeKind::Folder && created_at_ms(&row.id) >= made))
+}
+
+/// What somebody needs to make such a version live, because it gets the folders then.
+pub(in crate::areas) async fn needs_for_version(
+    tx: &WriteTx,
+    service_id: &str,
+    deploy_id: &str,
+) -> Result<Vec<(String, Target)>> {
+    if is_from_before_folders(&**tx, service_id, deploy_id).await? {
+        mount_needed(&**tx).await
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,6 +98,15 @@ impl AddServerFolder {
         }
         if is_moving(&**tx, &self.service_id).await? {
             return Err(Error::conflict("This app is moving to another server. Try again then."));
+        }
+        let running = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&self.service_id))
+            .filter(deploys::Column::State.is_in(RUNNING));
+        if running.one(&**tx).await?.is_some() {
+            return Err(Error::conflict(
+                "A new version of this app is on its way, and it would get the folder too. Try again \
+                 when it is there.",
+            ));
         }
         let wrong = |message: String| Error::invalid("server_path", message);
         let (path, _) = Some(self.server_path.trim())
@@ -127,7 +163,7 @@ impl Action for AddServerFolder {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = self.row(tx).await?;
         let mut warnings = vec![WHEN.to_owned()];
-        warnings.extend(folders_warning(row.marker_id.as_slice()));
+        warnings.extend(folders_warning("app", row.marker_id.as_slice()));
         warnings.push("The app cannot move to another server while it has this folder.".to_owned());
         Ok(Change { after: describe(&row), warnings, ..Default::default() })
     }

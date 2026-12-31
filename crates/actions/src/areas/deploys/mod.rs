@@ -34,7 +34,7 @@ use crate::{
         previews,
         services::{Found, SourceSpec},
         teams::limits,
-        volumes::beside_folders,
+        volumes::{beside_folders, needs_for_version},
     },
     register_action,
 };
@@ -381,6 +381,11 @@ impl Action for Rollback {
         Ok(found.place.target("deploy", deploy.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let (deploy, _) = find(tx, &self.deploy_id).await?;
+        needs_for_version(tx, &deploy.service_id, &deploy.id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (deploy, found) = find(tx, &self.deploy_id).await?;
         if deploy.state != DeployState::Ready {
@@ -439,6 +444,15 @@ impl Action for ResumeDeploys {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        match self.newest(tx).await? {
+            Some(newest) if self.publish_newest => {
+                needs_for_version(tx, &self.service_id, &newest.id).await
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

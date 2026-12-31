@@ -25,14 +25,14 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{databases, services::Found},
+    areas::{databases, deploys::restart_later, services::Found},
     register_action,
 };
 
-pub(super) use folder::{beside_folders, has_folders};
+pub(super) use folder::{beside_folders, has_folders, needs_for_version};
 pub use {
     file::{CreateFile, WriteConfigFile, content as file_content, save as save_file},
-    folder::{AddServerFolder, server_folder_of},
+    folder::{AddServerFolder, is_from_before_folders, server_folder_of},
 };
 
 const MOST: usize = 20;
@@ -212,6 +212,10 @@ impl Action for CreateVolume {
         Ok(target(&Found::find_active(&**tx, &self.service_id).await?.app()?, &self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        beside_folders(tx, &self.service_id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let after = describe(&self.row(tx).await?);
         let lost = "What the running app saved in this folder until then is not kept.";
@@ -319,8 +323,11 @@ impl Action for DeleteVolume {
             return Ok(Change { before, after, warnings: vec![WHEN.to_owned(), stays] });
         }
         if row.kind == VolumeKind::Folder {
-            let stays = "The files on the server stay.".to_owned();
-            return Ok(Change { before, after, warnings: vec![WHEN.to_owned(), stays] });
+            let warnings = vec![
+                "A running app restarts now, and does not see this folder any more.".to_owned(),
+                "The files on the server stay.".to_owned(),
+            ];
+            return Ok(Change { before, after, warnings });
         }
         let warnings = vec![
             WHEN.to_owned(),
@@ -332,7 +339,12 @@ impl Action for DeleteVolume {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (_, row) = find(tx, &self.service_id, &self.id).await?;
+        let (app, row) = find(tx, &self.service_id, &self.id).await?;
+        // Nobody asks for `servers.mount` any more once the row is gone, so its container must not
+        // have the folder then.
+        if row.kind == VolumeKind::Folder {
+            restart_later(cx, tx, &app.service).await?;
+        }
         let expects = move_to(tx, row, Some(cx.clock.now_ms())).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: RestoreVolume::NAME, args, expects };
