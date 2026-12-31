@@ -140,6 +140,7 @@ impl World {
         let config = Config {
             data_dir: dir.path().join("podnest"),
             caddy_socket: dir.path().join("run/admin.sock"),
+            engine_socket: dir.path().join("engine.sock"),
             apps_domain: Some("apps.test".into()),
             tls_internal: true,
             ..Config::default()
@@ -185,6 +186,54 @@ impl World {
         // The old one is gone, and its checks with it.
         self.work.kill();
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
+    }
+
+    /// The name of Caddy's container.
+    pub fn caddy(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
+    /// The name of BuildKit's container. All tests of a file share it.
+    pub fn buildkit(&self) -> &str {
+        &self.bench.0
+    }
+
+    /// Caddy starts over with the settings it had before any site.
+    pub async fn caddy_forgets(&self) {
+        let caddy = Caddy::new(self.config.caddy_socket.clone()).with_container(self.caddy());
+        let admin = json!({ "admin": { "listen": "unix//run/caddy/admin.sock" } });
+        caddy.load(&admin).await.unwrap();
+    }
+
+    /// Changes only the database, like a switch that was interrupted.
+    pub async fn set_live(&self, service: &str, deploy: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let row = services::ActiveModel {
+            id: Set(service.into()),
+            live_deploy_id: Set(Some(deploy.into())),
+            ..Default::default()
+        };
+        services::Entity::update(row).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The ID of a new service of the kind `database`, without a container.
+    pub async fn database(&self, name: &str) -> String {
+        let row = services::ActiveModel {
+            id: Set(new_id("svc")),
+            environment_id: Set(self.environment.clone()),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::Database),
+            name: Set(name.into()),
+            slug: Set(name.into()),
+            settings: Set(Json(json!({}))),
+            ..Default::default()
+        };
+        let id = row.id.clone().unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
     }
 
     pub async fn act<A: Action>(&self, action: A) -> A::Output {

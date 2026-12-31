@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use podnest_db::{
     entities::audit_events,
     kinds::{EnvironmentKind, ServiceKind, SourceKind},
@@ -277,6 +279,7 @@ async fn an_address_inside_the_network_is_only_for_the_first_team() {
             "2130706433",
             "0.0.0.0",
             "169.254.169.254",
+            "168.63.129.16",
             "224.0.0.1",
             "255.255.255.255",
             "localhost",
@@ -300,6 +303,31 @@ async fn an_address_inside_the_network_is_only_for_the_first_team() {
         let (id, _) = done(run(&cx, &other.owner, gitlab(&other)).await);
         let inside = change(&id, &[("url", "http://10.0.0.5"), ("token", "x")]);
         assert!(run(&cx, &other.owner, inside).await.is_err());
+    })
+    .await;
+}
+
+/// Also when a connection that is saved already leads there.
+#[tokio::test]
+async fn podnest_connects_to_a_private_network_only_for_the_first_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        // Nobody answers there.
+        let settings = fields(&[("url", "http://10.255.255.254:1"), ("token", "x")]);
+        let new = CreateConnection { settings, ..gitlab(&team) };
+        let (id, _) = done(run(&cx, &team.owner, new).await);
+        let mut row = row(&cx, &id).await;
+        let refused = async |row: &connections::Model| {
+            let host = open::<dyn GitHost>(&cx, row).await.unwrap();
+            let answer = tokio::time::timeout(Duration::from_secs(1), host.repos()).await;
+            answer.is_ok_and(|answer| {
+                answer.unwrap_err().public_message().contains("in a private network")
+            })
+        };
+        assert!(!refused(&row).await);
+        row.team_id.clone_from(&other.id);
+        assert!(refused(&row).await);
     })
     .await;
 }
