@@ -41,6 +41,107 @@ ALTER DATABASE :"new" RENAME TO :"database";
 SQL
 "#;
 
+/// Files from elsewhere name users that are not here, and that is fine for who owns or may use a
+/// table: all of it belongs to the user of this database. Anything else that fails is an error.
+///
+/// It runs as the database's user, because `psql` also runs programs that a file names.
+const IMPORT: &str = r#"
+set -e
+if [ "$(id -u)" = 0 ]; then exec su -s /bin/sh -c "$1" postgres import "$@"; fi
+user=$2 database=$3
+file=$(mktemp)
+log=$(mktemp)
+trap 'rm -f "$file" "$log"' EXIT
+cat > "$file"
+first() { head -c "$1" "$file" | tail -c "$2" | tr -d '\000'; }
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+sql() { psql -XAtqU "$user" -v ON_ERROR_STOP=1 -v user="$user" -v database="$database" "$@"; }
+
+ended=0
+if [ "$(first 5 5)" = PGDMP ] || [ "$(first 262 5)" = ustar ]; then
+    pg_restore --list "$file" > /dev/null
+    pg_restore -U "$user" -d "$database" --no-owner --no-acl "$file" 2> "$log" || ended=$?
+    # It ends like this when it went on after an error.
+    if grep -q 'errors ignored on restore' "$log"; then ended=0; fi
+else
+    if head -n 5 "$file" | grep -qaE '^-- PostgreSQL database (cluster )?dump' &&
+        ! tail -n 10 "$file" | grep -qaE '^-- PostgreSQL database (cluster )?dump complete'; then
+        fail 'The file is not complete. Its end is missing.'
+    fi
+    psql -XqbU "$user" -d "$database" -f "$file" > /dev/null 2> "$log" || ended=$?
+fi
+LC_ALL=C awk '
+    function known(error, sql) {
+        if (error ~ /^role ".*" does not exist/)
+            return sql ~ /^(DROP|GRANT|REVOKE|ALTER DEFAULT PRIVILEGES) / || sql ~ /^ALTER .* OWNER TO /
+        if (error ~ /^(role|database) ".*" already exists/ || error == "schema \"public\" already exists")
+            return 1
+        if (error ~ /does not exist/) return sql ~ /^DROP / || sql ~ /^ALTER .* DROP (CONSTRAINT|DEFAULT|IDENTITY|EXPRESSION)/
+        if (error ~ /^(cannot drop the currently open database|current user cannot be dropped)/)
+            return 1
+        if (error ~ /^unrecognized configuration parameter/) return sql ~ /^SET /
+        return 0
+    }
+    function done(sql) {
+        if (error != "" && !known(error, sql) && ++bad <= 3) print error
+        error = ""
+    }
+    /ERROR:  / { done(""); error = $0; sub(/^.*ERROR:  /, "", error); next }
+    /^Command was: / { sub(/^Command was: /, ""); done($0); next }
+    /^psql:[^ ]* STATEMENT:  / { sub(/^[^ ]* STATEMENT:  /, ""); done($0); next }
+    END {
+        done("")
+        if (bad > 3) print "And " bad - 3 " more errors."
+        exit bad > 0
+    }' "$log" >&2
+if [ "$ended" != 0 ]; then tail -n 5 "$log" >&2; exit 1; fi
+
+# A file can make a database of its own and fill that.
+filled() {
+    sql -d "$1" -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        AND NOT EXISTS (SELECT FROM pg_depend d
+            WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"
+}
+all=$(sql -d template1 -c "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname")
+found= count=0
+while IFS= read -r name; do
+    if [ "$(filled "$name")" != 0 ]; then
+        found=$name count=$((count + 1))
+        names="${names:+$names, }$name"
+    fi
+done <<END
+$all
+END
+if [ "$count" = 0 ]; then fail 'There are no tables in this file.'; fi
+if [ "$count" != 1 ]; then
+    fail "The file holds several databases: $names. Export only the one that you want."
+fi
+if [ "$found" != "$database" ]; then
+    sql -d template1 -v found="$found" <<'SQL'
+DROP DATABASE :"database" WITH (FORCE);
+ALTER DATABASE :"found" RENAME TO :"database";
+SQL
+fi
+
+# Users that the file made are not there in the real database.
+rules=$(sql -d "$database" <<'SQL'
+SELECT string_agg(DISTINCT quote_ident(rolname), ', ')
+FROM pg_policy, unnest(polroles) role JOIN pg_roles ON pg_roles.oid = role
+WHERE rolname <> :'user';
+SQL
+)
+if [ -n "$rules" ]; then
+    fail "The file has rules for the rows of tables that name other users: $rules. They would be lost."
+fi
+sql -d "$database" > /dev/null <<'SQL'
+SELECT format('REASSIGN OWNED BY %I TO %I', rolname, :'user') FROM pg_roles
+WHERE rolname <> :'user' AND rolname !~ '^pg_' \gexec
+SELECT format('DROP OWNED BY %I', rolname) FROM pg_roles
+WHERE rolname <> :'user' AND rolname !~ '^pg_' \gexec
+SQL
+"#;
+
 const SET_PASSWORD: &str =
     r#"printf '%s' "$PODNEST_SQL" | psql -Xq -U "$1" -d template1 -v ON_ERROR_STOP=1"#;
 
@@ -186,6 +287,10 @@ impl DatabaseEngine for Postgres {
         Self::script(RESTORE, "restore", db)
     }
 
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new(["sh", "-c", IMPORT, "import", IMPORT, &db.username, &db.database])
+    }
+
     fn check(&self, db: &DbSpec) -> ContainerCommand {
         Self::script(CHECK, "check", db)
     }
@@ -216,8 +321,7 @@ impl DatabaseEngine for Postgres {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
         time::Duration,
     };
@@ -277,21 +381,7 @@ mod tests {
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i"])
-                .args(command.env.iter().flat_map(|(name, value)| {
-                    ["-e".to_owned(), format!("{name}={}", value.expose())]
-                }))
-                .arg(&self.0)
-                .args(&command.args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+            crate::databases::exec(&self.0, command, input)
         }
 
         fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
@@ -358,6 +448,87 @@ mod tests {
         container.ok(&Postgres.set_password(&db, &Secret::from(new)), b"");
         assert!(container.query(&db, password, "SELECT 1").is_err());
         assert_eq!(container.query(&db, new, "SELECT 1").unwrap(), "1");
+    }
+
+    /// What the tools of PostgreSQL write, from a server with other users and another database.
+    #[test]
+    fn postgres_reads_files_from_elsewhere() {
+        for version in ["17-alpine", "18"] {
+            reads_files_from_elsewhere(version);
+        }
+    }
+
+    fn reads_files_from_elsewhere(version: &str) {
+        let there =
+            DbSpec { username: "boss".into(), database: "old shop".into(), ..sample(version) };
+        let from = Container::start(&there);
+        let sh = |script: &str| {
+            from.ok(&ContainerCommand::new(["sh", "-ec", script, "sh", &there.database]), b"")
+        };
+        sh(r#"psql -Xq -v ON_ERROR_STOP=1 -U boss -d "$1" -c "
+            CREATE ROLE seller; CREATE ROLE reader;
+            CREATE TABLE orders (id serial PRIMARY KEY, note text);
+            INSERT INTO orders (note) VALUES ('a'), (E'two\nlines; GRANT ALL');
+            CREATE FUNCTION two() RETURNS int LANGUAGE sql RETURN 2;
+            CREATE VIEW ids AS SELECT id, two() FROM orders;
+            ALTER TABLE orders OWNER TO seller;
+            GRANT SELECT ON orders TO reader;
+            ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO reader""#);
+
+        let here = sample(version);
+        // Each file goes into a new database, as it does for real.
+        let load = |file: &[u8]| {
+            let container = Container::start(&here);
+            let out = container.run(&Postgres.import(&here), file);
+            (container, out)
+        };
+        for dump in [
+            r#"pg_dump -U boss "$1""#,
+            r#"pg_dump -U boss --clean "$1""#,
+            r#"pg_dump -U boss --clean --if-exists --create --inserts "$1""#,
+            r#"pg_dump -U boss -Fc "$1""#,
+            r#"pg_dump -U boss -Ft "$1""#,
+            "pg_dumpall -U boss --clean",
+        ] {
+            let (container, out) = load(&sh(dump));
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{version}, {dump}: {error}");
+            let query = |sql| container.query(&here, here.password.expose(), sql).unwrap();
+            assert_eq!(query("SELECT count(*) FROM ids"), "2", "{dump}");
+            assert_eq!(query("SELECT note FROM orders WHERE id = 2"), "two\nlines; GRANT ALL");
+            // What Podnest makes of it fits into a database that has none of these users.
+            let copy = container.ok(&Postgres.dump(&here), b"");
+            let real = Container::start(&here);
+            real.ok(&Postgres.restore(&here), &copy);
+            let count = real.query(&here, here.password.expose(), "SELECT count(*) FROM ids");
+            assert_eq!(count.unwrap(), "2", "{dump}");
+        }
+
+        let plain = sh(r#"pg_dump -U boss "$1""#);
+        let archive = sh(r#"pg_dump -U boss -Fc "$1""#);
+        let rules = [&plain[..], b"CREATE POLICY own ON public.orders TO seller USING (true);"];
+        let two = b"CREATE TABLE a (); CREATE DATABASE b; \n\\connect b\nCREATE TABLE a ();";
+        for (file, reason) in [
+            (&plain[..plain.len() / 2], "not complete"),
+            (&archive[..archive.len() / 2], "end of file"),
+            (&rules.concat(), "\"seller\" does not exist"),
+            (&two[..], "several databases: b, shop"),
+            (b"CREATE TABLE a (); INSERT INTO missing VALUES (1);", "\"missing\" does not exist"),
+            (b"CREATE TABLE a (); COPY a FROM stdin;\n1\t2\n\\.\n", "extra data"),
+            (b"", "no tables"),
+            (b"\x89PNG\r\n\x1a\n\0\0", "invalid byte sequence"),
+        ] {
+            let (_container, out) = load(file);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{reason}");
+            assert!(error.contains(reason), "{reason}: {error}");
+            assert!(!error.contains(here.password.expose()));
+        }
+
+        // A file can name programs, which then have no more rights than the database itself.
+        let (container, _) = load(b"CREATE TABLE a ();\n\\! id -u > /tmp/who\n");
+        let who = container.ok(&ContainerCommand::new(["cat", "/tmp/who"]), b"");
+        assert_ne!(who, b"0\n");
     }
 
     #[test]

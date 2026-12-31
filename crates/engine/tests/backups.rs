@@ -1,21 +1,37 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/preview_data.rs"]
+mod preview_data;
 #[path = "backups/verify.rs"]
 mod verify;
 
-use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
+#[path = "backups/files.rs"]
+mod files;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
 
 use podnest_actions::{
     Action, LOCAL_SERVER, Outcome,
     areas::{
-        backups::{CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, RestoreData},
+        backups::{
+            CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, PODNEST, RestoreData,
+            held_data, is_own,
+        },
         databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
     },
     run,
     testing::Team,
 };
-use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, Result, Secret, new_id};
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Result, Secret, created_at_ms, new_id,
+};
 use podnest_db::{
     Db,
     entities::{backup_plans, backups, databases as database_rows, environments, jobs, services},
@@ -26,8 +42,13 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, backups::Backups, build::Builder, databases::Databases, host::LocalHost, routes::Caddy,
-    work::Handler,
+    Engine,
+    backups::Backups,
+    build::Builder,
+    databases::Databases,
+    host::LocalHost,
+    routes::Caddy,
+    work::{Every, Handler},
 };
 use podnest_integrations::{
     Kind, Label, Provider, all,
@@ -36,7 +57,7 @@ use podnest_integrations::{
 use serde_json::json;
 use tokio::{
     io::AsyncReadExt,
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -507,6 +528,165 @@ async fn a_damaged_backup_changes_nothing() {
         fs::write(shop.file(&made), good).unwrap();
         assert_eq!(shop.restore(&made.id).await, None);
         shop.holds("first");
+    })
+    .await;
+}
+
+/// An app that holds a table would make it wait for a day, and nobody could restore anything else on
+/// this server meanwhile.
+#[tokio::test]
+async fn a_restore_that_waits_for_nothing_ends() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let waits = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION waits(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            BEGIN IF current_setting('app.quick', true) IS NULL THEN PERFORM pg_sleep(3000); END IF;
+            RETURN v; END $$;
+            SET app.quick = 'yes';
+            CREATE INDEX waits_index ON t (waits(v));
+SQL"#;
+        shop.client(waits, "").unwrap();
+        let made = shop.backup().await;
+        shop.client(r#"psql -XqU "$1" -d "$3" -c "DROP INDEX waits_index""#, "").unwrap();
+        shop.write("second");
+
+        let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let backups = shop.backups().still_at_most(Duration::from_secs(5));
+        let stop = CancellationToken::new();
+        let restored = backups.try_restore(&made.id, Some(&before), None, false, &stop);
+        let Err(failed) = timeout(Duration::from_secs(120), restored).await.unwrap() else {
+            panic!("it did not wait");
+        };
+        let error = failed.error.public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+        assert!(error.contains("has its data from right before again"), "{error}");
+        assert!(failed.kept);
+        shop.holds("second");
+    })
+    .await;
+}
+
+/// All teams share the places for backups on a server, so one that waits must not keep its place.
+#[tokio::test]
+async fn a_backup_that_waits_for_nothing_ends() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let holds = r#"psql -XqU "$1" -d "$2" -c "
+            BEGIN; LOCK TABLE t; SELECT pg_sleep(3000)""#;
+        let [user, database] = &shop.login;
+        docker(&["exec", "-d", &shop.name, "sh", "-c", holds, "app", user, database]).unwrap();
+        let sleeps = r#"psql -XAtU "$1" -d "$3" -c "
+            SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND relation = 't'::regclass""#;
+        while shop.client(sleeps, "").unwrap().trim() != "1" {
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        let id = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let backups = shop.backups().still_at_most(Duration::from_secs(5));
+        let stop = CancellationToken::new();
+        let made = timeout(Duration::from_secs(60), backups.make(&id, &stop)).await.unwrap();
+        let error = made.unwrap_err().public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+        let row = shop.rows().await.into_iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.state, BackupState::Failed);
+        assert!(backups.read(&id).await.is_err(), "a part of it is still there");
+
+        let ends = r#"psql -XAtU "$1" -d "$3" -c "
+            SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE query LIKE '%pg_sleep(3000)' AND pid <> pg_backend_pid()""#;
+        shop.client(ends, "").unwrap();
+        shop.backup().await;
+    })
+    .await;
+}
+
+/// Data can hold a program that never ends.
+#[tokio::test]
+async fn work_on_a_backup_ends_even_if_it_is_busy() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let busy = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION busy(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            BEGIN WHILE current_setting('app.quick', true) IS NULL LOOP END LOOP; RETURN v; END $$;
+            SET app.quick = 'yes';
+            CREATE INDEX busy_index ON t (busy(v));
+SQL"#;
+        shop.client(busy, "").unwrap();
+        let made = shop.backup().await;
+        shop.client(r#"psql -XqU "$1" -d "$3" -c "DROP INDEX busy_index""#, "").unwrap();
+        shop.write("second");
+        let backups = shop.backups().busy_at_most(Duration::from_secs(20));
+        let stop = CancellationToken::new();
+
+        let checked = timeout(Duration::from_secs(90), backups.verify(&made.id, &stop)).await;
+        let error = checked.unwrap().unwrap_err().public_message();
+        assert!(error.contains("It took more than"), "{error}");
+        let check = format!("name=check-{}", made.id);
+        assert_eq!(docker(&["ps", "-aq", "--filter", &check]).unwrap().trim(), "");
+
+        let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let Err(failed) = backups.try_restore(&made.id, Some(&before), None, false, &stop).await
+        else {
+            panic!("it did not run for ever");
+        };
+        let error = failed.error.public_message();
+        assert!(failed.kept && error.contains("It took more than"), "{error}");
+        shop.holds("second");
+    })
+    .await;
+}
+
+/// Such as to build an index, long after the last byte has arrived.
+#[tokio::test]
+async fn a_restore_that_works_for_long_does_not_end() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let slow = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION slow(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            DECLARE until timestamptz := clock_timestamp() + interval '8 seconds';
+            BEGIN WHILE clock_timestamp() < until LOOP END LOOP; RETURN v; END $$;
+            CREATE INDEX ON t (slow(v));
+SQL"#;
+        shop.client(slow, "").unwrap();
+        let made = shop.backup().await;
+        let plan = CreatePlan::new(
+            PODNEST.into(),
+            shop.store.clone(),
+            "0 3 * * *".into(),
+            None,
+            None,
+            None,
+        );
+        shop.run(plan).await;
+        let backups = shop.backups().still_at_most(Duration::from_secs(2));
+        let stop = CancellationToken::new();
+        let start = Instant::now();
+        backups.restore(&made.id, None, None, false, &stop).await.unwrap();
+        assert!(start.elapsed() > Duration::from_secs(8), "{:?}", start.elapsed());
+        shop.holds("first");
+        // Podnest remembers it, and saves that at once.
+        let held = held_data(shop.engine.cx.db.read(), &shop.service).await.unwrap().unwrap();
+        assert_eq!(held.backup_id, made.id);
+        let own = shop.rows().await.pop().unwrap();
+        assert!(own.state == BackupState::Queued && is_own(&own), "{own:?}");
+        // And not again for every restore that follows.
+        let tx = shop.engine.cx.db.begin_write().await.unwrap();
+        let mut done = own.clone().into_active_model();
+        done.state = Set(BackupState::Done);
+        done.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(shop.restore(&made.id).await, None);
+        }
+        let later = shop.rows().await.into_iter().filter(is_own).collect::<Vec<_>>();
+        let [_, later] = &later[..] else { panic!("{later:?}") };
+        let jobs = jobs::Entity::find().all(shop.engine.cx.db.read()).await.unwrap();
+        let job = jobs.iter().find(|job| job.payload.0["backup_id"] == *later.id).unwrap();
+        assert!(job.run_at > created_at_ms(&own.id).unwrap() + 59 * 60_000, "{job:?}");
     })
     .await;
 }

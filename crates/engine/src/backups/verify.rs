@@ -24,7 +24,7 @@ use podnest_actions::areas::{
     databases::Settings,
     notifications,
 };
-use podnest_core::{Error, Result, created_at_ms};
+use podnest_core::{ContainerCommand, Error, Result, created_at_ms};
 use podnest_db::{
     entities::{backups, environments, jobs, servers, services},
     kinds::{BackupState, JobKind, JobState},
@@ -36,14 +36,20 @@ use podnest_db::{
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use tokio::{
     io::{copy, sink},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, backup_id, project, seal};
+use super::{
+    Backups, BoxRead, Source, backup_id,
+    feed::{Fed, feed},
+    project,
+    restore::NotLoaded,
+    seal,
+};
 use crate::{
     databases::{Databases, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
@@ -256,7 +262,7 @@ impl Backups<'_> {
                     let watched = async {
                         tokio::select! {
                             result = work(copy) => result,
-                            error = no_room(&*host) => Err(error),
+                            error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
                         }
                     };
                     until(stop, watched).await
@@ -272,7 +278,7 @@ impl Backups<'_> {
     }
 
     /// The database as it is in the container of a check.
-    async fn copy_of(
+    pub(super) async fn copy_of(
         &self,
         service: &services::Model,
         host: &Arc<dyn Host>,
@@ -314,6 +320,19 @@ impl Backups<'_> {
 
     /// `id` names the container and the volume of this check.
     async fn examine(
+        &self,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
+        let work = self.look_into(row, id, service, host, stop);
+        // Whoever called this removes the container.
+        timeout(self.limits.longest, work).await.unwrap_or_else(|_| Err(self.limits.too_long()))
+    }
+
+    async fn look_into(
         &self,
         row: &backups::Model,
         id: &str,
@@ -378,11 +397,13 @@ impl Backups<'_> {
         until(stop, host.pull_image(&spec.image)).await?;
         host.start(&spec).await?;
         let unpack = ["sh", "-c", "tar x -O > /dev/null"].map(String::from);
-        let work = async {
-            let mut output = host.exec_stream(&spec.name, &unpack, Some(files)).await?;
-            Ok(copy(&mut output, &mut sink()).await)
+        let unpack = ContainerCommand::new(unpack);
+        let work = feed(&**host, &spec.name, &unpack, files, self.limits);
+        let error = match until(stop, work).await? {
+            Fed::Done => return Ok(Verdict::Good),
+            Fed::Failed(error) => error,
+            Fed::Overdue(error) => return Err(error),
         };
-        let Err(error) = until(stop, work).await? else { return Ok(Verdict::Good) };
         // Whatever is the server's fault says nothing about the backup.
         let state = host.state(&spec.name).await?;
         if cut_off.load(Ordering::Relaxed) || !state.is_some_and(|state| state.running) {
@@ -410,15 +431,18 @@ impl Backups<'_> {
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
-                loaded = source.load(data) => Ok(loaded),
-                error = no_room(host) => Err(error),
+                loaded = source.load_within(data, self.limits) => Ok(loaded),
+                error = no_room(host, LOOK_AT_DISK_EVERY) => Err(error),
             }
         };
-        let Err(error) = until(stop, load).await? else { return Ok(None) };
+        let Err(NotLoaded { error, overdue }) = until(stop, load).await? else { return Ok(None) };
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict(
                 "The place that keeps the backup stopped answering during the check.",
             ));
+        }
+        if overdue {
+            return Err(error);
         }
         // Whatever is the server's fault says nothing about the backup.
         let state = host
@@ -479,7 +503,7 @@ impl Backups<'_> {
 
 impl Source {
     /// Starts this database for the first time, and waits until it answers.
-    async fn start_empty(
+    pub(super) async fn start_empty(
         &self,
         service_id: &str,
         id: &str,
@@ -497,7 +521,7 @@ impl Source {
         spec.labels.insert(CHECK.to_owned(), id.to_owned());
         until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
-        host.start(&spec).await?;
+        image.start(&**host, &spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));
         loop {
             let state = host.state(&spec.name).await?;
@@ -522,7 +546,10 @@ impl Source {
     }
 }
 
-async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(super) async fn until<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         result = work => result,
         () = stop.cancelled() => Err(Error::conflict("The check was stopped.")),
@@ -534,7 +561,7 @@ fn name(backup_id: &str) -> String {
     format!("{NAME}{backup_id}")
 }
 
-async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
+pub(super) async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
     host.remove(&name(backup_id)).await?;
     // If the check was cut off while the container started, Docker can need a moment to let go.
     let start = Instant::now();
@@ -547,14 +574,14 @@ async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
 }
 
 /// Lets the data pass, and notes whether reading it failed.
-fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
+pub(crate) fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024)
         .inspect_err(move |_| failed.store(true, Ordering::Relaxed));
     Box::pin(StreamReader::new(data))
 }
 
 /// The live databases and sites must not run out of space because of a check.
-async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
+pub(super) async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
     let needed = RESERVED_BYTES + size.saturating_mul(GROWS);
     if host.disk().await?.free_bytes >= needed {
         return Ok(());
@@ -566,9 +593,9 @@ async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
 }
 
 /// Ends when the data takes more room than expected, before the live databases have none left.
-async fn no_room(host: &dyn Host) -> Error {
+pub(super) async fn no_room(host: &dyn Host, every: Duration) -> Error {
     loop {
-        sleep(LOOK_AT_DISK_EVERY).await;
+        sleep(every).await;
         // Docker may be busy for a moment.
         if host.disk().await.is_ok_and(|disk| disk.is_full()) {
             return Error::conflict(
@@ -597,7 +624,7 @@ fn wants_network(reason: &str) -> bool {
 }
 
 /// How much memory the check may use, at most as much as the database itself.
-async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
+pub(super) async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
     let usage = host.server_usage().await?;
     let free = usage.memory_total_bytes.saturating_sub(usage.memory_used_bytes) / (1024 * 1024);
     let most = wanted_mb.min(free.saturating_sub(MEMORY_KEPT_MB));

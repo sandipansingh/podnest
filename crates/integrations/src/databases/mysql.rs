@@ -63,6 +63,16 @@ pub(super) struct Server {
 /// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
 const BEGIN: &str = "set -eo pipefail\n";
 
+/// Takes out what only the server that made the file can do: its own names for the database and for
+/// users, and its place among replicas. Those are on lines of their own, never beside rows.
+const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
+    -e '/^\/\*M?!999999\\- enable the sandbox mode/d' \
+    -e '/^SET @@GLOBAL.GTID_PURGED/,/;[[:space:]]*$/d' \
+    -e '/^SET (@MYSQLDUMP_TEMP_LOG_BIN|@@SESSION.SQL_LOG_BIN)/d' \
+    -e '/^(\/\*![0-9]+ )?(CREATE|DROP) DATABASE /d' \
+    -e '/^USE [^ ]+;[[:space:]]*$/d' \
+    -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//' "$file""#;
+
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
 /// could otherwise put a link there that root writes through.
@@ -190,6 +200,10 @@ impl DatabaseEngine for Server {
         self.script(&format!("{} | gzip", self.copy()), "dump", db)
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "sql.gz"
+    }
+
     /// The whole copy is tested before anything is removed: its checksum, and the line that the
     /// dump program writes last.
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
@@ -208,6 +222,31 @@ gzip -dc "$file" | {sql} "$2"
 "#
         );
         self.script(&script, "restore", db)
+    }
+
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        let sql = self.sql();
+        let script = format!(
+            r#"file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+cat > "$file"
+fail() {{ printf '%s\n' "$1" >&2; exit 1; }}
+names=$({{ LC_ALL=C grep -aoE '^USE [^ ]+;' "$file" || true; }} | sort -u | tr -d '`;' | cut -c 5-)
+if [ "$(printf '%s\n' "$names" | wc -l)" != 1 ]; then
+    fail "The file holds several databases: ${{names//$'\n'/, }}. Export only the one that you want."
+fi
+# The dump programs end with this line, unless they were told to leave comments out.
+if head -n 5 "$file" | grep -qaE '^-- (MySQL|MariaDB) dump' &&
+    ! tail -n 3 "$file" | grep -qa '^-- Dump completed'; then
+    fail 'The file is not complete. Its end is missing.'
+fi
+{WITHOUT_ITS_SERVER} | {sql} "$2"
+if [ "$({sql} -Ne 'SHOW TABLES' "$2" | wc -l)" = 0 ]; then
+    fail 'There are no tables in this file.'
+fi
+"#
+        );
+        self.script(&script, "import", db)
     }
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
@@ -239,8 +278,7 @@ gzip -dc "$file" | {sql} "$2"
 #[cfg(test)]
 pub(super) mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
         time::Duration,
     };
@@ -291,21 +329,7 @@ pub(super) mod tests {
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i"])
-                .args(command.env.iter().flat_map(|(name, value)| {
-                    ["-e".to_owned(), format!("{name}={}", value.expose())]
-                }))
-                .arg(&self.0)
-                .args(&command.args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+            crate::databases::exec(&self.0, command, input)
         }
 
         fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
@@ -339,6 +363,76 @@ pub(super) mod tests {
         fn drop(&mut self) {
             Command::new("docker").args(["rm", "-f", "-v", &self.0]).output().ok();
         }
+    }
+
+    /// What the tools write on a server with other users and another database.
+    pub fn reads_files_from_elsewhere(server: &Server, version: &str) {
+        let there = DbSpec { database: "old_shop".into(), ..sample(version) };
+        let from = Container::start(server, &there);
+        // As the administrator, so that everything belongs to a user that is not there later.
+        let programs = format!(
+            "sql() {{ {} -u root \"$@\"; }}; dump() {{ {} -u root \"$@\"; }};",
+            server.client,
+            server.dump.split(' ').next().unwrap()
+        );
+        let sh = |script: &str| {
+            from.ok(&ContainerCommand::new(["bash", "-ec", &format!("{programs}{script}")]), b"")
+        };
+        sh(r#"sql --default-character-set=utf8mb4 old_shop -e "
+            CREATE TABLE orders (id int PRIMARY KEY, note varchar(80), raw blob);
+            INSERT INTO orders VALUES (1, 'USE other;\nDEFINER=\`a\`@\`b\` 🚀', x'00ff27'), (2, 'b', NULL);
+            CREATE VIEW ids AS SELECT id FROM orders;
+            CREATE TRIGGER marks BEFORE INSERT ON orders FOR EACH ROW SET NEW.note = 'new';
+            CREATE FUNCTION two() RETURNS int DETERMINISTIC RETURN 2;
+            CREATE DATABASE second; CREATE TABLE second.a (id int)""#);
+
+        let here = sample(version);
+        let load = |file: &[u8]| {
+            let container = Container::start(server, &here);
+            let out = container.run(&server.import(&here), file);
+            (container, out)
+        };
+        let all = "--routines --events --default-character-set=utf8mb4";
+        for dump in [
+            format!("dump {all} old_shop"),
+            format!(
+                "dump {all} --hex-blob --skip-comments --add-drop-database --databases old_shop"
+            ),
+        ] {
+            let (container, out) = load(&sh(&dump));
+            assert!(out.status.success(), "{version}, {dump}: {}", text(&out.stderr));
+            let copy = container.ok(&server.dump(&here), b"");
+            let real = Container::start(server, &here);
+            real.ok(&server.restore(&here), &copy);
+            let query = |sql: &str| real.ask(&here, here.password.expose(), "", sql).unwrap();
+            assert_eq!(query("SELECT count(*) FROM ids"), "2", "{dump}");
+            assert_eq!(
+                query("SELECT note, hex(raw) FROM orders WHERE id = 1"),
+                "USE other;\\nDEFINER=`a`@`b` 🚀\t00FF27"
+            );
+            query("INSERT INTO orders (id) VALUES (4)");
+            assert_eq!(query("SELECT concat(note, two()) FROM orders WHERE id = 4"), "new2");
+        }
+
+        let plain = sh(&format!("dump {all} old_shop"));
+        for (file, reason) in [
+            (&plain[..plain.len() / 2], "not complete"),
+            (&sh("dump --databases old_shop second")[..], "several databases: old_shop, second"),
+            (b"CREATE TABLE a (id int); INSERT INTO missing VALUES (1);", "missing"),
+            (b"", "no tables"),
+            (b"\x89PNG\r\n\x1a\n\0\0", "error in your SQL syntax"),
+        ] {
+            let (_container, out) = load(file);
+            let error = text(&out.stderr);
+            assert!(!out.status.success(), "{reason}");
+            assert!(error.contains(reason), "{reason}: {error}");
+            assert!(!error.contains(here.password.expose()));
+        }
+    }
+
+    #[test]
+    fn mysql_reads_files_from_elsewhere() {
+        reads_files_from_elsewhere(&MYSQL, "8.4");
     }
 
     /// Start, connect, restart, dump, restore and a new password.

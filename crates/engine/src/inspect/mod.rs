@@ -59,7 +59,7 @@ const MOST_TERMINALS_PER_SERVICE: usize = 10;
 
 /// Room for a number of things at once, of which one service or environment gets only a part.
 #[derive(Clone)]
-struct Room {
+pub(crate) struct Room {
     free: Arc<Semaphore>,
     /// Only those that have something open.
     owners: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
@@ -67,12 +67,12 @@ struct Room {
 }
 
 impl Room {
-    fn new(all: usize, each: usize) -> Self {
+    pub(crate) fn new(all: usize, each: usize) -> Self {
         Self { free: Arc::new(Semaphore::new(all)), owners: Arc::default(), each }
     }
 
     /// Room for one more, for as long as the permits are kept.
-    fn take(&self, owner: &str) -> Result<[OwnedSemaphorePermit; 2], Error> {
+    pub(crate) fn take(&self, owner: &str) -> Result<[OwnedSemaphorePermit; 2], Error> {
         let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         owners.retain(|_, free| free.available_permits() < self.each);
         let new = || Arc::new(Semaphore::new(self.each));

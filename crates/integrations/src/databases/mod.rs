@@ -61,6 +61,19 @@ pub trait DatabaseEngine: Send + Sync {
     /// restart while this runs, so check `ready` again afterwards.
     fn restore(&self, db: &DbSpec) -> ContainerCommand;
 
+    /// Reads a file that another program made, such as the database's own tools, from its standard
+    /// input. It is unpacked already if it was gzipped. This only ever runs in an empty database that
+    /// is thrown away afterwards, so a failure may leave anything behind. It fails if a part of the
+    /// file could not be used, and says which.
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        self.restore(db)
+    }
+
+    /// How the name of a file with such a copy ends, so that other programs know what it is.
+    fn dump_ending(&self) -> &'static str {
+        "dump"
+    }
+
     /// Works only if all data can be read. Run on a restored copy to prove that a backup is good.
     fn check(&self, db: &DbSpec) -> ContainerCommand;
 
@@ -124,6 +137,34 @@ pub(crate) fn sample(version: &str) -> DbSpec {
     }
 }
 
+/// Runs a command in a container, for the tests of all engines. Without an input it gets none: Docker
+/// sometimes loses the end of an empty one, and then the program waits for it. The time limit makes a
+/// failed test out of a program that hangs.
+#[cfg(test)]
+pub(crate) fn exec(
+    container: &str,
+    command: &ContainerCommand,
+    input: &[u8],
+) -> std::process::Output {
+    use std::{io::Write, process::Stdio};
+    let mut docker = std::process::Command::new("timeout");
+    docker.args(["300", "docker", "exec"]);
+    if !input.is_empty() {
+        docker.arg("-i");
+    }
+    for (name, value) in &command.env {
+        docker.arg("-e").arg(format!("{name}={}", value.expose()));
+    }
+    docker.arg(container).args(&command.args);
+    docker.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
+    let mut child = docker.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    // A command that fails early stops reading, which is not a problem of these tests.
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).ok();
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +196,7 @@ mod tests {
                 ("ready", engine.ready(&db)),
                 ("dump", engine.dump(&db)),
                 ("restore", engine.restore(&db)),
+                ("import", engine.import(&db)),
                 ("check", engine.check(&db)),
                 ("set_password", engine.set_password(&db, &new)),
             ];

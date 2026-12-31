@@ -18,6 +18,7 @@ export const SETTINGS = [
   'health_timeout_seconds',
   'memory_mb',
   'cpu_milli',
+  'copies',
 ]
 
 /** The same for `GitFields` and `DeployWhen`. */
@@ -125,8 +126,35 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
+        <Copies saved={settings.copies ?? 1} error={error} />
       </FieldGroup>
     </>
+  )
+}
+
+function Copies({ saved, error }: { saved: number; error: unknown }) {
+  const [copies, setCopies] = useState(String(saved))
+  return (
+    <div className="flex flex-col gap-2">
+      <Field
+        label="Copies"
+        name="copies"
+        type="number"
+        required
+        min={1}
+        max={10}
+        value={copies}
+        onChange={(event) => setCopies(event.target.value)}
+        hint="How many run side by side on each server. Visitors are shared between them. Each may use the whole memory and processor limit."
+        error={error}
+      />
+      {Number(copies) > 1 && (
+        <p className="text-sm text-muted">
+          Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3
+          storage, or visitors lose them when another copy answers.
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -221,7 +249,7 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint="Needs a connection to the Git host, with its messages switched on."
+        hint={`Needs a connection to the Git host, with its messages switched on.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>

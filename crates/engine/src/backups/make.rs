@@ -1,6 +1,7 @@
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -24,11 +25,16 @@ use tokio_util::{
 };
 
 use super::{
-    Backups, BoxRead, Source, own,
+    Backups, BoxRead, Source,
+    feed::{Overdue, counted},
+    own,
     project::{has_files, kind_name},
     seal,
 };
 use crate::host::Host;
+
+/// How long a store may take to delete what is left of a backup.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What was learned while a file went by.
 #[derive(Default)]
@@ -46,14 +52,14 @@ enum Of {
 }
 
 /// Why a backup is not in its store.
-enum NotSaved {
+pub(super) enum NotSaved {
     /// Reading the data failed, for this reason.
     Data(String),
     Store(Error),
 }
 
 impl NotSaved {
-    fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
+    pub(super) fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
         match self {
             Self::Data(reason) => {
                 Error::conflict(format!("The {what} could not be copied: {}", clean(&reason)))
@@ -155,17 +161,40 @@ impl Backups<'_> {
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
-        store.remove(&name).await.ok();
+        forget(&*store, &name).await;
 
         match &of {
             Of::Database(source) => {
-                let saved = self.save_file(&row.id, &*store, &name, source.dump().await?).await;
-                saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
+                let moved = Arc::new(AtomicU64::new(0));
+                let work = async {
+                    let data = counted(source.dump().await?, moved.clone());
+                    let saved = self.save_file(&row.id, &*store, &name, data).await;
+                    saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
+                };
+                let container = &source.database.spec.name;
+                match self.limits.watch(&*source.host, container, &moved, work).await {
+                    Ok(saved) => saved,
+                    Err(Overdue { error, still }) => {
+                        forget(&*store, &name).await;
+                        let why = match still {
+                            true => " An app may keep a table locked.",
+                            false => " The place for backups may be too slow.",
+                        };
+                        let error = error.public_message();
+                        Err(Error::conflict(format!(
+                            "The database could not be copied: {error}{why}"
+                        )))
+                    }
+                }
             }
             Of::Podnest => {
                 let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
                 let data = Box::pin(tokio::fs::File::from_std(copy));
-                let saved = self.save_file(&row.id, &*store, &name, data).await;
+                let saving = self.save_file(&row.id, &*store, &name, data);
+                let Ok(saved) = timeout(self.limits.longest, saving).await else {
+                    forget(&*store, &name).await;
+                    return Err(self.limits.too_long());
+                };
                 saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Files(service) => {
@@ -193,7 +222,7 @@ impl Backups<'_> {
                 }
                 // Last, because the store may take its time for this too.
                 if late {
-                    store.remove(&name).await.ok();
+                    forget(&*store, &name).await;
                 }
                 saved
             }
@@ -201,7 +230,7 @@ impl Backups<'_> {
     }
 
     /// Encrypts data and puts it into a store. If that fails, nothing stays there.
-    async fn save_file(
+    pub(super) async fn save_file(
         &self,
         backup_id: &str,
         store: &dyn BackupStore,
@@ -214,7 +243,7 @@ impl Backups<'_> {
 
         let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {
-            store.remove(name).await.ok();
+            forget(store, name).await;
         }
         // The store only knows that its input broke off. The reason is with the data.
         if let Some(reason) = failed {
@@ -226,7 +255,7 @@ impl Backups<'_> {
         Ok((size, checksum))
     }
 
-    async fn start(&self, id: &str, name: &str) -> Result<()> {
+    pub(super) async fn start(&self, id: &str, name: &str) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         let row = backups::ActiveModel {
             id: Set(id.to_owned()),
@@ -238,7 +267,12 @@ impl Backups<'_> {
         tx.commit().await
     }
 
-    async fn end(&self, id: &str, state: BackupState, file: Option<(u64, String)>) -> Result<()> {
+    pub(super) async fn end(
+        &self,
+        id: &str,
+        state: BackupState,
+        file: Option<(u64, String)>,
+    ) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         let row = backups::Entity::find_by_id(id).one(&*tx).await?;
         let mut row = row.ok_or_else(|| Error::not_found("backup"))?.into_active_model();
@@ -260,8 +294,14 @@ impl Source {
     }
 }
 
+/// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`
+/// try again.
+async fn forget(store: &dyn BackupStore, name: &str) {
+    timeout(PATIENCE, store.remove(name)).await.ok();
+}
+
 /// Starts with the time, so that people find the right file in their store.
-fn file_name(backup_id: &str) -> String {
+pub(super) fn file_name(backup_id: &str) -> String {
     let at = created_at_ms(backup_id).unwrap_or_default();
     let at = time::OffsetDateTime::from_unix_timestamp(at / 1000)
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);

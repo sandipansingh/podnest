@@ -95,6 +95,46 @@ drop "$database"
 load "$database"
 "#;
 
+/// The archive can come from a database with another name. Podnest's own databases are left out, which
+/// a copy of a whole server holds too.
+const IMPORT: &str = r#"
+set -e
+user=$1 database=$2
+copy=$(mktemp)
+log=$(mktemp)
+trap 'rm -f "$copy" "$log"' EXIT
+cat > "$copy"
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+if [ "$(od -An -tx1 -N4 "$copy" | tr -d ' ')" != 6de29981 ]; then
+    fail 'This is not an archive of MongoDB. Make one with "mongodump --archive --gzip --db <name>".'
+fi
+ask() {
+    HOME=/root WHO=$user NAME=$1 mongosh --quiet --norc admin \
+        --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD).ok ? undefined : quit(1)' \
+        --eval "$2"
+}
+load() {
+    mongorestore --config=/dev/fd/3 --username="$user" --authenticationDatabase=admin \
+        --archive="$copy" --stopOnError \
+        --nsExclude='admin.*' --nsExclude='config.*' --nsExclude='local.*' "$@" 3<<END 2> "$log" ||
+$PODNEST_CONFIG
+END
+        fail "$(grep -iE 'fail|error' "$log" | tail -n 3)"
+}
+load
+names=$(ask '' 'db.adminCommand({ listDatabases: 1, nameOnly: true }).databases
+    .map(({ name }) => name).filter((name) => !["admin", "config", "local"].includes(name)).join("\n")')
+if [ -z "$names" ]; then fail 'There are no collections in this file.'; fi
+if [ "$(printf '%s\n' "$names" | wc -l)" != 1 ]; then
+    fail "The file holds several databases: $(printf '%s' "$names" | tr '\n' ' '). Export only the one \
+that you want, with --db."
+fi
+if [ "$names" != "$database" ]; then
+    ask "$names" 'db.getSiblingDB(process.env.NAME).dropDatabase()' > /dev/null
+    load --nsFrom="$names.\$collection\$" --nsTo="$database.\$collection\$"
+fi
+"#;
+
 const SET_PASSWORD: &str = r#"HOME=/root WHO=$1 exec mongosh --quiet --norc admin \
     --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD)' \
     --eval 'db.changeUserPassword(process.env.WHO, process.env.PODNEST_NEW_PASSWORD)'"#;
@@ -167,8 +207,16 @@ impl DatabaseEngine for MongoDb {
         script(READ_ALL, db, &["--archive", "--gzip"])
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "archive.gz"
+    }
+
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
         script(RESTORE, db, &[])
+    }
+
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        script(IMPORT, db, &[])
     }
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
@@ -194,8 +242,7 @@ impl DatabaseEngine for MongoDb {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
         time::Duration,
     };
@@ -265,21 +312,7 @@ mod tests {
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i"])
-                .args(command.env.iter().flat_map(|(name, value)| {
-                    ["-e".to_owned(), format!("{name}={}", value.expose())]
-                }))
-                .arg(&self.id)
-                .args(&command.args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+            crate::databases::exec(&self.id, command, input)
         }
 
         fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
@@ -314,6 +347,44 @@ mod tests {
         fn drop(&mut self) {
             Command::new("docker").args(["rm", "-f", "-v", &self.id]).output().ok();
             Command::new("docker").args(["volume", "rm", "-f", &self.volume]).output().ok();
+        }
+    }
+
+    #[test]
+    fn mongodb_reads_files_from_elsewhere() {
+        let there = DbSpec { database: "old-shop".into(), ..sample("8.0") };
+        let from = Container::start(&there);
+        let make = "db.orders.insertMany([{ n: 1 }, { n: 2 }]); db.orders.createIndex({ n: 1 })";
+        from.query(&there, &[], make).unwrap();
+        let dump = |only: &str| {
+            let script = format!(
+                "exec mongodump --quiet --config=/dev/fd/3 --username=\"$1\" \
+                 --authenticationDatabase=admin --archive {only} 3<<END\n$PODNEST_CONFIG\nEND\n"
+            );
+            from.ok(&super::script(&script, &there, &[]), b"")
+        };
+        let here = sample("8.0");
+        let load = |file: &[u8]| {
+            let container = Container::start(&here);
+            let out = container.run(&MongoDb.import(&here), file);
+            (container, out)
+        };
+        let one = dump("--db=old-shop");
+        for file in [&one, &dump("")] {
+            let (container, out) = load(file);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let count = "print(db.orders.countDocuments(), db.orders.getIndexes().length)";
+            assert_eq!(container.query(&here, &[], count).unwrap(), "2 2");
+        }
+        from.query(&there, &[], "db.getSiblingDB('second').a.insertOne({})").unwrap();
+        for (file, reason) in [
+            (&one[..one.len() / 2], "EOF"),
+            (&dump("")[..], "several databases: old-shop second"),
+            (b"", "not an archive"),
+        ] {
+            let (_container, out) = load(file);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && error.contains(reason), "{reason}: {error}");
         }
     }
 

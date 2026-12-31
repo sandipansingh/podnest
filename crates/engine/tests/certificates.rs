@@ -147,7 +147,6 @@ fn visitors_get_the_certificate_that_a_person_chose() {
     });
 }
 
-/// Caddy also looks at names that browsers ignore, so these would take over another site.
 /// Caddy writes it to the second output, which `docker` leaves out.
 fn caddy_log(world: &World) -> String {
     let out = std::process::Command::new("docker").args(["logs", &world.caddy()]).output().unwrap();
@@ -177,6 +176,7 @@ async fn save_chain(world: &World, id: &str, chain: String) {
     tx.commit().await.unwrap();
 }
 
+/// Caddy also looks at names that browsers ignore, so these would take over another site.
 #[test]
 fn a_hidden_name_takes_no_other_site() {
     run(async {
