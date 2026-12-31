@@ -3,7 +3,12 @@ mod common;
 
 use common::Web;
 use podnest_actions::testing::Team;
-use podnest_db::testing::both;
+use podnest_core::new_id;
+use podnest_db::{
+    entities::members,
+    sea_orm::{ActiveValue::Set, EntityTrait},
+    testing::both,
+};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -117,7 +122,7 @@ async fn a_file_is_only_for_people_who_see_all_of_it() {
         let other = Team::add(&web.cx, "other").await;
         let other = web.session(&other.owner).await;
         web.call(&other, &line, Value::Null).await.is(404);
-        web.call(&owner, &format!("{line}?format=compose"), Value::Null).await.is(501);
+        web.call(&other, &format!("{line}?format=compose"), Value::Null).await.is(404);
         web.call(&owner, &format!("{line}?format=zip"), Value::Null).await.is(400);
 
         let mut file = web.call(&owner, &line, Value::Null).await.is(200);
@@ -255,6 +260,63 @@ async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
         let (look, rules, gate) = import(&file).await;
         assert!(look.contains("Its rules for visitors are left out."), "{look}");
         assert_eq!((&rules["allow_ips"], &gate["on"]), (&json!([]), &json!(true)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_exported_project_can_run_without_podnest() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let new = json!({ "environment_id": list["items"][0]["id"], "kind": "database",
+            "name": "db", "database": { "engine": "postgres", "password": "correct-horse-battery" }
+        });
+        web.call(&owner, "POST /services", new).await.is(200);
+
+        let line = format!("GET /projects/{project}/export?format=compose");
+        let answer = web.call(&owner, &line, Value::Null).await.is(200);
+        assert!(!answer.to_string().contains("correct-horse"), "{answer}");
+        let file = answer["files"]["production/compose.yaml"].as_str().unwrap();
+        assert!(file.contains("${APP_DB_PASSWORD:?"), "{file}");
+        assert!(answer["files"]["production/.env.example"].is_string());
+
+        let everything = format!("POST /projects/{project}/export");
+        let answer = web.call(&owner, &everything, json!({})).await.is(200);
+        assert!(!answer.to_string().contains("correct-horse"), "{answer}");
+        let answer = web.call(&owner, &everything, json!({ "with_secrets": true })).await.is(200);
+        let env = answer["files"]["production/.env"].as_str().unwrap();
+        assert!(env.contains("APP_DB_PASSWORD=\"correct-horse-battery\""), "{env}");
+        let member = web.session(&team.member).await;
+        web.call(&member, &everything, json!({})).await.fails(403, "forbidden");
+        let other = Team::add(&web.cx, "other").await;
+        let other = web.session(&other.owner).await;
+        web.call(&other, &everything, json!({})).await.is(404);
+
+        // Half an export would look complete, so whoever may not see everything gets none.
+        let role = json!({ "team_id": team.id, "name": "Half",
+            "permissions": ["projects.read", "environments.read", "services.read", "env_vars.read"]
+        });
+        let role = web.call(&owner, "POST /roles", role).await.is(200);
+        let half = Team::add(&web.cx, "half").await.member;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mbr")),
+            team_id: Set(team.id.clone()),
+            user_id: Set(half.id.clone()),
+            role_id: Set(role["id"].as_str().unwrap().to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let half = web.session(&half).await;
+        let refused = web.call(&half, &line, Value::Null).await.fails(403, "forbidden");
+        assert!(refused.contains("databases.read"), "{refused}");
     })
     .await;
 }
