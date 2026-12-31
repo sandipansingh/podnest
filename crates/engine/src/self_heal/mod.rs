@@ -10,11 +10,16 @@
 //! is never touched.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
-use futures_util::future::join_all;
+use futures_util::{
+    StreamExt,
+    future::{BoxFuture, join_all},
+    stream::FuturesUnordered,
+};
 use podnest_actions::{
     Actor,
     areas::{
@@ -28,13 +33,16 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{alerts, deploys, jobs, servers, services},
+    entities::{alerts, deploys, environments, jobs, projects, servers, services},
     kinds::{AlertState, JobState},
     queue::{Job, JobKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use podnest_integrations::notifications::Level;
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::{
+    sync::Semaphore,
+    time::{Instant, timeout, timeout_at},
+};
 
 use crate::{
     Engine, backups, compose,
@@ -53,8 +61,14 @@ const IN_A_ROW_MS: i64 = 5 * 60_000;
 const APART_MS: i64 = 45_000;
 /// After so many good looks in a row, a restart has helped.
 const WELL: u32 = 5;
-/// Each question is a small container of up to 32 MB.
+/// Apps on one server. Each question is a small container of up to 32 MB.
 const AT_ONCE: usize = 4;
+/// Copies of one app.
+const COPIES_AT_ONCE: usize = 2;
+/// For all questions to one server in one look. A look waits for all servers, so without a limit a
+/// slow one would keep the looks of all others from being in a row. The apps that nobody got to are
+/// the first ones next time.
+const LOOK_FOR: Duration = Duration::from_secs(90);
 /// Longer than the script, because Docker has to start it.
 const ASK_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -119,12 +133,15 @@ pub async fn look(engine: &Engine) -> Result<()> {
     let looked = apps.iter().flat_map(|(_, live)| live).map(|(service, _)| service.id.clone());
     let looked: HashSet<String> = looked.collect();
     // One server that answers slowly does not hold up the others.
+    let teams = teams(db, &rows).await?;
+    engine.memory.asked().retain(|id, _| on.contains(id));
+    let until = Instant::now() + LOOK_FOR;
     let looks = apps.into_iter().map(|(server, live)| {
-        let seen: HashMap<String, Seen> = live
-            .iter()
-            .filter_map(|(service, _)| Some((service.id.clone(), seen.remove(&service.id)?)))
-            .collect();
-        look_on(engine, server, live, seen)
+        let apps = live.into_iter().map(|(service, row)| {
+            let team = teams.get(&service.environment_id).cloned().unwrap_or_default();
+            (team, Asked { before: seen.remove(&service.id), service, row })
+        });
+        look_on(engine, server, apps.collect(), until)
     });
     join_all(looks).await;
 
@@ -138,37 +155,125 @@ pub async fn look(engine: &Engine) -> Result<()> {
     Ok(())
 }
 
-async fn look_on(
-    engine: &Engine,
-    server_id: String,
-    live: Vec<(services::Model, deploys::Model)>,
-    mut seen: HashMap<String, Seen>,
-) {
-    let host = match engine.host(&server_id).await {
-        Ok(host) => host,
-        Err(error) => return tracing::warn!("nobody can ask the apps on {server_id}: {error}"),
-    };
-    let places = Semaphore::new(AT_ONCE);
-    join_all(live.iter().map(|(service, row)| {
-        let before = seen.remove(&service.id);
-        let (host, places) = (&*host, &places);
-        async move {
-            if let Err(error) = look_at(engine, host, places, service, row, before).await {
-                tracing::error!("nobody knows whether {} answers: {error}", service.id);
-            }
+/// The team of each environment.
+async fn teams(
+    db: &impl ConnectionTrait,
+    services: &[services::Model],
+) -> Result<HashMap<String, String>> {
+    let ids = services.iter().map(|service| &service.environment_id);
+    let found = environments::Entity::find().filter(environments::Column::Id.is_in(ids));
+    let found = found.all(db).await?;
+    let ids = found.iter().map(|place| &place.project_id);
+    let of = projects::Entity::find().filter(projects::Column::Id.is_in(ids)).all(db).await?;
+    let of: HashMap<String, String> = of.into_iter().map(|row| (row.id, row.team_id)).collect();
+    let team = |place: environments::Model| Some((place.id, of.get(&place.project_id)?.clone()));
+    Ok(found.into_iter().filter_map(team).collect())
+}
+
+/// An app to ask, and what was seen of it before.
+struct Asked {
+    service: services::Model,
+    row: deploys::Model,
+    before: Option<Seen>,
+}
+
+async fn look_on(engine: &Engine, server_id: String, apps: Vec<(String, Asked)>, until: Instant) {
+    let host = match timeout_at(until, engine.host(&server_id)).await {
+        Ok(Ok(host)) => host,
+        Ok(Err(error)) => {
+            return tracing::warn!("nobody can ask the apps on {server_id}: {error}");
         }
-    }))
+        Err(_) => return tracing::warn!("nobody can ask the apps on {server_id}: it hangs"),
+    };
+    let now = engine.cx.clock.now_ms();
+    let turns = {
+        let asked = engine.memory.asked();
+        let turn = |(team, app): (String, Asked)| Turn {
+            team,
+            counted: app.before.as_ref().map_or(0, |seen| counted(seen, now)),
+            last_ms: asked.get(&app.service.id).copied().unwrap_or_default(),
+            item: app,
+        };
+        apps.into_iter().map(turn).collect()
+    };
+    let host = &*host;
+    take_turns(turns, until, |app: Asked| {
+        Box::pin(async move {
+            let id = app.service.id.clone();
+            engine.memory.asked().insert(id.clone(), now);
+            if let Err(error) = look_at(engine, host, app, until).await {
+                tracing::error!("nobody knows whether {id} answers: {error}");
+            }
+        })
+    })
     .await;
 }
 
-async fn look_at(
-    engine: &Engine,
-    host: &dyn Host,
-    places: &Semaphore,
-    service: &services::Model,
-    row: &deploys::Model,
-    before: Option<Seen>,
-) -> Result<()> {
+/// How often in a row an app did not answer, if one more look may lead to a restart.
+fn counted(seen: &Seen, now: i64) -> u32 {
+    let goes_on = |silent: &&Silent| !seen.gave_up && now - silent.last_ms <= IN_A_ROW_MS;
+    seen.silent.values().filter(goes_on).map(|silent| silent.times).max().unwrap_or_default()
+}
+
+struct Turn<T> {
+    team: String,
+    /// See `counted`.
+    counted: u32,
+    /// When it was asked last.
+    last_ms: i64,
+    item: T,
+}
+
+/// Works on `AT_ONCE` items at a time, and starts no more after `until`. A free place goes to the
+/// team that has the fewest, so many hanging apps of one team do not hold up the others. In a team,
+/// those that do not answer already come first, and then those that waited longest.
+async fn take_turns<'a, T>(
+    mut turns: Vec<Turn<T>>,
+    until: Instant,
+    work: impl Fn(T) -> BoxFuture<'a, ()>,
+) {
+    struct Team<T> {
+        waiting: VecDeque<T>,
+        running: usize,
+        started: usize,
+        last_ms: i64,
+    }
+    turns.sort_by_key(|turn| (Reverse(turn.counted), turn.last_ms));
+    let mut teams: BTreeMap<String, Team<T>> = BTreeMap::new();
+    for turn in turns {
+        let team = teams.entry(turn.team).or_insert_with(|| Team {
+            waiting: VecDeque::new(),
+            running: 0,
+            started: 0,
+            last_ms: 0,
+        });
+        team.last_ms = team.last_ms.max(turn.last_ms);
+        team.waiting.push_back(turn.item);
+    }
+    let mut running = FuturesUnordered::new();
+    loop {
+        while running.len() < AT_ONCE && Instant::now() < until {
+            let waiting = teams.iter_mut().filter(|(_, team)| !team.waiting.is_empty());
+            let next = waiting.min_by_key(|(_, team)| (team.running, team.started, team.last_ms));
+            let Some((name, team)) = next else { break };
+            let Some(item) = team.waiting.pop_front() else { break };
+            (team.running, team.started) = (team.running + 1, team.started + 1);
+            let name = name.clone();
+            let work = work(item);
+            running.push(async move {
+                work.await;
+                name
+            });
+        }
+        let Some(name) = running.next().await else { return };
+        if let Some(team) = teams.get_mut(&name) {
+            team.running -= 1;
+        }
+    }
+}
+
+async fn look_at(engine: &Engine, host: &dyn Host, app: Asked, until: Instant) -> Result<()> {
+    let Asked { service, row, before } = &app;
     if Reach::opens_no_port(row) || is_busy(engine, service).await? {
         return Ok(());
     }
@@ -180,13 +285,12 @@ async fn look_at(
         close(engine, service, None).await?;
     }
     let names = wanted(engine, row).await?;
-    let answers = names.iter().map(async |name| {
-        let _place = places.acquire().await;
-        ask(host, row, name).await.map(|(container, answer)| (name.clone(), container, answer))
-    });
-    let answers: Result<Vec<_>> = join_all(answers).await.into_iter().collect();
-    let now = engine.cx.clock.now_ms();
-    let answers = answers?;
+    // Only this waits for the server. The rest must not be cut off in the middle.
+    let Ok(answers) = timeout_at(until, ask_all(host, row, &names, COPIES_AT_ONCE)).await else {
+        tracing::debug!("{} could not be asked in time", service.id);
+        return Ok(());
+    };
+    let (answers, now) = (answers?, engine.cx.clock.now_ms());
     note(&mut seen, &answers, now);
 
     if seen.in_a_row > 0 || seen.gave_up {
@@ -272,6 +376,21 @@ ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
 timeout 10 wget -S -O /dev/null "http://$ip:$1$2" 2>&1 | grep -m 1 -o '^ *HTTP/[0-9.]* [0-9]*'
 echo asked
 "#;
+
+/// The name of each container, with what `ask` says.
+async fn ask_all(
+    host: &dyn Host,
+    row: &deploys::Model,
+    names: &[String],
+    at_once: usize,
+) -> Result<Vec<(String, String, Answer)>> {
+    let places = Semaphore::new(at_once);
+    let answers = names.iter().map(async |name| {
+        let _place = places.acquire().await;
+        ask(host, row, name).await.map(|(container, answer)| (name.clone(), container, answer))
+    });
+    join_all(answers).await.into_iter().collect()
+}
 
 /// Docker's ID of the container, and what it says.
 async fn ask(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<(String, Answer)> {
@@ -396,39 +515,49 @@ async fn restart(engine: &Engine, job: &Job) -> Result<()> {
     }
     let text = |name: &str| job.payload[name].as_str().ok_or_else(|| Error::not_found(name));
     let (service_id, deploy_id) = (text("service_id")?, text("deploy_id")?);
-    let names: Vec<&str> = job.payload["containers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| n.as_str())
-        .collect();
+    let names = job.payload["containers"].as_array().into_iter().flatten();
+    let names: Vec<String> = names.filter_map(|name| Some(name.as_str()?.to_owned())).collect();
     // Its files are copied now, for example.
     let Some(_held) = compose::try_lock(service_id) else { return Ok(()) };
     let db = engine.cx.db.read();
-    let service = match Found::find_active(db, service_id).await {
-        Err(Error::NotFound { .. }) => return Ok(()),
-        found => found?.service,
-    };
-    if service.live_deploy_id.as_deref() != Some(deploy_id)
-        || !is_on(db, service_id).await?
-        || is_stopped(db, service_id).await?
-        || is_going_back(db, service_id).await?
-        || backups::is_restoring(db, service_id).await?
-    {
-        return Ok(());
-    }
+    let Some(service) = may_restart(db, service_id, deploy_id).await? else { return Ok(()) };
     let row = deploy::find(engine, deploy_id).await?;
     let host = engine.host(&service.server_id).await?;
-    let restarts = names.iter().map(async |name| {
-        if ask(&*host, &row, name).await?.1 != Answer::Silent {
-            return Ok(());
-        }
+    // This holds one of the few places of the server, which new versions need to go live.
+    let Ok(answers) = timeout(LOOK_FOR, ask_all(&*host, &row, &names, AT_ONCE)).await else {
+        return Ok(());
+    };
+    let mut silent = answers?;
+    silent.retain(|(_, _, answer)| *answer == Answer::Silent);
+    // Going back together with a database stops the app without waiting for this.
+    if may_restart(db, service_id, deploy_id).await?.is_none() {
+        return Ok(());
+    }
+    let restarts = silent.iter().map(async |(name, _, _)| {
         // The same container again, so that nothing it has written is lost.
         host.restart(name, deploy::stop_time(&row)).await?;
         tracing::info!("{name} did not answer, so it was restarted");
         Ok(())
     });
     join_all(restarts).await.into_iter().collect()
+}
+
+/// The app, if this version is live, and it is meant to run and to be restarted.
+async fn may_restart(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+    deploy_id: &str,
+) -> Result<Option<services::Model>> {
+    let service = match Found::find_active(db, service_id).await {
+        Err(Error::NotFound { .. }) => return Ok(None),
+        found => found?.service,
+    };
+    let may = service.live_deploy_id.as_deref() == Some(deploy_id)
+        && is_on(db, service_id).await?
+        && !is_stopped(db, service_id).await?
+        && !is_going_back(db, service_id).await?
+        && !backups::is_restoring(db, service_id).await?;
+    Ok(may.then_some(service))
 }
 
 #[cfg(test)]
@@ -494,5 +623,72 @@ mod tests {
             assert!(!due(&mut seen, minute), "{minute}");
         }
         assert!(due(&mut seen, 11));
+    }
+
+    /// Which items were started, and when, in seconds. Each takes 12, as an app that hangs does.
+    async fn turns(turns: Vec<Turn<(String, bool)>>) -> Vec<(String, u64)> {
+        let (start, until) = (Instant::now(), Instant::now() + LOOK_FOR);
+        let started = std::sync::Mutex::new(Vec::new());
+        take_turns(turns, until, |(name, ends): (String, bool)| {
+            started.lock().unwrap().push((name, start.elapsed().as_secs()));
+            Box::pin(async move {
+                if ends {
+                    tokio::time::sleep(Duration::from_secs(12)).await;
+                } else {
+                    timeout_at(until, std::future::pending::<()>()).await.ok();
+                }
+            })
+        })
+        .await;
+        assert!(start.elapsed() < LOOK_FOR + Duration::from_secs(13), "{:?}", start.elapsed());
+        started.into_inner().unwrap()
+    }
+
+    fn turn(
+        team: &str,
+        name: &str,
+        counted: u32,
+        last_ms: i64,
+        ends: bool,
+    ) -> Turn<(String, bool)> {
+        Turn { team: team.into(), counted, last_ms, item: (name.into(), ends) }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_hanging_apps_of_a_team_do_not_hold_up_another() {
+        let mut all: Vec<_> = (0..200).map(|n| turn("a", &format!("a{n}"), 3, n, true)).collect();
+        all.extend((0..6).map(|n| turn("b", &format!("b{n}"), 0, 1000, true)));
+        let started = turns(all).await;
+        let b: Vec<u64> = started.iter().filter(|(n, _)| n.starts_with('b')).map(|s| s.1).collect();
+        assert_eq!(b, [0, 0, 12, 12, 24, 24]);
+        assert!(started.len() < 40, "{}", started.len());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_never_answers_ends_the_look_in_time() {
+        let all = (0..10).map(|n| turn("a", &format!("a{n}"), 0, n, false)).collect();
+        assert_eq!(turns(all).await.len(), AT_ONCE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn those_that_hang_and_those_that_waited_longest_come_first() {
+        let all = vec![
+            turn("a", "new", 0, 9, true),
+            turn("a", "waited", 0, 1, true),
+            turn("a", "hangs", 2, 9, true),
+        ];
+        let names: Vec<String> = turns(all).await.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["hangs", "waited", "new"]);
+    }
+
+    #[test]
+    fn an_app_that_podnest_gave_up_on_does_not_come_first() {
+        let mut seen = Seen::new("dep_1");
+        saw(&mut seen, "a", Answer::Answers, 0);
+        saw(&mut seen, "a", Answer::Silent, 1);
+        assert_eq!(counted(&seen, 2 * MINUTE), 1);
+        assert_eq!(counted(&seen, 30 * MINUTE), 0);
+        seen.gave_up = true;
+        assert_eq!(counted(&seen, 2 * MINUTE), 0);
     }
 }

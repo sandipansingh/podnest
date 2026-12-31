@@ -49,6 +49,14 @@ pub struct Memory {
     start: start::Start,
     /// By the name of the container.
     crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+    /// When `self_heal` asked an app last.
+    asked: std::sync::Mutex<HashMap<String, i64>>,
+}
+
+impl Memory {
+    pub(crate) fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Whether nobody can say how the apps of a server are: it does not answer, or never did.

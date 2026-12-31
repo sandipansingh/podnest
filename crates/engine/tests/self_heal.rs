@@ -192,3 +192,27 @@ fn an_app_that_is_stopped_or_never_answered_is_left_alone() {
         assert_eq!(restarts(&world).await, 1);
     });
 }
+
+#[test]
+fn only_the_copy_that_hangs_is_restarted() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("copies", json!(2)).await;
+        app.push_text("one");
+        let live = app.deploy().await.id;
+        let second = format!("{live}-2");
+        heals(&world, &app).await;
+        minutes(&world, 2).await;
+        // Both were asked at the same moment, and both answers arrived.
+        let saw = seen(world.cx.db.read(), &app.id).await.unwrap().unwrap();
+        assert_eq!(saw.answered, [live.clone(), second.clone()].into());
+        let before = (started(&live), started(&second));
+        // The longer question, to the second one, must survive those to the first.
+        hang(&second);
+        minutes(&world, 3).await;
+        assert_eq!(started(&live), before.0);
+        assert_ne!(started(&second), before.1);
+        assert_eq!(restarts(&world).await, 1);
+    });
+}

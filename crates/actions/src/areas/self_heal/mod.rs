@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{services, settings},
-    kinds::ServiceKind,
+    entities::{jobs, services, settings},
+    kinds::{JobState, ServiceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
     values::Json,
@@ -143,6 +143,28 @@ pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
     put(tx, SEEN, service_id, None).await
 }
 
+/// Whether a restart of this team waits or runs on the server. Each holds one of the few places that
+/// new versions of all teams need to go live, so a team gets one of them at a time.
+async fn is_restarting(db: &impl ConnectionTrait, server_id: &str, team_id: &str) -> Result<bool> {
+    let open = jobs::Entity::find()
+        .filter(jobs::Column::Kind.eq(JobKind::Switch))
+        .filter(jobs::Column::ServerId.eq(server_id))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    for job in open.all(db).await? {
+        let payload = &job.payload.0;
+        let Some(id) = payload["service_id"].as_str().filter(|_| payload["handler"] == RESTART)
+        else {
+            continue;
+        };
+        match Found::find(db, id).await {
+            Ok(found) if found.place.project.team_id == team_id => return Ok(true),
+            Ok(_) | Err(Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 async fn get(db: &impl ConnectionTrait, place: &str, id: &str) -> Result<Option<Value>> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(format!("{place}{id}")));
     Ok(row.one(db).await?.and_then(|row| row.value).map(|value| value.0))
@@ -254,7 +276,7 @@ impl Action for HealApp {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let service = Found::find_active(&**tx, &self.service_id).await?.service;
+        let Found { service, place } = Found::find_active(&**tx, &self.service_id).await?;
         if service.live_deploy_id.as_ref() != Some(&self.deploy_id) {
             return Err(Error::conflict("This deploy is not live any more."));
         }
@@ -277,6 +299,9 @@ impl Action for HealApp {
         let now_ms = seen.silent.values().map(|silent| silent.last_ms).max().unwrap_or_default();
         if let Some(why) = seen.enough(now_ms) {
             return Err(Error::conflict(format!("Podnest leaves this app alone, because {why}.")));
+        }
+        if is_restarting(&**tx, &service.server_id, &place.project.team_id).await? {
+            return Err(Error::conflict("Podnest restarts another app of this team first."));
         }
         let why = "It runs, but did not answer several times in a row.";
         Ok(Change { after: json!({ "why": why }), ..Default::default() })

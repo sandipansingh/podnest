@@ -90,6 +90,14 @@ async fn heal(cx: &Cx, id: &str, containers: &[&str]) -> Result<()> {
     run(cx, &Actor::system("self_heal"), action).await.map(drop)
 }
 
+/// The restarts that were ordered are done.
+async fn done(cx: &Cx) {
+    let tx = cx.db.begin_write().await.unwrap();
+    let all = jobs::Entity::update_many().col_expr(jobs::Column::State, JobState::Done.into());
+    all.exec(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn restarts(cx: &Cx) -> usize {
     let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
     jobs.iter().filter(|job| job.payload.0["handler"] == RESTART).count()
@@ -154,9 +162,14 @@ async fn switching_it_off_and_on_allows_no_more_restarts() {
         let (cx, team) = Team::new(db).await;
         let shop = service(&cx, &team, ServiceKind::App).await;
         run(&cx, &team.owner, set(&shop, true)).await.unwrap();
-        for _ in 0..IN_A_ROW {
+        for times in 1..=IN_A_ROW {
             silent(&cx, &shop).await;
             heal(&cx, &shop, &["dep_1"]).await.unwrap();
+            silent(&cx, &shop).await;
+            let error = heal(&cx, &shop, &["dep_1"]).await.unwrap_err();
+            let why = if times < IN_A_ROW { "first" } else { "in a row" };
+            assert!(error.to_string().contains(why), "one at a time: {error}");
+            done(&cx).await;
         }
         run(&cx, &team.owner, set(&shop, false)).await.unwrap();
         run(&cx, &team.owner, set(&shop, true)).await.unwrap();
