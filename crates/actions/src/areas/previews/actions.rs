@@ -10,12 +10,14 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, sea_query::Expr,
     },
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
     MOST_OPEN, Pull,
+    data::{self, Swap},
     state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
 };
 use crate::{
@@ -355,6 +357,7 @@ impl Action for UpdatePreview {
         } else {
             self.pull.branch.clone()
         };
+        let ready = data::prepare(cx, tx, &original, &details, added).await?;
         let grows = follow(cx, tx, &original, &details, &branch).await?;
         if self.number()? != OF_BRANCH && !details.from_fork {
             // Two copies of the same code help nobody.
@@ -368,6 +371,8 @@ impl Action for UpdatePreview {
         }
         if details.from_fork {
             // Nothing is built until a person approves it.
+        } else if !ready {
+            // It is deployed when its data is there.
         } else if again {
             // Its old versions are gone, so it is built also if nothing has changed.
             deploy(cx, tx, &details.copy_id).await?;
@@ -433,7 +438,7 @@ impl UpdatePreview {
             kind: Set(service.kind),
             name: Set(service.name.clone()),
             slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
-            settings: Set(without_dockerfile(&service.settings)),
+            settings: Set(for_preview(&service.settings)),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -652,7 +657,11 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
     // A running build learns it with its next heartbeat, and removes what it made.
     jobs::Entity::update_many()
         .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-        .filter(jobs::Column::GroupKey.is_in([deploy_group(copy), switch_group(copy)]))
+        .filter(jobs::Column::GroupKey.is_in([
+            deploy_group(copy),
+            switch_group(copy),
+            data::group(copy),
+        ]))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
         .exec(&**tx)
         .await?;
@@ -700,11 +709,15 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     Ok(())
 }
 
-/// A preview shows a branch, so it never uses a pasted text, which is sealed for its app alone.
-fn without_dockerfile(settings: &podnest_db::values::Json) -> podnest_db::values::Json {
+/// A preview has few visitors, and strangers can open many of them. It shows a branch, so it never
+/// uses a pasted Dockerfile, which is sealed for its app alone.
+fn for_preview(settings: &Json) -> Json {
     let mut settings = settings.clone();
     if let Some(all) = settings.0.as_object_mut() {
         all.remove("dockerfile");
+    }
+    if settings.0.get("copies").is_some() {
+        settings.0["copies"] = json!(1);
     }
     settings
 }
@@ -720,9 +733,10 @@ async fn follow(
 ) -> Result<bool> {
     let from = &original.service;
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
-    let grows = limits::grows(&copy.service.settings.0, &from.settings.0);
+    let settings = for_preview(&from.settings);
+    let grows = limits::grows(&copy.service.settings.0, &settings.0);
     let mut service = copy.service.clone().into_active_model();
-    service.settings = Set(without_dockerfile(&from.settings));
+    service.settings = Set(settings);
     service.update(&**tx).await?;
 
     // Never off by itself: a person may have switched it on only for the preview.
@@ -747,24 +761,49 @@ async fn follow(
     source.tag_pattern = Set(None);
     sources::Entity::insert(source).exec_without_returning(&**tx).await?;
 
-    // They belong to the environment, so what a person sets on the copy itself wins and stays.
+    copy_vars(cx, tx, original, details).await?;
+    Ok(grows)
+}
+
+/// They belong to the environment, so what a person sets on the copy itself wins and stays.
+pub(super) async fn copy_vars(
+    cx: &Cx,
+    tx: &WriteTx,
+    original: &Found,
+    details: &Details,
+) -> Result<()> {
+    let copy = Found::find_active(&**tx, &details.copy_id).await?;
     let environment_id = &copy.place.environment.id;
     vars::Entity::delete_many()
         .filter(vars::Column::ScopeType.eq(ScopeType::Environment))
         .filter(vars::Column::ScopeId.eq(environment_id))
         .exec(&**tx)
         .await?;
-    if details.from_fork {
-        return Ok(grows);
+    // Without a database of its own, they would lead to the real one.
+    let copied = data::copied(&**tx, &details.copy_id).await?;
+    let has_data = copied.is_some();
+    if details.from_fork || copied.is_some_and(|copied| copied.database_id.is_none()) {
+        return Ok(());
     }
     let mut all = vars_of(tx, ScopeType::Environment, &original.place.environment.id).await?;
-    let own = vars_of(tx, ScopeType::Service, &from.id).await?;
+    let own = vars_of(tx, ScopeType::Service, &original.service.id).await?;
     all.retain(|var| own.iter().all(|own| own.name != var.name));
     all.extend(own);
+    // Nobody can see here where such a value leads, and it is read again at each deploy.
+    all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
+    let swap = Swap::find(cx, tx, &details.copy_id).await?;
+    if let Some(swap) = &swap {
+        let mut above = swap.lead_there_from_above(cx, tx, original).await?;
+        above.retain(|var| all.iter().all(|own| own.name != var.name));
+        all.extend(above);
+    }
     for var in all {
         let id = new_id("var");
         let value = env_vars::open(cx, &var)?;
-        let value = value.as_ref().map_or("", Secret::expose);
+        let mut value = value.as_ref().map_or("", Secret::expose).to_owned();
+        if let Some(swap) = &swap {
+            value = swap.apply(&var.name, &value);
+        }
         let sealed = cx.secrets.seal(value.as_bytes(), &env_vars::place(&id))?;
         let row = vars::ActiveModel {
             id: Set(id),
@@ -779,17 +818,17 @@ async fn follow(
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }
-    Ok(grows)
+    Ok(())
 }
 
-async fn vars_of(tx: &WriteTx, scope: ScopeType, id: &str) -> Result<Vec<vars::Model>> {
+pub(super) async fn vars_of(tx: &WriteTx, scope: ScopeType, id: &str) -> Result<Vec<vars::Model>> {
     let rows = vars::Entity::find()
         .filter(vars::Column::ScopeType.eq(scope))
         .filter(vars::Column::ScopeId.eq(id));
     Ok(rows.all(&**tx).await?)
 }
 
-async fn deploy(cx: &Cx, tx: &WriteTx, copy_id: &str) -> Result<()> {
+pub(super) async fn deploy(cx: &Cx, tx: &WriteTx, copy_id: &str) -> Result<()> {
     let mut action = CreateDeploy::new(copy_id, None);
     action.trigger = DeployTrigger::Push;
     action.apply(cx, tx).await.map(drop)

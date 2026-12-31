@@ -1,13 +1,19 @@
 use podnest_core::Secret;
-use podnest_db::{entities::environments, kinds::ServiceKind, testing::both};
+use podnest_db::{
+    entities::{environments, members},
+    kinds::ServiceKind,
+    testing::both,
+};
 
 use super::*;
 use crate::{
     Actor, ActorKind, Outcome,
     areas::{
         connections::{CreateConnection, DeleteConnection},
+        databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
         services::CreateService,
+        teams::{members::ChangeMember, roles::CreateRole},
     },
     run,
     testing::Team,
@@ -100,6 +106,38 @@ async fn only_log_connections_of_the_same_team_are_taken() {
         let refused = run(&cx, &team.owner, set(&shop, &many)).await.unwrap_err();
         assert!(matches!(refused, Error::Invalid { .. }), "{refused:?}");
         assert!(all(db.read()).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_log_of_a_database_needs_the_same_right_as_reading_it() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = service(&cx, &team).await;
+        let environment = environments::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: environment.id,
+            server_id: crate::LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        });
+        let orders = done(&cx, &team.owner, new.unwrap()).await.0.id;
+        let logs = connection(&cx, &team, ConnectionKind::Logs, "loki").await;
+        // Whoever may change services and read logs, but not change databases.
+        let own =
+            CreateRole::new(&team.id, "Apps", ["*.read", "services.*"].map(str::to_owned).to_vec());
+        let own = done(&cx, &team.owner, own).await.0.id;
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(db.read()).await.unwrap().unwrap();
+        let change = ChangeMember { role_id: Some(own), ..ChangeMember::new(&member.id) };
+        done(&cx, &team.owner, change).await;
+
+        done(&cx, &team.member, set(&shop, &[&logs])).await;
+        let refused = run(&cx, &team.member, set(&orders, &[&logs])).await.unwrap_err();
+        assert!(refused.public_message().contains("databases.update"), "{refused:?}");
+        done(&cx, &team.admin, set(&orders, &[&logs])).await;
     })
     .await;
 }
