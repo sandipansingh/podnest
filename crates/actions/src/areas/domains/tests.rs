@@ -184,7 +184,8 @@ async fn what_makes_no_sense_is_refused_with_its_field() {
         let app = app(&cx, &team, "shop").await;
         let mut old = CreateDomain::new(&app, "old.com");
         old.redirect_to = Some("shop.com".into());
-        act(&cx, &team.owner, old).await;
+        let old = act(&cx, &team.owner, old).await.0.id;
+        activate(&db, &old).await;
 
         type Edit = fn(&mut CreateDomain);
         let cases: [(&str, Edit); 7] = [
@@ -233,6 +234,29 @@ async fn members_strangers_and_an_ai_cannot_do_it_alone() {
         let gone = run(&cx, &ai, DeleteDomain { id }).await.unwrap();
         assert!(matches!(gone, Outcome::Waiting { .. }));
         assert_eq!(rows(&db).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn compose_projects_have_domains_and_databases_do_not() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        for (kind, works) in [
+            (ServiceKind::Compose, true),
+            (ServiceKind::Template, true),
+            (ServiceKind::Database, false),
+        ] {
+            let name = format!("{kind:?}").to_lowercase();
+            let id = app(&cx, &team, &name).await;
+            let tx = db.begin_write().await.unwrap();
+            let mut row = Found::find(&*tx, &id).await.unwrap().service.into_active_model();
+            row.kind = Set(kind);
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let done = run(&cx, &team.owner, CreateDomain::new(id, format!("{name}.com"))).await;
+            assert_eq!(done.is_ok(), works, "{name}");
+        }
     })
     .await;
 }

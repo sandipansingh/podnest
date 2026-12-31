@@ -122,7 +122,7 @@ async fn world() -> (World, Names) {
     let (names, address) = Names::start().await;
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
-    let (port, secure_port) = (world.caddy(80).port(), world.caddy(443).port());
+    let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
     world.see(Outside { dns: Dns::only(address), port, secure_port, anywhere: true });
     world.engine.apply_routes("srv_local").await.unwrap();
     (world, names)
@@ -352,7 +352,7 @@ fn a_proxy_that_always_uses_https_is_followed() {
             }
         });
         let secure = TcpListener::bind(SocketAddr::new(proxy, outside.secure_port)).await.unwrap();
-        let caddy = world.caddy(443);
+        let caddy = world.caddy_at(443);
         tokio::spawn(async move {
             while let Ok((mut visitor, _)) = secure.accept().await {
                 let mut there = TcpStream::connect(caddy).await.unwrap();
@@ -389,7 +389,7 @@ fn a_redirect_and_headers_work_and_the_way_to_https_too() {
         world.act(change).await;
         world.finish().await;
 
-        let (secure, plain) = (world.caddy(443), world.caddy(80));
+        let (secure, plain) = (world.caddy_at(443), world.caddy_at(80));
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve("shop.test", secure)

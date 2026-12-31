@@ -30,7 +30,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::Engine;
+use crate::{Engine, repair};
 
 /// Works on one job. When `stop` is canceled, the job was canceled or given to another worker: end
 /// soon and change nothing more. An error becomes the job's `error`.
@@ -83,6 +83,9 @@ impl Work {
             for kind in JobKind::iter() {
                 let at_once = at_once(kind, server.builds_at_once);
                 let (cx, id) = (&engine.cx, &server.id);
+                if kind == JobKind::Deploy && !repair::may_build(engine, id).await? {
+                    continue;
+                }
                 while let Some(job) =
                     queue::claim(&cx.db, &*cx.clock, &engine.worker, id, kind, at_once).await?
                 {
@@ -120,12 +123,16 @@ impl Work {
             drop(checks);
             let work = self.clone();
             self.spawn(async move {
-                // Its own task, so that a panic does not end the check for good.
-                let result = tokio::spawn((check.run)(work.0.engine.clone())).await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::error!("the check {}: {error}", check.name),
-                    Err(error) => tracing::error!("the check {} crashed: {error}", check.name),
+                // Its own task, so that a panic does not end the check for good. The set ends it
+                // together with this one.
+                let mut running = JoinSet::new();
+                running.spawn((check.run)(work.0.engine.clone()));
+                match running.join_next().await {
+                    None | Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(error))) => tracing::error!("the check {}: {error}", check.name),
+                    Some(Err(error)) => {
+                        tracing::error!("the check {} crashed: {error}", check.name)
+                    }
                 }
                 let due = Instant::now() + Duration::from_secs(check.seconds);
                 let checks = &work.0.checks;
@@ -189,9 +196,11 @@ fn handler(job: &Job) -> Option<&'static Handler> {
 fn at_once(kind: JobKind, builds: i64) -> u32 {
     match kind {
         JobKind::Deploy => builds.try_into().unwrap_or(1).max(1),
-        JobKind::Restore | JobKind::Verify => 1,
+        JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
         JobKind::Backup | JobKind::Update => 2,
-        JobKind::Switch | JobKind::Cron | JobKind::Check => 4,
+        JobKind::Switch | JobKind::Check => 4,
+        // Mostly they wait for an app, and some for hours. They must not hold up the others.
+        JobKind::Cron => 20,
     }
 }
 
@@ -214,6 +223,8 @@ mod tests {
             (JobKind::Switch, "sleep"),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
+            (JobKind::Check, "servers.check"),
+            (JobKind::Check, podnest_actions::areas::servers::cloud::REMOVE),
         ] {
             assert!(seen.contains(&(kind, name)), "nobody does {name}");
         }

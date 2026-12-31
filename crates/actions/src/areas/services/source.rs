@@ -66,7 +66,7 @@ impl SourceSpec {
     }
 
     /// Git and Docker get these texts as arguments, so nothing may look like an option.
-    pub(super) async fn check(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
+    pub(crate) async fn check(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
         let repo = self.repo.as_deref().unwrap_or_default();
         let text = |field: &str, value: &str| {
             let odd = |c: char| c.is_whitespace() || c.is_control();
@@ -97,8 +97,20 @@ impl SourceSpec {
             SourceKind::Git => {
                 text("repo", repo)?;
                 let web = repo.strip_prefix("https://").or_else(|| repo.strip_prefix("http://"));
-                if web.is_some_and(|rest| rest.split('/').next().unwrap_or_default().contains('@'))
-                {
+                // A password can hold a "/", which then looks like the end of the host.
+                let in_web = web.is_some_and(|rest| {
+                    let host = rest.split('/').next().unwrap_or_default();
+                    let port = host.rsplit_once(':').map(|(_, port)| port);
+                    let is_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
+                    host.contains('@')
+                        || (rest.contains('@') && !host.ends_with(']') && !port.is_none_or(is_port))
+                });
+                // SSH needs a user, but never a password.
+                let in_ssh = repo
+                    .strip_prefix("ssh://")
+                    .and_then(|rest| rest.split_once('@'))
+                    .is_some_and(|(user, _)| user.contains(':'));
+                if in_web || in_ssh {
                     let message = "Do not put a password or token in the address, because everyone \
                                    in the team can read it. Use a connection.";
                     return Err(Error::invalid("repo", message));
@@ -154,7 +166,7 @@ impl SourceSpec {
         }
     }
 
-    pub(super) async fn save(&self, tx: &WriteTx, id: &str, service_id: &str) -> Result<()> {
+    pub(crate) async fn save(&self, tx: &WriteTx, id: &str, service_id: &str) -> Result<()> {
         Self::remove(tx, service_id).await?;
         sources::Entity::insert(sources::ActiveModel {
             id: Set(id.to_owned()),

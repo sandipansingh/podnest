@@ -14,7 +14,7 @@ use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
     Site, Tls,
-    config::{self, config},
+    config::{self, WEB, config},
     targets,
 };
 use crate::network::network_name;
@@ -30,6 +30,8 @@ pub struct Caddy {
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
     here: String,
+    /// Where the login gate asks. Empty means `web` itself.
+    web: Option<String>,
 }
 
 /// In seconds.
@@ -43,6 +45,7 @@ impl Caddy {
             changing: Arc::default(),
             docker: None,
             here: String::new(),
+            web: None,
         }
     }
 
@@ -68,13 +71,19 @@ impl Caddy {
         Self { docker: Some(socket), ..self }
     }
 
+    /// For a Caddy that cannot reach `web` by its name. `dial` is what Caddy connects to.
+    pub fn with_web(self, dial: String) -> Self {
+        Self { web: Some(dial), ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) = (config(sites, tls, &self.here)?, config::targets(sites));
+        let web = self.web.as_deref().unwrap_or(WEB);
+        let (config, targets) = (config(sites, tls, web, &self.here)?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.

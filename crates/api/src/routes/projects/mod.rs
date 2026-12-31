@@ -1,5 +1,8 @@
 //! Projects, their environments, and tags.
 
+mod copies;
+mod tags;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -7,8 +10,10 @@ use axum::{
 };
 use podnest_actions::{
     Ref, Target,
+    areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateProject, DuplicateService},
     areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
     areas::projects::{CreateProject, DeleteProject, RenameProject},
+    areas::tags::{ChangeTag, CreateTag, DeleteTag, SetServiceTags},
 };
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
@@ -35,12 +40,11 @@ pub fn routes() -> Routes {
         .change::<CreateProject>(routes!(create))
         .change::<RenameProject>(routes!(rename))
         .change::<DeleteProject>(routes!(delete))
+        .change::<DuplicateProject>(routes!(copies::project))
+        .change::<DuplicateEnvironment>(routes!(copies::environment))
+        .change::<DuplicateService>(routes!(copies::service))
+        .change::<ChangeEnvironment>(routes!(copies::change_environment))
         .planned([
-            later::change::<NewDuplicate, Id>(
-                Method::POST,
-                "/projects/{id}/duplicate",
-                "Copy a project",
-            ),
             later::read::<Value>("/projects/{id}/export", "Export for Podnest or Docker Compose"),
             later::change::<ImportProject, Id>(
                 Method::POST,
@@ -53,7 +57,13 @@ pub fn routes() -> Routes {
         .change::<CreateEnvironment>(routes!(create_environment))
         .change::<RenameEnvironment>(routes!(rename_environment))
         .change::<DeleteEnvironment>(routes!(delete_environment))
-        .planned(later::crud::<Tag, NewTag, EditTag>("/tags", "tags"))
+        .read(routes!(tags::list))
+        .read(routes!(tags::read))
+        .change::<CreateTag>(routes!(tags::create))
+        .change::<ChangeTag>(routes!(tags::change))
+        .change::<DeleteTag>(routes!(tags::delete))
+        .read(routes!(tags::of))
+        .change::<SetServiceTags>(routes!(tags::set))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -176,11 +186,6 @@ async fn delete(
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-pub struct NewDuplicate {
-    pub name: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
 pub struct ImportProject {
     pub team_id: String,
     pub name: Option<String>,
@@ -295,25 +300,4 @@ async fn delete_environment(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteEnvironment { id }).await
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Tag {
-    pub id: String,
-    pub team_id: String,
-    pub name: String,
-    pub color: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct NewTag {
-    pub team_id: String,
-    pub name: String,
-    pub color: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct EditTag {
-    pub name: Option<String>,
-    pub color: Option<String>,
 }
