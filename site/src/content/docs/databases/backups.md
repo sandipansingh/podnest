@@ -18,7 +18,7 @@ kept until you delete it.
 
 ## On a schedule
 
-Choose **Make a schedule** on the same tab, or **Make a plan** on the **Backups** page. A plan sets:
+Choose **Make a plan** on the same tab, or on the **Backups** page. A plan sets:
 
 - **Where to keep it.**
 - **How often:** every hour, day, week or month, or your own schedule in five cron fields.
