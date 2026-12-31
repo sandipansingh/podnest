@@ -13,7 +13,7 @@ use crate::{
     Actor, ActorKind, Cx, Outcome,
     areas::{
         compose::StackSettings,
-        deploys::open_env,
+        deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
     },
@@ -134,6 +134,11 @@ impl Install {
         service.live_deploy_id = Set(Some(last.id));
         service.version = Set(Some(version));
         service.update(&*tx).await.unwrap();
+        deploys::Entity::update_many()
+            .set(deploys::ActiveModel { state: Set(DeployState::Ready), ..Default::default() })
+            .exec(&*tx)
+            .await
+            .unwrap();
         jobs::Entity::update_many()
             .set(jobs::ActiveModel { state: Set(JobState::Done), ..Default::default() })
             .exec(&*tx)
@@ -318,6 +323,24 @@ async fn an_update_that_did_not_work_can_be_tried_again() {
         done(install.update(&id).await);
         // What the first try wrote is not taken for a wish of a person.
         assert_eq!(install.service().await.settings, live.settings);
+    })
+    .await;
+}
+
+/// The old version would meet data that the new one has already changed.
+#[tokio::test]
+async fn going_back_to_an_old_version_is_refused() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let old = install.service().await.live_deploy_id.unwrap();
+        install.list(&blog("2", json!([]))).await;
+        done(install.update(&id).await);
+        install.goes_live().await;
+        let back = Rollback { deploy_id: old };
+        let message = error(run(&install.cx, &install.team.admin, back).await).public_message();
+        assert!(message.contains("Restore a backup"), "{message}");
     })
     .await;
 }

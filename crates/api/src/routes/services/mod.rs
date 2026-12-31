@@ -407,6 +407,14 @@ async fn create(
     Ok(databases::made(caller.change(&state, plan, action).await?, None))
 }
 
+/// Which action fits a service. Whoever may not see it gets the same answer as for one that does not
+/// exist, whatever kind it is.
+async fn kind_of(state: &AppState, caller: &Caller, id: &str) -> Result<ServiceKind, ApiError> {
+    let found = Found::find_active(state.cx.db.read(), id).await?;
+    caller.require("services.read", &found.target())?;
+    Ok(found.service.kind)
+}
+
 /// Change a service. The next deploy uses it
 #[utoipa::path(patch, path = "/services/{id}", operation_id = "change_service",
     params(("id" = String, Path)), request_body = EditService,
@@ -421,7 +429,7 @@ async fn change(
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
     }
-    let kind = Found::find_active(state.cx.db.read(), &id).await?.service.kind;
+    let kind = kind_of(&state, &caller, &id).await?;
     if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
         if edit.source.is_some() || edit.settings.is_some() {
             let message = "Only the name of this service can be changed here.";
@@ -451,7 +459,7 @@ async fn delete(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    match Found::find_active(state.cx.db.read(), &id).await?.service.kind {
+    match kind_of(&state, &caller, &id).await? {
         ServiceKind::App => caller.change(&state, plan, DeleteService { id }).await,
         ServiceKind::Database => caller.change(&state, plan, DeleteDatabase { id }).await,
         ServiceKind::Compose => caller.change(&state, plan, DeleteCompose { id }).await,

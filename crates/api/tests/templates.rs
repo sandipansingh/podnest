@@ -3,7 +3,7 @@
 mod common;
 
 use common::Web;
-use podnest_actions::areas::templates::template_id;
+use podnest_actions::{areas::templates::template_id, testing::Team};
 use podnest_api::{EngineClient, app};
 use podnest_core::Config;
 use podnest_db::{
@@ -157,6 +157,22 @@ async fn a_template_is_installed_and_updated() {
         assert_eq!((&service["name"], &service["version"]), (&json!("News"), &json!("1.2")));
         assert_eq!(service["url"], "https://blog.apps.example.com");
         assert_eq!(service["settings"], json!({ "template": "ghost" }));
+        // Strangers get the same answer as for one that does not exist, whatever kind it is.
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "App",
+            "source": git });
+        let app = web.call(&admin, "POST /services", app).await.is(200);
+        for (method, end) in [("PATCH", ""), ("DELETE", ""), ("POST", "/update")] {
+            let mut answers = Vec::new();
+            for id in [id, app["id"].as_str().unwrap(), "svc_none"] {
+                let line = format!("{method} /services/{id}{end}");
+                let answer = web.call(&stranger, &line, json!({ "name": "Mine" })).await;
+                answers.push((answer.status, answer.text));
+            }
+            assert_eq!(answers[0].0, 404);
+            assert!(answers.iter().all(|one| *one == answers[2]), "{method} {end}: {answers:?}");
+        }
         web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
         web.call(&admin, &update, Value::Null).await.fails(404, "not_found");
         let member = web.session(&team.member).await;

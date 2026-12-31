@@ -1,0 +1,257 @@
+import type { Page } from "@playwright/test";
+import { expect, type Podnest, setUp, test } from "./podnest.ts";
+
+// Only `web` runs here, and the list, the installation and the deploys are the part of `engine`.
+// So these tests play that part. `crates/engine/tests/template_updates.rs` has the real one.
+
+const blog = {
+  slug: "blog",
+  name: "Blog",
+  description: "Write and publish.",
+  category: "cms",
+  tags: ["writing"],
+  version: "2.0",
+  needs: ["ports"],
+};
+const photos = {
+  ...blog,
+  slug: "photos",
+  name: "Photos",
+  category: "media",
+  tags: [],
+  needs: [],
+};
+
+const details = {
+  ...blog,
+  docs: "javascript:alert(1)",
+  source: "https://example.com/blog",
+  license: "MIT",
+  checked_at: 1_798_000_000_000,
+  compose: "services: {}",
+  variables: [
+    { name: "SMTP_HOST", default: null, required: true, secret: false },
+    { name: "SMTP_PASSWORD", default: null, required: false, secret: true },
+    { name: "THEME", default: "dark", required: false, secret: false },
+  ],
+};
+
+const failed = {
+  id: "dep_2",
+  number: 2,
+  state: "failed",
+  live: false,
+  reason: "It crashed.",
+};
+const ready = {
+  id: "dep_1",
+  number: 1,
+  state: "ready",
+  live: true,
+  reason: null,
+};
+
+async function start(page: Page, podnest: Podnest) {
+  await setUp(page, podnest);
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("My Shop");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(
+    page.getByRole("heading", { name: "My Shop", level: 1 }),
+  ).toBeVisible();
+  await page.route(/\/api\/v1\/templates\?/, (route) =>
+    route.fulfill({ json: { items: [photos, blog], next: null } }),
+  );
+  await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
+    route.fulfill({ json: details }),
+  );
+  return /projects\/([^/]+)/.exec(page.url())![1]!;
+}
+
+/** A service that is installed. Change what comes back to play an update. */
+async function installed(page: Page, project_id: string) {
+  const service: Record<string, unknown> = {
+    id: "svc_1",
+    environment_id: "env_1",
+    project_id,
+    server_id: "srv_1",
+    kind: "template",
+    name: "Our blog",
+    slug: "our-blog",
+    settings: { template: "blog" },
+    source: null,
+    live_deploy_id: "dep_1",
+    version: "1.0",
+    url: "https://our-blog.example.com",
+    created_at: Date.now(),
+  };
+  const deploys: object[] = [ready];
+  const calls: string[] = [];
+  await page.route(/\/api\/v1\/services\/svc_1$/, (route) => {
+    const method = route.request().method();
+    if (method === "GET") return route.fulfill({ json: service });
+    calls.push(method);
+    return route.fulfill({ json: { id: "svc_1", audit_event_id: "evt_1" } });
+  });
+  await page.route(/\/api\/v1\/deploys\?/, (route) => {
+    const items = deploys.map((one) => ({
+      service_id: "svc_1",
+      trigger: "manual",
+      created_at: Date.now(),
+      ...one,
+    }));
+    return route.fulfill({ json: { items, next: null } });
+  });
+  return { service, deploys, calls };
+}
+
+const state = (page: Page) =>
+  page.getByRole("status", { name: "State of the service" });
+
+test("a service is found, and says what it needs", async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest);
+  await page.getByRole("link", { name: "One-click services" }).click();
+  await expect(page.getByText("2 services")).toBeVisible();
+  await page.getByLabel("Search").fill("writing");
+  await expect(page.getByText("1 service", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Photos/ })).toHaveCount(0);
+  await page.getByLabel("Category").selectOption("media");
+  await expect(page.getByText("Nothing fits this search.")).toBeVisible();
+  await page.getByLabel("Category").selectOption("");
+
+  await page.getByRole("link", { name: /Blog/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Install Blog" }),
+  ).toBeVisible();
+  await expect(page.getByText(/Opens ports on the server/)).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Where it comes from/ }),
+  ).toBeVisible();
+  // An address that is not a web page is no link.
+  await expect(page.getByRole("link", { name: "Its own guide" })).toHaveCount(
+    0,
+  );
+});
+
+test("an installation shows its passwords once", async ({ page, podnest }) => {
+  const project = await start(page, podnest);
+  await installed(page, project);
+  const sent: unknown[] = [];
+  let answer: { status?: number; json: object } = {
+    status: 400,
+    json: {
+      error: { code: "invalid", message: "This name is taken.", field: "name" },
+    },
+  };
+  await page.route(/\/api\/v1\/templates\/blog\/install$/, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill(answer);
+  });
+  await page.goto(`${podnest.url}/templates/blog`);
+  await expect(page.getByLabel("SMTP_PASSWORD")).toHaveAttribute(
+    "type",
+    "password",
+  );
+  await page.getByLabel("Name", { exact: true }).fill("Our blog");
+  await page.getByLabel("SMTP_HOST").fill("mail.example.com");
+  await page.getByRole("button", { name: "Install" }).click();
+  await expect(page.getByText("This name is taken.")).toBeVisible();
+
+  answer = {
+    json: {
+      id: "svc_1",
+      made: { ADMIN_PASSWORD: "made-1" },
+      audit_event_id: "evt_1",
+    },
+  };
+  await page.getByRole("button", { name: "Install" }).dblclick();
+  await expect(page.getByText("made-1")).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toMatchObject({
+    name: "Our blog",
+    // Not the default of THEME, nor what was left empty.
+    variables: { SMTP_HOST: "mail.example.com" },
+  });
+  expect(Object.keys((sent[1] as { variables: object }).variables)).toEqual([
+    "SMTP_HOST",
+  ]);
+
+  await page.getByRole("button", { name: "I saved them" }).click();
+  await expect(page.getByRole("heading", { name: "Our blog" })).toBeVisible();
+  await expect(page.getByText("made-1")).toHaveCount(0);
+});
+
+test("an update that breaks says why, and that the old version runs", async ({
+  page,
+  podnest,
+}) => {
+  const { service, deploys } = await installed(
+    page,
+    await start(page, podnest),
+  );
+  await page.route(/\/api\/v1\/services\/svc_1\/update$/, (route) => {
+    deploys.unshift({ ...failed, state: "starting", reason: null });
+    return route.fulfill({ json: { id: "svc_1", audit_event_id: "evt_2" } });
+  });
+  await page.goto(`${podnest.url}/templates/installed/svc_1`);
+  await expect(state(page)).toHaveText("Running");
+  await page.getByRole("button", { name: "Update to 2.0" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Update to 2.0" })
+    .click();
+  await expect(state(page)).toHaveText("Updating");
+  await expect(page.getByRole("button", { name: "Update to 2.0" })).toHaveCount(
+    0,
+  );
+
+  service.settings = { template: "blog", update: { deploy_id: "dep_2" } };
+  deploys[0] = failed;
+  await expect(state(page)).toHaveText("Going back");
+  await expect(page.getByText("It crashed.")).toBeVisible();
+  service.settings = { template: "blog" };
+  await expect(state(page)).toHaveText("Running", { timeout: 10_000 });
+  await expect(
+    page.getByText("The version before runs again, with its data."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Update to 2.0" }),
+  ).toBeVisible();
+});
+
+test("an installation that did not work can be tried again", async ({
+  page,
+  podnest,
+}) => {
+  const { service, deploys } = await installed(
+    page,
+    await start(page, podnest),
+  );
+  Object.assign(service, { live_deploy_id: null, version: null });
+  deploys[0] = { ...failed, id: "dep_1", number: 1 };
+  await page.goto(`${podnest.url}/templates/installed/svc_1`);
+  await expect(state(page)).toHaveText("Not running");
+  await expect(page.getByText("The installation did not work")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("a service is deleted after a question, and Undo is offered", async ({
+  page,
+  podnest,
+}) => {
+  const { calls } = await installed(page, await start(page, podnest));
+  await page.goto(`${podnest.url}/templates/installed/svc_1/settings`);
+  await page.getByRole("button", { name: "Delete service" }).click();
+  const question = page.getByRole("dialog", {
+    name: "Delete the service Our blog?",
+  });
+  await question.getByRole("button", { name: "Delete service" }).click();
+  await expect(
+    page.getByRole("heading", { name: "My Shop", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(calls).toEqual(["DELETE"]);
+});

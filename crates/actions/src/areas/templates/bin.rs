@@ -20,7 +20,8 @@ pub(super) async fn find(tx: &WriteTx, id: &str, in_bin: bool) -> Result<Found> 
     if found.service.kind == ServiceKind::Template {
         Ok(found)
     } else {
-        Err(Error::not_found("one-click service"))
+        // The same words as for one that does not exist, so that strangers learn nothing.
+        Err(Error::not_found("service"))
     }
 }
 
