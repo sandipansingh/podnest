@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { AppSettings as Settings, Project, Service } from '../../api/schema'
+import type { AppSettings as Settings, EditService, Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployHooks } from '../deploys/DeployHooks'
@@ -14,7 +14,9 @@ import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { DockerSettings } from './DockerSettings'
 import { GraphicsCards } from './GraphicsCards'
+import { newText } from './dockerfile'
 import { DeletePart, FieldGroup } from './parts'
+import { SavedDockerfile } from './PastedDockerfile'
 import { Ports } from './Ports'
 import { RegistryChoice } from './RegistryChoice'
 import { editOf, formOf } from './settings'
@@ -55,9 +57,16 @@ type FormProps = { app: Service; teamId: string; mayEdit: boolean }
 
 function SettingsForm({ app, teamId, mayEdit }: FormProps) {
   const refresh = useRefresh()
+  // The text of a pasted Dockerfile, once somebody has opened it.
+  const [shown, setShown] = useState<string>()
   const save = api.useMutation('patch', '/services/{id}', {
+    // A Dockerfile can hold passwords.
+    gcTime: 0,
     onSuccess: async (answer) => {
       offerUndo('Saved. The next deploy uses it.', answer)
+      // An undo changes the text too, so it is read again before the next change.
+      setShown(undefined)
+      setChanged(false)
       await refresh()
     },
   })
@@ -68,15 +77,21 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
   const connected = kind === 'github' && Boolean(app.source?.connection_id)
   const settings = app.settings as Settings
   const git = kind === 'git' || kind === 'github'
+  const pasted = kind === 'inline'
+  const bodyOf = (form: HTMLFormElement): EditService | undefined => {
+    const edit = editOf(app, formOf(form))
+    const dockerfile = newText(new FormData(form).get('dockerfile'), shown)
+    return dockerfile === undefined ? edit : { ...edit, dockerfile }
+  }
   return (
     <form
       onChange={(event) => {
-        setChanged(Boolean(editOf(app, formOf(event.currentTarget))))
+        setChanged(Boolean(bodyOf(event.currentTarget)))
         setSame(false)
       }}
       onSubmit={(event) => {
         event.preventDefault()
-        const body = editOf(app, formOf(event.currentTarget))
+        const body = bodyOf(event.currentTarget)
         setSame(!body)
         if (body) save.mutate({ params: { path: { id: app.id } }, body })
       }}
@@ -97,6 +112,17 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
           {kind === 'image' && (
             <RegistryChoice teamId={teamId} saved={app.source?.connection_id} error={error} />
           )}
+          {pasted && (
+            <div className="@xl:col-span-2">
+              <SavedDockerfile
+                app={app}
+                mayEdit={mayEdit}
+                shown={shown}
+                change={setShown}
+                error={error}
+              />
+            </div>
+          )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
           {git && app.source && <DeployWhen source={app.source} error={error} />}
           {(connected || settings.build_on === 'github') && (
@@ -115,6 +141,7 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
           settings={settings}
           error={error}
           builds={kind !== 'image'}
+          pasted={pasted}
         />
         {mayEdit && (
           <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
@@ -130,6 +157,7 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
                 'name',
                 'repo',
                 ...(kind === 'image' ? ['connection_id'] : []),
+                ...(shown === undefined ? [] : ['dockerfile']),
                 ...GIT,
                 ...SETTINGS,
               ]}

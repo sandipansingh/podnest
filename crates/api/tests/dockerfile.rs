@@ -31,8 +31,8 @@ async fn a_dockerfile_is_pasted_shown_and_kept_with_each_version() {
         assert_eq!(service["source"]["kind"], "inline");
         let line = format!("POST /services/{id}/deploys");
         let first = web.call(&owner, &line, json!({})).await.is(200);
-        let first = web.call(&owner, &format!("GET /deploys/{}", first["id"].as_str().unwrap()), Value::Null);
-        let first = first.await.is(200);
+        let line = format!("GET /deploys/{}", first["id"].as_str().unwrap());
+        let first = web.call(&owner, &line, Value::Null).await.is(200);
         assert_eq!(first["pasted"], true);
 
         let change = format!("PATCH /services/{id}");

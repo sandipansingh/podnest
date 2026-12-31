@@ -108,7 +108,9 @@ impl Action for ShowDockerfile {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         if self.settings(tx).await?[KEY].is_null() {
-            return Err(Error::conflict("This was not made from a pasted Dockerfile."));
+            return Err(Error::conflict(
+                "No pasted Dockerfile is saved here. After an import, paste it again.",
+            ));
         }
         let now = json!({ "deploy_id": self.deploy_id });
         let warnings = vec!["The Dockerfile is shown with everything in it.".to_owned()];

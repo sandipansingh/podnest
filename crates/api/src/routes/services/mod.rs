@@ -91,7 +91,7 @@ pub enum PausedWhy {
     FromTheStart,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct NewService {
     pub environment_id: String,
     /// Empty means the server Podnest runs on
@@ -107,12 +107,11 @@ pub struct NewService {
     pub settings: Option<BTreeMap<String, Value>>,
     /// The text of a Dockerfile, only for an app. It takes the place of a source: there are no
     /// files beside it. It is saved as a secret
-    #[serde(default, skip_serializing)]
     #[schema(value_type = Option<String>)]
     pub dockerfile: Option<Secret>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct EditService {
     pub name: Option<String>,
     pub source: Option<SourceSpec>,
@@ -120,7 +119,6 @@ pub struct EditService {
     #[schema(value_type = Option<Object>)]
     pub settings: Option<BTreeMap<String, Value>>,
     /// The text of a Dockerfile, only for an app. It takes the place of the source
-    #[serde(default, skip_serializing)]
     #[schema(value_type = Option<String>)]
     pub dockerfile: Option<Secret>,
 }
