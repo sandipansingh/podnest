@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { allows } from '../../api/access'
 import { api } from '../../api/client'
@@ -30,9 +30,11 @@ export default function NewServer() {
               <>
                 <OverSsh teams={teams} />
                 <Panel>
-                  <h2 className="font-medium">Order a server at a cloud host</h2>
-                  <p className="text-muted">
-                    Planned. Until then, order one there yourself and add it here.
+                  <p>
+                    No server yet?{' '}
+                    <Link to="/servers/order" className="underline">
+                      Order one at a cloud host
+                    </Link>
                   </p>
                 </Panel>
               </>

@@ -1,0 +1,134 @@
+#!/bin/sh
+# Keeps apps and builds away from the server's private network, from the server's own programs, and from
+# the address where a cloud hands out its keys. Run it as root. It can run again at any time.
+#
+#   podnest-firewall                  sets the rules
+#   podnest-firewall find-old         first looks for networks that an older Podnest made, then sets the rules
+#   podnest-firewall remove           removes them, and the units that put them back. Only when no
+#                                     hosted apps are left
+#
+# It only looks at packets that come in from the networks of apps. engine names their bridges:
+# podnest-x*: may reach the internet. podnest-l*: also the private network (see network.rs in engine).
+# So the rules cannot get in the way of SSH, or of any other program or container.
+#
+# The rules are in the table "mangle". Docker does not use it, so they stay when Docker restarts, and
+# they come before Docker's own.
+set -eu
+PATH=$PATH:/usr/sbin:/sbin
+
+private="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3"
+# Amazon, Google and most others; Alibaba; Azure; Oracle.
+metadata="169.254.0.0/16 100.100.100.200 168.63.129.16 192.0.0.192"
+# Bridges that have no such name yet, one per line.
+old=${PODNEST_FIREWALL_OLD:-/usr/local/lib/podnest/old-bridges}
+units=${PODNEST_FIREWALL_UNITS:-/etc/systemd/system}
+
+bridges() { echo "podnest-+"; cat "$old" 2>/dev/null || true; }
+tables() { "$ip" -w 10 -t mangle "$@"; } # ip is iptables or ip6tables
+
+# The DNS servers that containers may be given. Some clouds have theirs at a private address.
+resolvers() {
+  {
+    cat /etc/resolv.conf /run/systemd/resolve/resolv.conf 2>/dev/null | awk '$1 == "nameserver" { print $2 }'
+    tr -d ' \t\n' 2>/dev/null </etc/docker/daemon.json | sed -n 's/.*"dns":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr , '\n'
+  } | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | grep -v '^127\.' | sort -u
+}
+
+rules() {
+  echo "*mangle"
+  echo ":PODNEST-OUT - [0:0]"
+  echo ":PODNEST-HOST - [0:0]"
+  echo ":PODNEST-PORT - [0:0]"
+  for chain in PODNEST-OUT PODNEST-HOST; do
+    echo "-A $chain -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
+    for ip in $(resolvers); do
+      echo "-A $chain -d $ip -p udp --dport 53 -j RETURN"
+      echo "-A $chain -d $ip -p tcp --dport 53 -j RETURN"
+    done
+  done
+  # The server itself: only the web ports.
+  echo "-A PODNEST-HOST -p tcp -m multiport --dports 80,443 -j RETURN"
+  echo "-A PODNEST-HOST -p udp --dport 443 -j RETURN"
+  echo "-A PODNEST-HOST -j DROP"
+  # Docker itself keeps our networks apart. This goes by the bridge and not by the address, because the
+  # private network may use the same addresses.
+  for bridge in $(bridges); do echo "-A PODNEST-OUT -o $bridge -m conntrack ! --ctstate DNAT -j RETURN"; done
+  for range in $metadata; do echo "-A PODNEST-OUT -d $range -j DROP"; done
+  echo "-A PODNEST-OUT -m conntrack --ctstate DNAT -j PODNEST-PORT"
+  echo "-A PODNEST-OUT -m conntrack --ctstate DNAT -j RETURN"
+  echo "-A PODNEST-OUT -i podnest-l+ -j RETURN"
+  for range in $private; do echo "-A PODNEST-OUT -d $range -j DROP"; done
+  # A port that a container opened on this server. Apps reach it like anyone on the internet.
+  echo "-A PODNEST-PORT -p tcp -m conntrack --ctorigdstport 80 -j RETURN"
+  echo "-A PODNEST-PORT -m conntrack --ctorigdstport 443 -j RETURN"
+  for range in $private; do echo "-A PODNEST-PORT -m conntrack --ctorigdst $range -j DROP"; done
+  echo "COMMIT"
+}
+
+# engine makes networks without IPv6, but Docker's own settings can switch it on. Then it stays inside.
+rules6() {
+  echo "*mangle"
+  echo ":PODNEST-OUT - [0:0]"
+  echo ":PODNEST-HOST - [0:0]"
+  for bridge in $(bridges); do echo "-A PODNEST-OUT -o $bridge -j RETURN"; done
+  echo "-A PODNEST-OUT -j DROP"
+  echo "-A PODNEST-HOST -j DROP"
+  echo "COMMIT"
+}
+
+# Which packets go through our chains. The new line comes first, so there is no moment without.
+hook() { # chain, bridge, our chain
+  tables -C "$1" -i "$2" -j "$3" 2>/dev/null || tables -I "$1" -i "$2" -j "$3"
+}
+set_hooks() {
+  for bridge in $(bridges); do
+    hook FORWARD "$bridge" PODNEST-OUT
+    hook INPUT "$bridge" PODNEST-HOST
+  done
+}
+has_ip6() { ip6tables -w 10 -t mangle -S >/dev/null 2>&1; }
+hooks() { tables -S | sed -n "s/^-A \(\(FORWARD\|INPUT\) -i .* -j PODNEST-\(OUT\|HOST\)\)\$/\1/p"; }
+
+case ${1:-set} in
+  set | find-old)
+    if [ "${1:-set}" = find-old ]; then
+      # Never at the start of the server: there, asking Docker would wait for Docker, which waits for us.
+      mkdir -p "$(dirname "$old")"
+      # One step at a time, so that a Docker that does not answer cannot empty the list.
+      networks=$(docker network ls -q --filter label=dev.podnest.managed=true)
+      # shellcheck disable=SC2086
+      [ -z "$networks" ] || networks=$(docker network inspect $networks \
+        -f '{{if not (index .Options "com.docker.network.bridge.name")}}{{slice .Id 0 12}}{{end}}')
+      echo "$networks" | sed -n 's/^\([0-9a-f]\{12\}\)$/br-\1/p' >"$old.new"
+      mv "$old.new" "$old"
+    fi
+    # All at once, and only our own chains, so there is no moment without rules.
+    rules | iptables-restore -w 10 --noflush
+    ip=iptables; set_hooks
+    if has_ip6; then
+      rules6 | ip6tables-restore -w 10 --noflush
+      ip=ip6tables; set_hooks
+    fi
+    ;;
+  remove)
+    # First what would put them back.
+    if [ -e "$units/podnest-firewall.service" ]; then
+      systemctl -q disable --now podnest-firewall.path podnest-firewall.timer podnest-firewall.service || true
+      # Otherwise systemd keeps listing one that failed, even without its file.
+      systemctl reset-failed podnest-firewall.path podnest-firewall.timer podnest-firewall.service 2>/dev/null || true
+      rm -f "$units"/podnest-firewall.path "$units"/podnest-firewall.timer "$units"/podnest-firewall.service
+      systemctl daemon-reload
+    fi
+    for ip in iptables ip6tables; do
+      [ $ip = iptables ] || has_ip6 || continue
+      hooks | while read -r line; do
+        # shellcheck disable=SC2086
+        tables -D $line
+      done
+      for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -F "$chain" 2>/dev/null || true; done
+      for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -X "$chain" 2>/dev/null || true; done
+    done
+    rm -f "$old"
+    ;;
+  *) echo "Unknown: $1" >&2; exit 2 ;;
+esac

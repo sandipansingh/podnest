@@ -437,6 +437,11 @@ async fn a_tunnel_closes_when_its_owner_loses_access() {
         let mut by_key =
             tunnel(&web, &id, &[("authorization", "Bearer pod_secret")]).await.unwrap();
         let mut by_session = tunnel(&web, &id, &[("cookie", &admin)]).await.unwrap();
+        // They only watch the clock once they carry bytes, which can take a while on a busy machine.
+        for socket in [&mut stays, &mut by_key, &mut by_session] {
+            socket.send(Message::binary("hello")).await.unwrap();
+            assert_eq!(socket.next().await.unwrap().unwrap(), Message::binary("hello"));
+        }
         let tx = web.cx.db.begin_write().await.unwrap();
         api_keys::Entity::delete_by_id(&team.key.id).exec(&*tx).await.unwrap();
         sessions::Entity::delete_many()

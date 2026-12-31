@@ -15,6 +15,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -132,6 +133,8 @@ struct MergeRequest {
     last_commit: Commit,
     /// Only there when new commits arrived.
     oldrev: Option<String>,
+    source: Option<HookProject>,
+    updated_at: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -195,6 +198,10 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         // A deleted fork has no id any more.
         from_fork: request.source_project_id != Some(request.target_project_id),
         open: request.state == "opened",
+        // The message only names the person who did the last step.
+        author: None,
+        from_repo: request.source.map(|source| source.path_with_namespace),
+        changed_at: moment(request.updated_at.as_deref()),
     })))
 }
 
@@ -515,6 +522,8 @@ mod tests {
                 "source_project_id": source,
                 "target_project_id": 1,
                 "last_commit": {"id": NEXT},
+                "source": {"path_with_namespace": "acme/web/shop"},
+                "updated_at": "2026-12-31 00:00:01 UTC",
             },
             "changes": {},
         })
@@ -531,6 +540,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: None,
+            from_repo: Some("acme/web/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         assert_eq!(
             read(merge("open", "opened", 1)).await.unwrap(),

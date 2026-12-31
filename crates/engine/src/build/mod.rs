@@ -146,6 +146,11 @@ impl Builder {
         self.kit.stop_leftovers().await
     }
 
+    /// Deletes what BuildKit keeps to make the next builds quick, except what a running build uses.
+    pub async fn clear_cache(&self) -> Result<()> {
+        self.kit.clear_cache(&self.railpack_image).await
+    }
+
     pub async fn build(
         &self,
         host: &dyn Host,

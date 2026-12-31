@@ -29,6 +29,8 @@ use crate::{
 };
 
 const MOST: u64 = 100;
+/// What the history calls the things that the bin can hold. A database is a service.
+const KINDS: [&str; 5] = ["project", "environment", "service", "database", "volume"];
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BinItem {
@@ -95,6 +97,8 @@ pub async fn restore(
         .into_query();
     let deletion = audit_events::Entity::find()
         .filter(audit_events::Column::TargetId.eq(id))
+        // Other things, such as a server, have an undo with such a name too.
+        .filter(audit_events::Column::TargetType.is_in(KINDS))
         .filter(audit_events::Column::TeamId.is_in(caller.access.team_ids()))
         .filter(audit_events::Column::Id.in_subquery(steps))
         .order_by_desc(audit_events::Column::Sequence)
