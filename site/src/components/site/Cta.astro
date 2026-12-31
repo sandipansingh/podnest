@@ -1,0 +1,9 @@
+---
+import Icon from './Icon.astro';
+import { BETA, RELEASED, REPO } from '../../data/site';
+---
+<section class="part cta"><div class="lines" aria-hidden="true"></div><div class="wrap" data-in>
+  <h2 class="title">{RELEASED ? 'Ready when you are' : 'Almost there'}</h2>
+  <p class="lead">{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : `Nothing to install yet. The public beta comes on ${BETA}.`}</p>
+  <div class="actions"><a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Icon name="chevron-right" /></a><a class="btn line" href="/docs/">Read the docs</a></div>
+</div></section>

@@ -13,7 +13,12 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     Actor, ActorKind, Outcome, approve,
-    areas::{databases::Limits, env_vars, gate, services::SourceSpec},
+    areas::{
+        compose::{Stack, StackSettings, Web},
+        databases::Limits,
+        env_vars, gate,
+        services::SourceSpec,
+    },
     preview, run,
     testing::Team,
     undo,
@@ -356,7 +361,16 @@ async fn an_import_that_is_too_large_or_empty_is_refused() {
         let (cx, team) = Team::new(db).await;
         let mut large = one(app("Web"));
         large.projects[0].environments[0].services = vec![app("Web"); 501];
-        for found in [large, Found::default()] {
+        // Reading a megabyte of YAML takes about a second, and nothing else is saved meanwhile.
+        let text =
+            format!("services: {{ web: {{ image: x }} }}\n#{}", "x".repeat(MOST_COMPOSE / 3));
+        let mut files = one(app("Web"));
+        files.projects[0].environments[0].services = vec![stack("Tools", "tools", &text); 3];
+        let mut texts = stack("Tools", "tools", "services: { web: { image: x } }");
+        stack_of(&mut texts).files.insert("a".into(), "x".repeat(MOST_FILES / 3).into());
+        let mut beside = one(app("Web"));
+        beside.projects[0].environments[0].services = vec![texts; 4];
+        for found in [large, files, beside, Found::default()] {
             let refused = preview(&cx, &team.owner, RunImport::new(&team.id, found)).await;
             assert!(matches!(refused, Err(Error::Invalid { .. })), "{refused:?}");
         }
@@ -410,4 +424,388 @@ async fn what_was_refused_is_not_recorded_and_notes_stay_short() {
         assert_eq!(notes[50], "And 151 more like these.");
     })
     .await;
+}
+
+const STACK: &str = r#"
+services:
+  web:
+    image: shop:${TAG}
+    environment: { KEY: "${KEY}", DATABASE_URL: "${DATABASE_URL}" }
+    volumes: ["./files/app.conf:/app.conf", "data:/data"]
+    ports: ["8080:3000"]
+  worker:
+    image: shop:${TAG}
+volumes:
+  data:
+"#;
+
+fn stack(name: &str, old: &str, text: &str) -> FoundService {
+    let what = What::Compose { stack: Stack::new(text), source: None, auto_deploy: true };
+    FoundService { old_address: Some(old.into()), ..FoundService::new(name, what) }
+}
+
+fn stack_of(service: &mut FoundService) -> &mut Stack {
+    let What::Compose { stack, .. } = &mut service.what else { panic!() };
+    stack
+}
+
+fn notes(item: &Value) -> String {
+    item["notes"].to_string()
+}
+
+#[tokio::test]
+async fn a_compose_stack_comes_over_with_its_files_and_env_vars() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut tools = stack("Tools", "tools-1", STACK);
+        stack_of(&mut tools).files.insert("files/app.conf".into(), "token=hunter2-file".into());
+        // The page of a service that is not in the file is left out, and so is a second one.
+        let pages = [("web", 3000), ("gone", 80), ("web", 3000)];
+        stack_of(&mut tools).web = pages.map(|(name, port)| Web::new(name, port)).into();
+        tools.env = vec![
+            var("TAG", "7.1"),
+            var("KEY", "hunter2-key"),
+            var("DATABASE_URL", "postgresql://shop@shop-db/shop"),
+            var("NEXT", "http://web-next-1:3000"),
+            var("bad-name", "1"),
+            var("TAG", "8"),
+        ];
+        tools.protected = true;
+        let mut database = postgres("Main DB", "hunter2-hunter2");
+        database.old_address = Some("shop-db".into());
+        let mut web = app("Web");
+        web.env = vec![var("A", "http://web-tools-1:3000/ http://tools-1-worker-1 http://tools-1")];
+        let mut found = one(web);
+        let next = stack("Next", "next-1", "services: { web: { image: next, expose: [80] } }");
+        found.projects[0].environments[0].services.extend([tools, next, database]);
+
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
+        let shown = shown.unwrap();
+        let (_, event) = done(&cx, &team.admin, found, &team).await;
+        let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(record.after.as_ref().unwrap().0["items"], shown.after["items"]);
+        assert!(!json!(shown).to_string().contains("hunter2"), "{shown:?}");
+
+        // The order stays, though stacks are made last.
+        let names: Vec<_> = shown.after["items"].as_array().unwrap()[2..].iter().collect();
+        let names: Vec<_> = names.iter().map(|item| item["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Web", "Tools", "Next", "Main DB"]);
+        let item = item(&shown, "Tools", "production");
+        assert_eq!((&item["kind"], &item["state"]), (&json!("compose"), &json!("new")));
+        assert_eq!(item["env_vars"], json!(["TAG", "KEY", "DATABASE_URL", "NEXT"]));
+        assert_eq!(item["settings"]["images"]["web"], "shop:${TAG}");
+        assert_eq!(item["settings"]["files"], json!(["files/app.conf"]));
+        for note in ["bad-name", "twice", "8080", "NEXT names Next", "login gate", "tools--web"] {
+            assert!(notes(item).contains(note), "{note}: {item}");
+        }
+
+        let rows = services::Entity::find().all(db.read()).await.unwrap();
+        let row = rows.iter().find(|row| row.name == "Tools").unwrap();
+        assert_eq!((row.kind, row.slug.as_str()), (ServiceKind::Compose, "tools"));
+        let settings = StackSettings::read(&row.settings.0).unwrap();
+        assert_eq!(settings.web, [Web::new("web", 3000)]);
+        assert!(!settings.open_ports);
+        let content = settings.open(&cx, &row.id).unwrap();
+        assert_eq!(content.compose.expose(), STACK);
+        assert_eq!(content.files["files/app.conf"].expose(), "token=hunter2-file");
+        assert!(gate::is_on(db.read(), &row.id).await.unwrap());
+        assert_eq!(env_vars_of(&db, &row.id).await.len(), 4);
+        let address = value_of(&db, &cx, &row.id, "DATABASE_URL").await;
+        assert_eq!(address, "postgresql://shop@main-db/shop");
+        let web = rows.iter().find(|row| row.name == "Web").unwrap();
+        let value = value_of(&db, &cx, &web.id, "A").await;
+        assert_eq!(value, "http://tools--web:3000/ http://tools--worker http://tools-1");
+        assert_eq!(deploys::Entity::find().count(db.read()).await.unwrap(), 0);
+    })
+    .await;
+}
+
+/// The same checks as for a file that a person types in.
+#[tokio::test]
+async fn a_stack_that_podnest_refuses_is_left_out_with_the_reason() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let with = |more: &str| format!("services: {{ web: {{ image: x, {more} }} }}");
+        for (text, reason) in [
+            (String::new(), "Compose file"),
+            (with("privileged: true"), "privileged"),
+            (with("volumes: ['/etc:/etc']"), "folders of the server"),
+            (with("volumes: ['/var/run/docker.sock:/x']"), "Docker socket"),
+            (with("network_mode: host"), "network_mode"),
+            ("hunter2: 1\nhunter2: 1".into(), "a mistake in the file"),
+            // Any words will do, as long as the value is not in them.
+            (with("volumes: ['${KEY}:/x']"), ""),
+            (with("privileged: true, volumes: ['${KEY}:/x']"), "privileged"),
+        ] {
+            let mut stack = stack("Tools", "tools-1", &text);
+            // An importer cannot allow them, whatever it says.
+            stack_of(&mut stack).server_folders = vec!["/etc".into()];
+            stack_of(&mut stack).open_ports = true;
+            stack.env = vec![var("KEY", "hunter2")];
+            let mut found = one(app("Web"));
+            found.projects[0].environments[0].services.push(stack);
+            let shown = preview(&cx, &team.owner, RunImport::new(&team.id, found.clone())).await;
+            let shown = shown.unwrap();
+            let item = item(&shown, "Tools", "production");
+            assert_eq!(item["state"], "left_out", "{text}");
+            assert_eq!(item["env_vars"], json!([]));
+            assert!(item["notes"][0].as_str().unwrap().contains(reason), "{reason}: {item}");
+            let (_, event) = done(&cx, &team.owner, found, &team).await;
+            let event = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap();
+            assert!(!event.unwrap().after.unwrap().0.to_string().contains("hunter2"), "{text}");
+        }
+        let kind = services::Column::Kind.eq(ServiceKind::Compose);
+        let made = services::Entity::find().filter(kind).count(db.read()).await.unwrap();
+        assert_eq!(made, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stack_from_git_keeps_its_place_in_the_repository() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut tools = stack("Tools", "tools-1", "");
+        stack_of(&mut tools).path = Some("deploy/compose.yml".into());
+        stack_of(&mut tools).web = vec![Web::new("web", 3000)];
+        tools.env = vec![var("KEY", "1")];
+        let What::Compose { source, auto_deploy, .. } = &mut tools.what else { panic!() };
+        let What::App { source: git, .. } = app("Web").what else { panic!() };
+        (*source, *auto_deploy) = (git, false);
+        done(&cx, &team.admin, one(tools), &team).await;
+        let row = services::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert_eq!(row.kind, ServiceKind::Compose);
+        assert!(row.auto_deploy_paused_at.is_some());
+        assert_eq!(row.settings.0["path"], "deploy/compose.yml");
+        assert_eq!(row.settings.0["web"][0]["service"], "web");
+        let source = sources::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert_eq!(source.repo.as_deref(), Some("https://git.example.com/shop/web.git"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stack_counts_for_the_limits_and_an_approver_sees_its_files() {
+    use crate::areas::teams::limits::{Amounts, CreateLimit};
+    use podnest_db::kinds::ScopeType;
+
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let import = || {
+            let mut tools = stack("Tools", "tools-1", STACK);
+            stack_of(&mut tools).files.insert("files/app.conf".into(), "token=hunter2".into());
+            RunImport::new(&team.id, one(tools))
+        };
+        let hidden = import().hidden();
+        let (name, value) = &hidden[0];
+        assert_eq!((hidden.len(), *name), (1, "files"));
+        assert!(value.expose().contains("image: shop") && value.expose().contains("hunter2"));
+
+        // Two containers with 1024 MB each.
+        for (memory_mb, fits) in [(2047, false), (2048, true)] {
+            let amounts = Amounts { memory_mb: Some(memory_mb), ..Default::default() };
+            let limit = CreateLimit::new(ScopeType::Team, &team.id, amounts);
+            let Outcome::Done { audit_event_id, .. } = run(&cx, &team.owner, limit).await.unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(preview(&cx, &team.owner, import()).await.is_ok(), fits, "{memory_mb}");
+            assert_eq!(run(&cx, &team.owner, import()).await.is_ok(), fits, "{memory_mb}");
+            if !fits {
+                undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+            }
+        }
+    })
+    .await;
+}
+
+fn domain(host: &str, path: &str, port: Option<u16>, service: Option<&str>) -> FoundDomain {
+    FoundDomain { host: host.into(), path: path.into(), port, service: service.map(str::to_owned) }
+}
+
+#[tokio::test]
+async fn domains_come_over_and_wait_until_the_name_points_here() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut web = app("Web");
+        web.domains = vec![
+            domain("Shop.example.com", "/", Some(3000), None),
+            domain("shop.example.com", "/blog", None, None),
+            domain("*.example.com", "/", None, None),
+            domain("a.example.com", "/api", Some(3001), None),
+        ];
+        let text = "services: { web: { image: x }, api: { image: y }, docs: { image: z } }";
+        let mut tools = stack("Tools", "tools-1", text);
+        stack_of(&mut tools).web =
+            vec![Web::new("web", 80), Web::new("api", 80), Web::new("docs", 90)];
+        tools.domains = vec![
+            domain("web.example.com", "/", None, Some("web")),
+            domain("api.example.com", "/", Some(80), Some("api")),
+            domain("docs.example.com", "/", Some(90), Some("docs")),
+            // Visitors would get another part of the stack.
+            domain("api2.example.com", "/", Some(80), Some("api")),
+            domain("lost.example.com", "/", None, Some("worker")),
+            domain("a.example.com", "/", Some(80), Some("web")),
+        ];
+        let mut found = one(web);
+        found.projects[0].environments[0].services.push(tools);
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
+        let shown = shown.unwrap();
+        assert_eq!(domains::Entity::find().count(db.read()).await.unwrap(), 0);
+        let (_, event) = done(&cx, &team.admin, found, &team).await;
+        let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(record.after.unwrap().0["items"], shown.after["items"]);
+
+        let text = notes(item(&shown, "Web", "production"));
+        for note in ["already has shop.example.com", "without a *", "a.example.com/api is added"] {
+            assert!(text.contains(note), "{note}: {text}");
+        }
+        let text = notes(item(&shown, "Tools", "production"));
+        for note in ["api2.example.com is not", "lost.example.com is not", "belongs to Web"] {
+            assert!(text.contains(note), "{note}: {text}");
+        }
+        let rows = domains::Entity::find().all(db.read()).await.unwrap();
+        assert!(rows.iter().all(|row| row.status == "waiting_for_dns"));
+        let mut hosts: Vec<_> = rows.iter().map(|row| (row.host.as_str(), row.port)).collect();
+        hosts.sort_unstable();
+        let expected = [
+            ("a.example.com", Some(3001)),
+            ("api.example.com", Some(80)),
+            ("docs.example.com", Some(90)),
+            ("shop.example.com", Some(3000)),
+            ("web.example.com", None),
+        ];
+        assert_eq!(hosts, expected);
+        let tools = services::Column::Name.eq("Tools");
+        let row = services::Entity::find().filter(tools).one(db.read()).await.unwrap().unwrap();
+        let pages = StackSettings::read(&row.settings.0).unwrap().web;
+        let named: Vec<_> = pages.iter().map(|page| page.host.as_deref()).collect();
+        assert_eq!(named, [None, Some("api.example.com"), None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn labels_that_keep_strangers_out_turn_the_gate_on() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let with =
+            |label: &str| format!("services: {{ web: {{ image: x, labels: ['{label}'] }} }}");
+        let auth = with("traefik.http.middlewares.a.BasicAuth.users=me:x");
+        let mut found = one(stack("Closed", "a", &auth));
+        let services = &mut found.projects[0].environments[0].services;
+        services.push(stack("Open", "b", &with("traefik.http.middlewares.a.compress=true")));
+        services.push(stack("Far", "d", &with("traefik.http.routers.a.middlewares=login@file")));
+        services.push(stack("Other", "c", &with("notes=basicauth")));
+        done(&cx, &team.admin, found, &team).await;
+        for (name, on) in [("Closed", true), ("Far", true), ("Open", false), ("Other", false)] {
+            let of = services::Column::Name.eq(name);
+            let row = services::Entity::find().filter(of).one(db.read()).await.unwrap().unwrap();
+            assert_eq!(gate::is_on(db.read(), &row.id).await.unwrap(), on, "{name}");
+        }
+    })
+    .await;
+}
+
+/// Each one is looked up again and again, for a name that the import chose.
+#[tokio::test]
+async fn an_import_brings_a_limited_number_of_domains() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut services = Vec::new();
+        for name in ["A", "B", "C", "D", "E"] {
+            let mut web = app(name);
+            web.old_address = None;
+            let host = |number| format!("{name}{number}.example.com");
+            web.domains = (0..60).map(|number| domain(&host(number), "/", None, None)).collect();
+            services.push(web);
+        }
+        let mut found = one(app("Web"));
+        found.projects[0].environments[0].services = services;
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
+        let shown = shown.unwrap();
+        let (_, event) = done(&cx, &team.admin, found, &team).await;
+        let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(record.after.unwrap().0["items"], shown.after["items"]);
+        assert!(notes(item(&shown, "A", "production")).contains("10 of its addresses"));
+        assert!(notes(item(&shown, "E", "production")).contains("60 of its addresses"));
+        assert_eq!(domains::Entity::find().count(db.read()).await.unwrap(), 200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_part_of_an_env_var_reaches_the_history() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut kept = 0;
+        for (what, value) in [
+            ("cap_add: ['${KEY}']", "hunter2-secret"),
+            ("volumes: ['${KEY}']", "hunter2-secret:/x"),
+            ("volumes: ['${KEY}']", "/hunter2/secret:/x"),
+            ("sysctls: ['${KEY}']", "hunter2=secret"),
+            ("links: ['${KEY}']", "hunter2:secret"),
+            ("ports: ['${KEY}:80']", "hunter2"),
+            ("ports: ['${KEY}:80']", "54321"),
+            ("depends_on: ['${KEY}']", "hunter2"),
+            ("mem_limit: '${KEY}'", "hunter2"),
+            ("environment: { A: '${B:?${KEY}}' }", "hunter2"),
+            ("environment: { A: '${B:?hunter2}' }", "1"),
+            ("image: 'x:${KEY}'", "h2"),
+            ("image: 'x:${KEY}'", "hunter2 secret"),
+            ("build: { context: '${KEY}' }", "hunter2/../.."),
+            ("network_mode: '${KEY}'", "hunter2"),
+            ("user: '${KEY}'", "hunter2 secret"),
+        ] {
+            let image = if what.starts_with("image") { "" } else { "image: 'postgres:17', " };
+            let text = format!("services: {{ web: {{ {image}{what} }} }}");
+            let mut stack = stack("Tools", "tools-1", &text);
+            stack.env = vec![var("KEY", value), var("NAME", "postgres")];
+            let (_, event) = done(&cx, &team.owner, one(stack), &team).await;
+            let event = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap();
+            let after = event.unwrap().after.unwrap().0;
+            let item = after["items"][2].clone();
+            let shown = item.to_string().to_lowercase();
+            for part in ["hunter2", "secret", "54321", ":h2"] {
+                assert!(!shown.contains(part), "{what} {value}: {item}");
+            }
+            // A value that is also a usual word changes nothing.
+            assert!(!shown.contains("${name}"), "{item}");
+            kept += usize::from(item["state"] == "new");
+        }
+        assert!(kept > 0);
+    })
+    .await;
+}
+
+#[test]
+fn labels_that_may_keep_strangers_out_are_noticed() {
+    let router = "traefik.http.routers.a.middlewares";
+    for labels in [
+        format!("- {router}=login@file"),
+        // Defined in another stack, or in a variable.
+        format!("- \"{router}=login\""),
+        format!("{router}: 'gzip, login'\ntraefik.http.middlewares.gzip.compress: true"),
+        format!("- {router}=${{RULES}}"),
+        "- traefik.http.middlewares.login.basicauth.users=a:b".to_owned(),
+        // A chain that is defined here, of one that is not.
+        format!("- {router}=all\n- traefik.http.middlewares.all.chain.middlewares=login"),
+        format!("{{ {router}: login, traefik.http.middlewares.gzip.compress: true }}"),
+        "traefik.http.routers.a.tls.options: certificates@file".to_owned(),
+        "caddy.import: login".to_owned(),
+        "caddy.authorize: with rules".to_owned(),
+        "label_file: ./labels".to_owned(),
+    ] {
+        assert!(asks_for_login(&labels), "{labels}");
+    }
+    let gzip = "- traefik.http.middlewares.gzip.compress=true";
+    for labels in [
+        format!("- \"{router}=gzip\"\n{gzip}"),
+        format!("{gzip}\n{router}: gzip"),
+        "- traefik.http.routers.a.rule=Host(`a.example.com`)".to_owned(),
+        "caddy.reverse_proxy: \"{{upstreams 80}}\"".to_owned(),
+        "environment: { LOGIN: basicauth }".to_owned(),
+    ] {
+        assert!(!asks_for_login(&labels), "{labels}");
+    }
 }

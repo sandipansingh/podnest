@@ -47,10 +47,10 @@ impl Updates {
         let mut handlers = inventory::iter::<Handler>.into_iter();
         let name = job.payload["handler"].as_str().unwrap();
         let handler = handlers.find(|one| one.kind == kind && one.name == name).unwrap();
-        let id = job.id.clone();
+        let (id, tries) = (job.id.clone(), job.tries);
         let result = (handler.run)(self.0.clone(), job, CancellationToken::new()).await;
         let error = result.err().map(|error| error.public_message());
-        queue::finish(db, clock, &id, "test", error).await.unwrap();
+        queue::finish(db, clock, &id, "test", tries, error).await.unwrap();
     }
 }
 

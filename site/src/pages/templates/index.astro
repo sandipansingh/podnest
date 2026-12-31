@@ -1,0 +1,41 @@
+---
+import Site from '../../layouts/Site.astro';
+import PageTop from '../../components/site/PageTop.astro';
+import ServiceCard from '../../components/site/ServiceCard.astro';
+import Icon from '../../components/site/Icon.astro';
+import { kinds, services } from '../../data/services';
+---
+<Site title={`${services.length} one-click services for your server`} description="Open source apps such as n8n, Ghost and Grafana that Podnest installs with one click. Each one was started in a test.">
+  <PageTop label="One-click services" tone="cyan" title={[`${services.length} open source apps`, 'for your server']}>Each one on this list started and answered in our test. The others wait until they do.</PageTop>
+  <section class="part tight" data-catalog><div class="wrap">
+    <label class="search"><Icon name="search" /><span class="sr">Search the services</span><input type="search" placeholder="Search by name or by what it does" autocomplete="off" /><small aria-live="polite" data-found>{services.length}</small></label>
+    <div class="kinds" role="group" aria-label="Kind"><button type="button" aria-pressed="true" data-kind="">All</button>{kinds.map((kind) => <button type="button" aria-pressed="false" data-kind={kind}>{kind}</button>)}</div>
+    <ul class="services">{services.map((service) => <li data-kind={service.kind} data-words={`${service.name} ${service.slug} ${service.about} ${service.tags.join(' ')}`.toLowerCase()}><ServiceCard service={service} /></li>)}</ul>
+    <p class="nothing" hidden>Nothing found. Try another word.</p>
+  </div></section>
+  <script>
+    const box = document.querySelector('[data-catalog]')!;
+    const field = box.querySelector('input')!;
+    const cards = [...box.querySelectorAll<HTMLElement>('.services > li')];
+    const buttons = [...box.querySelectorAll<HTMLButtonElement>('.kinds button')];
+    let kind = '';
+    const show = () => {
+      const words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let found = 0;
+      for (const card of cards) {
+        const hit = (!kind || card.dataset.kind === kind) && words.every((word) => card.dataset.words!.includes(word));
+        card.hidden = !hit;
+        if (hit) found++;
+      }
+      box.querySelector('[data-found]')!.textContent = String(found);
+      box.querySelector<HTMLElement>('.nothing')!.hidden = found > 0;
+    };
+    field.addEventListener('input', show);
+    for (const button of buttons) button.addEventListener('click', () => {
+      kind = button.dataset.kind!;
+      buttons.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+      show();
+    });
+    if (field.value) show();
+  </script>
+</Site>
