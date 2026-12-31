@@ -22,7 +22,7 @@ use super::{
     sleep::{SLEEP, STOP},
     sleep_later,
 };
-use crate::{Engine, work::Handler};
+use crate::{Engine, compose, work::Handler};
 
 const AWAKE_MS: i64 = 30 * 60_000;
 /// On one server, besides the live ones.
@@ -48,6 +48,10 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
         return Ok(());
     };
     if RUNNING.contains(&row.state) {
+        return Ok(());
+    }
+    // Such as while its files are copied. Whoever waits asks again in a moment, and others go first.
+    if compose::try_lock(&service.id).is_none() {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
