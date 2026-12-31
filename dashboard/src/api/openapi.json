@@ -202,6 +202,14 @@
         ],
         "type": "object"
       },
+      "AppNow": {
+        "enum": [
+          "up",
+          "down",
+          "not_measured"
+        ],
+        "type": "string"
+      },
       "AppPort": {
         "properties": {
           "container": {
@@ -4123,6 +4131,64 @@
         },
         "type": "object"
       },
+      "EditStatusNote": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StatusNoteKind"
+          },
+          "over": {
+            "description": "Whether the problem or the work is over",
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "over"
+        ],
+        "type": "object"
+      },
+      "EditStatusPage": {
+        "description": "What is missing stays as it is",
+        "properties": {
+          "about": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apps": {
+            "description": "All of them, in the order of the page",
+            "items": {
+              "$ref": "#/components/schemas/StatusApp"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "description": "Whether everyone on the internet can open it",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "EditSwarm": {
         "properties": {
           "on": {
@@ -7422,6 +7488,42 @@
         ],
         "type": "object"
       },
+      "NewStatusNote": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StatusNoteKind"
+          },
+          "text": {
+            "description": "Visitors see it as it is, never as HTML",
+            "type": "string"
+          },
+          "title": {
+            "description": "One line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "type": "object"
+      },
+      "NewStatusPage": {
+        "properties": {
+          "name": {
+            "description": "What visitors read on top. The address is made from it and does not change later",
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "name"
+        ],
+        "type": "object"
+      },
       "NewTag": {
         "properties": {
           "color": {
@@ -7615,6 +7717,17 @@
           "ok"
         ],
         "type": "object"
+      },
+      "PageState": {
+        "enum": [
+          "up",
+          "partly_down",
+          "down",
+          "problem",
+          "work",
+          "not_measured"
+        ],
+        "type": "string"
       },
       "Page_Alert": {
         "properties": {
@@ -10803,6 +10916,75 @@
         ],
         "type": "object"
       },
+      "Page_StatusPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A page that everyone on the internet can open while it is on",
+              "properties": {
+                "about": {
+                  "type": "string"
+                },
+                "apps": {
+                  "description": "In the order of the page",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusApp"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "description": "Also the end of its address: `/status/<id>`",
+                  "type": "string"
+                },
+                "monitoring": {
+                  "description": "Whether Podnest checks the apps at all, which the setting `monitoring.enabled` decides.\nWithout it, the page says \"not measured\"",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "notes": {
+                  "description": "The newest first",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusNote"
+                  },
+                  "type": "array"
+                },
+                "on": {
+                  "description": "While it is off, visitors get the same answer as for an address that does not exist",
+                  "type": "boolean"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "name",
+                "about",
+                "on",
+                "apps",
+                "notes",
+                "monitoring"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Tag": {
         "properties": {
           "items": {
@@ -11801,6 +11983,134 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "PublicApp": {
+        "properties": {
+          "days": {
+            "description": "The last 30 days until today, the oldest first",
+            "items": {
+              "$ref": "#/components/schemas/PublicDay"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AppNow"
+          },
+          "uptime": {
+            "description": "Percent of the checks that got an answer, rounded down. Empty without any check",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "days"
+        ],
+        "type": "object"
+      },
+      "PublicDay": {
+        "description": "From midnight to midnight UTC. Sites are checked once a minute",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checks": {
+            "description": "How many checks there were. 0 means that nobody knows how the app was",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "checks",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "PublicNote": {
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StatusNoteKind"
+          },
+          "over_at": {
+            "description": "Empty while the problem or the work goes on",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "text",
+          "at"
+        ],
+        "type": "object"
+      },
+      "PublicStatus": {
+        "description": "What visitors of a status page see",
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/PublicApp"
+            },
+            "type": "array"
+          },
+          "at": {
+            "description": "When these numbers were read",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "Those that go on, and those of the last 30 days: at most 30. Those that go on first, then the newest",
+            "items": {
+              "$ref": "#/components/schemas/PublicNote"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PageState"
+          }
+        },
+        "required": [
+          "name",
+          "about",
+          "state",
+          "apps",
+          "notes",
+          "at"
         ],
         "type": "object"
       },
@@ -13889,6 +14199,118 @@
           "saml"
         ],
         "type": "string"
+      },
+      "StatusApp": {
+        "properties": {
+          "name": {
+            "description": "What visitors read",
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "StatusNote": {
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StatusNoteKind"
+          },
+          "over_at": {
+            "description": "Empty while the problem or the work goes on",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "text",
+          "at"
+        ],
+        "type": "object"
+      },
+      "StatusNoteKind": {
+        "description": "`problem` and `work` count until they are over. `info` says nothing about the state",
+        "enum": [
+          "problem",
+          "work",
+          "info"
+        ],
+        "type": "string"
+      },
+      "StatusPage": {
+        "description": "A page that everyone on the internet can open while it is on",
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "apps": {
+            "description": "In the order of the page",
+            "items": {
+              "$ref": "#/components/schemas/StatusApp"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Also the end of its address: `/status/<id>`",
+            "type": "string"
+          },
+          "monitoring": {
+            "description": "Whether Podnest checks the apps at all, which the setting `monitoring.enabled` decides.\nWithout it, the page says \"not measured\"",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "The newest first",
+            "items": {
+              "$ref": "#/components/schemas/StatusNote"
+            },
+            "type": "array"
+          },
+          "on": {
+            "description": "While it is off, visitors get the same answer as for an address that does not exist",
+            "type": "boolean"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "about",
+          "on",
+          "apps",
+          "notes",
+          "monitoring"
+        ],
+        "type": "object"
       },
       "Step": {
         "properties": {
@@ -35231,6 +35653,612 @@
           }
         },
         "summary": "Go to the company's login page"
+      }
+    },
+    "/status-pages": {
+      "get": {
+        "description": "All of them at once, because a team can only have a few.",
+        "operationId": "list_status_pages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_StatusPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Status pages of your teams"
+      },
+      "post": {
+        "description": "It is off and empty at first.",
+        "operationId": "create_status_page",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStatusPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Create a status page",
+        "x-podnest-action": "status_pages.create",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/status-pages/{id}": {
+      "delete": {
+        "operationId": "delete_status_page",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a status page with its notes",
+        "x-podnest-action": "status_pages.delete",
+        "x-podnest-permission": "services.update"
+      },
+      "get": {
+        "operationId": "read_status_page",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One status page"
+      },
+      "patch": {
+        "operationId": "change_status_page",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditStatusPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change a status page, or switch it on or off",
+        "x-podnest-action": "status_pages.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/status-pages/{id}/notes": {
+      "post": {
+        "operationId": "write_status_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStatusNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Write a note for visitors",
+        "x-podnest-action": "status_pages.write_note",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/status-pages/{id}/notes/{note}": {
+      "delete": {
+        "operationId": "delete_status_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "note",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a note",
+        "x-podnest-action": "status_pages.delete_note",
+        "x-podnest-permission": "services.update"
+      },
+      "put": {
+        "operationId": "change_status_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "note",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditStatusNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change a note, or say that it is over",
+        "x-podnest-action": "status_pages.write_note",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/status/{id}": {
+      "get": {
+        "description": "This needs no session. A page that is off gets the same answer as one that does not exist.",
+        "operationId": "read_public_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicStatus"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What everyone can see of a status page"
       }
     },
     "/system/doctor": {
