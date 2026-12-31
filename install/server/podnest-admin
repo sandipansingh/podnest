@@ -475,7 +475,7 @@ has_certificate() { # name, tls
 # Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the
 # certificates while the old names are still in use, and leaves its config as it was if one is missing.
 get_certificates() { # tls, names...
-  local tls=$1 issuer='{"module":"acme"}' names before='' part missing name until
+  local tls=$1 issuer='{"module":"acme"}' names before='' now part missing name until
   shift
   # Behind a tunnel this server needs no certificates.
   caddy_api GET http/servers/main/listen </dev/null | grep ':443' >/dev/null || return 0
@@ -485,7 +485,8 @@ get_certificates() { # tls, names...
   while true; do
     # engine may have put its own config back in the meantime. The old one can hold keys, so it is never shown.
     if ! caddy_api GET tls/certificates/automate </dev/null | grep -F "$names" >/dev/null; then
-      before=$(caddy_api GET tls </dev/null) || before=null
+      now=$(caddy_api GET tls </dev/null) || now=null
+      [[ $now == *"$names"* ]] || before=$now # not what a try that got only half way left there
       part="{\"subjects\":$names,\"issuers\":[$issuer]}"
       if [ "${before:-null}" = null ]; then
         caddy_api PUT tls <<<"{\"automation\":{\"policies\":[$part]},\"certificates\":{\"automate\":$names}}" || true
