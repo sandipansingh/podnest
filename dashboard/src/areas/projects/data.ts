@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
 import { client } from '../../api/client'
 
 type Part<T> = { items: T[]; next?: string | null }
@@ -56,5 +57,5 @@ export const useServices = (project_id: string) =>
 /** Reads again what is on the screen. For after a change. */
 export function useRefresh() {
   const queries = useQueryClient()
-  return () => queries.invalidateQueries()
+  return useCallback(() => queries.invalidateQueries(), [queries])
 }

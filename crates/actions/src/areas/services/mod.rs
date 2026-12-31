@@ -99,7 +99,7 @@ register_action!(CreateService);
 impl Action for CreateService {
     const NAME: &'static str = "services.create";
     const PERMISSION: &'static str = "services.create";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -190,7 +190,7 @@ register_action!(ChangeService);
 impl Action for ChangeService {
     const NAME: &'static str = "services.change";
     const PERMISSION: &'static str = "services.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -291,7 +291,7 @@ impl Action for DeleteService {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, Some(cx.clock.now_ms()), RestoreService::NAME).await
+        move_to(cx, tx, &self.id, Some(cx.clock.now_ms()), RestoreService::NAME).await
     }
 }
 
@@ -306,7 +306,7 @@ register_action!(RestoreService);
 impl Action for RestoreService {
     const NAME: &'static str = "services.restore";
     const PERMISSION: &'static str = "services.delete";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -328,12 +328,13 @@ impl Action for RestoreService {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, None, DeleteService::NAME).await
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(cx, tx, &self.id, None, DeleteService::NAME).await
     }
 }
 
 async fn move_to(
+    cx: &Cx,
     tx: &WriteTx,
     id: &str,
     to: Option<i64>,
@@ -345,7 +346,7 @@ async fn move_to(
         .column(services::Column::Id)
         .filter(services::Column::Id.eq(id))
         .into_query();
-    move_services(tx, itself, from, to).await?;
+    move_services(cx, tx, itself, from, to).await?;
     let expects = describe(&Found::find(&**tx, id).await?);
     let undo = Undo::Run { action: back, args: json!({ "id": id }), expects };
     Ok((Ref { id: id.to_owned() }, undo))

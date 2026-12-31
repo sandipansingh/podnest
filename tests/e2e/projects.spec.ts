@@ -29,7 +29,9 @@ test('a project is renamed, deleted and brought back', async ({ page, podnest })
   await expect(page.getByRole('heading', { name: 'Our Shop', level: 1 })).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete project' }).click()
-  const question = page.getByRole('dialog', { name: 'Delete the project Our Shop?' })
+  const question = page.getByRole('dialog', {
+    name: 'Delete the project Our Shop?',
+  })
   await page.keyboard.press('Escape')
   await expect(question).toBeHidden()
   await page.getByRole('button', { name: 'Delete project' }).click()
@@ -58,15 +60,15 @@ test('environments are added, renamed and deleted, but production stays', async 
   await environments.getByRole('button', { name: 'Rename staging' }).click()
   await environments.getByLabel('Name', { exact: true }).fill('testing')
   await environments.getByRole('button', { name: 'Save' }).click()
-  await expect(environments.getByText('testing')).toBeVisible()
+  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
 
   await expect(environments.getByRole('button', { name: 'Delete production' })).toHaveCount(0)
   await environments.getByRole('button', { name: 'Delete testing' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete environment' }).click()
-  await expect(environments.getByText('testing')).toBeHidden()
+  await expect(environments.getByText('testing', { exact: true })).toBeHidden()
 
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(environments.getByText('testing')).toBeVisible()
+  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
 })
 
 test('an app from Git is created with its env vars and deployed', async ({ page, podnest }) => {
@@ -120,11 +122,11 @@ test('a private repo is read with a connection', async ({ page, podnest }) => {
     name: 'Our GitLab',
     status: 'ok',
   }
-  const repo = { name: 'acme/web', url: 'https://gitlab.example.com/acme/web.git', private: true }
+  const repo = { name: 'acme/web', default_branch: 'main' }
   await page.route('**/api/v1/connections?*', (route) =>
     route.fulfill({ json: { items: [connection], next: null } }),
   )
-  await page.route('**/api/v1/connections/con_1/repos?*', (route) =>
+  await page.route('**/api/v1/connections/con_1/repos*', (route) =>
     route.fulfill({ json: { items: [repo], next: null } }),
   )
   let sent: unknown
@@ -141,7 +143,7 @@ test('a private repo is read with a connection', async ({ page, podnest }) => {
   await expect(page.getByRole('alert')).toContainText('Podnest does not answer')
   expect(sent).toEqual({
     kind: 'git',
-    repo: repo.url,
+    repo: repo.name,
     connection_id: 'con_1',
     branch: null,
     root_dir: '',

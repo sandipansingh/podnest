@@ -88,16 +88,14 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const repos = api.useQuery(
     'get',
     '/connections/{id}/repos',
-    { params: { path: { id: connection?.id ?? '' }, query: { limit: 100 } } },
+    { params: { path: { id: connection?.id ?? '' } } },
     { enabled: connection !== undefined },
   )
 
   const sourceOf = (form: Form): SourceSpec => {
     const repo = form.repo ?? ''
     if (kind === 'image') return { kind, repo }
-    const found = connection
-      ? connectedSource(repo, connection, repos.data?.items ?? [])
-      : gitSource(repo)
+    const found = connection ? connectedSource(repo, connection) : gitSource(repo)
     return {
       ...found,
       branch: form.branch || found.branch || null,
@@ -203,7 +201,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
           />
           <datalist id="repos">
             {repos.data?.items.map((repo) => (
-              <option key={repo.url} value={repo.name}>
+              <option key={repo.name} value={repo.name}>
                 {repo.name}
               </option>
             ))}
