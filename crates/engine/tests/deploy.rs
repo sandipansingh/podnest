@@ -950,12 +950,15 @@ fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
         let host = world.engine.host(LOCAL_SERVER).await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
+        let repeated = Arc::new(AtomicBool::new(false));
+        let seen = repeated.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut asked = vec![0; 8192];
                 let size = stream.read(&mut asked).await.unwrap_or(0);
                 let asked = String::from_utf8_lossy(&asked[..size]).into_owned();
                 let login = asked.lines().find_map(|line| line.split_once("Basic "));
+                seen.fetch_or(login.is_some(), Ordering::SeqCst);
                 let (status, text) = match login {
                     Some((_, login)) => ("403 Forbidden", format!("{login} and {PASSWORD}")),
                     None => ("401 Unauthorized", "who?".into()),
@@ -978,7 +981,9 @@ fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
         let name = format!("podnest-app/{}:one", world.environment);
         let failed = host.take_image(&format!("{address}/a:1"), Some(&login), &name).await;
         let failed = failed.unwrap_err().to_string();
-        assert!(failed.contains("***"), "the registry did not repeat it: {failed}");
+        assert!(repeated.load(Ordering::SeqCst), "the registry did not repeat it: {failed}");
+        // Docker 28 has its own words for it, and Podnest passes none of them on.
+        assert!(failed.contains("***") || failed.contains("was not found"), "{failed}");
         assert!(!failed.contains(PASSWORD) && !failed.contains("ZGFuYTpodW50ZXIy"), "{failed}");
     });
 }
