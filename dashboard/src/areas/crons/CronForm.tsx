@@ -1,0 +1,123 @@
+import { useState } from 'react'
+import { api } from '../../api/client'
+import { Button, Field, Problem } from '../../ui'
+import { offerUndo } from '../../ui/changes'
+import { Check, focus, TextArea } from '../../ui/fields'
+import { useRefresh } from '../projects/data'
+import { changesOf, type Cron, readForm } from './cron'
+
+const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
+
+type Props = { serviceId: string; cron?: Cron; close: () => void }
+
+/** Makes a scheduled job, or changes the given one. */
+export function CronForm({ serviceId, cron, close }: Props) {
+  const refresh = useRefresh()
+  // What the form began with. The list is read again while a person types.
+  const [old] = useState(cron)
+  const create = api.useMutation('post', '/services/{id}/crons', {
+    onSuccess: async () => {
+      await refresh()
+      close()
+    },
+  })
+  const change = api.useMutation('patch', '/services/{id}/crons/{item}', {
+    onSuccess: async (answer) => {
+      offerUndo(`${old?.name} was changed.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  const { error, isPending } = old ? change : create
+
+  const send = (form: FormData) => {
+    const filled = readForm(form)
+    if (!old) return create.mutate({ params: { path: { id: serviceId } }, body: filled })
+    const body = changesOf(old, filled)
+    if (Object.keys(body).length === 0) return close()
+    change.mutate({ params: { path: { id: serviceId, item: old.id } }, body })
+  }
+
+  return (
+    <form
+      className="flex max-w-md flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        send(new FormData(event.currentTarget))
+      }}
+    >
+      <Field
+        ref={focus}
+        label="Name"
+        name="name"
+        required
+        defaultValue={old?.name}
+        placeholder="Send mails"
+        error={error}
+      />
+      <TextArea
+        label="Command"
+        name="command"
+        required
+        rows={2}
+        defaultValue={old?.command}
+        placeholder="npm run mails"
+        hint="Runs in the app, in /bin/sh. Everyone who may see the app can read it, so use an env var for a secret."
+        error={error}
+      />
+      <Field
+        label="Schedule"
+        name="schedule"
+        required
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={old?.schedule ?? '0 3 * * *'}
+        hint="Minute, hour, day, month and weekday. 0 3 * * * is every day at 3:00, */15 * * * * is every 15 minutes."
+        error={error}
+      />
+      <Field
+        label="Time zone"
+        name="time_zone"
+        required
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={old?.time_zone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone}
+        error={error}
+      />
+      <Field
+        label="Stop it after (minutes)"
+        name="limit_minutes"
+        type="number"
+        required
+        min={1}
+        max={1440}
+        defaultValue={old?.limit_minutes ?? 60}
+        error={error}
+      />
+      <Check
+        label="Run it late if it was missed"
+        name="run_if_missed"
+        defaultChecked={old?.run_if_missed}
+        hint="Once, when Podnest is back after it was off. Otherwise it is skipped."
+      />
+      <Check
+        label="May run beside itself"
+        name="overlap"
+        defaultChecked={old?.overlap}
+        hint="Up to 4 at once. Otherwise a run is skipped while the one before goes on."
+      />
+      <Check label="Switched on" name="enabled" defaultChecked={old?.enabled ?? true} />
+      <Problem error={error} fields={FIELDS} />
+      <div className="flex gap-2">
+        <Button type="submit" disabled={isPending}>
+          {old ? 'Save' : 'Add job'}
+        </Button>
+        <Button look="plain" onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}

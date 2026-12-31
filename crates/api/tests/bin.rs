@@ -202,3 +202,22 @@ async fn an_older_deletion_does_not_get_in_the_way() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn only_what_was_in_the_bin_comes_back_from_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let new = json!({ "name": "Second", "host": "203.0.113.7", "username": "root" });
+        let made = web.call(&owner, "POST /servers", new).await.is(200);
+        let id = made["id"].as_str().unwrap();
+        let line = format!("DELETE /servers/{id}");
+        let done = web.call(&owner, &line, Value::Null).await.is(200);
+        // This has an undo that is called restore too.
+        let restore = format!("POST /bin/{id}/restore");
+        web.call(&owner, &restore, Value::Null).await.fails(404, "not_found");
+        let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &undo, Value::Null).await.is(200);
+    })
+    .await;
+}
