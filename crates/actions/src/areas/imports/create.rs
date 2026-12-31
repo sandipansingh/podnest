@@ -562,6 +562,12 @@ impl Walk<'_> {
                 ));
                 continue;
             }
+            // A star could cover an address of Podnest, which only the page for domains checks.
+            if let Err(error) = read_host("host", host) {
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its address {shown} is not added. {reason}"));
+                continue;
+            }
             let mut create = CreateDomain::new(id, host);
             create.path.clone_from(path);
             create.port = domain.port.map(i64::from);
