@@ -1,5 +1,7 @@
 //! Deploys, their logs, and going back to an earlier one.
 
+mod logs;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -12,7 +14,7 @@ use podnest_actions::{
         services::Found,
     },
 };
-use podnest_core::{Error, LogLine, created_at_ms};
+use podnest_core::{Error, created_at_ms};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, DeployTrigger},
@@ -72,14 +74,16 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
-        .planned([
-            later::live::<LogLine>("/deploys/{id}/logs", "The build log as it is written"),
-            later::act::<Id>(Method::POST, "/services/{id}/upload", "Deploy files from a computer"),
-        ])
+        .planned([later::act::<Id>(
+            Method::POST,
+            "/services/{id}/upload",
+            "Deploy files from a computer",
+        )])
 }
 
 impl Deploy {

@@ -8272,6 +8272,7 @@
     },
     "/deploys/{id}/logs": {
       "get": {
+        "description": "Server-sent events, each with a `LogLine` and an `id`. `Last-Event-ID` continues after a line.\nWhen the log is complete, the event `end` follows.",
         "operationId": "get_deploys_id_logs",
         "parameters": [
           {
@@ -8291,12 +8292,10 @@
                   "$ref": "#/components/schemas/LogLine"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "The build log as it is written",
-        "x-podnest-planned": true
+        "summary": "The build log as it is written"
       }
     },
     "/deploys/{id}/rollback": {
