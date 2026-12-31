@@ -257,6 +257,15 @@ impl Project {
         found
     }
 
+    /// How much memory, and thousandths of a processor core, all services may use together. A service
+    /// without a limit gets `memory_mb`. Without a processor limit it may take everything, so then
+    /// there is no sum.
+    pub fn totals(&self, memory_mb: u64) -> (u64, Option<u64>) {
+        let all = || self.services.values();
+        let memory = all().map(|service| service.memory_mb.unwrap_or(memory_mb));
+        (memory.fold(0, u64::saturating_add), all().map(|service| service.cpu_milli).sum())
+    }
+
     /// The ones that are missing in a list like that of `server_folders`.
     pub fn folders_not_in(&self, allowed: &[String]) -> Vec<String> {
         let allowed: Vec<_> = allowed.iter().filter_map(|folder| server_folder(folder)).collect();
