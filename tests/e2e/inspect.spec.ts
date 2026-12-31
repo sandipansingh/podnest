@@ -177,6 +177,7 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   const problems: string[] = []
   page.on('pageerror', (error) => problems.push(error.message))
   let refuse = false
+  let atOnce = false
   let typed = ''
   let sizes = 0
   let address = ''
@@ -185,6 +186,11 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
     address = socket.url()
     if (refuse) {
       socket.send(JSON.stringify({ error: 'This image has no shell, so it has no terminal.' }))
+      void socket.close()
+      return
+    }
+    if (atOnce) {
+      socket.send(Buffer.from('This account is not available.\r\n'))
       void socket.close()
       return
     }
@@ -233,6 +239,13 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
     'This image has no shell, so it has no terminal.',
   )
   expect(new URL(address).searchParams.get('container')).toBe('old')
+
+  refuse = false
+  atOnce = true
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(page.getByRole('alert')).toHaveText(
+    'The terminal closed right after it opened. The last it said: This account is not available.',
+  )
   expect(problems).toEqual([])
 })
 
