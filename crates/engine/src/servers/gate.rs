@@ -97,7 +97,7 @@ async fn serve(link: &Link, folder: &str, web: &str, services: &Services) -> any
     let mut visitors = link.listen(folder, SOCKET).await?;
     let room = Arc::new(Semaphore::new(CONNECTIONS));
     while let Some(channel) = visitors.next().await {
-        let Ok(place) = room.clone().try_acquire_owned() else { continue };
+        let Ok(place) = room.clone().acquire_owned().await else { break };
         let (web, services) = (web.to_owned(), services.clone());
         tokio::spawn(async move {
             answer_all(channel.into_stream(), &web, &services).await;
