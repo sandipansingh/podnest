@@ -23,6 +23,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, future::BoxFuture};
+use podnest_actions::areas::system::OwnDomains;
 use podnest_core::{Config, Error, LogLine, Result, SystemClock};
 use podnest_db::{Db, entities::servers, queue, sea_orm::EntityTrait};
 use serde::Deserialize;
@@ -84,6 +85,7 @@ pub async fn run(
     let app = Router::new()
         .route("/health", get(health))
         .route("/servers/{server}/containers/{id}/logs", get(logs))
+        .route("/own-names", get(own_names))
         .route("/wake", post(wake))
         .with_state(engine.clone())
         .merge(tunnels)
@@ -178,6 +180,14 @@ async fn recover(db: &Db) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `GET /own-names?dashboard=&apps=`. `web` has checked them and who asks.
+async fn own_names(
+    State(engine): State<Arc<Engine>>,
+    Query(names): Query<OwnDomains>,
+) -> Result<Response, inspect::Refusal> {
+    Ok(Json(engine.servers.own_names(&names).await?).into_response())
 }
 
 /// 200 when engine can do its work. A full disk is still 200, because only builds wait for it.

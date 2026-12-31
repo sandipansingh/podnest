@@ -122,7 +122,7 @@ pub fn routes(
 }
 
 /// An error on its way to `web`, in the same shape as those of the public API.
-struct Refusal(Error);
+pub(crate) struct Refusal(Error);
 
 impl<E: Into<Error>> From<E> for Refusal {
     fn from(error: E) -> Self {
