@@ -325,8 +325,7 @@
       },
       {
         "name": "AI assistant that uses your own key",
-        "status": "experimental",
-        "proof": "Automatic tests in the repository; see docs/status.md"
+        "status": "planned"
       },
       {
         "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
