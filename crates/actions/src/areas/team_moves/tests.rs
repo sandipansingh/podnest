@@ -458,7 +458,7 @@ async fn earlier_versions_with_a_shared_value_go_first() {
         assert!(all.refused(&all.boss).await.1.contains("prepared"));
 
         let rows = versions_to_remove(&all.cx, db.read(), &all.project).await.unwrap();
-        assert_eq!(rows, [old.clone()]);
+        assert_eq!(rows, std::slice::from_ref(&old));
         all.save(async |tx| forget_version(tx, &old).await.unwrap()).await;
         all.finish_jobs().await;
         all.free().await;
