@@ -227,7 +227,8 @@ impl Backups<'_> {
     /// `trial` names the container and must be one of a kind. The payload of the job that calls this
     /// must hold it as `trial`, or the copy is taken for one that was left behind.
     ///
-    /// What a database says in an error can repeat some of its data.
+    /// It ends when the disk gets full, but not after a time: that is for the caller to decide, with
+    /// `stop`. What a database says in an error can repeat some of its data.
     pub async fn on_a_copy<T, F: Future<Output = Result<T>>>(
         &self,
         backup_id: &str,
@@ -250,7 +251,15 @@ impl Backups<'_> {
             match self.examine(&row, trial, &service, &host, stop).await? {
                 Verdict::Broken(reason) => Err(Error::conflict(reason)),
                 Verdict::Good => {
-                    until(stop, work(self.copy_of(&service, &host, trial).await?)).await
+                    let copy = self.copy_of(&service, &host, trial).await?;
+                    // Changing every row can double the size of a table.
+                    let watched = async {
+                        tokio::select! {
+                            result = work(copy) => result,
+                            error = no_room(&*host) => Err(error),
+                        }
+                    };
+                    until(stop, watched).await
                 }
             }
         }
