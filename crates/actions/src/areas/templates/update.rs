@@ -93,8 +93,7 @@ impl Action for UpdateTemplateService {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find(tx, &self.id, false).await?;
         let template = template_of(tx, &found).await?;
-        if is_busy(&**tx, &self.id).await?
-            || TemplateSettings::of(&found.service)?.update.is_some()
+        if is_busy(&**tx, &self.id).await? || TemplateSettings::of(&found.service)?.update.is_some()
         {
             return Err(Error::conflict("It is still being installed or updated."));
         }

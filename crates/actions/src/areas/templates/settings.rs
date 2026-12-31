@@ -24,6 +24,8 @@ pub struct TemplateSettings {
 pub struct UpdateMark {
     /// The deploy that is started.
     pub deploy_id: String,
+    /// The version of the template it has.
+    pub version: String,
     /// The volumes that were copied. All others belong to the new version alone.
     pub volumes: Vec<String>,
 }

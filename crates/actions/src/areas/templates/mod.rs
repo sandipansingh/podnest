@@ -18,6 +18,7 @@ pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallTemplate, Installed, START, is_busy};
 pub use render::{Fill, Rendered, Values};
 pub use settings::{TemplateSettings, UpdateMark};
+pub use stack::check;
 pub use update::UpdateTemplateService;
 
 /// The ID of a template's row. It starts with the name, so that a list in the order of the IDs is

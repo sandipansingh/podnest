@@ -1,0 +1,304 @@
+//! Starts a saved version of a one-click service. An update that does not work goes back to the
+//! version before, with the data from before.
+//!
+//! The order is always the same: stop, copy the data, write a mark into the service's settings,
+//! start the new version, look at it twice, make it live, remove the copies and the mark. Whoever
+//! finds a mark after a crash knows that the copies are whole.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use podnest_actions::areas::{
+    compose::{Project, StackSettings},
+    deploys::open_env,
+    services::Found,
+    templates::{START, TemplateSettings, UpdateMark, is_busy},
+};
+use podnest_core::{Error, Result};
+use podnest_db::{
+    entities::{deploys, services, volumes},
+    kinds::{DeployState, ServiceKind, VolumeKind},
+    queue::{Job, JobKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    values::Json,
+};
+use tokio::time::sleep;
+
+use super::Copies;
+use crate::{
+    Engine, compose,
+    deploy::SERVICE,
+    host::Host,
+    work::{Every, Handler},
+};
+
+/// Some programs start, answer once and then fall over, so an update is looked at again.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(15);
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Update,
+        name: START,
+        run: |engine, job, stop| Box::pin(async move {
+            tokio::select! {
+                result = run(&engine, &job) => result,
+                () = stop.cancelled() => Ok(()),
+            }
+        }),
+    }
+}
+
+inventory::submit! {
+    // After a second crash a job is given up, but the service must still come back.
+    Every {
+        name: "templates.unfinished",
+        seconds: 60,
+        run: |engine| Box::pin(async move { unfinished(&engine).await }),
+    }
+}
+
+async fn run(engine: &Engine, job: &Job) -> Result<()> {
+    let text = |name: &str| job.payload[name].as_str().ok_or_else(|| Error::not_found(START));
+    let (service_id, deploy_id) = (text("service_id")?, text("deploy_id")?);
+    let _lock = compose::lock(service_id).await;
+    let Some(start) = Start::find(engine, service_id, deploy_id).await? else { return Ok(()) };
+    start.run(text("version")?).await
+}
+
+/// One start of one version. The caller holds `compose::lock`.
+struct Start<'a> {
+    engine: &'a Engine,
+    found: Found,
+    settings: TemplateSettings,
+    deploy: deploys::Model,
+}
+
+impl<'a> Start<'a> {
+    /// `None` if the service is gone or in the bin.
+    async fn find(engine: &'a Engine, service_id: &str, deploy_id: &str) -> Result<Option<Self>> {
+        let db = engine.cx.db.read();
+        let found = match Found::find_active(db, service_id).await {
+            Err(Error::NotFound { .. }) => return Ok(None),
+            found => found?,
+        };
+        let deploy = deploys::Entity::find_by_id(deploy_id).one(db).await?;
+        let deploy = deploy.ok_or_else(|| Error::not_found("version"))?;
+        let settings = TemplateSettings::of(&found.service)?;
+        Ok(Some(Self { engine, found, settings, deploy }))
+    }
+
+    fn id(&self) -> &str {
+        &self.found.service.id
+    }
+
+    async fn run(mut self, version: &str) -> Result<()> {
+        let live = self.found.service.live_deploy_id.clone();
+        if live.as_ref() == Some(&self.deploy.id) {
+            // Interrupted right after it went live.
+            return self.end(Some(version)).await;
+        }
+        let Some(live) = live else { return self.first(version).await };
+        let again = self.settings.update.is_some();
+        if again && self.deploy.state == DeployState::Failed {
+            return self.go_back(&live).await;
+        }
+        if let Err(error) = self.prepare(again, version).await {
+            if self.settings.update.is_none() {
+                // Nothing of the new version has run. Its reason is enough for the person, and
+                // repair starts the old one within a minute if it was stopped already.
+                self.fail(&error).await?;
+                compose::up(self.engine, self.id(), &live).await?;
+            }
+            return Err(error);
+        }
+        match self.start().await {
+            Ok(()) => {
+                compose::make_live(self.engine, self.id(), &self.deploy.id).await?;
+                self.end(Some(version)).await
+            }
+            Err(error) => {
+                self.fail(&error).await?;
+                self.go_back(&live).await
+            }
+        }
+    }
+
+    /// The first start after an installation. There is nothing to go back to.
+    async fn first(mut self, version: &str) -> Result<()> {
+        if let Err(error) = compose::up(self.engine, self.id(), &self.deploy.id).await {
+            self.fail(&error).await?;
+            compose::stop(self.engine, self.id()).await?;
+            return Err(error);
+        }
+        compose::make_live(self.engine, self.id(), &self.deploy.id).await?;
+        self.end(Some(version)).await
+    }
+
+    /// Downloads the new version and copies the data. After a crash, the data is put back instead,
+    /// because the new version may have changed it already.
+    async fn prepare(&mut self, again: bool, version: &str) -> Result<()> {
+        let (engine, id) = (self.engine, self.id().to_owned());
+        if again {
+            compose::stop(engine, &id).await?;
+            return self.put_back().await;
+        }
+        let host = engine.host(&self.found.service.server_id)?;
+        let volumes: Vec<_> = self.volumes().await?.into_iter().map(|row| row.id).collect();
+        self.copies(&*host).check_room(&volumes).await?;
+        // While the old version still runs, so that it is offline for a shorter time.
+        self.download(&*host).await?;
+        compose::stop(engine, &id).await?;
+        self.copies(&*host).save(&volumes).await?;
+        let (deploy_id, version) = (self.deploy.id.clone(), version.to_owned());
+        self.settings.update = Some(UpdateMark { deploy_id, version, volumes });
+        self.save(None).await
+    }
+
+    async fn download(&self, host: &dyn Host) -> Result<()> {
+        let settings = StackSettings::read(&self.deploy.settings.0)?;
+        let content = settings.open(&self.engine.cx, self.id())?;
+        let env = open_env(&self.engine.cx, &self.deploy)?;
+        let get = |name: &str| env.get(name).map(|value| value.value.expose().to_owned());
+        let project = Project::read(content.compose.expose(), &get)?;
+        for image in project.services.values().filter_map(|service| service.image.as_ref()) {
+            host.pull_image(image).await?;
+        }
+        Ok(())
+    }
+
+    async fn start(&self) -> Result<()> {
+        let (engine, id) = (self.engine, self.id());
+        compose::up(engine, id, &self.deploy.id).await?;
+        let before = self.restarts().await?;
+        sleep(LOOK_AGAIN_AFTER).await;
+        let again = self.restarts().await?.into_iter();
+        let mut fell = again.filter(|(name, count)| before.get(name).is_none_or(|b| count > b));
+        if let Some((name, _)) = fell.next() {
+            return Err(Error::conflict(format!("{name} started, but crashed soon after.")));
+        }
+        // Changes nothing if all of it still runs, but asks for each page again.
+        compose::up(engine, id, &self.deploy.id).await
+    }
+
+    /// How often Docker had to start each container again.
+    async fn restarts(&self) -> Result<BTreeMap<String, u32>> {
+        let host = self.engine.host(&self.found.service.server_id)?;
+        let own = host.list().await?.into_iter().filter_map(|state| {
+            let own = state.labels.get(SERVICE).is_some_and(|id| id == self.id());
+            let name = state.labels.get(compose::COMPOSE)?.clone();
+            own.then_some((name, state.restarts))
+        });
+        Ok(own.collect())
+    }
+
+    /// Brings back the version before the update, with its data.
+    async fn go_back(mut self, live: &str) -> Result<()> {
+        compose::stop(self.engine, self.id()).await?;
+        self.put_back().await?;
+        let result = compose::up(self.engine, self.id(), live).await;
+        // The data is back in place, also if the old version has a problem of its own. Repair goes
+        // on with that one.
+        self.end(None).await?;
+        result
+    }
+
+    async fn put_back(&self) -> Result<()> {
+        let Some(mark) = &self.settings.update else { return Ok(()) };
+        let host = self.engine.host(&self.found.service.server_id)?;
+        for volume in self.volumes().await? {
+            if !mark.volumes.contains(&volume.id) {
+                host.remove_volume(&volume.id).await?;
+                let tx = self.engine.cx.db.begin_write().await?;
+                volumes::Entity::delete_by_id(volume.id).exec(&*tx).await?;
+                tx.commit().await?;
+            }
+        }
+        self.copies(&*host).put_back(&mark.volumes).await
+    }
+
+    /// Removes the mark first: without it, nobody uses the copies any more.
+    async fn end(&mut self, version: Option<&str>) -> Result<()> {
+        let mark = self.settings.update.take();
+        self.save(version).await?;
+        if let Some(mark) = mark {
+            let host = self.engine.host(&self.found.service.server_id)?;
+            self.copies(&*host).remove(&mark.volumes).await?;
+        }
+        Ok(())
+    }
+
+    async fn save(&self, version: Option<&str>) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        // Read again, because a person may have changed something else in the meantime.
+        let mut settings = TemplateSettings::of(&Found::find(&*tx, self.id()).await?.service)?;
+        settings.update.clone_from(&self.settings.update);
+        let mut row = services::ActiveModel { id: Set(self.id().to_owned()), ..Default::default() };
+        row.settings = Set(Json(settings.to_json()));
+        if let Some(version) = version {
+            row.version = Set(Some(version.to_owned()));
+        }
+        row.update(&*tx).await?;
+        tx.commit().await
+    }
+
+    async fn fail(&self, error: &Error) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let mut row = self.deploy.clone().into_active_model();
+        row.state = Set(DeployState::Failed);
+        row.reason = Set(Some(error.public_message()));
+        row.update(&*tx).await?;
+        tx.commit().await
+    }
+
+    async fn volumes(&self) -> Result<Vec<volumes::Model>> {
+        Ok(volumes::Entity::find()
+            .filter(volumes::Column::ServiceId.eq(self.id()))
+            .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+            .all(self.engine.cx.db.read())
+            .await?)
+    }
+
+    fn copies<'h>(&'h self, host: &'h dyn Host) -> Copies<'h> {
+        let service = &self.found.service;
+        Copies { host, environment_id: &service.environment_id, service_id: &service.id }
+    }
+}
+
+/// Takes back updates that nobody works on any more.
+async fn unfinished(engine: &Engine) -> Result<()> {
+    let all = services::Entity::find()
+        .filter(services::Column::Kind.eq(ServiceKind::Template))
+        .filter(services::Column::DeletedAt.is_null())
+        .all(engine.cx.db.read())
+        .await?;
+    for service in all {
+        let Some(mark) = TemplateSettings::of(&service)?.update else { continue };
+        if let Err(error) = take_back(engine, &service.id, &mark).await {
+            tracing::error!("the update of {} could not be taken back: {error}", service.id);
+        }
+    }
+    Ok(())
+}
+
+async fn take_back(engine: &Engine, service_id: &str, mark: &UpdateMark) -> Result<()> {
+    if is_busy(engine.cx.db.read(), service_id).await? {
+        return Ok(());
+    }
+    let _lock = compose::lock(service_id).await;
+    let start = Start::find(engine, service_id, &mark.deploy_id).await?;
+    let Some(mut start) = start else { return Ok(()) };
+    // The job may have ended while this waited for the lock.
+    if start.settings.update.as_ref() != Some(mark) {
+        return Ok(());
+    }
+    match start.found.service.live_deploy_id.clone() {
+        Some(live) if live != mark.deploy_id => {
+            if start.deploy.state != DeployState::Failed {
+                start.fail(&Error::conflict("Podnest was interrupted during the update.")).await?;
+            }
+            start.go_back(&live).await
+        }
+        _ => start.end(Some(&mark.version)).await,
+    }
+}

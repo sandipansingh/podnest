@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use podnest_actions::areas::templates::{Definition, template_id};
+use podnest_actions::areas::templates::{Definition, check, template_id};
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
     Db,
@@ -92,8 +92,6 @@ fn row(line: &str) -> Result<templates::ActiveModel> {
 mod tests {
     use std::{fs, path::Path};
 
-    use podnest_actions::areas::templates::{Fill, Values};
-    use podnest_core::Secret;
     use podnest_db::{sea_orm::QueryOrder, testing::both};
 
     use super::{super::collect::collect, *};
@@ -134,21 +132,13 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_template_can_be_filled_in() {
-        assert!(BUILT_IN.lines().count() >= 15);
-        for line in BUILT_IN.lines() {
+    fn every_built_in_template_can_be_installed() {
+        assert!(BUILT_IN.lines().count() >= 100);
+        let refused = BUILT_IN.lines().filter_map(|line| {
             let template = Definition::read(line).unwrap();
-            let asked = template.variables.iter().filter(|v| v.is_input() && v.required);
-            let given: Values = asked.map(|v| (v.name.clone(), "x".into())).collect();
-            let domain = &|_: &str| "a.example.com".to_owned();
-            let (seed, kept) = (Secret::from("seed"), Values::new());
-            let fill = Fill { seed: &seed, now_ms: 0, domain, given: &given, kept: &kept };
-            let made = fill.render(&template);
-            let made = made.unwrap_or_else(|error| panic!("{}: {error}", template.slug));
-            for web in &template.web {
-                assert!(made.env.contains_key(&web.domain), "{}: {}", template.slug, web.domain);
-            }
-        }
+            check(&template).err().map(|error| format!("{}: {error}", template.slug))
+        });
+        assert_eq!(refused.collect::<Vec<_>>(), Vec::<String>::new());
     }
 
     #[tokio::test]

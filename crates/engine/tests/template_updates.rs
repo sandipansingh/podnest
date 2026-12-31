@@ -1,0 +1,304 @@
+//! One-click services from the list to a visitor's answer, and updates that break. They need
+//! Docker.
+
+mod world;
+
+use std::time::Duration;
+
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::templates::{
+        Definition, InstallTemplate, TemplateSettings, UpdateTemplateService, template_id,
+    },
+};
+use podnest_db::{
+    entities::{deploys, jobs, services, templates},
+    kinds::{DeployState, JobState},
+    queue::{Recovered, recover as recover_jobs},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    testing::both,
+};
+use serde_json::json;
+use tokio::time::sleep;
+use world::{World, docker, run, runs};
+
+/// Counts its starts in a volume and shows them, as a program that changes its data does.
+const WORKS: &str = "echo VERSION >> /data/starts; cp /data/starts /www/index.html";
+/// The first page is fine, but the program stops soon after.
+const FALLS_OVER: &str = "(sleep 8; kill 1) &";
+
+fn blog(version: &str, script: &str, volumes: &str) -> Definition {
+    let script = script.replace("VERSION", version);
+    let compose = format!(
+        "services:\n  app:\n    image: busybox:1.37\n    init: true\n    environment: [KEY]\n    \
+         volumes: [{volumes}]\n    command:\n      - sh\n      - -c\n      - |\n        \
+         mkdir -p /www\n        {script}\n        exec httpd -f -p 80 -h /www\n\
+         volumes: {{ data: {{}}, more: {{}} }}\n"
+    );
+    let definition = json!({
+        "slug": "blog", "name": "Blog", "version": version,
+        "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+        "variables": [{ "name": "HOST", "make": "domain" }, { "name": "KEY", "make": "password" }],
+        "web": [{ "service": "app", "port": 80, "domain": "HOST" }],
+        "compose": compose,
+    });
+    Definition::read(&definition.to_string()).unwrap()
+}
+
+struct Blog<'a> {
+    world: &'a World,
+    id: String,
+}
+
+/// Puts this version in the list, in place of the one before.
+async fn list(world: &World, template: &Definition) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    templates::Entity::delete_many().exec(&*tx).await.unwrap();
+    templates::Entity::insert(templates::ActiveModel {
+        id: Set(template_id(&template.slug)),
+        slug: Set(template.slug.clone()),
+        name: Set(template.name.clone()),
+        version: Set(template.version.clone()),
+        source: Set("https://example.com".into()),
+        license: Set("MIT".into()),
+        definition: Set(serde_json::to_string(template).unwrap()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+impl<'a> Blog<'a> {
+    async fn install(world: &'a World, template: &Definition) -> Self {
+        // The first start of `engine` fills the list, so that is done before.
+        world.finish().await;
+        sleep(Duration::from_secs(1)).await;
+        list(world, template).await;
+        let mut action = InstallTemplate::new(&world.cx, "blog", &world.environment, "Blog");
+        action.apps_domain = Some("apps.test".into());
+        let id = world.act(action).await.id;
+        Self { world, id }
+    }
+
+    async fn update(&self, template: &Definition) {
+        list(self.world, template).await;
+        let mut action = UpdateTemplateService::new(&self.world.cx, &self.id);
+        action.apps_domain = Some("apps.test".into());
+        self.world.act(action).await;
+    }
+
+    async fn page(&self) -> String {
+        let (status, text) = self.world.visit("blog.apps.test", "/").await.unwrap();
+        assert_eq!(status, 200, "{text}");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    async fn service(&self) -> services::Model {
+        let row = services::Entity::find_by_id(&self.id).one(self.world.cx.db.read()).await;
+        row.unwrap().unwrap()
+    }
+
+    async fn last(&self) -> deploys::Model {
+        deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&self.id))
+            .order_by_desc(deploys::Column::Number)
+            .one(self.world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Nothing is left of an update: no mark, no copies.
+    async fn is_tidy(&self) {
+        let settings = TemplateSettings::of(&self.service().await).unwrap();
+        assert_eq!(settings.update, None);
+        let volumes = self.docker_volumes();
+        assert!(!volumes.contains("before-update"), "{volumes}");
+        assert_eq!(runs(&format!("copy-{}", self.id)), None);
+    }
+
+    fn docker_volumes(&self) -> String {
+        let label = format!("label=dev.podnest.environment={}", self.world.environment);
+        docker(&["volume", "ls", "-q", "--filter", &label])
+    }
+
+    fn key(&self) -> String {
+        docker(&["exec", &format!("{}-app", self.id), "sh", "-c", "echo $KEY"])
+    }
+}
+
+const DATA: &str = "'data:/data'";
+
+#[test]
+fn a_service_is_installed_and_updated() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        assert_eq!((blog.last().await.state, blog.last().await.reason), (DeployState::Ready, None));
+        assert_eq!(blog.page().await, "1");
+        let key = blog.key();
+        assert_eq!(key.len(), 32);
+
+        blog.update(&self::blog("2", WORKS, DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 2");
+        assert_eq!(blog.key(), key);
+        let service = blog.service().await;
+        assert_eq!(service.version.as_deref(), Some("2"));
+        assert_eq!(service.live_deploy_id, Some(blog.last().await.id));
+        blog.is_tidy().await;
+    }));
+}
+
+#[test]
+fn a_broken_update_goes_back_with_its_data() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        let before = blog.service().await;
+        let volumes = blog.docker_volumes();
+
+        // It changes the data, adds a volume, answers, and only then falls over.
+        let script = format!("{WORKS}; echo x > /more/x; {FALLS_OVER}");
+        blog.update(&self::blog("2", &script, "'data:/data', 'more:/more'")).await;
+        world.finish().await;
+        let failed = blog.last().await;
+        assert_eq!(failed.state, DeployState::Failed);
+        assert!(failed.reason.is_some());
+        // The old version started twice, and nothing of the second version is left.
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.service().await, before);
+        assert_eq!(blog.docker_volumes(), volumes);
+        blog.is_tidy().await;
+
+        // One that cannot be downloaded does not even stop the old version.
+        let mut missing = self::blog("3", WORKS, DATA);
+        missing.compose = missing.compose.replace("busybox:1.37", "busybox:no-such-version");
+        blog.update(&missing).await;
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        assert_eq!(blog.page().await, "1 1");
+        blog.is_tidy().await;
+
+        // After that, one that works is installed as usual.
+        blog.update(&self::blog("4", WORKS, DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 1 4");
+        blog.is_tidy().await;
+    }));
+}
+
+#[test]
+fn an_install_that_does_not_work_can_be_tried_again() {
+    run(async {
+        let world = World::new().await;
+        let mut broken = self::blog("1", WORKS, DATA);
+        broken.compose = broken.compose.replace("busybox:1.37", "busybox:no-such-version");
+        let blog = Blog::install(&world, &broken).await;
+        world.finish().await;
+        let failed = blog.last().await;
+        assert_eq!(failed.state, DeployState::Failed);
+        assert!(failed.reason.unwrap().contains("no-such-version"));
+        assert_eq!(blog.service().await.live_deploy_id, None);
+        blog.update(&self::blog("2", WORKS, DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "2");
+        assert_eq!(blog.service().await.version.as_deref(), Some("2"));
+    });
+}
+
+/// Waits until the new version has changed the data, and stops `engine` right there.
+async fn crash(world: &World, id: &str) {
+    let app = format!("{id}-app");
+    world.work.look().await.unwrap();
+    for _ in 0..600 {
+        let found = runs(&app) == Some(true)
+            && docker(&["inspect", "-f", "{{.Config.Cmd}}", &app]).contains("echo 2")
+            && std::process::Command::new("docker")
+                .args(["exec", &app, "grep", "2", "/data/starts"])
+                .output()
+                .unwrap()
+                .status
+                .success();
+        if found {
+            world.work.kill();
+            return;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the new version never started");
+}
+
+/// Finds the job that was interrupted.
+async fn recover(world: &World) -> Recovered {
+    world.team.clock.advance(Duration::from_secs(31));
+    recover_jobs(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap()
+}
+
+#[test]
+fn an_update_survives_a_crash() {
+    run(async {
+        let mut world = World::new().await;
+        let id = {
+            let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+            world.finish().await;
+            blog.update(&self::blog("2", WORKS, DATA)).await;
+            blog.id
+        };
+        crash(&world, &id).await;
+        let blog = Blog { world: &world, id: id.clone() };
+        assert!(TemplateSettings::of(&blog.service().await).unwrap().update.is_some());
+
+        // The job runs once more, on the data from before. The first try left no trace.
+        assert_eq!(recover(&world).await.again.len(), 1);
+        world.restart_engine();
+        world.finish().await;
+        let blog = Blog { world: &world, id };
+        assert_eq!(blog.page().await, "1 2");
+        assert_eq!(blog.service().await.version.as_deref(), Some("2"));
+        blog.is_tidy().await;
+    });
+}
+
+#[test]
+fn an_update_nobody_works_on_goes_back() {
+    run(async {
+        let mut world = World::new().await;
+        let id = {
+            let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+            world.finish().await;
+            blog.update(&self::blog("2", WORKS, DATA)).await;
+            blog.id
+        };
+        crash(&world, &id).await;
+        // As if it was interrupted once before.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::update_many()
+            .set(jobs::ActiveModel { tries: Set(2), ..Default::default() })
+            .filter(jobs::Column::State.eq(JobState::Running))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(recover(&world).await.gave_up.len(), 1);
+        world.restart_engine();
+        world.work.look().await.unwrap();
+        for _ in 0..300 {
+            let service = Blog { world: &world, id: id.clone() }.service().await;
+            if TemplateSettings::of(&service).unwrap().update.is_none() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        world.finish().await;
+        let blog = Blog { world: &world, id };
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        assert_eq!(blog.service().await.version.as_deref(), Some("1"));
+        blog.is_tidy().await;
+    });
+}

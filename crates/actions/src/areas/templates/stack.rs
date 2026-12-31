@@ -102,3 +102,18 @@ pub(super) fn is_for_sign_in(variable: &Variable) -> bool {
         Some(Password | String | Symbols | Lowercase | Base64 | Hex | Username | Email)
     )
 }
+
+/// Whether Podnest can run it, whatever people fill in. Some ask for a power that no service gets.
+pub fn check(template: &Definition) -> Result<()> {
+    let asked = template.variables.iter().filter(|v| v.is_input() && v.required);
+    let given = asked.map(|variable| (variable.name.clone(), Secret::from("x"))).collect();
+    let own = Own {
+        slug: "service",
+        apps_domain: Some("example.com"),
+        seed: &Secret::from("seed"),
+        now_ms: 0,
+        given: &given,
+        kept: &Values::new(),
+    };
+    fill(template, &own)?.stack.check().map(drop)
+}
