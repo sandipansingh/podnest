@@ -4,6 +4,7 @@ import { Field } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { PastedBuild } from './PastedDockerfile'
+import { PrivateSubmodules } from './PrivateSubmodules'
 import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
@@ -57,6 +58,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           )}
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
+            {!pasted && <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />}
           </div>
           {!pasted && (
             <div className="@xl:col-span-2">

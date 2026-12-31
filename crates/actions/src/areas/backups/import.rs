@@ -148,6 +148,7 @@ impl Action for BackupFromFile {
         let now = cx.clock.now_ms();
         let new = NewBackup {
             service_id: self.service_id.clone(),
+            part: None,
             store_id: self.store_id.clone(),
             plan_id: None,
             reason: BackupReason::Upload,

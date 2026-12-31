@@ -36,7 +36,7 @@ pub enum BackupRecoveryState {
     responses((status = 200, body = BackupRecovery)))]
 async fn read_recovery(State(state): State<AppState>, caller: Caller) -> Answer<BackupRecovery> {
     let db = state.cx.db.read();
-    let podnest = Thing::find(db, PODNEST).await?;
+    let podnest = Thing::find(db, PODNEST, None).await?;
     caller.require("backups.read", &podnest.target("backup", ""))?;
     let (state, file_made_at) = match recovery(db).await? {
         Recovery::NoBackup => (BackupRecoveryState::NoBackup, None),

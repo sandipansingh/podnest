@@ -31,6 +31,10 @@ pub struct AppSettings {
     /// The private images that the app's Dockerfile may use. A build gets no others from their
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     pub base_images: Vec<BaseImage>,
+    /// The private repositories that the Git submodules of the app's code may come from. Podnest signs
+    /// in for no others, because whoever can push writes the addresses. Everyone who can push to the
+    /// app's repository can read these too.
+    pub submodules: Vec<PrivateSubmodule>,
     /// Replaces the command that installs what the app needs. This one, `build_command` and
     /// `output_dir` are for builds without a Dockerfile, with Railpack or Nixpacks.
     pub install_command: Option<String>,
@@ -127,6 +131,16 @@ pub struct BaseImage {
     pub connection_id: String,
 }
 
+/// A private repository that is used as a Git submodule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateSubmodule {
+    /// The host's own name for it, as `GET /connections/{id}/repos` gives it, such as `acme/lib`.
+    pub repo: String,
+    /// The connection that may read it.
+    pub connection_id: String,
+}
+
 /// Whose machines do the work of a build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -148,6 +162,7 @@ const LONGEST_COMMAND: usize = 4000;
 /// Of an app on each of its servers.
 pub const MOST_COPIES: u16 = 10;
 const MOST_BASE_IMAGES: usize = 20;
+const MOST_SUBMODULES: usize = 20;
 
 /// How the code becomes an image.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -198,6 +213,7 @@ impl Default for AppSettings {
             build_on: BuildPlace::Server,
             dockerfile: None,
             base_images: Vec::new(),
+            submodules: Vec::new(),
             install_command: None,
             build_command: None,
             output_dir: None,
@@ -279,6 +295,7 @@ impl AppSettings {
             ));
         }
         BaseImage::check(&self.base_images)?;
+        PrivateSubmodule::check(&self.submodules)?;
         if let BuildMethod::Dockerfile { stage: Some(stage), .. } = &self.build {
             let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
             if !stage.starts_with(|c: char| c.is_ascii_alphanumeric()) || !stage.chars().all(plain)
@@ -370,6 +387,53 @@ impl BaseImage {
         let new = all.iter().filter(|base| !now.contains(base));
         let need =
             |base: &Self| ("connections.read".to_owned(), target_of(team_id, &base.connection_id));
+        new.map(need).collect()
+    }
+}
+
+impl PrivateSubmodule {
+    fn check(all: &[Self]) -> Result<()> {
+        if all.len() > MOST_SUBMODULES {
+            let why = format!("It may have at most {MOST_SUBMODULES} repositories.");
+            return Err(wrong("submodules", &why));
+        }
+        for Self { repo, .. } in all {
+            // Only the host itself knows its names. Some hold spaces.
+            let odd = repo.trim() != repo || repo.chars().any(char::is_control);
+            if repo.is_empty() || repo.starts_with('-') || repo.contains(':') || odd {
+                let why = "Write the name of each repository as its Git host does, such as \
+                           acme/lib, and not its address.";
+                return Err(wrong("submodules", why));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether they use connections of this team to Git hosts.
+    pub(super) async fn check_connections(all: &[Self], tx: &WriteTx, team_id: &str) -> Result<()> {
+        for named in all {
+            if find_in_team(&**tx, team_id, &named.connection_id).await?.kind != ConnectionKind::Git
+            {
+                return Err(wrong("submodules", "The connection is not to a Git host."));
+            }
+        }
+        Ok(())
+    }
+
+    /// What it takes to name those of an app again, for a copy.
+    pub(crate) fn of_copy(settings: &Value, team_id: &str) -> Vec<(String, Target)> {
+        let ids = settings["submodules"].as_array().into_iter().flatten();
+        let ids = ids.filter_map(|named| named["connection_id"].as_str());
+        ids.map(|id| ("connections.read".to_owned(), target_of(team_id, id))).collect()
+    }
+
+    /// Whoever writes the app's code can read them, so a person who names one that is not there
+    /// `now` must be allowed to use the connection.
+    pub(super) fn needs(all: &[Self], now: &[Self], team_id: &str) -> Vec<(String, Target)> {
+        let new = all.iter().filter(|named| !now.contains(named));
+        let need = |named: &Self| {
+            ("connections.read".to_owned(), target_of(team_id, &named.connection_id))
+        };
         new.map(need).collect()
     }
 }

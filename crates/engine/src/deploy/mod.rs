@@ -330,6 +330,15 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
+    // Those of this version that the app may still use.
+    let now = AppSettings::read(&found.service.settings.0)?.submodules;
+    let mut submodules = settings.submodules.clone();
+    submodules.retain(|named| now.contains(named));
+    // A stranger's code could take them with it.
+    if !submodules.is_empty() && is_fork(engine.cx.db.read(), &row.service_id).await? {
+        log.say("The code of a fork gets no private submodules").await;
+        submodules.clear();
+    }
     // A person may have changed the source since then, but these files were sent for this deploy.
     let is_pasted = source.kind == SourceKind::Inline && !upload::has_own(engine, row);
     let commit = if is_pasted {
@@ -353,7 +362,10 @@ async fn build(
         log.say("Getting the source code").await;
         let known = ran_before(engine, row).await?;
         let commit = row.commit_sha.as_deref();
-        let get = source::get(engine, found, &source, commit, known, code.path());
+        let get = async {
+            let private = source::submodules(engine, found, &submodules).await?;
+            source::get(engine, found, &source, commit, known, &private, code.path()).await
+        };
         until(stop, get).await?
     };
     let mut change = row.clone().into_active_model();
@@ -389,6 +401,10 @@ async fn build(
     }
     if in_dockerfile && wanted {
         log.say("GitHub has no login for the private base images, so this server builds it").await;
+        wanted = false;
+    }
+    if wanted && !submodules.is_empty() {
+        log.say("GitHub has no login for the private submodules, so this server builds it").await;
         wanted = false;
     }
     if wanted && !possible {

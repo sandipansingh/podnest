@@ -249,21 +249,24 @@ async fn a_connection_in_use_is_not_deleted() {
         let error = run(&cx, &team.owner, DeleteConnection { id }).await.unwrap_err();
         assert!(error.public_message().contains("1 service"), "{error}");
 
-        // An app that builds on a private image needs its connection too.
-        let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
-        let base = json!([{ "image": "ghcr.io/acme/base", "connection_id": id }]);
-        let tx = cx.db.begin_write().await.unwrap();
-        services::ActiveModel {
-            id: Set("svc_1".into()),
-            settings: Set(podnest_db::values::Json(json!({ "base_images": base }))),
-            ..Default::default()
+        // An app that builds on a private image needs its connection too, and one with private
+        // submodules.
+        for (setting, what) in [("base_images", "image"), ("submodules", "repo")] {
+            let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
+            let named = json!([{ what: "acme/base", "connection_id": id }]);
+            let tx = cx.db.begin_write().await.unwrap();
+            services::ActiveModel {
+                id: Set("svc_1".into()),
+                settings: Set(podnest_db::values::Json(json!({ setting: named }))),
+                ..Default::default()
+            }
+            .update(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let error = run(&cx, &team.owner, DeleteConnection { id }).await.unwrap_err();
+            assert!(error.public_message().contains("1 service"), "{setting}: {error}");
         }
-        .update(&*tx)
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        let error = run(&cx, &team.owner, DeleteConnection { id }).await.unwrap_err();
-        assert!(error.public_message().contains("1 service"), "{error}");
     })
     .await;
 }

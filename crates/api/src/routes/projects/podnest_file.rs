@@ -279,7 +279,7 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
                 let one = json!({ name.as_str(): value });
                 // Its connections belong to one team.
                 // A pasted Dockerfile is secret, and sealed for this app alone.
-                let fits = !["base_images", "dockerfile"].contains(&&**name)
+                let fits = !["base_images", "submodules", "dockerfile"].contains(&&**name)
                     && AppSettings::read(&one).is_ok();
                 fits.then(|| (name.clone(), value.clone()))
             };

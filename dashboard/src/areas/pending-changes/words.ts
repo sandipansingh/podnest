@@ -6,6 +6,7 @@ const SETTINGS: Record<string, string> = {
   dockerfile: 'Dockerfile',
   build_on: 'Where to build',
   base_images: 'Private base images',
+  submodules: 'Private submodules',
   install_command: 'Install command',
   build_command: 'Build command',
   output_dir: 'Output folder',

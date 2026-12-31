@@ -27,7 +27,7 @@ use super::{
     Backups, BoxRead, LIMITS, Source,
     feed::{Limits, Overdue, counted},
     make::check_room,
-    project::{has_files, kind_name},
+    project::{has_files, is_of_files, what},
 };
 use crate::databases;
 
@@ -131,7 +131,7 @@ impl Backups<'_> {
         let service_id = into.or(row.service_id.as_deref()).ok_or_else(missing)?;
         let service = self.service(service_id).await.map_err(early)?;
         let restored = self.replace(&row, &service, before_id, into.is_some(), again, stop).await;
-        if !has_files(&service) {
+        if !is_of_files(&row, &service) {
             return restored;
         }
         let kept = restored.as_ref().err().is_none_or(|failed| failed.kept);
@@ -162,7 +162,7 @@ impl Backups<'_> {
         stop: &CancellationToken,
     ) -> std::result::Result<(), Failed> {
         let early = |error| Failed { error, kept: !again };
-        let what = kind_name(service);
+        let what = what(row, service);
         let half = match before_id {
             Some(id) => self.find(id).await.map_err(early)?.state == BackupState::Done,
             None => again,
@@ -196,7 +196,7 @@ impl Backups<'_> {
             return Err(Failed { error: Error::conflict(error.trim_end()), kept: false });
         }
         let error = match prepared {
-            Ok(()) => match self.load(service, &row.id).await {
+            Ok(()) => match self.load(service, row).await {
                 Ok(()) => return Ok(()),
                 Err(error) => error,
             },
@@ -213,7 +213,7 @@ impl Backups<'_> {
                 "The data from before was not saved, and the {what} may now hold only a part of \
                  the data."
             ),
-            Some(before_id) => match self.load(service, before_id).await {
+            Some(before_id) => match self.put_back(service, before_id).await {
                 Ok(()) => {
                     kept = true;
                     format!("The {what} has its data from right before again.")
@@ -228,8 +228,17 @@ impl Backups<'_> {
         Err(Failed { error: Error::conflict(error), kept })
     }
 
+    pub(super) async fn put_back(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+        self.load(service, &self.find(backup_id).await?).await
+    }
+
     /// Gives a service the data of a backup, and remembers that. The caller has `databases::hold`.
-    pub(super) async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+    pub(super) async fn load(&self, service: &services::Model, row: &backups::Model) -> Result<()> {
+        let backup_id = &*row.id;
+        if let Some(part) = &row.part {
+            // The note is about all the data of a service.
+            return self.load_part(service, part, self.read(backup_id).await?).await;
+        }
         self.fill(service, backup_id).await?;
         // The data is there, whatever happens to the note.
         if let Err(error) = self.note(&service.id, backup_id).await {
@@ -267,6 +276,7 @@ impl Backups<'_> {
             let next = last.map_or(0, |last| last + NOTE_EVERY_MS - cx.clock.now_ms());
             let new = NewBackup {
                 service_id: PODNEST.to_owned(),
+                part: None,
                 store_id,
                 // It does not count for the plan, so it pushes out none of the older ones.
                 plan_id: None,
@@ -347,6 +357,14 @@ impl Backups<'_> {
         // Reads all of it. A damaged file must not be found out about halfway.
         let unread =
             |reason: String| Error::conflict(format!("The backup could not be read: {reason}"));
+        let part = match &backup.part {
+            Some(part) => {
+                let part = self.in_project(service, part).await?;
+                self.fits_part(&backup.id, &part).await?;
+                Some(part)
+            }
+            None => None,
+        };
         let data = self.read(&backup.id).await;
         let mut data = data.map_err(|error| unread(error.public_message()))?;
         let mut nowhere = sink();
@@ -359,7 +377,9 @@ impl Backups<'_> {
             })?;
         }
         // Most databases fill a second copy first.
-        let host = if has_files(service) {
+        let host = if let Some(part) = part {
+            part.host
+        } else if has_files(service) {
             self.engine.host(&service.server_id).await?
         } else {
             self.source(&service.id).await?.host
@@ -386,7 +406,9 @@ impl Backups<'_> {
                 _ => None,
             };
             let mut parts = vec![error.as_str(), end];
-            if let Some(service) = service.filter(has_files) {
+            // The rest of the project ran on, and its files are as they were.
+            let of_part = job.payload.0["part"].is_string();
+            if let Some(service) = service.filter(|service| !of_part && has_files(service)) {
                 self.switch_off(tx, service).await?;
                 parts.push(STAYS_OFF);
             }
