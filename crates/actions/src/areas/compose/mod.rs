@@ -41,7 +41,8 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, for_sealing_map,
+    Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
+    for_sealing_map,
 };
 
 /// The handler in `engine` that makes the containers of a project what the database says.
@@ -120,7 +121,7 @@ impl Action for CreateCompose {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        if self.stack.server_folders { mount_needed(tx).await } else { Ok(Vec::new()) }
+        if self.stack.server_folders.is_empty() { Ok(Vec::new()) } else { mount_needed(tx).await }
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -201,7 +202,8 @@ async fn check_origin(
     Stack { compose: usual.compose, web: Vec::new(), ..stack.clone() }.check()?;
     let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
     settings.check()?;
-    Ok(Checked { images: Default::default(), warnings: Vec::new() })
+    let warnings = folders_warning(&stack.server_folders).into_iter().collect();
+    Ok(Checked { images: Default::default(), warnings })
 }
 
 /// Changes a Compose project. The next deploy uses it.
@@ -219,7 +221,7 @@ pub struct ChangeCompose {
     pub web: Option<Vec<Web>>,
     pub path: Option<String>,
     pub open_ports: Option<bool>,
-    pub server_folders: Option<bool>,
+    pub server_folders: Option<Vec<String>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
@@ -274,7 +276,9 @@ impl ChangeCompose {
             settings.path = Some(path.clone()).filter(|path| !path.is_empty());
         }
         settings.open_ports = self.open_ports.unwrap_or(settings.open_ports);
-        settings.server_folders = self.server_folders.unwrap_or(settings.server_folders);
+        if let Some(folders) = &self.server_folders {
+            settings.server_folders.clone_from(folders);
+        }
         settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
         settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
         Ok(settings)
@@ -305,8 +309,10 @@ impl Action for ChangeCompose {
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let service = compose(tx, &self.id, false).await?.service;
         // Whoever changes what runs with the server's folders has these folders too.
-        let folders = !self.only_name() && self.settings(&service)?.server_folders;
-        if folders { mount_needed(tx).await } else { Ok(Vec::new()) }
+        if self.only_name() || self.settings(&service)?.server_folders.is_empty() {
+            return Ok(Vec::new());
+        }
+        mount_needed(tx).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -334,11 +340,13 @@ impl Action for ChangeCompose {
         }
         if let Some(text) = &self.compose {
             let web = &settings.web;
-            let checked = check_file(text.expose(), web, settings.server_folders, &|_| None)?;
+            let checked = check_file(text.expose(), web, &settings.server_folders, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
             // Its env vars are sealed, so it is not known here which are missing.
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
+        } else if self.server_folders.is_some() {
+            warnings.extend(folders_warning(&settings.server_folders));
         }
         if let Some(files) = &self.files {
             Stack { files: files.clone(), ..Stack::new("services: { web: { image: x } }") }
@@ -514,7 +522,8 @@ fn describe(found: &Found) -> Value {
 /// Checks and saves a version of a one-click service, and returns its ID: a deploy that nobody
 /// works on. `podnest_engine::compose::up` starts it.
 ///
-/// The caller checks the permissions, also `servers.mount` if `stack.server_folders` is set.
+/// The caller checks the permissions, also `servers.mount` if `stack.server_folders`
+/// has any.
 pub async fn save_version(
     cx: &Cx,
     tx: &WriteTx,

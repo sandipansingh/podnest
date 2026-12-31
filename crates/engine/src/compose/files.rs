@@ -13,7 +13,6 @@ use podnest_db::{
     kinds::VolumeKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
-use tokio::io::AsyncReadExt;
 
 use super::{COMPOSE, version::Version};
 use crate::{Engine, deploy::SERVICE, host::HELPER_IMAGE};
@@ -150,7 +149,8 @@ pub(super) async fn put(
     let result = async {
         let input = Box::pin(std::io::Cursor::new(tar));
         let mut output = host.exec_stream(&id, &command, Some(input)).await?;
-        output.read_to_end(&mut Vec::new()).await.internal()?;
+        // An app can make it say a lot, so nothing of it is kept.
+        tokio::io::copy(&mut output, &mut tokio::io::sink()).await.internal()?;
         Ok(())
     }
     .await;

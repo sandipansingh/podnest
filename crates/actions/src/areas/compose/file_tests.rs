@@ -248,7 +248,7 @@ fn folders_of_the_server_are_found() {
     let project = read(
         "services: { a: { image: x, volumes: ['/mnt/films:/films:ro', '/etc/localtime:/etc/localtime:ro', 'v:/v'] } }\nvolumes: { v: }",
     );
-    assert_eq!(project.server_folders(), ["/mnt/films"]);
+    assert_eq!(project.server_folders(), ["/mnt/films:ro"]);
     // Whoever may change a variable must not choose the folder.
     let text = "services: { a: { image: x, volumes: ['${DIR:-/mnt}:/x'] } }";
     assert!(read_with(text, &[]).err().unwrap().public_message().contains("written out"));
@@ -322,4 +322,64 @@ fn the_catalog_is_understood() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(fine * 100 > count * 90, "only {fine} of {count}");
+}
+
+#[test]
+fn deep_variables_do_not_end_the_program() {
+    let deep = |levels: usize| {
+        let value = format!("{}x{}", "${A:-".repeat(levels), "}".repeat(levels));
+        read_with(&format!("services: {{ a: {{ image: x, hostname: '{value}' }} }}"), &[])
+    };
+    assert_eq!(deep(10).unwrap().services["a"].hostname.as_deref(), Some("x"));
+    for levels in [100, 20_000] {
+        assert_eq!(deep(levels).err().unwrap().code(), "invalid");
+    }
+}
+
+#[test]
+fn limits_give_no_power_over_the_server() {
+    assert!(refused("ulimits: { rtprio: 99 }").contains("rtprio"));
+    assert!(refused("ulimits: { nice: 40 }").contains("nice"));
+    // More than this overflows on the way to Docker, where 0 is no limit at all.
+    for lines in [
+        "mem_limit: 17592186044416m",
+        "mem_limit: 99999999999t",
+        "shm_size: 99999999999t",
+        "deploy: { resources: { limits: { memory: 99999999999t } } }",
+    ] {
+        assert!(refused(lines).contains("cannot be used"), "{lines}");
+    }
+    let project = read("services: { a: { image: x, ulimits: { nofile: 65536, memlock: -1 } } }");
+    assert_eq!(project.services["a"].ulimits.len(), 2);
+}
+
+#[test]
+fn a_build_cannot_change_how_it_is_built() {
+    for lines in [
+        "build: { context: ., args: { BUILDKIT_CACHE_MOUNT_NS: podnest-app/svc_1 } }",
+        "build: { context: ., args: ['BUILDKIT_SYNTAX=evil/frontend'] }",
+        "build: { context: ., args: { '${NAME:-BUILDKIT_X}': '1', buildkit_y: '1' } }",
+    ] {
+        assert!(refused(lines).to_uppercase().contains("BUILDKIT_"), "{lines}");
+    }
+}
+
+#[test]
+fn only_the_named_folders_of_the_server_are_allowed() {
+    let project =
+        |volumes: &str| read(&format!("services: {{ a: {{ image: x, volumes: [{volumes}] }} }}"));
+    let missing = |volumes: &str, allowed: &[&str]| {
+        let allowed: Vec<_> = allowed.iter().map(|folder| folder.to_string()).collect();
+        project(volumes).folders_not_in(&allowed)
+    };
+    let films = "'/mnt/films:/x'";
+    assert_eq!(missing(films, &[]), ["/mnt/films"]);
+    assert!(missing(films, &["/mnt/films"]).is_empty());
+    assert!(missing("'/mnt//films/./:/x'", &["/mnt/films/"]).is_empty());
+    // To read is less than to write, and a folder inside or around it is another one.
+    assert_eq!(missing(films, &["/mnt/films:ro"]), ["/mnt/films"]);
+    assert!(missing("'/mnt/films:/x:ro'", &["/mnt/films:ro"]).is_empty());
+    assert!(missing("'/mnt/films:/x:ro'", &["/mnt/films"]).is_empty());
+    assert_eq!(missing("'/mnt/films:/x:ro'", &["/mnt"]), ["/mnt/films:ro"]);
+    assert_eq!(missing("'/mnt:/x', '/srv:/y'", &["/mnt/films", "/srv"]), ["/mnt"]);
 }

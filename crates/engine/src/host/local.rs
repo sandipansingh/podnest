@@ -427,6 +427,14 @@ impl Host for LocalHost {
         Ok(port_of(&env, &config.exposed_ports.unwrap_or_default()))
     }
 
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        match self.docker().await?.inspect_image(name, None::<InspectImageOptions>).await {
+            Ok(image) => Ok(image.id),
+            Err(error) if status(&error) == Some(404) => Ok(None),
+            Err(error) => Err(explain(error, "image")),
+        }
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<()> {
         if name.is_empty() {
             return Ok(());

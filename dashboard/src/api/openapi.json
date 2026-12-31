@@ -1471,8 +1471,12 @@
             ]
           },
           "server_folders": {
+            "description": "Replaces all of them. A folder that is new in the file must be added here",
+            "items": {
+              "type": "string"
+            },
             "type": [
-              "boolean",
+              "array",
               "null"
             ]
           },
@@ -2824,8 +2828,11 @@
             ]
           },
           "server_folders": {
-            "description": "Lets it use folders of the server. Only the owner of the install may do that",
-            "type": "boolean"
+            "description": "The folders of the server that the file may use, such as `/mnt/films`, or `/mnt/films:ro` to\nonly read it. Only the owner of the install may allow them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "server_id": {
             "description": "Empty means the server Podnest runs on",

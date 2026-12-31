@@ -14,6 +14,8 @@ use podnest_db::entities::deploys;
 use crate::{Engine, deploy::values};
 
 pub(super) struct Version {
+    /// Of its deploy.
+    pub id: String,
     pub settings: StackSettings,
     pub project: Project,
     /// The files of the project's folder, by path.
@@ -30,10 +32,11 @@ impl Version {
         let content = settings.open(&engine.cx, &found.service.id)?;
         let env = values(&open_env(&engine.cx, row)?);
         let now = StackSettings::read(&found.service.settings.0)?;
-        Ok(Self { restarted_at: now.restarted_at, ..Self::read(settings, &content, env)? })
+        Ok(Self { restarted_at: now.restarted_at, ..Self::read(&row.id, settings, &content, env)? })
     }
 
     pub fn read(
+        id: &str,
         settings: StackSettings,
         content: &Content,
         own: BTreeMap<String, Secret>,
@@ -56,7 +59,7 @@ impl Version {
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
-        Ok(Self { settings, project, files, env, restarted_at: None })
+        Ok(Self { id: id.to_owned(), settings, project, files, env, restarted_at: None })
     }
 
     /// What `env_file` gives a service.

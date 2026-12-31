@@ -9,6 +9,8 @@ use podnest_core::{ContainerSpec, Error, Extras, Port, Result};
 
 /// Docker refuses less than this.
 const LEAST_MEMORY_MB: u64 = 6;
+/// 4 TB. Docker counts in bytes, and a number that is too large would become no limit at all.
+const MOST_MEMORY_MB: u64 = 4_194_304;
 
 /// Folders of the server that lead to control of it, or to the data of other apps.
 const PRIVATE: &[&str] = &[
@@ -42,6 +44,9 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     if spec.memory_mb < LEAST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "An app needs a memory limit of at least 6 MB."));
+    }
+    if spec.memory_mb > MOST_MEMORY_MB {
+        return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
     }
     for (i, port) in spec.ports.iter().enumerate() {
         if port.container == 0 || port.server == 0 {
@@ -105,6 +110,9 @@ const USUAL_RIGHTS: &[&str] = &[
     "SYS_CHROOT",
 ];
 
+/// Others, such as `rtprio`, let an app take from the whole server.
+const ULIMITS: &[&str] = &["core", "memlock", "nofile", "nproc", "stack"];
+
 fn check_extras(extras: &Extras) -> Result<()> {
     for (container, name) in &extras.links {
         check_name("links", container)?;
@@ -121,6 +129,10 @@ fn check_extras(extras: &Extras) -> Result<()> {
     }
     if let Some(right) = extras.keep_rights.iter().find(|r| !USUAL_RIGHTS.contains(&r.as_str())) {
         return Err(Error::invalid("cap_add", format!("An app cannot have the right {right}.")));
+    }
+    let ulimit = extras.ulimits.iter().find(|(name, ..)| !ULIMITS.contains(&name.as_str()));
+    if let Some((name, ..)) = ulimit {
+        return Err(Error::invalid("ulimits", format!("An app cannot change the limit {name}.")));
     }
     if let Some(name) = extras.sysctls.keys().find(|name| !name.starts_with("net.")) {
         return Err(Error::invalid("sysctls", format!("An app cannot change {name}.")));
@@ -307,7 +319,8 @@ mod tests {
             extras.sysctls = [("net.core.somaxconn".into(), "9".into())].into();
         })
         .unwrap();
-        let wrong: [&dyn Fn(&mut Extras); 7] = [
+        let wrong: [&dyn Fn(&mut Extras); 8] = [
+            &|extras| extras.ulimits = vec![("rtprio".into(), 99, 99)],
             &|extras| extras.links = vec![("db".into(), "web.podnest-env_1".into())],
             &|extras| extras.links = vec![("podnest-web".into(), "web".into())],
             &|extras| extras.parts = vec![part("../x")],
@@ -318,6 +331,15 @@ mod tests {
         ];
         for (n, change) in wrong.into_iter().enumerate() {
             assert_eq!(check_with(change).unwrap_err().code(), "invalid", "{n}");
+        }
+    }
+
+    #[test]
+    fn memory_always_has_a_limit() {
+        // The last one becomes 0 in bytes, which is no limit for Docker.
+        for memory_mb in [0, 5, MOST_MEMORY_MB + 1, 1 << 44] {
+            let spec = ContainerSpec { name: "app".into(), memory_mb, ..Default::default() };
+            assert_eq!(check(&spec, &[]).unwrap_err().code(), "invalid", "{memory_mb}");
         }
     }
 

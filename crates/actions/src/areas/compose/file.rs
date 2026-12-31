@@ -29,6 +29,12 @@ const USUAL_RIGHTS: &[&str] = &[
     "SYS_CHROOT",
 ];
 
+/// Limits an app may set for itself. Others, such as `rtprio`, take from the whole server.
+/// `host::check` has the same list.
+const ULIMITS: &[&str] = &["core", "memlock", "nofile", "nproc", "stack"];
+/// 4 TB. More overflows on the way to Docker.
+const MOST_MEMORY: u64 = 1 << 42;
+
 /// Folders of the server that may be read without a permission. `host::check` has the same list.
 const HARMLESS: &[&str] = &["/etc/localtime", "/etc/timezone"];
 
@@ -232,15 +238,16 @@ impl Project {
         Ok(project)
     }
 
-    /// The folders of the server that it uses, apart from harmless ones.
-    pub fn server_folders(&self) -> Vec<&str> {
+    /// The folders of the server that it uses, apart from harmless ones. One that is only read ends
+    /// with `:ro`.
+    pub fn server_folders(&self) -> Vec<String> {
         let mut found: Vec<_> = self
             .services
             .values()
             .flat_map(|service| &service.mounts)
             .filter_map(|mount| match &mount.from {
                 From::Server(path) if !(mount.read_only && HARMLESS.contains(&path.as_str())) => {
-                    Some(path.as_str())
+                    Some(format!("{path}{}", if mount.read_only { READ_ONLY } else { "" }))
                 }
                 _ => None,
             })
@@ -248,6 +255,21 @@ impl Project {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    /// The ones that are missing in a list like that of `server_folders`.
+    pub fn folders_not_in(&self, allowed: &[String]) -> Vec<String> {
+        let allowed: Vec<_> = allowed.iter().filter_map(|folder| server_folder(folder)).collect();
+        let mut missing = self.server_folders();
+        missing.retain(|folder| {
+            let (path, read_only) = match folder.strip_suffix(READ_ONLY) {
+                Some(path) => (path, true),
+                None => (folder.as_str(), false),
+            };
+            // Who may write there may also read.
+            !allowed.iter().any(|(other, only_read)| other == path && (read_only || !only_read))
+        });
+        missing
     }
 
     /// The names of the services, each after the ones it waits for.
@@ -588,7 +610,16 @@ impl Reader<'_> {
             match key.as_str() {
                 "context" => build.context = context(self.text(key, value)?)?,
                 "dockerfile" => build.dockerfile = self.inside(key, &self.text(key, value)?)?,
-                "args" => build.args = self.pairs(key, value)?.into_iter().collect(),
+                "args" => {
+                    build.args = self.pairs(key, value)?.into_iter().collect();
+                    // They change how it is built. One opens the build cache of other projects.
+                    let own = |name: &&String| name.to_ascii_uppercase().starts_with("BUILDKIT_");
+                    if let Some(name) = build.args.keys().find(own) {
+                        let message =
+                            format!("has the build argument {name}, which is not allowed");
+                        return Err(self.wrong(message));
+                    }
+                }
                 "labels" | "cache_from" | "cache_to" | "pull" | "tags" | "platforms"
                 | "no_cache" => {}
                 _ if value.is_null() || key.starts_with("x-") => {}
@@ -694,6 +725,7 @@ impl Reader<'_> {
                          written out",
                     ));
                 }
+                let source = server_path(&source).ok_or_else(|| self.not_right(key))?;
                 if source.ends_with("/docker.sock") {
                     return Err(self.power("the Docker socket"));
                 }
@@ -926,6 +958,9 @@ impl Reader<'_> {
             (Some(soft), Some(hard)) => Ok((name.clone(), number(soft)?, number(hard)?)),
             _ => number(value).map(|limit| (name.clone(), limit, limit)),
         };
+        if let Some(name) = options.keys().find(|name| !ULIMITS.contains(&name.as_str())) {
+            return Err(self.wrong(format!("changes the limit {name}, which is not supported")));
+        }
         options.iter().map(one).collect()
     }
 
@@ -1033,7 +1068,8 @@ impl Reader<'_> {
             "t" => 40,
             _ => return Err(self.not_right(key)),
         };
-        Ok((number * f64::from(1u32 << (shift / 2)) * f64::from(1u32 << (shift / 2))) as u64)
+        let bytes = number * f64::from(1u32 << (shift / 2)) * f64::from(1u32 << (shift / 2));
+        Some(bytes as u64).filter(|bytes| *bytes <= MOST_MEMORY).ok_or_else(|| self.not_right(key))
     }
 
     /// Such as `1m30s`.
@@ -1094,6 +1130,26 @@ fn map<'v>(value: Option<&'v Value>, what: &str) -> Result<Vec<(&'v String, &'v 
         Some(Value::Object(all)) => Ok(all.iter().collect()),
         Some(_) => Err(wrong(format!("\"{what}\" is not a list of names with settings."))),
     }
+}
+
+const READ_ONLY: &str = ":ro";
+
+/// A folder of the server as the owner writes it, `/mnt/films` or `/mnt/films:ro`: its path, and
+/// whether it can only be read.
+pub fn server_folder(text: &str) -> Option<(String, bool)> {
+    let (path, read_only) = match text.strip_suffix(READ_ONLY) {
+        Some(path) => (path, true),
+        None => (text, false),
+    };
+    Some((server_path(path)?, read_only))
+}
+
+/// The one way to write a path, so that two can be compared.
+fn server_path(path: &str) -> Option<String> {
+    let parts = path.strip_prefix('/')?.split('/').filter(|part| !matches!(*part, "" | "."));
+    let parts: Vec<_> = parts.collect();
+    let odd = path.chars().any(|c| c.is_control() || c == ':') || parts.contains(&"..");
+    (!odd).then(|| format!("/{}", parts.join("/")))
 }
 
 /// A path without `.` that stays inside the project. Empty is the project's folder itself.

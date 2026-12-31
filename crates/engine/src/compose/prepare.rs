@@ -74,10 +74,10 @@ pub(super) async fn prepare(
         content = settings.open(&engine.cx, service_id)?;
     }
 
-    let version = Version::read(settings.clone(), &content, values(env))?;
+    let version = Version::read(&row.id, settings.clone(), &content, values(env))?;
     let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
     let web = &settings.web;
-    let checked = check_file(content.compose.expose(), web, settings.server_folders, &get)?;
+    let checked = check_file(content.compose.expose(), web, &settings.server_folders, &get)?;
     for warning in checked.warnings {
         log.say(&warning).await;
     }
@@ -105,9 +105,8 @@ pub(super) async fn prepare(
     settings.images = version
         .project
         .services
-        .iter()
-        .filter(|(_, service)| service.build.is_some())
-        .map(|(name, _)| (name.clone(), format!("podnest-app/{service_id}:{}-{name}", row.id)))
+        .keys()
+        .map(|name| (name.clone(), own_image(service_id, &row.id, name)))
         .collect();
     change.settings = Set(Json(settings.to_json()));
     // `up` works on a version that no job knows.
@@ -117,15 +116,28 @@ pub(super) async fn prepare(
         save(engine, change).await?;
     }
     let row = find(engine, &row.id).await?;
-    let version = Version { settings, ..version };
-    if let Err(error) = images(engine, found, &version, &base, log, stop).await {
-        remove_images(engine, found, &row).await;
-        return Err(error);
+    let mut version = Version { settings, ..version };
+    match images(engine, found, &version, &base, log, stop).await {
+        Ok(ids) => version.settings.image_ids = ids,
+        Err(error) => {
+            remove_images(engine, found, &row).await;
+            return Err(error);
+        }
     }
-    Ok(row)
+    let mut change = row.into_active_model();
+    let id = version.id;
+    change.settings = Set(Json(version.settings.to_json()));
+    save(engine, change).await?;
+    find(engine, &id).await
 }
 
-/// Builds and downloads. The ones that are there already cost nothing.
+/// The name of the image of one service in one version. Nothing else uses it, so a later download
+/// cannot change it, and it is removed with its version.
+pub(super) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
+    format!("podnest-app/{service_id}:{deploy_id}-{name}")
+}
+
+/// Builds and downloads. Returns the IDs of those that were downloaded.
 async fn images(
     engine: &Engine,
     found: &Found,
@@ -133,16 +145,18 @@ async fn images(
     base: &Path,
     log: &log::Writer,
     stop: &CancellationToken,
-) -> Result<()> {
+) -> Result<BTreeMap<String, String>> {
     let host = engine.host(&found.service.server_id).await?;
+    let mut ids = BTreeMap::new();
     for (name, service) in &version.project.services {
-        let Some(image) = version.settings.images.get(name) else {
+        let own = own_image(&found.service.id, &version.id, name);
+        let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
-            log.say(&format!("Downloading {image}, if it is not here yet")).await;
-            until(stop, host.pull_image(image)).await?;
+            log.say(&format!("Downloading {image}")).await;
+            until(stop, host.take_image(image, &own)).await?;
+            ids.extend(host.image_id(&own).await?.map(|id| (name.clone(), id)));
             continue;
         };
-        let Some(build) = &service.build else { continue };
         log.say(&format!("Building {name}")).await;
         let request = BuildRequest {
             source: base.to_owned(),
@@ -150,7 +164,7 @@ async fn images(
             method: Method::Dockerfile { path: build.dockerfile.clone() },
             args: build.args.clone(),
             env: version.env.clone(),
-            image: image.clone(),
+            image: own,
             memory_mb: build_memory_mb(),
         };
         let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await;
@@ -161,7 +175,7 @@ async fn images(
             error => error,
         })?;
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {

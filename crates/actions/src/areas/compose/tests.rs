@@ -14,7 +14,7 @@ use crate::{
         deploys::{CreateDeploy, open_env},
         projects::CreateProject,
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -121,11 +121,17 @@ async fn only_the_owner_of_the_install_may_use_folders_of_the_server() {
     both(|db| async move {
         let shop = Shop::new(db).await;
         let text = "services: { web: { image: x, volumes: ['/mnt/films:/films'] } }";
-        let stack = |server_folders| Stack { server_folders, ..Stack::new(text) };
+        let folders = |all: &[&str]| all.iter().map(|one| one.to_string()).collect::<Vec<_>>();
+        let stack = |all: &[&str]| Stack { server_folders: folders(all), ..Stack::new(text) };
         let admin = &shop.team.admin;
-        let refused = run(&shop.cx, &shop.team.owner, shop.create(stack(false))).await;
+        let refused = run(&shop.cx, &shop.team.owner, shop.create(stack(&[]))).await;
         assert_eq!(refused.unwrap_err().code(), "invalid");
-        let refused = run(&shop.cx, admin, shop.create(stack(true))).await;
+        // The yes is for exactly these folders.
+        for other in [&["/mnt"], &["/mnt/films:ro"], &["mnt/films"], &["/mnt/../mnt/films"]] {
+            let refused = run(&shop.cx, &shop.team.owner, shop.create(stack(other))).await;
+            assert_eq!(refused.unwrap_err().code(), "invalid", "{other:?}");
+        }
+        let refused = run(&shop.cx, admin, shop.create(stack(&["/mnt/films"]))).await;
         assert!(
             matches!(refused, Err(Error::Forbidden { permission }) if permission == "servers.mount")
         );
@@ -134,10 +140,14 @@ async fn only_the_owner_of_the_install_may_use_folders_of_the_server() {
         let project = done(run(&shop.cx, &other.owner, CreateProject::new(&other.id, "X")).await).0;
         let all = environments::Entity::find().all(shop.cx.db.read()).await.unwrap();
         let environment = all.into_iter().find(|one| one.project_id == project).unwrap().id;
-        let create = CreateCompose::new(environment, "X", stack(true));
+        let create = CreateCompose::new(environment, "X", stack(&["/mnt/films"]));
         assert!(run(&shop.cx, &other.owner, create).await.is_err());
 
-        let create = shop.create(stack(true));
+        let create = || shop.create(stack(&["/mnt/films"]));
+        let plan = preview(&shop.cx, &shop.team.owner, create()).await.unwrap();
+        assert_eq!(plan.after["server_folders"], json!(["/mnt/films"]));
+        assert!(plan.warnings.iter().any(|text| text.contains("/mnt/films")), "{plan:?}");
+        let create = create();
         let id = done(run(&shop.cx, &shop.team.owner, create).await).0;
         // Nobody else may then change what runs with these folders.
         let mut change = ChangeCompose::new(&id);
@@ -146,10 +156,15 @@ async fn only_the_owner_of_the_install_may_use_folders_of_the_server() {
         let mut change = ChangeCompose::new(&id);
         change.name = Some("Films".into());
         done(run(&shop.cx, admin, change).await);
+        // A new folder in the file needs a new yes, also from the owner.
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(text.replace("/mnt/films", "/mnt/more").into());
+        let refused = run(&shop.cx, &shop.team.owner, change).await.unwrap_err();
+        assert!(refused.public_message().contains("/mnt/more"), "{refused}");
         // Giving the folders up is fine. Undo would bring them back, so it needs the permission.
         let mut change = ChangeCompose::new(&id);
         change.compose = Some(FILE.into());
-        change.server_folders = Some(false);
+        change.server_folders = Some(Vec::new());
         let event = done(run(&shop.cx, admin, change).await).1;
         assert_eq!(undo(&shop.cx, admin, &event).await.unwrap_err().code(), "forbidden");
         undo(&shop.cx, &shop.team.owner, &event).await.unwrap();

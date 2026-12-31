@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{Project, project_path};
+use super::file::{Project, project_path, server_folder};
 use crate::Cx;
 
 const MOST_FILES: usize = 200;
@@ -73,8 +73,9 @@ pub struct Stack {
     pub path: Option<String>,
     /// Whether the ports in the file are opened on the server. Websites do not need it.
     pub open_ports: bool,
-    /// Whether it may use folders of the server. Needs `servers.mount`.
-    pub server_folders: bool,
+    /// The folders of the server that it may use, such as `/mnt/films`, or `/mnt/films:ro` to only
+    /// read it. Needs `servers.mount`.
+    pub server_folders: Vec<String>,
     /// For each service that sets no limit itself.
     pub memory_mb: u64,
     pub timeout_seconds: u32,
@@ -90,7 +91,7 @@ impl Stack {
             web: Vec::new(),
             path: None,
             open_ports: false,
-            server_folders: false,
+            server_folders: Vec::new(),
             memory_mb,
             timeout_seconds,
         }
@@ -101,7 +102,7 @@ impl Stack {
         let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
         self.settings().check()?;
         check_files(&self.files)?;
-        check_file(self.compose.expose(), &self.web, self.server_folders, &env)
+        check_file(self.compose.expose(), &self.web, &self.server_folders, &env)
     }
 
     /// Without the sealed part.
@@ -111,7 +112,7 @@ impl Stack {
             path: self.path.clone(),
             web: self.web.clone(),
             open_ports: self.open_ports,
-            server_folders: self.server_folders,
+            server_folders: self.server_folders.clone(),
             memory_mb: self.memory_mb,
             timeout_seconds: self.timeout_seconds,
             ..Default::default()
@@ -139,7 +140,7 @@ pub struct Checked {
 pub fn check_file(
     text: &str,
     web: &[Web],
-    server_folders: bool,
+    server_folders: &[String],
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
@@ -148,15 +149,16 @@ pub fn check_file(
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
-    if !server_folders && let Some(folder) = project.server_folders().first() {
-        return Err(Error::invalid(
-            "server_folders",
-            format!(
-                "The file uses the server's folder {folder}. The owner of this install can allow \
-                 that with the setting server_folders. A volume needs no permission."
-            ),
-        ));
+    let missing = project.folders_not_in(server_folders);
+    if !missing.is_empty() {
+        let message = format!(
+            "The file uses folders of the server that nobody agreed to: {}. The owner of this \
+             install can allow them with the setting server_folders. A volume needs no permission.",
+            missing.join(", ")
+        );
+        return Err(Error::invalid("server_folders", message));
     }
+    warnings.extend(folders_warning(server_folders));
     if let Some(web) = web.iter().find(|web| !project.services.contains_key(&web.service)) {
         let message = format!("The file has no service {}.", web.service);
         return Err(Error::invalid("web", message));
@@ -178,6 +180,17 @@ pub fn check_file(
         })
         .collect();
     Ok(Checked { images, warnings })
+}
+
+/// What the owner agrees to with these folders.
+pub fn folders_warning(server_folders: &[String]) -> Option<String> {
+    (!server_folders.is_empty()).then(|| {
+        format!(
+            "Everyone who can deploy this project, push to its repository or change its env vars \
+             can use these folders of the server: {}.",
+            server_folders.join(", ")
+        )
+    })
 }
 
 fn check_files(files: &BTreeMap<String, Secret>) -> Result<()> {
@@ -217,7 +230,8 @@ pub struct StackSettings {
     pub path: Option<String>,
     pub web: Vec<Web>,
     pub open_ports: bool,
-    pub server_folders: bool,
+    /// What the owner of the install agreed to. Any other folder in the file is refused.
+    pub server_folders: Vec<String>,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
     /// Only in a service: a person stopped it.
@@ -225,9 +239,13 @@ pub struct StackSettings {
     /// Only in a service. A newer time makes all containers again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted_at: Option<i64>,
-    /// Only in a deploy: what was built for it, by service.
+    /// Only in a deploy: the images made for it, by service.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, String>,
+    /// Only in a deploy: the IDs of those that were downloaded, by service. A service whose image is
+    /// still the same keeps running.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_ids: BTreeMap<String, String>,
 }
 
 impl Default for StackSettings {
@@ -237,13 +255,14 @@ impl Default for StackSettings {
             path: None,
             web: Vec::new(),
             open_ports: false,
-            server_folders: false,
+            server_folders: Vec::new(),
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
             stopped: false,
             restarted_at: None,
             images: BTreeMap::new(),
+            image_ids: BTreeMap::new(),
         }
     }
 }
@@ -277,6 +296,10 @@ impl StackSettings {
         if self.path.as_deref().is_some_and(|path| project_path(path).is_none_or(|p| p.is_empty()))
         {
             return Err(Error::invalid("path", "The file must be inside the repo."));
+        }
+        if let Some(wrong) = self.server_folders.iter().find(|text| server_folder(text).is_none()) {
+            let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
+            return Err(Error::invalid("server_folders", message));
         }
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {

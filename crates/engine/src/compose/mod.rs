@@ -210,10 +210,12 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
         let version = Version::open(engine, &found, row)?;
-        if version.settings.server_folders && !now.server_folders {
-            return Err(Error::conflict(
-                "This version uses folders of the server, which is not allowed any more.",
-            ));
+        let missing = version.project.folders_not_in(&now.server_folders);
+        if !missing.is_empty() {
+            return Err(Error::conflict(format!(
+                "This version uses folders of the server that are not allowed any more: {}.",
+                missing.join(", ")
+            )));
         }
         let end = version.end();
         run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;

@@ -88,9 +88,19 @@ pub(super) async fn apply(
 
     // Everything that can fail comes before the first container is stopped.
     if start.contains(&true) {
-        for plan in planned.iter().filter(|plan| !version.settings.images.contains_key(&plan.name))
-        {
-            host.pull_image(&plan.spec.image).await?;
+        for plan in &planned {
+            if host.image_id(&plan.spec.image).await?.is_some() {
+                continue;
+            }
+            let service = version.project.services.get(&plan.name);
+            let from = service.filter(|service| service.build.is_none());
+            let Some(image) = from.and_then(|service| service.image.as_deref()) else {
+                return Err(Error::conflict(format!(
+                    "The image of {} is not on the server any more. Please deploy it again.",
+                    plan.name
+                )));
+            };
+            host.take_image(image, &plan.spec.image).await?;
         }
         network::ensure(&engine.cx.db, &*host, &found.service.environment_id).await?;
     }

@@ -1038,6 +1038,12 @@ impl Host for FullDisk {
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.0.remove_image(image).await
     }
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        self.0.take_image(image, name).await
+    }
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.0.image_id(name).await
+    }
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.0.remove_volume(name).await
     }
