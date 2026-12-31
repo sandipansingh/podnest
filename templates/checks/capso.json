@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-31T07:08:06.024Z",
+  "seconds": 3,
+  "reason": "an image could not be pulled: Error response from daemon: unauthorized: access to the requested resource is not authorized"
+}
