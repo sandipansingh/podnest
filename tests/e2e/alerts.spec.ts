@@ -105,3 +105,60 @@ test('site checks are switched on and off again', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(on).toBeVisible()
 })
+
+test('a place can be for one app or project only', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const headers = { Origin: podnest.url }
+  const get = async (path: string) => (await page.request.get(api + path)).json()
+  const post = async (path: string, data: unknown) => {
+    const answer = await page.request.post(api + path, { data, headers })
+    expect(answer.ok(), await answer.text()).toBe(true)
+    return answer.json()
+  }
+  const team_id = (await get('/me')).teams[0].id
+  for (const [project, apps] of [
+    ['Shop', ['storefront', 'checkout']],
+    ['Blog', ['website']],
+  ] as const) {
+    const { id } = await post('/projects', { team_id, name: project })
+    const environment_id = (await get(`/environments?project_id=${id}`)).items[0].id
+    for (const name of apps) {
+      const source = { kind: 'image', image: 'nginx:1' }
+      await post('/services', { environment_id, name, kind: 'app', source })
+    }
+  }
+
+  await page.goto(`${podnest.url}/servers/alert-places`)
+  await page.getByRole('button', { name: 'Add a place' }).click()
+  await page.getByLabel('Send them with').selectOption('webhook')
+  await page.getByLabel('Name', { exact: true }).fill('Shop chat')
+  await page.getByLabel('Address', { exact: true }).fill('https://hooks.example.com/shop')
+  await expect(page.getByRole('radio', { name: 'The whole team' })).toBeChecked()
+  await page.getByRole('radio', { name: 'Only some apps or projects' }).check()
+  // Nothing chosen must not mean everything.
+  const add = page.getByRole('button', { name: 'Add', exact: true })
+  await expect(add).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'checkout' }).check()
+  await add.click()
+
+  const place = page.getByRole('button', { name: 'Shop chat Webhook, only some apps' })
+  await expect(place).toBeVisible()
+  await page.reload()
+  const shop = page.getByRole('checkbox', { name: 'Everything in Shop' })
+  const checkout = page.getByRole('checkbox', { name: 'checkout' })
+  await expect(checkout).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'storefront' })).not.toBeChecked()
+  await shop.check()
+  await expect(checkout).toBeDisabled()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Shop chat was changed.')).toBeVisible()
+  const [saved] = (await get('/notification-targets')).items
+  expect(saved.only).toHaveLength(1)
+  expect(saved.only[0]).toMatch(/^prj_/)
+
+  await page.getByRole('radio', { name: 'The whole team' }).check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('button', { name: 'Shop chat Webhook', exact: true })).toBeVisible()
+  expect((await get('/notification-targets')).items[0].only).toEqual([])
+})

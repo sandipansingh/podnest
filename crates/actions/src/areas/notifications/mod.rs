@@ -58,9 +58,8 @@ impl CreateNotificationTarget {
         name: String,
         settings: Fields,
         events: Vec<String>,
-        only: Vec<String>,
     ) -> Self {
-        let id = new_id("ntt");
+        let (id, only) = (new_id("ntt"), Vec::new());
         Self { id, team_id, provider, name, settings, events, only, sealed_before: None }
     }
 }
@@ -186,9 +185,8 @@ impl ChangeNotificationTarget {
         name: Option<String>,
         settings: Fields,
         events: Option<Vec<String>>,
-        only: Option<Vec<String>>,
     ) -> Self {
-        Self { id, name, settings, events, only, sealed_before: None }
+        Self { id, name, settings, events, only: None, sealed_before: None }
     }
 }
 

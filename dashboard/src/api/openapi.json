@@ -3674,6 +3674,16 @@
               "null"
             ]
           },
+          "only": {
+            "description": "The IDs of apps and projects. An empty list means the whole team.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "settings": {
             "additionalProperties": {},
             "description": "Only the fields that change. The others keep their values, and `null` empties one. If one\nthat is not secret changes, such as the address, fill in the secret ones again too.",
@@ -6777,6 +6787,16 @@
           "name": {
             "type": "string"
           },
+          "only": {
+            "description": "The IDs of apps and projects. Then it hears only about these and the previews of these\napps, and nothing about servers. Leave it out for the whole team.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "provider": {
             "type": "string"
           },
@@ -7244,6 +7264,13 @@
           "name": {
             "type": "string"
           },
+          "only": {
+            "description": "The IDs of the apps and projects that it hears about. Empty means the whole team.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "provider": {
             "type": "string"
           },
@@ -7264,6 +7291,7 @@
           "provider",
           "name",
           "events",
+          "only",
           "settings"
         ],
         "type": "object"
@@ -9149,6 +9177,13 @@
                 "name": {
                   "type": "string"
                 },
+                "only": {
+                  "description": "The IDs of the apps and projects that it hears about. Empty means the whole team.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "provider": {
                   "type": "string"
                 },
@@ -9169,6 +9204,7 @@
                 "provider",
                 "name",
                 "events",
+                "only",
                 "settings"
               ],
               "type": "object"

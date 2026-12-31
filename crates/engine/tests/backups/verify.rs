@@ -5,6 +5,7 @@ use std::fs;
 use podnest_actions::areas::{
     backups::{VERIFY, VerifyBackup},
     databases::StopDatabase,
+    notifications::only,
 };
 use podnest_core::new_id;
 use podnest_db::{
@@ -35,7 +36,7 @@ impl Shop {
         let sealed = cx.secrets.seal(&settings, &format!("notification_targets:{id}")).unwrap();
         let tx = cx.db.begin_write().await.unwrap();
         notification_targets::ActiveModel {
-            id: Set(id),
+            id: Set(id.clone()),
             team_id: Set(self.team.id.clone()),
             provider: Set("webhook".into()),
             name: Set("Team chat".into()),
@@ -45,6 +46,7 @@ impl Shop {
         .insert(&*tx)
         .await
         .unwrap();
+        only::save(&tx, &id, &[self.service.clone()]).await.unwrap();
         tx.commit().await.unwrap();
     }
 

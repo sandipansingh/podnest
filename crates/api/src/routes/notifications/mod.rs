@@ -181,14 +181,9 @@ async fn create(
     Body(new): Body<NewNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(new.settings)?;
-    let action = CreateNotificationTarget::new(
-        new.team_id,
-        new.provider,
-        new.name,
-        settings,
-        new.events,
-        new.only.unwrap_or_default(),
-    );
+    let mut action =
+        CreateNotificationTarget::new(new.team_id, new.provider, new.name, settings, new.events);
+    action.only = new.only.unwrap_or_default();
     caller.change(&state, plan, action).await
 }
 
@@ -204,7 +199,8 @@ async fn change(
     Body(edit): Body<EditNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(edit.settings.unwrap_or_default())?;
-    let action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events, edit.only);
+    let mut action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events);
+    action.only = edit.only;
     caller.change(&state, plan, action).await
 }
 

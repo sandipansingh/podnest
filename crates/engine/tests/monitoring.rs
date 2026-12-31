@@ -619,6 +619,7 @@ async fn a_preview_of_an_app_counts_as_that_app() {
         .unwrap();
         services::Entity::insert(services::ActiveModel {
             id: Set("svc_pull".into()),
+            slug: Set("my-shop-7".into()),
             environment_id: Set("env_pull".into()),
             live_deploy_id: Set(None),
             ..app.into()
