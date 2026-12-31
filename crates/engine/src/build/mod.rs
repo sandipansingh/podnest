@@ -21,6 +21,7 @@ pub(crate) use output::port_of;
 
 mod buildkit;
 mod dockerfile;
+mod gate;
 pub(crate) mod output;
 mod railpack;
 mod source;

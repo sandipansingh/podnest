@@ -4,13 +4,17 @@ mod world;
 
 use std::time::{Duration, Instant};
 
-use podnest_actions::areas::{
-    deploys::{CancelDeploy, ResumeDeploys, Rollback},
-    gate::SetLoginGate,
+use podnest_actions::{
+    areas::{
+        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        gate::SetLoginGate,
+        services::{CreateService, SourceSpec},
+    },
+    set_instance_team,
 };
 use podnest_db::{
-    entities::{deploys, domains, jobs},
-    kinds::DeployState,
+    entities::{deploys, domains, jobs, settings},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
@@ -294,6 +298,37 @@ fn an_interrupted_build_runs_again() {
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "one");
         assert!(!app_id.is_empty());
         assert_eq!(deploys::Entity::find().count(world.cx.db.read()).await.unwrap(), 1);
+    });
+}
+
+#[test]
+fn only_the_first_team_deploys_from_a_private_network() {
+    run(async {
+        let world = World::new().await;
+        // This machine, as its containers see it. Nobody listens there.
+        let gateway = "{{(index .IPAM.Config 0).Gateway}}";
+        let gateway = docker(&["network", "inspect", "bridge", "-f", gateway]);
+        let mut new = CreateService::new(&world.environment, ServiceKind::App, "shop");
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(format!("http://{gateway}:1/a.git"));
+        new.source = Some(source);
+        let id = world.act(new).await.id;
+        let reason = async || {
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            world.deploy(&deploy).await.reason.unwrap()
+        };
+        assert!(reason().await.contains("could not be reached"), "{}", reason().await);
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        set_instance_team(&tx, "team_other").await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(reason().await.contains("private network"), "{}", reason().await);
     });
 }
 

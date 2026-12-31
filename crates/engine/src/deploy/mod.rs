@@ -13,9 +13,12 @@ mod switch;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, open_env},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    areas::{
+        deploys::{DeployEnv, RUNNING, open_env},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+    },
+    instance_team,
 };
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
@@ -27,6 +30,7 @@ use podnest_db::{
     },
     values::Json,
 };
+use podnest_integrations::network::Reach;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -120,7 +124,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, &row, source, env, log, stop).await?
+        build(engine, found, &row, source, env, log, stop).await?
     };
 
     let mut settings = AppSettings::read(&row.settings.0)?;
@@ -154,7 +158,7 @@ async fn steps(
 /// Makes the image of a deploy from its source code. Returns the port it says it listens on.
 async fn build(
     engine: &Engine,
-    host: &dyn Host,
+    found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
     env: &DeployEnv,
@@ -167,7 +171,10 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    // Only that team may use Git servers in the server's own network.
+    let first_team = instance_team(engine.cx.db.read()).await? == found.place.project.team_id;
+    let reach = Reach::new(first_team);
+    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
@@ -192,7 +199,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let host = engine.host(&found.service.server_id).await?;
+    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
     Ok(built.port)
 }
 

@@ -5,6 +5,7 @@ use std::path::Path;
 use podnest_actions::areas::services::SourceSpec;
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
+use podnest_integrations::network::Reach;
 
 use crate::{
     build::{Commit, fetch, is_on, newest},
@@ -31,12 +32,13 @@ pub async fn take(
 }
 
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
-/// `trusted` must be on the service's branch.
+/// `trusted` must be on the service's branch. `reach` is what the service's team may connect to.
 pub async fn get(
     source: &SourceSpec,
     commit: Option<&str>,
     trusted: bool,
     into: &Path,
+    reach: Reach,
 ) -> Result<Commit> {
     let url = address(source)?;
     let mut wanted = Commit::default();
@@ -47,7 +49,7 @@ pub async fn get(
         }
         Some(commit) => {
             // It would run with the app's secrets.
-            if !trusted && !is_on(&url, source.branch.as_deref(), commit).await? {
+            if !trusted && !is_on(&url, source.branch.as_deref(), commit, reach).await? {
                 let branch = source.branch.as_deref().unwrap_or("main");
                 return Err(Error::invalid(
                     "commit_sha",
@@ -56,9 +58,9 @@ pub async fn get(
             }
             wanted.id = commit.to_owned();
         }
-        None => wanted = newest(&url, source.branch.as_deref()).await?,
+        None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
     }
-    let got = fetch(&url, &wanted.id, into).await?;
+    let got = fetch(&url, &wanted.id, into, reach).await?;
     Ok(Commit { branch: wanted.branch, ..got })
 }
 
