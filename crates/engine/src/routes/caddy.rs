@@ -13,7 +13,7 @@ use serde_json::Value;
 use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
-    Site, Tls,
+    Cloudflare, Site, Tls,
     config::{self, WEB, config},
     targets,
 };
@@ -32,6 +32,7 @@ pub struct Caddy {
     here: String,
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
+    cloudflare: Option<Cloudflare>,
 }
 
 /// In seconds.
@@ -46,6 +47,7 @@ impl Caddy {
             docker: None,
             here: String::new(),
             web: None,
+            cloudflare: None,
         }
     }
 
@@ -76,6 +78,14 @@ impl Caddy {
         Self { web: Some(dial), ..self }
     }
 
+    /// Believes what comes from these networks about the visitors of these names. Each name must
+    /// lead to Cloudflare and nowhere else, or others can make up an address there.
+    #[must_use]
+    pub fn with_cloudflare(self, from: Vec<String>, hosts: Vec<String>) -> Self {
+        let cloudflare = (!hosts.is_empty()).then_some(Cloudflare { from, hosts });
+        Self { cloudflare, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
@@ -83,7 +93,8 @@ impl Caddy {
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         let web = self.web.as_deref().unwrap_or(WEB);
-        let (config, targets) = (config(sites, tls, web, &self.here)?, config::targets(sites));
+        let config = config(sites, tls, web, &self.here, self.cloudflare.as_ref())?;
+        let targets = config::targets(sites);
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.

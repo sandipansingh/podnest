@@ -10,7 +10,7 @@ use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
 use super::{
-    Site, SiteTarget, StaticPage, Tls,
+    Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{Targets, file_name, placeholder},
 };
 use crate::network::network_name;
@@ -19,14 +19,21 @@ use crate::network::network_name;
 /// take its place by using the same name in another network.
 pub(super) const WEB: &str = "podnest-web.podnest:3000";
 
-/// Cloudflare always writes the visitor's address here, whatever the visitor sent.
+/// Cloudflare writes the visitor's address here, whatever the visitor sent. But a program that runs
+/// at Cloudflare can write what it likes, unless it goes through the account of the name's owner.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
 /// Answers with a word that is different for every server, so that `domains` can tell whether a name
 /// leads here, also through a proxy. It is no secret: a name proves nothing about its owner with it.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
-pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result<Value> {
+pub(super) fn config(
+    sites: &[Site],
+    tls: &Tls,
+    web: &str,
+    here: &str,
+    cloudflare: Option<&Cloudflare>,
+) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
@@ -39,6 +46,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
     }
 
     routes.insert(0, leads_here(here));
+    if let (Some(cloudflare), Tls::Public { .. } | Tls::Internal) = (cloudflare, tls) {
+        routes.insert(0, believe(cloudflare));
+    }
 
     let mut servers = json!({});
     let mut config = json!({
@@ -46,12 +56,8 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": {}
     });
-    let tls = match tls {
-        Tls::TunnelAway(inside) => inside,
-        tls => tls,
-    };
     match tls {
-        Tls::Off | Tls::Tunnel { .. } | Tls::TunnelAway(_) => {
+        Tls::Off | Tls::Tunnel { .. } => {
             servers["main"] = json!({
                 "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes
             });
@@ -69,7 +75,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
         }
     }
     match tls {
-        Tls::Off | Tls::Public { email: None } | Tls::TunnelAway(_) => {}
+        Tls::Off | Tls::Public { email: None } => {}
         Tls::Tunnel { from } => {
             let main = &mut servers["main"];
             main["trusted_proxies"] = json!({ "source": "static", "ranges": [from] });
@@ -114,6 +120,22 @@ fn only_https_through(from: Ipv4Addr) -> Value {
         "remote_ip": { "ranges": [from] },
         "header": { "X-Forwarded-Proto": ["https"] }
     }]}))
+}
+
+/// Takes the visitor's address from Cloudflare. Everything after this finds it in `client_ip`.
+fn believe(cloudflare: &Cloudflare) -> Value {
+    json!({
+        "match": [{
+            "remote_ip": { "ranges": cloudflare.from },
+            "host": cloudflare.hosts,
+            // The second one names the program that made the request, if it was one.
+            "header": { VISITOR_ADDRESS: ["*"], "Cf-Worker": null }
+        }],
+        "handle": [{
+            "handler": "vars",
+            "client_ip": format!("{{http.request.header.{VISITOR_ADDRESS}}}")
+        }]
+    })
 }
 
 fn to_https(matching: Value) -> Value {
@@ -209,18 +231,14 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
         // the WebSockets of all sites.
         "stream_close_delay": "1h"
     });
-    if let Tls::Tunnel { .. } = tls {
+    if !matches!(tls, Tls::Off) {
         // Cloudflare passes on what a visitor wrote into some of these, so all are set here.
         proxy["headers"]["request"]["set"] = json!({
             VISITOR_ADDRESS: ["{http.vars.client_ip}"],
             "X-Forwarded-For": ["{http.vars.client_ip}"],
-            "X-Forwarded-Host": ["{http.request.host}"],
+            "X-Forwarded-Host": ["{http.request.hostport}"],
             "X-Forwarded-Proto": ["https"]
         });
-    }
-    if let Tls::TunnelAway(_) = tls {
-        // Caddy itself replaces the other headers about the visitor.
-        remove(&mut proxy, VISITOR_ADDRESS);
     }
     proxy
 }
@@ -397,7 +415,7 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(sites, tls, WEB, HERE_WORD)
+        super::config(sites, tls, WEB, HERE_WORD, None)
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {
@@ -459,21 +477,6 @@ mod tests {
         assert_eq!(dashboard["delete"][0], SERVICE);
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
-    }
-
-    #[test]
-    fn without_its_tunnel_nobody_is_told_an_address_that_a_visitor_wrote() {
-        let gated = Site { gate: Some("svc_1".into()), ..site("www.test", SiteTarget::Dashboard) };
-        let away = Tls::TunnelAway(Box::new(Tls::Internal));
-        let made = config(&[gated], &away).unwrap();
-        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
-        let deleted = |handler: &Value| handler["headers"]["request"]["delete"].clone();
-        assert_eq!(deleted(&handle[1]), json!([VISITOR_ADDRESS, "Authorization"]));
-        assert_eq!(
-            deleted(&handle[handle.as_array().unwrap().len() - 1]),
-            json!([VISITOR_ADDRESS, SERVICE])
-        );
-        assert_eq!(made["apps"]["tls"], config(&[], &Tls::Internal).unwrap()["apps"]["tls"]);
     }
 
     #[test]
