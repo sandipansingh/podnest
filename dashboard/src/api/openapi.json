@@ -3290,6 +3290,8 @@
       "NewTag": {
         "properties": {
           "color": {
+            "description": "Such as `#1f6feb`",
+            "example": "#1f6feb",
             "type": "string"
           },
           "name": {
@@ -4775,6 +4777,48 @@
         ],
         "type": "object"
       },
+      "Page_Tag": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "color": {
+                  "description": "Such as `#1f6feb`",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "name",
+                "color"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Team": {
         "properties": {
           "items": {
@@ -5920,6 +5964,7 @@
       "Tag": {
         "properties": {
           "color": {
+            "description": "Such as `#1f6feb`",
             "type": "string"
           },
           "id": {
@@ -5937,6 +5982,22 @@
           "team_id",
           "name",
           "color"
+        ],
+        "type": "object"
+      },
+      "TagsOfService": {
+        "properties": {
+          "tag_ids": {
+            "description": "All of them. One that is not in the list is taken away.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "tag_ids"
         ],
         "type": "object"
       },
@@ -18678,6 +18739,126 @@
         "x-podnest-permission": "databases.update"
       }
     },
+    "/services/{id}/tags": {
+      "get": {
+        "operationId": "read_service_tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Tag"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The tags of a service"
+      },
+      "put": {
+        "operationId": "set_service_tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagsOfService"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give a service these tags",
+        "x-podnest-action": "services.set_tags",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/terminal": {
       "get": {
         "operationId": "get_services_id_terminal",
@@ -20355,17 +20536,21 @@
     },
     "/tags": {
       "get": {
-        "operationId": "get_tags",
+        "operationId": "list_tags",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -20379,39 +20564,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Tag"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Tag"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: tags",
-        "x-podnest-planned": true
+        "summary": "Tags of your teams"
       },
       "post": {
-        "operationId": "post_tags",
+        "operationId": "create_tag",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -20438,26 +20600,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20504,13 +20650,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: tags",
-        "x-podnest-planned": true
+        "summary": "Create a tag",
+        "x-podnest-action": "tags.create",
+        "x-podnest-permission": "services.update"
       }
     },
     "/tags/{id}": {
       "delete": {
-        "operationId": "delete_tags_id",
+        "operationId": "delete_tag",
         "parameters": [
           {
             "in": "path",
@@ -20535,26 +20682,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20601,11 +20732,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: tags",
-        "x-podnest-planned": true
+        "summary": "Delete a tag. Its services stay",
+        "x-podnest-action": "tags.delete",
+        "x-podnest-permission": "services.update"
       },
       "get": {
-        "operationId": "get_tags_id",
+        "operationId": "read_tag",
         "parameters": [
           {
             "in": "path",
@@ -20624,15 +20756,13 @@
                   "$ref": "#/components/schemas/Tag"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: tags",
-        "x-podnest-planned": true
+        "summary": "One tag"
       },
       "patch": {
-        "operationId": "patch_tags_id",
+        "operationId": "change_tag",
         "parameters": [
           {
             "in": "path",
@@ -20667,26 +20797,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20733,8 +20847,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: tags",
-        "x-podnest-planned": true
+        "summary": "Change a tag",
+        "x-podnest-action": "tags.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/teams": {
