@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "3.3.2",
-  "checked_at": "2026-12-30T22:33:00.814Z",
-  "seconds": 1,
-  "reason": "not tested: image downloads from ghcr.io are blocked on the test machine"
+  "checked_at": "2026-12-31T09:09:42.713Z",
+  "seconds": 26
 }
