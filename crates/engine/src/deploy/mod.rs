@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name. A live site is never touched before
 //! the new version has passed its check.
 
+mod before;
 pub mod check;
 mod log;
 mod rollback;
@@ -38,6 +39,7 @@ use crate::{
     work::Handler,
 };
 
+pub use before::BeforeCommand;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -129,13 +131,18 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    until(stop, before::run(engine, &*host, found, &row, log, stop)).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     until(stop, check::check(&*host, &row)).await?;
 
-    if switch::finish(engine, &row).await? {
+    let live = switch::finish(engine, &row).await?;
+    if let Err(error) = before::remove(&*host, &row).await {
+        tracing::warn!("the command of {id} stays for now: {error}");
+    }
+    if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
@@ -327,7 +334,9 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
+    let host = engine.host(&service.server_id).await?;
+    before::remove(&*host, row).await?;
+    host.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
