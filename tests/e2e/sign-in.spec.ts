@@ -274,8 +274,8 @@ test.describe('passkeys', () => {
 })
 
 test('the account page works on a phone', async ({ page, podnest }) => {
-  await page.setViewportSize({ width: 360, height: 740 })
   await account(page, podnest)
+  await page.setViewportSize({ width: 360, height: 740 })
   await region(page, 'Two-factor codes').getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)

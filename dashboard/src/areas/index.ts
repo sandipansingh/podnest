@@ -1,4 +1,5 @@
 import type { RouteComponent } from '@tanstack/react-router'
+import type { LucideIcon } from 'lucide-react'
 
 export type Page = {
   /** Such as `/projects/$projectId`. Read the ID with `useParams({ strict: false })`. */
@@ -14,6 +15,10 @@ export type Area = Page & {
   title: string
   /** Where the link to it stands. */
   nav: 'main' | 'settings' | 'none'
+  /** Stands before its link. Every area with a link needs one. */
+  icon?: LucideIcon
+  /** The heading above its link in the settings menu. Areas with the same one stand together. */
+  group?: string
   /** The place among the links. Lower ones come first. */
   order?: number
   /** Screens below `path`. */
