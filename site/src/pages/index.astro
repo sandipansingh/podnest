@@ -1,0 +1,230 @@
+---
+import { Image } from 'astro:assets';
+import { Code } from 'astro:components';
+import Site from '../layouts/Site.astro';
+import Icon from '../components/site/Icon.astro';
+import CopyIcon from '../components/site/CopyIcon.astro';
+import Go from '../components/site/Go.astro';
+import Mark from '../components/site/Mark.astro';
+import Pod from '../components/site/Pod.astro';
+import Bay from '../components/site/Bay.astro';
+import Crowd from '../components/site/Crowd.astro';
+import { colors } from '../data/pods';
+import { BETA, RELEASED, REPO } from '../data/site';
+import { services as tested } from '../data/services';
+import { features } from '../data/features';
+import project from '../assets/shots/project.webp';
+import app from '../assets/shots/app.webp';
+import deploy from '../assets/shots/deploy.webp';
+import backups from '../assets/shots/backups.webp';
+import domains from '../assets/shots/domains.webp';
+import database from '../assets/shots/database.webp';
+import server from '../assets/shots/server.webp';
+
+const SERVICES = tested.length;
+const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bash' : `git clone ${REPO}`;
+
+
+// What stands in the cabinet, place by place. `phone` also shows on a phone.
+type Place = { pod?: string; kind?: string; free?: string; wide?: boolean; tall?: boolean; phone?: boolean };
+const places: Place[] = [
+  { pod: 'shop', wide: true, phone: true }, { pod: 'blog', phone: true }, { kind: 'screen', phone: true }, { pod: 'api', tall: true, phone: true }, { pod: 'docs' }, { pod: 'chat', wide: true },
+  { kind: 'fan' }, { pod: 'worker', phone: true }, { free: 'mail', phone: true }, { kind: 'bars', wide: true }, { pod: 'website', phone: true }, { free: 'jobs' }, { kind: 'vent' }, { kind: 'fan' }, { pod: 'photos' }, { kind: 'vent' },
+];
+
+const hosts = ['siGithub', 'siGitlab', 'siBitbucket', 'siGitea', 'siForgejo'];
+const stack = ['siNextdotjs', 'siReact', 'siVuedotjs', 'siSvelte', 'siAstro', 'siNodedotjs', 'siBun', 'siDeno', 'siPython', 'siDjango', 'siRubyonrails', 'siPhp', 'siLaravel', 'siGo', 'siRust', 'siDocker'];
+
+const tools = [
+  { name: 'a settings file', about: 'Settings that live next to your code and change with it.', file: 'podnest.toml', lang: 'toml',
+    code: `# Used for the deploys of this commit\nbuild = { method = "dockerfile", path = "Dockerfile.web" }\nstart_command = "node server.js"\n\n# Runs before the new version goes live\nbefore_live_command = "npm run migrate"\n\nport = 3000\nhealth_path = "/health"\nmemory_mb = 256`, run: 'git push' },
+  { name: 'the terminal', about: 'Deploy a folder, follow its logs, or run it on your computer.', file: 'terminal', lang: 'bash',
+    code: `# Sign in to your own server\npodnest login deploy.example.com\n\n# Deploy this folder, without Git\npodnest up\n\n# See what the app writes, as it comes\npodnest logs\n\n# Find problems with the server\npodnest doctor`, run: 'podnest up' },
+  { name: 'Terraform', about: 'Projects, apps and settings as code. OpenTofu and Pulumi too.', file: 'main.tf', lang: 'hcl',
+    code: `resource "podnest_project" "shop" {\n  team_id = var.team_id\n  name    = "Shop"\n}\n\nresource "podnest_app" "web" {\n  environment_id = podnest_project.shop.production_environment_id\n  name           = "web"\n  source = {\n    kind = "image"\n    repo = "nginx:alpine"\n  }\n}`, run: 'terraform apply' },
+  { name: 'TypeScript', about: 'A small typed client, made from the API description.', file: 'shop.ts', lang: 'ts',
+    code: `import { createPodnest, done } from "@podnest/sdk";\n\nconst podnest = createPodnest({\n  url: "https://deploy.example.com",\n  apiKey: process.env.PODNEST_API_KEY,\n});\n\nconst { data } = await podnest.POST("/projects", {\n  body: { team_id, name: "Shop" },\n});\nconst { id } = done(data);`, run: 'node shop.ts' },
+  { name: 'an AI app', about: 'Let Claude, Cursor and other AI apps work with your server.', file: 'mcp.json', lang: 'json',
+    code: `{\n  "mcpServers": {\n    "podnest": {\n      "command": "podnest",\n      "args": ["mcp", "https://deploy.example.com"],\n      "env": { "PODNEST_API_KEY": "your key for an AI" }\n    }\n  }\n}`, run: 'podnest mcp deploy.example.com' },
+];
+
+const engines = ['PostgreSQL', 'MySQL', 'MariaDB', 'MongoDB', 'Redis', 'Valkey', 'KeyDB', 'Dragonfly', 'ClickHouse', 'libSQL'];
+const copies: [string, string, boolean, string][] = [['orders', '387 MB', true, 'green'], ['customers', '1.2 GB', true, 'blue'], ['blog', '41 MB', false, 'yellow']];
+
+// Who may do what. The last column is for the visitor to try.
+const rights: [string, boolean, boolean, boolean][] = [
+  ['See projects and logs', true, true, true],
+  ['Deploy and go back', true, true, true],
+  ['Restart apps', true, true, false],
+  ['Read secret values', true, false, false],
+  ['Change domains', true, false, false],
+  ['Delete projects', true, false, false],
+];
+
+const security = [
+  ['Company login', 'SAML, OIDC and SCIM. Users come and go with your directory.'],
+  ['Passkeys and two-factor', 'Sign in with a finger or a code, and see every open session.'],
+  ['History and undo', 'Who changed what and when. Most changes can be taken back.'],
+  ['Login in front of apps', 'Put a sign-in before a staging site or an internal tool.'],
+  ['No Docker for the web part', 'The part that faces the internet cannot control your containers.'],
+];
+
+const screens = [
+  { name: 'Projects', shot: project, about: 'Every project opens as a map: what runs, what talks to what, and what needs you.' },
+  { name: 'Apps', shot: app, about: 'The live version, the ones before it, visitors, env vars and domains, without leaving the map.' },
+  { name: 'Deploys', shot: deploy, about: 'Each deploy keeps its log. Search it, filter it, or download it.' },
+  { name: 'Databases', shot: database, about: 'Connect, open or close a database to the internet, and get its certificate.' },
+  { name: 'Backups', shot: backups, about: 'A copy counts only after it was restored in a test. Broken ones say why.' },
+  { name: 'Domains', shot: domains, about: 'HTTPS renews by itself. If the DNS is wrong, you see which record to change.' },
+  { name: 'Servers', shot: server, about: 'Processor, memory and disk of every server, with alerts before it is full.' },
+];
+
+const faq = [
+  ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
+  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
+  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. The goal is that its own parts stay under 150 MB of memory together, not counting Docker.'],
+  ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
+  ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
+  ['Can I move from Dokploy or Coolify?', 'Yes. Podnest reads an export from Dokploy, or connects to Coolify, and shows you what it will bring over before it does.'],
+  ['What does an AI get to do?', 'It works with its own API key and only within the rights of that key. Risky changes, such as deleting something, wait until a person says yes.'],
+  ['How finished is it?', 'The features page lists every feature with its state: planned, experimental or stable. Everything that talks to an outside service counts as experimental until it was tried with a real account.'],
+];
+---
+<Site title="Podnest: deploy apps on your own server" description="A free, open source platform for deploying apps and databases to your own server. Push to Git, and Podnest does the rest.">
+  <section class="home" id="top">
+    <div class="wrap home-top">
+      <h1 class="fall"><span class="line" style="--n: 0">Your server.</span> <span class="line" style="--n: 1">Your apps live here.</span></h1>
+      <div class="home-side fall">
+        <p style="--n: 2">Push to Git, and Podnest builds your app, gives it HTTPS and puts it live. Free and open source, with nothing held back for a paid plan.</p>
+        <div class="actions" style="--n: 3">
+          <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Get started' : 'Follow on GitHub'}<Go /></a>
+          <a class="btn text" href="#deploy">Watch one push go live</a>
+        </div>
+        <div class="command" style="--n: 4"><span aria-hidden="true">$</span><code>{command}</code><button type="button" data-copy={command} aria-label="Copy the command"><CopyIcon /></button></div>
+        <p class="note" style="--n: 5">{RELEASED ? <a href="/docs/status/">The public beta is out.</a> : <>Nothing to install yet. The <a href="/docs/status/">public beta</a> is planned for {BETA}.</>}</p>
+      </div>
+    </div>
+    <div class="cabinet rack" data-rack>
+      {places.map(({ pod, kind, free, wide, tall, phone }, i) => {
+        const cls = { wide, tall, big: !phone, screen: kind === 'screen' };
+        const style = `--i: ${i}`;
+        if (kind === 'screen') return <Bay class={[cls]} style={style}><canvas class="dots" data-dots="Hello" aria-hidden="true"></canvas></Bay>;
+        if (free) return <Bay as="button" type="button" class={['free', cls]} style={style} color={{ mail: 'yellow', jobs: 'green' }[free]} pod={free} tag="free" data-place={free} data-free aria-label={`Put ${free} into this free place`}><span class="plus"><Icon name="plus" size={20} /></span></Bay>;
+        if (pod) return <Bay as="button" type="button" class={[cls]} style={style} pod={pod} data-place={pod} aria-label={`${pod}, live. Deploy it again`} />;
+        return <Bay class={[cls]} style={style} kind={kind} aria-hidden="true" />;
+      })}
+    </div>
+  </section>
+
+  <section class="room" id="deploy">
+    <div class="wrap">
+      <h2 class="title words" data-fall>Follow one push down to your server.</h2>
+      <ol class="way-down" data-way>
+        <li class="shaft" aria-hidden="true"><span class="lift"><Pod color="green" w={100} h={100} /></span><b data-lift>5ade1a9</b></li>
+        <li class="stop" data-lift-says="5ade1a9"><time>0 s</time><div><h3>You push</h3><p>From GitHub, GitLab, Bitbucket, Gitea, Forgejo or any Git address. A finished image works too.</p>
+          <div class="say"><span>~/shop $</span> git push origin main</div><div class="marks">{hosts.map((of) => <span><Mark of={of} size={20} /></span>)}</div></div></li>
+        <li class="stop" data-lift-says="Next.js"><time>4 s</time><div><h3>Podnest looks at the code</h3><p>It finds a Next.js app and knows how to build it. Your own Dockerfile wins if there is one. If it fits in a container, it runs.</p>
+          <div class="marks many">{stack.map((of, i) => <span class:list={{ found: i === 0 }}><Mark of={of} size={20} /></span>)}</div></div></li>
+        <li class="stop" data-lift-says="image"><time>45 s</time><div><h3>The build is done</h3><p>Each light below is one second of it. A migration can run now, and if it fails, nothing goes live.</p>
+          <div class="seconds" aria-hidden="true">{Array.from({ length: 41 }, (_, i) => <i style={`--i: ${i}`}></i>)}</div></div></li>
+        <li class="stop" data-lift-says="47"><time>49 s</time><div><h3>New and old stand side by side</h3><p>Your visitors still get deploy 46. Podnest asks deploy 47 if it is well. No answer, no switch.</p>
+          <div class="pair"><Bay color="blue" tag="46 answers visitors" /><Bay color="green" class="new" tag="47 answers our check" /></div></div></li>
+        <li class="stop" data-lift-says="live"><time>54 s</time><div><h3>Visitors move over</h3><p>Requests that are open finish on the old version. New ones land on the new one, with HTTPS.</p>
+          <div class="flow" aria-hidden="true"><b>46</b><span>{Array.from({ length: 24 }, (_, i) => <i style={`--i: ${i}`}></i>)}</span><b>47</b></div></div></li>
+        <li class="stop" data-lift-says="back"><time>Next day</time><div><h3>It was a mistake? Pull it back</h3><p>Choose an earlier version. It is live again without a new build while its image is kept, and it can bring the database back too.</p>
+          <div class="pull" role="group" aria-label="Choose the live version" data-pull>{[['47', 'Checkout'], ['46', 'Search'], ['45', 'Cart']].map(([n, what], i) => <Bay as="button" type="button" class={i ? 'shut' : ''} color={['green', 'blue', 'yellow'][i]} tag={`${n} ${what}`} aria-pressed={i === 0 ? 'true' : 'false'} />)}</div></div></li>
+      </ol>
+      <a class="more" href="/features/deploys/">More about deploys<Go /></a>
+    </div>
+  </section>
+
+  <section class="room" id="agents">
+    <div class="wrap question" data-ask="wait" data-mood="look">
+      <div>
+        <p class="kicker">Claude asks. You are the one who answers.</p>
+        <h2 class="title" aria-live="polite" data-ask-text>“Production is live. May I delete <u>staging</u>, with 3 apps and 1 database?”</h2>
+        <div class="answers"><button type="button" class="reply yes" data-yes>Yes, delete it</button><button type="button" class="reply" data-no>No, keep it</button><button type="button" class="reply yes" data-undo hidden>Take it back</button></div>
+        <p class="under">Any app that speaks <a href="/features/ai/">MCP</a> can deploy and read logs with a key of its own. What is risky waits for a person, and the history says what the AI changed. Podnest hides secret values in the logs.</p>
+      </div>
+      <div class="cabinet held" aria-hidden="true">{[['web', 'red'], ['api', 'white'], ['worker', 'blue'], ['postgres', 'yellow']].map(([name, color], i) => <Bay color={color} tag={name} style={`--i: ${i}`} />)}</div>
+    </div>
+  </section>
+
+  <section class="room" id="data">
+    <div class="wrap">
+      <h2 class="title words" data-fall>A backup counts only after it woke up.</h2>
+      <div class="rooms" data-play="9000">
+        <figure><div class="cabinet">{copies.map(([name, , , color]) => <Bay color={color} tag={name} />)}</div><figcaption><b>Your server</b>Databases live beside your apps, each with its own password and limits.</figcaption></figure>
+        <figure><div class="cabinet">{copies.map(([name, size, , color], i) => <Bay class="locked" color={color} tag={size} data-at={500 + i * 450} />)}</div><figcaption><b>Somewhere else</b>Encrypted copies go to S3 storage, SFTP or WebDAV, on your schedule.</figcaption></figure>
+        <figure><div class="cabinet">{copies.map(([, , ok, color], i) => <Bay class={ok ? 'good' : 'bad'} color={ok ? color : 'white'} asleep={!ok} tag={ok ? 'It works' : 'Broken'} data-wakes={ok ? '' : undefined} data-at={2600 + i * 900} />)}</div><figcaption><b>The test room</b>Podnest restores each copy, and tells you which one would not have helped you.</figcaption></figure>
+      </div>
+      <p class="names"><a href="/features/databases/">{engines.map((name, i) => <><span style={`--c: var(--pod-${colors[i % colors.length]})`}>{name}</span>{i < engines.length - 1 ? ', ' : '.'}</>)}</a></p>
+    </div>
+  </section>
+
+  <section class="room" id="services">
+    <div class="wrap">
+      <div class="wall-top"><h2 class="title words" data-fall>{`${SERVICES} services, each started in a test.`}</h2>
+        <label class="wall-find"><span class="sr">Find a service</span><Icon name="search" /><input type="search" placeholder="Try cms, chat or n8n" data-wall-find /></label></div>
+    </div>
+    <div class="wall" data-wall>{tested.map(({ slug, name, kind }) => <a href={`/templates/${slug}/`} data-k={kind}>{name}</a>)}</div>
+    <div class="wrap wall-end"><p><span data-wall-says>Every one of them can move into your server.</span> Based on the lists of Dokploy and Coolify, with credit.</p><a class="more" href="/templates/">Browse them by kind<Go /></a></div>
+  </section>
+
+  <section class="room" id="code">
+    <div class="wrap" data-tabs>
+      <h2 class="title said">Say it with <span role="tablist" aria-label="Tools">{tools.map((tool, i) => <><span class="keep"><button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{tool.name}</button>{i < tools.length - 2 ? ',' : i === tools.length - 1 ? '.' : ''}</span>{i === tools.length - 2 ? ' or ' : ' '}</>)}</span> The dashboard has no secret doors.</h2>
+      {tools.map((tool, i) => (
+        <div class="sheet" role="tabpanel" id={`tool-panel-${i}`} aria-labelledby={`tool-${i}`} hidden={i !== 0}>
+          <div><p>{tool.about}</p><p class="sheet-run"><span>then</span><code>{tool.run}</code></p></div>
+          <figure><figcaption>{tool.file}</figcaption><Code code={tool.code} lang={tool.lang as any} theme="github-dark-default" /></figure>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="room" id="security">
+    <div class="wrap">
+      <h2 class="title words" data-fall>A role opens only the doors it needs.</h2>
+      <div class="cut">
+        <table data-role>
+          <thead><tr><th scope="col"><span class="sr">Right</span></th><th scope="col">Admin</th><th scope="col">Member</th><th scope="col">Yours</th></tr></thead>
+          <tbody>{rights.map(([name, admin, member, own]) => <tr><th scope="row">{name}</th>{[admin, member].map((may, i) => <td><Bay class={may ? '' : 'shut'} color={['blue', 'yellow'][i]} /><span class="sr">{may ? 'Yes' : 'No'}</span></td>)}<td><Bay as="button" type="button" class={own ? '' : 'shut'} color="green" aria-pressed={own ? 'true' : 'false'} aria-label={name} /></td></tr>)}</tbody>
+        </table>
+        <div>
+          <p class="cut-says">Open and close the doors under “Yours”. <span data-role-says>This role has 2 of 6 rights.</span> Give it for the whole team, or for one project only.</p>
+          <dl>{security.map(([name, about]) => <div><dt>{name}</dt><dd>{about}</dd></div>)}</dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="room" id="dashboard">
+    <div class="wrap reel-top"><h2 class="title words" data-fall>Look around inside.</h2><div><button type="button" aria-label="Earlier page" data-reel="-1"><Go back /></button><button type="button" aria-label="Next page" data-reel="1"><Go /></button></div></div>
+    <div class="reel" role="region" aria-label="Pages of the dashboard, with sample data" tabindex="0">
+      {screens.map((screen) => <figure><Image src={screen.shot} alt={`The page ${screen.name} of the dashboard`} widths={[720, 1440]} sizes="(max-width: 1200px) 84vw, 980px" /><figcaption><b>{screen.name}</b>{screen.about}</figcaption></figure>)}
+    </div>
+  </section>
+
+  <section class="room" id="platform">
+    <div class="wrap">
+      <p class="tally">Everything costs <b>$0</b>. We get <b>0 bytes</b> of data about your install. Podnest itself aims to stay under <b>150 MB</b> of memory, not counting Docker. There is <b>one edition</b>, and this is what is in it:</p>
+      <ul class="index">{features.map(({ slug, name, lead }, i) => <li><a href={`/features/${slug}/`}><b>{name}</b><span>{lead}</span><Go /><Pod color={colors[i % colors.length]} w={100} h={78} /></a></li>)}</ul>
+      <p class="under">Each page says how far its parts are: planned, experimental or stable. You can also <a href="/compare/">compare Podnest</a> with the others, or bring your projects over from Dokploy or Coolify.</p>
+    </div>
+  </section>
+
+  <section class="room" id="faq">
+    <div class="wrap"><h2 class="title words" data-fall>Plain answers.</h2>
+      <dl class="answers-list">{faq.map(([question, answer]) => <div><dt>{question}</dt><dd>{answer}</dd></div>)}</dl></div>
+  </section>
+
+  <section class="last" data-mood="look" data-cheer>
+    <div class="wrap last-in">
+      <h2 class="title words" data-fall>There is a free place for your app.</h2>
+      <div><p>{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
+      <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
+    </div>
+    <Crowd of="Podnest" count={11} />
+  </section>
+</Site>

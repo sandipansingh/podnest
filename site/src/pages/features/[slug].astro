@@ -1,0 +1,44 @@
+---
+import { Image } from 'astro:assets';
+import Site from '../../layouts/Site.astro';
+import PageTop from '../../components/site/PageTop.astro';
+import Head from '../../components/site/Head.astro';
+import Icon from '../../components/site/Icon.astro';
+import Go from '../../components/site/Go.astro';
+import Cta from '../../components/site/Cta.astro';
+import { features } from '../../data/features';
+import stages from '../../data/features.json';
+
+export const getStaticPaths = () => features.map((feature) => ({ params: { slug: feature.slug }, props: { feature } }));
+const { feature } = Astro.props;
+const known = stages.flatMap((stage) => stage.features);
+const states = feature.state.map((name) => {
+  const found = known.find((one) => one.name === name);
+  if (!found) throw new Error(`features.json has no "${name}" (used by the page ${feature.slug})`);
+  return found;
+});
+const words: Record<string, string> = { planned: 'Planned', experimental: 'Experimental', stable: 'Stable' };
+const others = features.filter((other) => other !== feature);
+---
+<Site title={`${feature.name} in Podnest`} description={feature.lead}>
+  <PageTop label={feature.name} title={feature.title}>{feature.lead}
+    <Fragment slot="after"><div class="actions"><a class="btn solid" href="/docs/">Read the docs<Go /></a><a class="btn line" href="/features/">All features</a></div></Fragment>
+  </PageTop>
+  <section class="berth up" style="--d: 320ms"><figure><Image src={feature.shot} alt={feature.shows} widths={[720, 1440]} sizes="(max-width: 1264px) 100vw, 1160px" loading="eager" /></figure></section>
+  <section class="part"><div class="wrap">
+    <Head title="In short">What this part does for you, without the small print.</Head>
+    <ul class="facts" data-in>{feature.cards.map(([icon, name, about]) => <li><Icon name={icon} size={22} /><h3>{name}</h3><p>{about}</p></li>)}</ul>
+  </div></section>
+  <section class="part"><div class="wrap">
+    <Head title="Step by step">From the first click to the end.</Head>
+    <ol class="stairs" style={`--of: ${feature.steps.length}`} data-in>{feature.steps.map(([name, about], i) => <li style={`--i: ${i}`}><h3>{name}</h3><p>{about}</p></li>)}</ol>
+  </div></section>
+  <section class="part"><div class="wrap two top-align">
+    <Head title="How far it is">Experimental means that it passes its automatic test, but was not tried with a real account yet. <a class="link" href="/docs/status/">What the words mean</a></Head>
+    <ul class="states" data-in>{states.map((state) => <li>{state.name}<span class={`badge ${{ stable: 'ok', experimental: 'wait', planned: '' }[state.status]}`}>{words[state.status]}</span></li>)}</ul>
+  </div></section>
+  <section class="part"><div class="wrap"><Head title="The other parts">They all work together, and none costs extra.</Head>
+    <ul class="also" data-in>{others.map((other) => <li><a href={`/features/${other.slug}/`}><Icon name={other.icon} size={18} />{other.name}<Go class="end" /></a></li>)}</ul>
+  </div></section>
+  <Cta />
+</Site>

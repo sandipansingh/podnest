@@ -1,0 +1,14 @@
+---
+import Site from '../layouts/Site.astro';
+import PageTop from '../components/site/PageTop.astro';
+import { REPO } from '../data/site';
+---
+<Site title="Privacy" description="What this website and Podnest itself do with your data: as little as possible.">
+  <PageTop label="Privacy" title="Privacy">Short, because there is little to say.</PageTop>
+  <section class="part tight"><div class="wrap prose">
+    <h2>This website</h2><p>It has no accounts, no forms, no ads and no tools that count or follow visitors. It sets no cookies for that. Fonts and pictures come from the website itself. The company that delivers the pages sees your address on the internet, as with every website, and may keep it for a short time to protect the site.</p>
+    <h2>Podnest on your server</h2><p>Podnest sends us nothing about your install, your apps or your visitors. It talks to outside services only when you connect them, or when it needs them for the work you asked for, such as downloading an image or getting a certificate.</p>
+    <h2>GitHub</h2><p>The code, issues and private security reports are on GitHub, which has its own privacy rules.</p>
+    <h2>Questions</h2><p>Ask in an <a class="link" href={`${REPO}/issues`}>issue on GitHub</a>.</p>
+  </div></section>
+</Site>

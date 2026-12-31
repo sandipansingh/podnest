@@ -1,0 +1,32 @@
+---
+import { Code } from 'astro:components';
+import Site from '../../layouts/Site.astro';
+import ServiceCard from '../../components/site/ServiceCard.astro';
+import Go from '../../components/site/Go.astro';
+import Mark from '../../components/site/Mark.astro';
+import Crowd from '../../components/site/Crowd.astro';
+import Cta from '../../components/site/Cta.astro';
+import { services } from '../../data/services';
+
+export const getStaticPaths = () => services.map((service) => ({ params: { slug: service.slug }, props: { service } }));
+const { service } = Astro.props;
+const related = services.filter((other) => other !== service && other.kind === service.kind).slice(0, 6);
+---
+<Site title={`${service.name} on your own server`} description={(service.about || `Install ${service.name} on your own server with Podnest.`).slice(0, 180)}>
+  <section class="top one"><Crowd of={service.name} count={5} /><div class="wrap">
+    <a class="back up" href="/templates/"><Go back />All services</a>
+    <div class="one-top up" style="--d: 80ms"><span class="tile big">{service.mark ? <Mark of={service.mark} size={28} /> : <b>{service.name[0].toUpperCase()}</b>}</span><div><h1>{service.name}</h1><p>{service.about}</p>
+      <p class="tags"><code>{service.version}</code>{service.tags.map((tag) => <span>{tag}</span>)}</p>
+      {service.docs && <p><a class="link" href={service.docs} rel="noopener">Website of {service.name}</a></p>}</div></div>
+  </div></section>
+  <section class="part tight"><div class="wrap one-in">
+    <h2>Install it with Podnest</h2>
+    <ol class="way small"><li><span class="num">1</span><div><p>Open a project and choose <b>One-click service</b>.</p></div></li><li><span class="num">2</span><div><p>Search for <b>{service.name}</b> and check its address and settings.</p></div></li><li><span class="num">3</span><div><p>Press <b>Install</b>. Podnest makes the passwords and shows them once.</p></div></li></ol>
+    <h2>What runs</h2>
+    <p>This Docker Compose file, version {service.version}. It started and answered in our test.</p>
+    <div class="compose"><div class="panel-top mono"><span class="bright">compose.yaml</span></div><Code code={service.compose.trimEnd()} lang="yaml" theme="github-dark-default" /></div>
+    <p class="credit">Based on the template in the collection of {service.from}, under the {service.license.replace('-', ' ')} license, and changed by us. {service.name} belongs to its makers, who have nothing to do with Podnest.</p>
+    {related.length > 0 && <><h2>More like this</h2><ul class="services">{related.map((other) => <li><ServiceCard service={other} level={3} /></li>)}</ul></>}
+  </div></section>
+  <Cta />
+</Site>

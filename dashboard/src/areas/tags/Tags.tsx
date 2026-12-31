@@ -1,104 +1,122 @@
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { allows } from '../../api/access'
 import { api } from '../../api/client'
 import type { MyTeam, Tag } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Button, Field, Load, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { focus } from '../../ui/fields'
+import { focus, Select } from '../../ui/fields'
+import { Table, Tools } from '../../ui/Table'
 import { useRefresh } from '../projects/data'
-import { List, Section } from '../teams/parts'
+import { FormWindow, IconButton } from '../teams/parts'
 import { Name, useTags } from './data'
 
-export default function Tags() {
-  const me = api.useQuery('get', '/me')
-  return (
-    <Screen title="Tags">
-      <p className="text-muted">Words to sort your apps by. Give them to an app on its settings.</p>
-      <Load query={me}>
-        {({ teams }) => {
-          const names = [...new Map(teams.map(({ id, name }) => [id, name]))]
-          return names.map(([id, name]) => (
-            <Team key={id} id={id} title={names.length > 1 ? name : 'Your tags'} roles={teams} />
-          ))
-        }}
-      </Load>
-    </Screen>
-  )
-}
+const EDIT = 'services.update'
 
-function Team({ id, title, roles }: { id: string; title: string; roles: MyTeam[] }) {
+type Team = { id: string; name: string }
+
+export default function Tags() {
+  const roles = api.useQuery('get', '/me').data?.teams ?? []
   const tags = useTags()
-  const refresh = useRefresh()
   const [adding, setAdding] = useState(false)
-  const mayEdit = allows(roles, 'services.update', { team_id: id })
-  const create = api.useMutation('post', '/tags', {
-    onSuccess: async (answer, { body }) => {
-      offerUndo(`The tag ${body.name} was created.`, answer)
-      await refresh()
-      setAdding(false)
-    },
-  })
+  const [text, find] = useState('')
+  // Somebody can have several roles in one team.
+  const names = new Map(roles.map(({ id, name }) => [id, name]))
+  const teams = [...names]
+    .map(([id, name]) => ({ id, name }))
+    .filter(({ id }) => allows(roles, EDIT, { team_id: id }))
+  const matches = (tag: Tag) => tag.name.toLowerCase().includes(text.trim().toLowerCase())
   return (
-    <Section
-      title={title}
+    <Screen
+      title="Tags"
+      about="Words to sort your apps by. Give them to an app on its settings."
       actions={
-        mayEdit &&
-        !adding && (
-          <Button look="plain" onClick={() => setAdding(true)}>
+        teams.length > 0 && (
+          <Button onClick={() => setAdding(true)}>
+            <Plus size={16} />
             New tag
           </Button>
         )
       }
     >
-      {adding && (
-        <TagForm
-          action="Create tag"
-          pending={create.isPending}
-          error={create.error}
-          send={(tag) => create.mutate({ body: { team_id: id, ...tag } })}
-          close={() => {
-            create.reset()
-            setAdding(false)
-          }}
-        />
-      )}
+      {adding && <NewTag teams={teams} close={() => setAdding(false)} />}
       <Load query={tags}>
-        {(all) => {
-          const items = all.filter((tag) => tag.team_id === id)
-          if (items.length === 0) return <Empty>There are no tags yet.</Empty>
-          return (
-            <List>
-              {items.map((tag) => (
-                <li key={tag.id} className="px-4 py-3">
-                  <Row tag={tag} mayEdit={mayEdit} />
-                </li>
-              ))}
-            </List>
-          )
-        }}
+        {(all) => (
+          <>
+            {all.length > 1 && <Tools label="Find a tag" text={text} find={find} />}
+            <Table
+              label="Tags"
+              rows={all.filter(matches).toSorted((a, b) => a.name.localeCompare(b.name))}
+              id={(tag) => tag.id}
+              empty={text ? 'No tag has this name.' : 'There are no tags yet.'}
+              columns={[
+                { title: 'Tag', cell: (tag) => <Name tag={tag} /> },
+                ...(names.size > 1
+                  ? [
+                      {
+                        title: 'Team',
+                        cell: (tag: Tag) => (
+                          <span className="text-muted wrap-anywhere">{names.get(tag.team_id)}</span>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+              actions={(tag) => <Actions tag={tag} roles={roles} />}
+            />
+          </>
+        )}
       </Load>
-    </Section>
+    </Screen>
   )
 }
 
-type TagFormProps = {
-  tag?: Tag
+function NewTag({ teams, close }: { teams: Team[]; close: () => void }) {
+  const refresh = useRefresh()
+  const create = api.useMutation('post', '/tags', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(`The tag ${body.name} was created.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  return (
+    <TagWindow
+      title="New tag"
+      action="Create tag"
+      teams={teams}
+      pending={create.isPending}
+      error={create.error}
+      send={(tag, team_id) => create.mutate({ body: { team_id: team_id ?? teams[0]!.id, ...tag } })}
+      close={close}
+    />
+  )
+}
+
+type TagWindowProps = {
+  title: string
   action: string
+  tag?: Tag
+  /** Where a new one can go. */
+  teams?: Team[]
   pending: boolean
   error: unknown
-  send: (tag: { name: string; color: string }) => void
+  send: (tag: { name: string; color: string }, team_id?: string) => void
   close: () => void
 }
 
-function TagForm({ tag, action, pending, error, send, close }: TagFormProps) {
+function TagWindow({ tag, teams = [], send, ...props }: TagWindowProps) {
+  const { error } = props
   return (
-    <form
-      className="flex max-w-sm flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        send({ name: String(form.get('name')), color: String(form.get('color')) })
-      }}
+    <FormWindow
+      {...props}
+      fields={['name', 'color', ...(teams.length > 1 ? ['team_id'] : [])]}
+      send={(form) =>
+        send(
+          { name: String(form.get('name')), color: String(form.get('color')) },
+          form.has('team_id') ? String(form.get('team_id')) : undefined,
+        )
+      }
     >
       <Field ref={focus} label="Name" name="name" required defaultValue={tag?.name} error={error} />
       <Field
@@ -108,21 +126,21 @@ function TagForm({ tag, action, pending, error, send, close }: TagFormProps) {
         defaultValue={tag?.color ?? '#808080'}
         error={error}
       />
-      <Problem error={error} fields={['name', 'color']} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={pending}>
-          {action}
-        </Button>
-        <Button look="plain" onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+      {teams.length > 1 && (
+        <Select label="Team" name="team_id" error={error}>
+          {teams.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </Select>
+      )}
+    </FormWindow>
   )
 }
 
-function Row({ tag, mayEdit }: { tag: Tag; mayEdit: boolean }) {
-  const [open, setOpen] = useState<'edit' | 'delete'>()
+function Actions({ tag, roles }: { tag: Tag; roles: MyTeam[] }) {
+  const [open, setOpen] = useState<'change' | 'delete'>()
   const refresh = useRefresh()
   const params = { path: { id: tag.id } }
   const done = (text: string) => async (answer: unknown) => {
@@ -139,30 +157,21 @@ function Row({ tag, mayEdit }: { tag: Tag; mayEdit: boolean }) {
     remove.reset()
     setOpen(undefined)
   }
-  if (open === 'edit') {
-    return (
-      <TagForm
-        tag={tag}
-        action="Save"
-        pending={change.isPending}
-        error={change.error}
-        send={(body) => change.mutate({ params, body })}
-        close={close}
-      />
-    )
-  }
+  if (!allows(roles, EDIT, { team_id: tag.team_id })) return null
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Name tag={tag} />
-      {mayEdit && (
-        <div className="flex gap-2">
-          <Button look="plain" aria-label={`Change ${tag.name}`} onClick={() => setOpen('edit')}>
-            Change
-          </Button>
-          <Button look="plain" aria-label={`Delete ${tag.name}`} onClick={() => setOpen('delete')}>
-            Delete
-          </Button>
-        </div>
+    <>
+      <IconButton icon={Pencil} label={`Change ${tag.name}`} onClick={() => setOpen('change')} />
+      <IconButton icon={Trash2} label={`Delete ${tag.name}`} onClick={() => setOpen('delete')} />
+      {open === 'change' && (
+        <TagWindow
+          title={`Change the tag ${tag.name}`}
+          action="Save tag"
+          tag={tag}
+          pending={change.isPending}
+          error={change.error}
+          send={(body) => change.mutate({ params, body })}
+          close={close}
+        />
       )}
       {open === 'delete' && (
         <Confirm
@@ -176,6 +185,6 @@ function Row({ tag, mayEdit }: { tag: Tag; mayEdit: boolean }) {
           <p>It is taken off all apps. The apps stay.</p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }

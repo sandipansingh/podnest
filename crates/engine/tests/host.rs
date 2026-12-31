@@ -33,6 +33,7 @@ use podnest_engine::{
     network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
     start::{self, Look},
 };
+use podnest_integrations::registries::Login;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -418,7 +419,9 @@ async fn state_tells_how_a_container_ended() {
     let mut spec = env.spec("greedy", "x=aaaaaaaa; while true; do x=$x$x; done");
     spec.memory_mb = 16;
     let greedy = host.start(&spec).await.unwrap();
-    assert!(stopped(&host, &greedy).await.out_of_memory);
+    let state = stopped(&host, &greedy).await;
+    // Docker 28 forgets `out_of_memory` in about 4 of 10 cases. The exit code is always there.
+    assert!(state.perhaps_out_of_memory(), "{state:?}");
 
     let running = host.start(&env.spec("ok", "sleep 300")).await.unwrap();
     let state = host.state(&running).await.unwrap().unwrap();
@@ -932,7 +935,7 @@ async fn images_of_apps_are_never_given_out() {
         host.pull_image(&format!("index.docker.io/{app}")).await,
         host.pull_image(&id).await,
         host.pull_image(short).await,
-        host.take_image(&id, "podnest-app/svc_1:dep_1").await.map(drop),
+        host.take_image(&id, None, "podnest-app/svc_1:dep_1").await.map(drop),
     ];
     docker(&["rmi", &app]);
     for (at, result) in results.into_iter().enumerate() {
@@ -948,13 +951,13 @@ async fn taking_an_image_leaves_no_second_name() {
     let image = "hello-world:latest";
     try_docker(&["rmi", "-f", image]).ok();
     let own = format!("podnest-app/{}:dep_1", new_id("svc"));
-    host.take_image(image, &own).await.unwrap();
+    host.take_image(image, None, &own).await.unwrap();
     assert!(try_docker(&["image", "inspect", image]).is_err(), "it would stay for ever");
     inspect(&own, "{{.Id}}");
 
     // One that was there before belongs to somebody else.
     docker(&["tag", &own, image]);
-    host.take_image(image, &own).await.unwrap();
+    host.take_image(image, None, &own).await.unwrap();
     inspect(image, "{{.Id}}");
     docker(&["rmi", &own, image]);
 }
@@ -1295,8 +1298,13 @@ impl Host for FullDisk {
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.0.remove_image(image).await
     }
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
-        self.0.take_image(image, name).await
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        self.0.take_image(image, login, name).await
     }
     async fn image_id(&self, name: &str) -> Result<Option<String>> {
         self.0.image_id(name).await
