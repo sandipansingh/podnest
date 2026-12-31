@@ -51,8 +51,8 @@ saved and deleted with `?path=`.
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
-| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
