@@ -1,0 +1,67 @@
+import { expect, test } from 'vitest'
+import type { Deploy } from '../../api/schema'
+import { ago, isRunning, lasted, statusOf, stepsOf, summaryOf } from './words'
+
+const deploy = (change: Partial<Deploy> = {}): Deploy => ({
+  id: 'dep_1',
+  service_id: 'svc_1',
+  number: 1,
+  state: 'ready',
+  live: false,
+  trigger: 'push',
+  created_at: 1_000,
+  ...change,
+})
+
+test('only the deploy that visitors see is called live', () => {
+  expect(statusOf(deploy({ live: true }))).toEqual({ word: 'Live', look: 'live' })
+  expect(statusOf(deploy())).toEqual({ word: 'Ready', look: 'asleep' })
+  expect(statusOf(deploy({ state: 'failed' }))).toEqual({ word: 'Failed', look: 'failed' })
+  expect(statusOf(deploy({ state: 'canceled' })).word).toBe('Stopped')
+})
+
+test('a deploy runs until it is ready, failed or stopped', () => {
+  const running = (['queued', 'building', 'starting', 'checking'] as const).map((state) =>
+    isRunning(deploy({ state })),
+  )
+  expect(running).toEqual([true, true, true, true])
+  expect(isRunning(deploy({ state: 'failed' }))).toBe(false)
+  expect(isRunning(deploy({ state: 'canceled' }))).toBe(false)
+  expect(isRunning(deploy())).toBe(false)
+})
+
+test('the steps show what is done, what runs and what is still to come', () => {
+  const places = (change: Partial<Deploy>) => stepsOf(deploy(change))?.map((step) => step.place)
+  expect(places({ state: 'queued' })).toEqual(['now', 'next', 'next', 'next', 'next'])
+  expect(places({ state: 'starting' })).toEqual(['done', 'done', 'now', 'next', 'next'])
+  expect(places({ state: 'ready' })).toEqual(['done', 'done', 'done', 'done', 'done'])
+})
+
+test('no step is guessed for a deploy that failed or was stopped', () => {
+  expect(stepsOf(deploy({ state: 'failed' }))).toBeUndefined()
+  expect(stepsOf(deploy({ state: 'canceled' }))).toBeUndefined()
+})
+
+test('the summary is the first line of the commit, or how the deploy began', () => {
+  expect(summaryOf(deploy({ commit_message: '\nFix cart\n\nLong text' }))).toBe('Fix cart')
+  expect(summaryOf(deploy({ commit_message: '' }))).toBe('Started by a push')
+  expect(summaryOf(deploy({ trigger: 'manual' }))).toBe('Started by a person')
+})
+
+test('how long a deploy took counts from its start, not from waiting', () => {
+  const times = { created_at: 0, started_at: 10_000 }
+  expect(lasted(deploy({ ...times, ready_at: 52_400 }), 0)).toBe('42 s')
+  expect(lasted(deploy({ ...times, state: 'building' }), 135_000)).toBe('2 min 5 s')
+  expect(lasted(deploy({ ...times, state: 'building' }), 5_000)).toBe('0 s')
+  expect(lasted(deploy({ ...times, state: 'failed' }), 99_000)).toBeUndefined()
+  expect(lasted(deploy({ state: 'queued' }), 99_000)).toBeUndefined()
+})
+
+test('times are told in plain words', () => {
+  const minute = 60_000
+  expect(ago(0, 20_000)).toBe('just now')
+  expect(ago(5_000, 0)).toBe('just now')
+  expect(ago(0, 4 * minute)).toBe('4 minutes ago')
+  expect(ago(0, 60 * minute)).toBe('1 hour ago')
+  expect(ago(0, 50 * 60 * minute)).toBe('2 days ago')
+})

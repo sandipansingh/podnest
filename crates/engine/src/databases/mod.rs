@@ -4,6 +4,8 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
+mod jobs;
+pub mod tunnel;
 mod volume;
 
 use std::{
@@ -14,7 +16,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use podnest_actions::areas::databases::{Settings, password_place};
+use podnest_actions::areas::databases::{self as area, Settings, password_place};
 use podnest_core::{ContainerSpec, Error, OrInternal, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
@@ -28,7 +30,10 @@ use podnest_integrations::{
     databases::{DatabaseEngine, DbSpec},
 };
 use sha2::{Digest, Sha256};
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, sleep},
+};
 
 use crate::host::{ContainerState, Host};
 
@@ -144,8 +149,7 @@ impl Databases {
     ///
     /// Returns when the database answers. The error is written for the person who owns it.
     pub async fn apply(&self, service_id: &str) -> Result<()> {
-        let lock = lock_of(service_id);
-        let _only_one = lock.lock().await;
+        let _only_one = hold(service_id).await;
         let mut rows = self.rows(service_id).await?;
         let state = self.host.state(&rows.service.slug).await?;
         if let Some(state) = &state
@@ -243,24 +247,14 @@ impl Databases {
     }
 
     fn open_rows(&self, rows: &Rows) -> Result<OpenDatabase> {
-        let Rows { service, database, volume, settings } = rows;
+        let Rows { service, database, volume, settings: _ } = rows;
         let engine = podnest_integrations::open::<dyn DatabaseEngine>(
             &database.engine,
             ProviderSettings::new(),
         )?;
         let place = password_place(&database.id);
-        let spec = DbSpec {
-            name: service.slug.clone(),
-            environment_id: service.environment_id.clone(),
-            version: database.version.clone(),
-            username: database.username.clone().unwrap_or_default(),
-            password: self.unseal(database.password_sealed.as_ref(), &place)?,
-            database: database.database_name.clone().unwrap_or_default(),
-            volume: volume.id.clone(),
-            memory_mb: settings.limits.memory_mb,
-            cpu_milli: settings.limits.cpu_milli,
-            tls: None,
-        };
+        let password = self.unseal(database.password_sealed.as_ref(), &place)?;
+        let spec = area::spec(service, database, &volume.id, password)?;
         Ok(OpenDatabase { engine, spec })
     }
 
@@ -422,6 +416,13 @@ fn without(text: &str, secrets: &[&Secret]) -> String {
                 .replace(&secret.expose().replace('\'', "''"), "***")
         },
     )
+}
+
+/// Waits until nobody else works on this database, and keeps `apply` and `repair` away from it until
+/// the guard is dropped. For work that may restart the container, such as a restore. Do not call
+/// `apply` for the same database meanwhile: it would wait forever.
+pub async fn hold(service_id: &str) -> OwnedMutexGuard<()> {
+    lock_of(service_id).lock_owned().await
 }
 
 /// Two changes to one database never overlap, no matter who asks for them.
