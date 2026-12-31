@@ -23,7 +23,7 @@ use super::{
     client::{Install, Row},
     env,
 };
-use crate::routes::imports::dokploy::without_login;
+use crate::routes::imports::{BUILT_BY_RAILPACK, dokploy::without_login};
 
 /// One long text could otherwise be copied into hundreds of services or domains.
 const LONGEST_ADDRESS: usize = 2_000;
@@ -229,7 +229,10 @@ fn app_settings(
             found.insert("build".to_owned(), json!({ "method": "static", "dir": folder }));
         }
         _ => {
-            let method = if kind == "railpack" { "railpack" } else { "nixpacks" };
+            let method = if kind == "nixpacks" { "nixpacks" } else { "railpack" };
+            if !matches!(kind, "nixpacks" | "railpack") {
+                notes.push(BUILT_BY_RAILPACK.into());
+            }
             found.insert("build".to_owned(), json!({ "method": method }));
             for (field, end) in [("install_command", "INSTALL_CMD"), ("build_command", "BUILD_CMD")]
             {

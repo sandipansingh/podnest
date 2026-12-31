@@ -253,6 +253,19 @@ fn an_app_is_built_the_same_way_as_before() {
         assert_eq!(app_of(&found).1["build"], json!({ "method": here }));
         assert!(!noted(&found, "Railpack"));
     }
+    let found = one(json!({ "buildType": "newer-secret" }));
+    assert_eq!(app_of(&found).1["build"], json!({ "method": "railpack" }));
+    assert!(noted(&found, "Here Railpack builds it") && !noted(&found, "newer-secret"));
+}
+
+#[test]
+fn another_version_of_the_heroku_builder_is_named() {
+    for (version, told) in [(json!("24"), true), (json!("26"), false), (Value::Null, false)] {
+        let found = one(json!({ "buildType": "heroku_buildpacks", "herokuVersion": version }));
+        assert_eq!(noted(&found, "Heroku's builder"), told, "{version}");
+    }
+    let found = one(json!({ "buildType": "nixpacks", "herokuVersion": "24" }));
+    assert!(!noted(&found, "Heroku"));
 }
 
 /// Such a rule can be a password. Without it, everyone could open the site.

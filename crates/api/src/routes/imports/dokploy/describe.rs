@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::env::{Env, Room};
+use crate::routes::imports::BUILT_BY_RAILPACK;
 
 /// The file changes with every version of Dokploy, so nothing in it has to be there.
 #[derive(Default, Deserialize)]
@@ -464,9 +465,22 @@ fn build(row: &Row, source: Option<&mut SourceSpec>, notes: &mut Vec<String>) ->
             Some(json!({ "method": "static", "dir": folder }))
         }
         "railpack" => Some(json!({ "method": "railpack" })),
-        "heroku_buildpacks" => Some(json!({ "method": "heroku" })),
+        "heroku_buildpacks" => {
+            if row.text("herokuVersion").is_some_and(|version| version != "26") {
+                notes.push(
+                    "It was built with another version of Heroku's builder. Podnest uses version \
+                     26."
+                    .into(),
+                );
+            }
+            Some(json!({ "method": "heroku" }))
+        }
         "paketo_buildpacks" => Some(json!({ "method": "paketo" })),
-        _ => Some(json!({ "method": "nixpacks" })),
+        "nixpacks" => Some(json!({ "method": "nixpacks" })),
+        _ => {
+            notes.push(BUILT_BY_RAILPACK.into());
+            Some(json!({ "method": "railpack" }))
+        }
     }
 }
 

@@ -168,6 +168,14 @@ fn builds_become_what_podnest_has() {
     assert!(noted(&service, "several ports") && !noted(&service, "Railpack"));
 
     let service = app_with(json!({
+        "build_pack": "newer-secret", "ports_exposes": "80",
+        "envs": [{ "key": "NIXPACKS_NODE_VERSION", "value": "22" }],
+    }));
+    assert_eq!(settings_of(&service)["build"], json!({ "method": "railpack" }));
+    assert!(names(&service).is_empty());
+    assert!(noted(&service, "Here Railpack builds it") && !noted(&service, "newer-secret"));
+
+    let service = app_with(json!({
         "build_pack": "railpack", "install_command": "npm ci",
         "envs": [{ "key": "NIXPACKS_NODE_VERSION", "value": "22" }],
     }));
