@@ -63,6 +63,9 @@ impl RunImport {
         if services().any(|service| matches!(service.what, What::Database { .. })) {
             needs.push("databases.create");
         }
+        if services().any(|service| !service.domains.is_empty()) {
+            needs.push("domains.create");
+        }
         let vars = projects.iter().any(|project| !project.env.is_empty())
             || environments().any(|environment| !environment.env.is_empty())
             || services().any(|service| !service.env.is_empty());
@@ -78,7 +81,7 @@ impl RunImport {
         let services = || environments().flat_map(|environment| &environment.services);
         let vars = projects.iter().map(|project| project.env.len()).sum::<usize>()
             + environments().map(|environment| environment.env.len()).sum::<usize>()
-            + services().map(|service| service.env.len()).sum::<usize>();
+            + services().map(|service| service.env.len() + service.domains.len()).sum::<usize>();
         let places = projects.len() + environments().count() + services().count();
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{environments, projects, services},
+    entities::{domains, environments, projects, services},
     kinds::{EnvironmentKind, ScopeType, ServiceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     values::Json,
@@ -13,12 +13,15 @@ use podnest_db::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What};
+use super::{
+    FoundDomain, FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What,
+};
 use crate::{
     Action, Change, Cx,
     areas::{
-        compose::{CreateCompose, Project, Stack, StackSettings},
+        compose::{CreateCompose, Project, Stack, StackSettings, Web},
         databases::{CreateDatabase, NewDatabase},
+        domains::{CreateDomain, WAITING, read_host},
         env_vars::CreateEnvVar,
         environments::{CreateEnvironment, RenameEnvironment},
         gate,
@@ -257,8 +260,9 @@ impl Walk<'_> {
             }
         };
         match made {
-            Ok(Saved { id, address, .. }) => {
+            Ok(Saved { id, address, shown, .. }) => {
                 item.address = Some(address);
+                self.domains(&id, found, &shown, &mut item).await?;
                 item.notes.extend(around(found));
                 if found.protected && !matches!(found.what, What::Database { .. }) {
                     gate::save(self.tx, &id, true).await?;
@@ -317,6 +321,8 @@ impl Walk<'_> {
             let there = project.as_ref().is_none_or(|all| all.services.contains_key(&web.service));
             there && pages.len() < MOST_PAGES && pages.insert((web.service.clone(), web.port))
         });
+
+        name_domains(&mut stack.web, &found.domains);
 
         let mut bare = StackSettings { memory_mb: stack.memory_mb, ..Default::default() };
         bare.count(project.as_ref());
@@ -400,6 +406,61 @@ impl Walk<'_> {
         .await?;
         limits::hold(self.tx, &place.id, Some(&id)).await?;
         Ok(Ok(Saved { id, address, shown, warnings }))
+    }
+
+    /// Visitors reach the new one only after `engine` saw that the name leads to this server.
+    async fn domains(
+        &self,
+        id: &str,
+        found: &FoundService,
+        made: &Value,
+        item: &mut Item,
+    ) -> Result<()> {
+        let pages: Vec<Web> = serde_json::from_value(made["web"].clone()).unwrap_or_default();
+        let is_stack = matches!(found.what, What::Compose { .. });
+        for domain in &found.domains {
+            let (host, path) = (&domain.host, &domain.path);
+            let shown = if path == "/" { host.clone() } else { format!("{host}{path}") };
+            if is_stack && !leads_right(&pages, domain) {
+                let part = domain.service.as_deref().unwrap_or_default();
+                item.notes.push(format!(
+                    "Its address {shown} is not added, because Podnest cannot tell which port of \
+                     {part} it leads to. Choose the page in its settings, then add it under \
+                     Domains."
+                ));
+                continue;
+            }
+            let mut create = CreateDomain::new(id, host);
+            create.path.clone_from(path);
+            create.port = domain.port.map(i64::from);
+            if let Err(error) = create.preview(self.tx).await {
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its address {shown} is not added. {reason}"));
+                continue;
+            }
+            if let Some(cx) = self.cx {
+                create.apply(cx, self.tx).await?;
+            } else {
+                domains::Entity::insert(domains::ActiveModel {
+                    id: Set(new_id("dom")),
+                    service_id: Set(id.to_owned()),
+                    host: Set(read_host("host", host)?),
+                    path: Set(path.clone()),
+                    port: Set(create.port),
+                    headers: Set(Json(json!({}))),
+                    access_rules: Set(Json(json!({}))),
+                    status: Set(WAITING.to_owned()),
+                    ..Default::default()
+                })
+                .exec_without_returning(&**self.tx)
+                .await?;
+            }
+            item.notes.push(format!(
+                "Its address {shown} is added, but it still leads to the old server. It starts to \
+                 work here once you point the name to this server."
+            ));
+        }
+        Ok(())
     }
 
     async fn make_project(&self, name: &str) -> Result<String> {
@@ -634,23 +695,42 @@ fn around_stack(project: &Project, address: &str) -> Vec<String> {
     notes
 }
 
+/// Where `engine` sends the visitors of a domain: to the page that names it, then to the one with
+/// its port, then to the first.
+fn page_of<'a>(pages: &'a [Web], domain: &FoundDomain) -> Option<&'a Web> {
+    let host = read_host("host", &domain.host).ok();
+    let named = pages.iter().find(|web| host.is_some() && web.host == host);
+    let by_port = || pages.iter().find(|web| Some(web.port) == domain.port);
+    named.or_else(by_port).or(pages.first())
+}
+
+/// Whether a domain of a stack leads to the same part as before.
+fn leads_right(pages: &[Web], domain: &FoundDomain) -> bool {
+    let Some(part) = &domain.service else { return true };
+    page_of(pages, domain)
+        .is_some_and(|web| web.service == *part && domain.port.is_none_or(|port| port == web.port))
+}
+
+/// Where two parts of a stack have the same port, a page has to name its domain.
+fn name_domains(pages: &mut [Web], found: &[FoundDomain]) {
+    for domain in found {
+        if leads_right(pages, domain) {
+            continue;
+        }
+        let page = pages.iter_mut().find(|web| {
+            web.host.is_none()
+                && domain.service.as_ref() == Some(&web.service)
+                && domain.port.is_none_or(|port| port == web.port)
+        });
+        if let (Some(page), Ok(host)) = (page, read_host("host", &domain.host)) {
+            page.host = Some(host);
+        }
+    }
+}
+
 /// What the service had around it that Podnest cannot create here yet.
 fn around(found: &FoundService) -> Vec<String> {
     let mut notes = Vec::new();
-    for domain in &found.domains {
-        let mut text = format!("Its address {}", domain.host);
-        if domain.path != "/" {
-            text += &domain.path;
-        }
-        if let Some(service) = &domain.service {
-            text += &format!(" for {service}");
-        }
-        if let Some(port) = domain.port {
-            text += &format!(" (port {port})");
-        }
-        text += " is not added, because it still leads to the old server. Add it under Domains.";
-        notes.push(text);
-    }
     for mount in &found.mounts {
         let path = &mount.path;
         notes.push(match &mount.what {

@@ -609,3 +609,69 @@ async fn a_stack_counts_for_the_limits_and_an_approver_sees_its_files() {
     })
     .await;
 }
+
+fn domain(host: &str, path: &str, port: Option<u16>, service: Option<&str>) -> FoundDomain {
+    FoundDomain { host: host.into(), path: path.into(), port, service: service.map(str::to_owned) }
+}
+
+#[tokio::test]
+async fn domains_come_over_and_wait_until_the_name_points_here() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut web = app("Web");
+        web.domains = vec![
+            domain("Shop.example.com", "/", Some(3000), None),
+            domain("shop.example.com", "/blog", None, None),
+            domain("*.example.com", "/", None, None),
+            domain("a.example.com", "/api", Some(3001), None),
+        ];
+        let text = "services: { web: { image: x }, api: { image: y }, docs: { image: z } }";
+        let mut tools = stack("Tools", "tools-1", text);
+        stack_of(&mut tools).web =
+            vec![Web::new("web", 80), Web::new("api", 80), Web::new("docs", 90)];
+        tools.domains = vec![
+            domain("web.example.com", "/", None, Some("web")),
+            domain("api.example.com", "/", Some(80), Some("api")),
+            domain("docs.example.com", "/", Some(90), Some("docs")),
+            // Visitors would get another part of the stack.
+            domain("api2.example.com", "/", Some(80), Some("api")),
+            domain("lost.example.com", "/", None, Some("worker")),
+            domain("a.example.com", "/", Some(80), Some("web")),
+        ];
+        let mut found = one(web);
+        found.projects[0].environments[0].services.push(tools);
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
+        let shown = shown.unwrap();
+        assert_eq!(domains::Entity::find().count(db.read()).await.unwrap(), 0);
+        let (_, event) = done(&cx, &team.admin, found, &team).await;
+        let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(record.after.unwrap().0["items"], shown.after["items"]);
+
+        let text = notes(item(&shown, "Web", "production"));
+        for note in ["already has shop.example.com", "without a *", "a.example.com/api is added"] {
+            assert!(text.contains(note), "{note}: {text}");
+        }
+        let text = notes(item(&shown, "Tools", "production"));
+        for note in ["api2.example.com is not", "lost.example.com is not", "belongs to Web"] {
+            assert!(text.contains(note), "{note}: {text}");
+        }
+        let rows = domains::Entity::find().all(db.read()).await.unwrap();
+        assert!(rows.iter().all(|row| row.status == "waiting_for_dns"));
+        let mut hosts: Vec<_> = rows.iter().map(|row| (row.host.as_str(), row.port)).collect();
+        hosts.sort_unstable();
+        let expected = [
+            ("a.example.com", Some(3001)),
+            ("api.example.com", Some(80)),
+            ("docs.example.com", Some(90)),
+            ("shop.example.com", Some(3000)),
+            ("web.example.com", None),
+        ];
+        assert_eq!(hosts, expected);
+        let tools = services::Column::Name.eq("Tools");
+        let row = services::Entity::find().filter(tools).one(db.read()).await.unwrap().unwrap();
+        let pages = StackSettings::read(&row.settings.0).unwrap().web;
+        let named: Vec<_> = pages.iter().map(|page| page.host.as_deref()).collect();
+        assert_eq!(named, [None, Some("api.example.com"), None]);
+    })
+    .await;
+}
