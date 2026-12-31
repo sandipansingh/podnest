@@ -93,12 +93,8 @@ fn from_a_request_to_a_running_database() {
     run(async {
         let world = World::new().await;
         let folder = tempfile::tempdir().unwrap();
-        let file = world.config.data_dir.with_file_name("podnest.db");
-        let config = Config {
-            engine_socket: folder.path().join("engine.sock"),
-            database_url: format!("sqlite://{}", file.display()),
-            ..world.config.clone()
-        };
+        let config =
+            Config { engine_socket: folder.path().join("engine.sock"), ..world.config.clone() };
         let host = Arc::new(LocalHost::from_env(&config).unwrap());
         let stop = CancellationToken::new();
         let work = world.work.clone();
