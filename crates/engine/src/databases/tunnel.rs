@@ -28,7 +28,10 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::SERVICE;
-use crate::host::{ENVIRONMENT, Host};
+use crate::{
+    host::{ENVIRONMENT, Host},
+    monitoring::Hosts,
+};
 
 /// Each one is a process in a database's container.
 const MOST_AT_ONCE: usize = 100;
@@ -59,7 +62,7 @@ exec nc -z "$1" "$2""#;
 
 #[derive(Clone)]
 struct Tunnels {
-    host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     free: Arc<Semaphore>,
     /// By the service's ID. Only those with an open tunnel.
     per_database: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
@@ -85,21 +88,18 @@ struct Wanted {
     port: u16,
 }
 
-/// `GET /databases/{service_id}/tunnel?name=&environment_id=&port=` with `Upgrade: tcp`. After the
+/// `GET /servers/{server}/databases/{service_id}/tunnel?name=&environment_id=&port=` with `Upgrade: tcp`. After the
 /// answer 101, the connection carries the database's own bytes. All tunnels end with `stop`.
-pub fn routes(host: Arc<dyn Host>, stop: CancellationToken) -> Router {
+pub fn routes(servers: Arc<dyn Hosts>, stop: CancellationToken) -> Router {
     let free = Arc::new(Semaphore::new(MOST_AT_ONCE));
-    Router::new().route("/databases/{service_id}/tunnel", get(open)).with_state(Tunnels {
-        host,
-        free,
-        per_database: Arc::default(),
-        stop,
-    })
+    let tunnels = Tunnels { servers, free, per_database: Arc::default(), stop };
+    let path = "/servers/{server}/databases/{service_id}/tunnel";
+    Router::new().route(path, get(open)).with_state(tunnels)
 }
 
 async fn open(
     State(tunnels): State<Tunnels>,
-    Path(service_id): Path<String>,
+    Path((server_id, service_id)): Path<(String, String)>,
     Query(wanted): Query<Wanted>,
     mut request: Request,
 ) -> Response {
@@ -109,15 +109,20 @@ async fn open(
     let Some(permits) = tunnels.permits(&service_id) else {
         return refusal(&Error::TooMany);
     };
-    let container = match find(&*tunnels.host, &service_id, &wanted).await {
-        Ok(container) => container,
+    let found = async {
+        let host = tunnels.servers.host(&server_id).await?;
+        let container = find(&*host, &service_id, &wanted).await?;
+        Ok::<_, Error>((host, container))
+    };
+    let (host, container) = match found.await {
+        Ok(found) => found,
         Err(error) => return refusal(&error),
     };
     tokio::spawn(async move {
         let _permits = permits;
         let carry = async {
             let stream = upgrade.await.map_err(anyhow::Error::from)?;
-            carry(&*tunnels.host, &container, &wanted, stream).await
+            carry(&*host, &container, &wanted, stream).await
         };
         tokio::select! {
             () = tunnels.stop.cancelled() => {}
@@ -175,10 +180,19 @@ fn refusal(error: &Error) -> Response {
 mod tests {
     use super::*;
 
+    struct Nowhere;
+
+    #[async_trait::async_trait]
+    impl Hosts for Nowhere {
+        async fn host(&self, _: &str) -> Result<Arc<dyn Host>> {
+            Err(Error::not_found("server"))
+        }
+    }
+
     #[test]
     fn one_database_cannot_use_up_all_tunnels() {
         let tunnels = Tunnels {
-            host: Arc::new(crate::host::LocalHost::new("/nowhere".into(), &Default::default())),
+            servers: Arc::new(Nowhere),
             free: Arc::new(Semaphore::new(MOST_AT_ONCE)),
             per_database: Arc::default(),
             stop: CancellationToken::new(),

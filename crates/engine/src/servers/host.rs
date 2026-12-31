@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -207,8 +207,12 @@ impl Host for SshHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec(id, command)).await;
+        let output = self.there(host.exec_with(id, command)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
@@ -230,8 +234,17 @@ impl Host for SshHost {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec_stream(id, command, input)).await?;
+        let output = self.there(host.exec_stream_with(id, command, input)).await?;
         Ok(Box::pin(Whole { output, door }))
     }
 

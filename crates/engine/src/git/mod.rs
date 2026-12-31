@@ -1,34 +1,38 @@
 //! Deploys what was pushed.
 //!
 //! A message from a Git host only says that it is time to look. What gets deployed is what the host
-//! itself names as the newest commit of the service's branch. So a message that arrives twice, late
-//! or in the wrong order does no harm, and a commit that is not on the branch is never deployed.
+//! itself names as the newest commit of the service's branch, or as its highest tag. So a message that arrives twice, late
+//! or in the wrong order does no harm, and a commit that the service does not follow is never deployed.
+
+mod report;
 
 use podnest_actions::{
     Actor,
     areas::{
         connections::{find_in_team, open, read_settings},
         deploys::CreateDeploy,
-        git::{HANDLER, PushJob, enqueue},
+        git::{HANDLER, PushJob, TAGS, enqueue},
         services::{Found, SourceSpec},
     },
     run,
 };
-use podnest_core::{OrInternal, Result};
+use podnest_core::{OrInternal, Result, Secret};
 use podnest_db::{
     entities::{connections, deploys, sources},
     kinds::DeployTrigger,
     queue::{Job, JobKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
-use podnest_integrations::git::GitHost;
+use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, is_on, newest},
-    deploy::source::{address, reach},
+    build::{Commit, differ, newest},
+    deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
+
+pub use report::tell;
 
 /// The waits before looking again, if the host does not show the pushed commit yet or does not
 /// answer.
@@ -63,45 +67,57 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     // It may be gone or changed since the push.
     let Ok(found) = Found::find_active(db, &push.service_id).await else { return Ok(()) };
     let Some(source) = SourceSpec::find(db, &push.service_id).await? else { return Ok(()) };
-    if source.branch.as_ref().zip(push.branch.as_ref()).is_some_and(|(own, other)| own != other) {
+    let tag = push.branch.as_ref().and_then(|branch| branch.strip_prefix(TAGS));
+    if source.tag_pattern.is_some() {
+        if push.commit.is_some() && tag.is_none() {
+            return Ok(());
+        }
+    } else if tag.is_some()
+        || source.branch.as_ref().zip(push.branch.as_ref()).is_some_and(|(own, new)| own != new)
+    {
         return Ok(());
     }
     let history = History::read(engine, &push.service_id).await?;
     let look = async {
-        let (url, branch) = (address(engine, &found, &source).await?, source.branch.as_deref());
-        let reach = reach(engine, &found).await?;
-        let newest = newest(&url, branch, reach).await?;
+        let (url, reach) = (address(engine, &found, &source).await?, reach(engine, &found).await?);
+        // `known` is whether the host shows already what was pushed.
+        let (newest, known) = if let Some(pattern) = &source.tag_pattern {
+            let tags = fitting_tags(&url, &source, pattern, reach).await?;
+            let known = tag.is_none_or(|tag| tags.iter().any(|one| one.branch == tag));
+            (tags.into_iter().next().ok_or_else(|| no_tag(&source, pattern))?, known)
+        } else {
+            let newest = newest(&url, source.branch.as_deref(), reach).await?;
+            // Without a branch of its own, the service follows the repository's main branch.
+            if push.branch.as_ref().is_some_and(|branch| *branch != newest.branch) {
+                return Ok((newest, false, true));
+            }
+            let known = push.commit.as_ref();
+            let known = known.is_none_or(|commit| *commit == newest.id || history.has(commit));
+            (newest, known)
+        };
         let is_new = if !history.has(&newest.id) {
             // Without a push that Podnest knows of, it does not start with a service by itself.
             push.commit.is_some() || history.any()
         } else {
             match history.last() {
                 // It came back, such as after a forced push. If a person deployed an older commit
-                // that is still on the branch, they chose it, and a repeated message changes
+                // that the service still follows, they chose it, and a repeated message changes
                 // nothing about that.
                 Some((last, trigger)) if push.commit.is_some() && *last != newest.id => {
-                    *trigger == DeployTrigger::Push || !is_on(&url, branch, last, reach).await?
+                    *trigger == DeployTrigger::Push
+                        || followed(&url, &source, last, reach).await?.is_none()
                 }
                 _ => false,
             }
         };
-        Ok((newest, is_new))
+        let is_new = is_new && changes_it(engine, &found, &source, &url, &newest, reach).await?;
+        Ok((newest, is_new, known))
     };
     match look.await {
-        Ok((newest, is_new)) => {
-            // Without a branch of its own, the service follows the repository's main branch.
-            if push.branch.as_ref().is_some_and(|branch| *branch != newest.branch) {
-                return Ok(());
-            }
-            if is_new {
-                return deploy(engine, &push, &newest).await;
-            }
-            // Large hosts take a moment until every one of their machines knows a new commit.
-            match &push.commit {
-                Some(commit) if !history.has(commit) => again(engine, &found, push).await.map(drop),
-                _ => Ok(()),
-            }
-        }
+        Ok((newest, true, _)) => deploy(engine, &push, &newest).await,
+        // Large hosts take a moment until every one of their machines knows a new commit.
+        Ok((_, false, false)) => again(engine, &found, push).await.map(drop),
+        Ok((_, false, true)) => Ok(()),
         Err(error) => {
             let Some(commit) = push.commit.clone() else { return Err(error) };
             if again(engine, &found, push.clone()).await? {
@@ -114,6 +130,27 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
             deploy(engine, &push, &Commit { id: commit, ..Default::default() }).await
         }
     }
+}
+
+/// Whether something changed since the live version in the places that the service watches. A tag is
+/// a choice of its own, so there it does not matter.
+async fn changes_it(
+    engine: &Engine,
+    found: &Found,
+    source: &SourceSpec,
+    url: &Secret,
+    newest: &Commit,
+    reach: Reach,
+) -> Result<bool> {
+    let live = found.service.live_deploy_id.as_ref();
+    let (Some(live), None, false) = (live, &source.tag_pattern, source.watch_paths.is_empty())
+    else {
+        return Ok(true);
+    };
+    let live = deploys::Entity::find_by_id(live).one(engine.cx.db.read()).await?;
+    let Some(old) = live.and_then(|live| live.commit_sha) else { return Ok(true) };
+    // The old commit may be gone, such as after a forced push. Then it is better to deploy.
+    Ok(differ(url, &old, &newest.id, &source.watch_paths, reach).await.unwrap_or(true))
 }
 
 /// Looks again later. `false` if that was done often enough.
@@ -173,9 +210,7 @@ async fn look_for_missed(engine: &Engine) -> Result<()> {
         if !hooks {
             continue;
         }
-        let used = sources::Entity::find()
-            .filter(sources::Column::ConnectionId.eq(&connection.id))
-            .filter(sources::Column::TagPattern.is_null());
+        let used = sources::Entity::find().filter(sources::Column::ConnectionId.eq(&connection.id));
         for source in used.all(db).await? {
             // The code of a fork is only deployed after a person allowed it.
             if source.branch.as_ref().is_some_and(|branch| branch.starts_with("refs/")) {

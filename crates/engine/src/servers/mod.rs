@@ -21,8 +21,10 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::future::join_all;
 use podnest_actions::{
-    Actor, Cx,
-    areas::servers::{Credentials, OFFLINE, ONLINE, SaveHostKey, WAITING},
+    Action, Actor, Cx,
+    areas::servers::{
+        CheckServer, Credentials, OFFLINE, ONLINE, SaveHostKey, WAITING, enqueue_check,
+    },
     run,
 };
 use podnest_core::{Config, Error, Result};
@@ -61,6 +63,8 @@ pub struct Servers {
     /// Connections that are kept, by the server's ID.
     open: Mutex<HashMap<String, Arc<SshHost>>>,
     misses: Mutex<HashMap<String, Missing>>,
+    /// The servers that this version of Podnest made ready.
+    ready: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +90,7 @@ impl Servers {
             places: Places::default(),
             open: Mutex::default(),
             misses: Mutex::default(),
+            ready: Mutex::default(),
         }
     }
 
@@ -122,6 +127,19 @@ impl Servers {
     /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
     pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
         self.remote(&self.row(server_id).await?)
+    }
+
+    /// After an update of Podnest, a server gets what is new for it, such as firewall rules. The
+    /// job is saved once. If the job fails, the server shows why.
+    async fn refresh(&self, row: &servers::Model) -> Result<()> {
+        if row.kind == ServerKind::Local || lock(&self.ready)?.contains(&row.id) {
+            return Ok(());
+        }
+        let tx = self.cx.db.begin_write().await?;
+        enqueue_check(&self.cx, &tx, &row.id, CheckServer::NAME).await?;
+        tx.commit().await?;
+        lock(&self.ready)?.insert(row.id.clone());
+        Ok(())
     }
 
     async fn row(&self, server_id: &str) -> Result<servers::Model> {
@@ -176,6 +194,7 @@ impl Servers {
         }
         let host = self.remote(&row)?.context("an SSH server")?;
         host.set_up().await?;
+        lock(&self.ready)?.insert(row.id.clone());
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
         self.save(&row, ONLINE).await
@@ -205,6 +224,9 @@ impl Servers {
             let status = match answer {
                 Ok(_) => {
                     lock(&self.misses)?.remove(&row.id);
+                    if let Err(error) = self.refresh(row).await {
+                        tracing::error!("the server {} waits for its check: {error}", row.name);
+                    }
                     ONLINE
                 }
                 Err(error) => {

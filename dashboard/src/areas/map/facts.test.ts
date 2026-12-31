@@ -44,7 +44,7 @@ test('each item opens its own screen', () => {
   expect(find('web').to).toBe('/projects/prj/apps/web')
   expect(find('db').to).toBe('/databases/db')
   // It has no page yet, and a link must not lead nowhere.
-  expect(find('stack').to).toBeUndefined()
+  expect(find('stack').to).toBe('/compose/stack')
 })
 
 test('a domain shows its path only if it has one', () => {

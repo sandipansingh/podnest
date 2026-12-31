@@ -57,6 +57,14 @@ function Page({ project, data }: { project: Project; data: Data }) {
                 One-click service
               </Link>
             )}
+            {mayAdd && (
+              <Link
+                to={`/compose/new/${project.id}`}
+                className={`${buttonLook('plain')} max-md:hidden`}
+              >
+                New Compose project
+              </Link>
+            )}
             {mayAddDatabase && (
               <Link
                 to="/databases/new"
