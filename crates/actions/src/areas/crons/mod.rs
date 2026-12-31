@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{compose, services::Found},
+    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    areas::{compose, server_safety::more_on_own_server, services::Found},
     instance_team, register_action,
 };
 
@@ -39,9 +39,6 @@ pub const IN_SERVICE: &str = "services.update";
 pub const IN_DATABASE: &str = "databases.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
-/// Jobs on a server itself are written, but switched off. They need a container with full rights on
-/// the server (crates/engine/src/host/on_server.rs), and the owner of the project decides about that.
-pub const SERVER_JOBS: bool = false;
 /// The states of a run that has not ended.
 pub const OPEN: [CronState; 2] = [CronState::Waiting, CronState::Running];
 
@@ -156,10 +153,6 @@ pub trait Place: Send + Sync + 'static {
     /// The service and the server that a new job gets.
     fn ids(id: &str) -> (Option<&str>, Option<&str>);
     fn has(owner: &Owner) -> bool;
-    /// Refuses what is switched off. Deleting always works.
-    fn ready() -> Result<()> {
-        Ok(())
-    }
 }
 
 pub struct InService;
@@ -194,10 +187,6 @@ impl Place for OnServer {
 
     fn has(owner: &Owner) -> bool {
         matches!(owner, Owner::Server { .. })
-    }
-
-    fn ready() -> Result<()> {
-        if SERVER_JOBS { Ok(()) } else { Err(Error::NotBuiltYet) }
     }
 }
 
@@ -250,9 +239,12 @@ impl Owner {
     }
 
     /// A command in a database can do everything to its data, and one in a Compose project sees the
-    /// folders of the server that the project has.
+    /// folders of the server that the project has. One on Podnest's own server controls everything.
     async fn needs(&self, tx: &WriteTx, cron_id: &str) -> Result<Vec<(String, Target)>> {
-        let Self::Service(found) = self else { return Ok(Vec::new()) };
+        let found = match self {
+            Self::Service(found) => found,
+            Self::Server { id, .. } => return Ok(more_on_own_server(id, self.target(cron_id))),
+        };
         if found.service.kind == ServiceKind::Database {
             return Ok(self.needs_to_stop(cron_id));
         }
@@ -319,7 +311,6 @@ impl<P: Place> Action for CreateAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        P::ready()?;
         let owner = self.owner(tx).await?;
         let spec = self.spec.check(&owner)?;
         let (service_id, server_id) = P::ids(&self.at);
@@ -328,7 +319,6 @@ impl<P: Place> Action for CreateAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        P::ready()?;
         let spec = self.spec.check(&self.owner(tx).await?)?;
         let next_at = spec.next(cx.clock.now_ms())?;
         let (service_id, server_id) = P::ids(&self.at);
@@ -444,7 +434,6 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        P::ready()?;
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let spec = self.new_spec(CronSpec::of(&row)).check(&owner)?;
         Ok(Change {
@@ -455,7 +444,6 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        P::ready()?;
         let (old, owner) = find::<P>(tx, &self.id).await?;
         let before = CronSpec::of(&old);
         let spec = self.new_spec(before.clone()).check(&owner)?;
@@ -592,7 +580,6 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        P::ready()?;
         let (row, _) = find::<P>(tx, &self.id).await?;
         if is_full(tx, &row).await? {
             return Err(Error::conflict("It is running already. Wait until it is done."));
@@ -602,7 +589,6 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        P::ready()?;
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let now = cx.clock.now_ms();
         let id = enqueue(tx, &row, &owner, CronReason::Manual, now, now).await?;
@@ -714,11 +700,21 @@ pub(super) async fn on(tx: &WriteTx, service_id: &str) -> Result<Vec<crons::Mode
 fn on_server(owner: &Owner) -> Vec<String> {
     match owner {
         Owner::Service(_) => Vec::new(),
-        Owner::Server { .. } => vec![
-            "This command runs on the server itself, as root. It can change or delete everything \
-             there."
-                .to_owned(),
-        ],
+        Owner::Server { id, .. } => {
+            let mut warnings = vec![
+                "This command runs on the server itself, as root. It can change or delete \
+                 everything there."
+                    .to_owned(),
+            ];
+            if id == LOCAL_SERVER {
+                warnings.push(
+                    "It is the server Podnest runs on. For each run Podnest starts a small \
+                     container with full rights over it, which ends with the command."
+                        .to_owned(),
+                );
+            }
+            warnings
+        }
     }
 }
 

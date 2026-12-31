@@ -24,7 +24,7 @@ use crate::{
         projects::CreateProject,
         services::{CreateService, DeleteService},
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -66,28 +66,6 @@ fn hourly() -> CronSpec {
 
 async fn find(cx: &Cx, id: &str) -> Option<crons::Model> {
     crons::Entity::find_by_id(id).one(cx.db.read()).await.unwrap()
-}
-
-async fn on_server(cx: &Cx) -> String {
-    let tx = cx.db.begin_write().await.unwrap();
-    let row = crons::Model {
-        id: "cron_server".to_owned(),
-        service_id: None,
-        server_id: Some(LOCAL_SERVER.to_owned()),
-        name: "Tidy".to_owned(),
-        schedule: "0 3 * * *".to_owned(),
-        time_zone: "UTC".to_owned(),
-        command: "true".to_owned(),
-        run_if_missed: false,
-        enabled: true,
-        part: None,
-        overlap: false,
-        limit_minutes: 60,
-        next_at: None,
-    };
-    crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
-    tx.commit().await.unwrap();
-    "cron_server".to_owned()
 }
 
 async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
@@ -240,9 +218,9 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         let refused = run(&cx, &other.owner, new()).await;
         assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
 
-        // Switched off for now, also for the Owner. This row stands for one from later.
-        assert!(matches!(run(&cx, &team.owner, new()).await, Err(Error::NotBuiltYet)));
-        let id = &on_server(&cx).await;
+        let shown = preview(&cx, &team.owner, new()).await.unwrap();
+        assert!(shown.warnings[1].contains("full rights"), "{shown:?}");
+        let id = &done(run(&cx, &team.owner, new()).await).0.id;
         // An Admin may do this in services. Those actions must not reach a job on a server.
         for refused in [
             run(&cx, &team.admin, RunCron::new(id)).await,
@@ -258,13 +236,39 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         ] {
             assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
         }
-        for off in [
-            run(&cx, &team.owner, RunServerCron::new(id)).await,
-            run(&cx, &team.owner, ChangeServerCron::new(id)).await,
+        // A role that an Owner made for looking after the other servers may only stop it here.
+        let tx = cx.db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_servers".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Servers".into()),
+            permissions: Set(Json(json!(["servers.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value("role_servers"))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let more = ChangeServerCron { command: Some("reboot".into()), ..ChangeServerCron::new(id) };
+        for refused in [
+            run(&cx, &team.member, new()).await,
+            run(&cx, &team.member, more).await,
+            run(&cx, &team.member, RunServerCron::new(id)).await,
         ] {
-            assert!(matches!(off, Err(Error::NotBuiltYet)), "{off:?}");
+            assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
         }
+        let stop = ChangeServerCron { enabled: Some(false), ..ChangeServerCron::new(id) };
+        done(run(&cx, &team.member, stop).await);
         assert!(runs(&cx).await.is_empty());
+
+        done(run(&cx, &team.owner, RunServerCron::new(id)).await);
+        assert_eq!(runs(&cx).await.len(), 1);
         done(run(&cx, &team.owner, DeleteServerCron::new(id)).await);
         assert_eq!(find(&cx, id).await, None);
     })

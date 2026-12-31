@@ -1,4 +1,4 @@
-import { useParams } from '@tanstack/react-router'
+import { Link, useParams } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
 import type { SafetyChange, SafetyReport } from '../../api/schema'
@@ -59,6 +59,11 @@ export default function ServerSafety() {
         }}
       </Load>
       <Images serverId={serverId} />
+      <p>
+        <Link to="/server-jobs/$serverId" params={{ serverId }} className="underline">
+          Scheduled jobs of this server
+        </Link>
+      </p>
       {asked && <Ask {...asked} serverId={serverId} close={() => ask(undefined)} />}
     </Screen>
   )

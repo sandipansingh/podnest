@@ -15,7 +15,7 @@ fn id(answer: &Value) -> String {
     answer["id"].as_str().unwrap().to_owned()
 }
 
-/// A job on the server itself. The API refuses to make one for now.
+/// A job on the server itself.
 async fn on_server(db: &Db) -> String {
     let tx = db.begin_write().await.unwrap();
     let row = crons::Model {
@@ -128,9 +128,11 @@ async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
             }
         }
         web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
-        for line in [format!("POST {crons}"), format!("POST {one}/run")] {
-            web.call(&owner, &line, new.clone()).await.fails(501, "not_built_yet");
-        }
+        let made = web.call(&owner, &format!("POST {crons}"), new).await.is(200);
+        let one = format!("{crons}/{}", id(&made));
+        web.call(&owner, &format!("POST {one}/run"), Value::Null).await.is(200);
+        let runs = web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
+        assert_eq!(runs["items"][0]["state"], "waiting");
     })
     .await;
 }

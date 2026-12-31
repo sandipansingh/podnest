@@ -33,7 +33,7 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::{
-    host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
+    host::{ENVIRONMENT, Host, LocalHost, ServerUsage, Task},
     monitoring::{self, Watch},
     network::{Reach, network_name, next_subnet},
     routes::{Caddy, Site, SiteTarget, Tls},
@@ -207,6 +207,21 @@ async fn a_server_that_goes_silent_does_not_hang_forever() {
     docker(&["unpause", &machine.name]);
     assert!(failed && took < Duration::from_secs(40), "{took:?}");
     host.list().await.unwrap();
+}
+
+/// Needs `PODNEST_TEST_SECOND_DOCKER`, best one in a privileged container, which then is the server.
+/// It only reads there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a privileged container and a second Docker"]
+async fn a_scheduled_command_runs_on_the_other_server_itself() {
+    let machine = Machine::start(&[]).await;
+    let host = machine.host("root").await;
+    let command = ["/bin/sh", "-c", "hostname; id -u; echo end"].map(str::to_owned);
+    let mut said = String::new();
+    let mut output = host.run_on_server(Task::Job, &command).await.unwrap();
+    output.read_to_string(&mut said).await.unwrap();
+    let name = there(&["info", "-f", "{{.Name}}"]).unwrap();
+    assert_eq!(said, format!("{name}\n0\nend\n"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

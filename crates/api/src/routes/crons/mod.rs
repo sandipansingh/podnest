@@ -380,7 +380,7 @@ async fn runs_on_server(
     At::Server(&id).runs(&state, &caller, &item, page).await
 }
 
-/// Run a command on the server itself at fixed times, as root. Planned: it answers 501
+/// Run a command on the server itself at fixed times, as root
 ///
 /// Only for the owner of the first team, because the command can change everything there.
 #[utoipa::path(post, path = "/servers/{id}/crons", operation_id = "create_server_cron",
