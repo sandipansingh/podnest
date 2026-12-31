@@ -157,7 +157,7 @@ async fn images(
         let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
             log.say(&format!("Downloading {image}")).await;
-            let registries = &version.settings.registries;
+            let registries = &version.registries;
             let login = until(stop, source::login_among(engine, found, registries, image)).await?;
             let login = login.as_ref();
             until(stop, source::take_image(engine, found, &*host, image, login, &own)).await?;

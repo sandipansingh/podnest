@@ -420,7 +420,10 @@ impl Action for ChangeCompose {
         }
         let now = StackSettings::read(&found.service.settings.0)?.registries;
         // Other images could come through those it has already.
-        let images = self.compose.is_some() || self.source.is_some() || self.back_to.is_some();
+        let images = self.compose.is_some()
+            || self.source.is_some()
+            || self.path.is_some()
+            || self.back_to.is_some();
         let new = self.settings(&found.service)?.registries;
         let new = new.iter().filter(|id| images || !now.contains(id));
         needs.extend(new.map(|id| read_connection(&found.place.project.team_id, id)));

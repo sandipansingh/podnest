@@ -51,6 +51,7 @@ use crate::{
 use run::{Beside, Mode};
 use version::Version;
 
+pub(crate) use plan::is_beside;
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
@@ -170,11 +171,7 @@ async fn save_doors(
 
 /// The version is live already, so repair finishes this if it fails.
 async fn take_over(engine: &Engine, found: &Found, beside: &Beside) {
-    let result = async {
-        let host = engine.host(&found.service.server_id).await?;
-        run::take_over(&*host, found, beside).await
-    };
-    if let Err(error) = result.await {
+    if let Err(error) = run::take_over(engine, found, beside).await {
         tracing::error!("the old containers of {} stay for now: {error}", found.service.id);
     }
 }

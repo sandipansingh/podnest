@@ -782,6 +782,13 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         app.change(|change| change.registries = Some(vec![other, right])).await;
         let deploy = app.works().await;
         assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
+
+        // A registry that was taken away is not used any more, also not by an older version.
+        app.change(|change| change.registries = Some(vec![])).await;
+        docker(&["rm", "-f", &app.container("own")]);
+        docker(&["rmi", "-f", &format!("podnest-app/{}:{}-own", app.id, deploy.id)]);
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&app.container("own")), None);
     });
 }
 

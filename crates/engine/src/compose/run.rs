@@ -134,7 +134,7 @@ pub(super) async fn apply(
                     plan.name
                 )));
             };
-            let registries = &version.settings.registries;
+            let registries = &version.registries;
             let login = source::login_among(engine, found, registries, image).await?;
             source::take_image(engine, found, &*host, image, login.as_ref(), &plan.spec.image)
                 .await?;
@@ -193,9 +193,11 @@ pub(super) async fn doors(
     Ok(doors)
 }
 
-/// Ends an update: the new containers get the usual names, and the ones before go away. Visitors
-/// are led to the new ones already.
-pub(super) async fn take_over(host: &dyn Host, found: &Found, beside: &Beside) -> Result<()> {
+/// Ends an update of the live version: the new containers get the usual names, and the ones before
+/// go away.
+pub(super) async fn take_over(engine: &Engine, found: &Found, beside: &Beside) -> Result<()> {
+    let server = &found.service.server_id;
+    let host = engine.host(server).await?;
     if beside.is_empty() {
         return Ok(());
     }
@@ -205,9 +207,12 @@ pub(super) async fn take_over(host: &dyn Host, found: &Found, beside: &Beside) -
         host.rename(&usual, &last_name(id, name)).await?;
         host.rename(&next_name(id, name), &usual).await?;
     }
+    // Visitors are led to the new ones already, unless that failed. Then the ones before stay, and
+    // repair ends this.
+    engine.apply_routes(server).await?;
     sleep(LAST_REQUESTS).await;
     let last = beside.iter().map(|name| (last_name(id, name), Vec::new())).collect();
-    remove(host, last, None).await
+    remove(&*host, last, None).await
 }
 
 fn is_right(state: &ContainerState, plan: &Planned, mode: Mode) -> bool {

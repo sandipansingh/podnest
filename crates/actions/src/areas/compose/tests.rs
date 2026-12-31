@@ -535,6 +535,7 @@ async fn private_images_need_the_right_to_use_their_connection() {
         assert_eq!(needs(change(|c| c.registries = Some(vec![]))).await, []);
         // Another image through the same login.
         assert_eq!(needs(change(|c| c.compose = Some(FILE.into()))).await, [read(&hub)]);
+        assert_eq!(needs(change(|c| c.path = Some("b/compose.yml".into()))).await, [read(&hub)]);
         let mut more = ChangeCompose::new(&id);
         more.registries = Some(vec![hub.clone(), github.clone()]);
         assert_eq!(needs(more).await, [read(&github)]);

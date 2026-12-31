@@ -59,7 +59,7 @@ pub(super) fn last_name(service_id: &str, name: &str) -> String {
 }
 
 /// Whether it is there only during an update, next to the one with the usual name.
-pub(super) fn is_beside(state: &ContainerState) -> bool {
+pub(crate) fn is_beside(state: &ContainerState) -> bool {
     ["next-", "last-"].iter().any(|start| state.name.starts_with(start))
 }
 
