@@ -34,6 +34,11 @@
     {
       "name": "ADMIN_PASSWORD",
       "value": "${admin_password}"
+    },
+    {
+      "name": "PHOTOPRISM_DATABASE_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

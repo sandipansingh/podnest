@@ -1,6 +1,6 @@
 {
-  "listed": 951,
-  "from_dokploy": 617,
+  "listed": 947,
+  "from_dokploy": 613,
   "from_coolify": 334,
   "skipped": [
     {
@@ -48,8 +48,20 @@
       "reason": "emdash has to build its image"
     },
     {
+      "slug": "ethora-core",
+      "reason": "has a fixed secret: CRYPTOPAIR_SECRET in templates/backend.env.template"
+    },
+    {
       "slug": "fitv-video-starter",
       "reason": "fitv-video-starter has to build its image"
+    },
+    {
+      "slug": "fluxer",
+      "reason": "has a fixed secret: random in gifs environment"
+    },
+    {
+      "slug": "fonoster",
+      "reason": "has a fixed secret: random in config/keys/public.pem"
     },
     {
       "slug": "harbor",
@@ -154,6 +166,10 @@
     {
       "slug": "vvveb-with-mysql",
       "reason": "hidden by its own project"
+    },
+    {
+      "slug": "wazuh",
+      "reason": "has a fixed secret: random in ossec.conf"
     },
     {
       "slug": "xsshunter",

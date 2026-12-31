@@ -51,6 +51,7 @@ A fix can hold any of these:
   "compose": { "services": { "app": { "image": "app:2.1", "restart": null } } },
   "web": [{ "service": "app", "port": 3000, "domain": "main_domain", "path": "/" }],
   "needs": [],
+  "notSecret": ["how a harmless value starts"],
   "test": { "values": { "API_KEY": "test" }, "timeoutSeconds": 600 }
 }
 ```
@@ -61,6 +62,15 @@ may name the platform a template was written for; a test checks this. The credit
 `compose` is merged into the file: objects merge, `null` removes, anything else replaces. `use` picks
 the other collection's version. Change what is wrong in the converter instead, with a test, when many
 templates fail the same way.
+
+No template may hold a password, key or token of its own: every install would share it. The converter
+gives each fixed one its own variable, so that Podnest makes a new one at each install. What it
+cannot replace, such as a hash or a key of a special form, needs a fix, or the template is left out.
+A value that only looks like a secret goes in the fix by how it starts: `"notSecret": ["enteadmin"]`.
+Look at it first: a template that shares a secret is worse than one that is missing.
+
+After the first release, a password that a template already had must not change its variable's name,
+or an update locks people out of their own database.
 
 The converter replaces `minio/minio`, which is gone from Docker Hub, with the community fork
 `pgsty/minio`.

@@ -57,6 +57,26 @@
     {
       "name": "POSTHOG_ENCRYPTION_SALT_KEYS",
       "value": "${salt_keys}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CLICKHOUSE_API_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CLICKHOUSE_APP_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "OBJECT_STORAGE_SECRET_ACCESS_KEY",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
@@ -76,5 +96,6 @@
       "path": "livestream/configs.yml",
       "content": "debug: false\nkafka:\n    brokers: 'kafka:9092'\n    topic: 'events_plugin_ingestion'\n    group_id: 'livestream'\n    security_protocol: 'PLAINTEXT'\n    session_recording_enabled: true\n    session_recording_security_protocol: 'PLAINTEXT'\nconsumers:\n    event:\n        enabled: true\n        brokers: 'kafka:9092'\n        topic: 'events_plugin_ingestion'\n        security_protocol: 'PLAINTEXT'\n        group_id: 'livestream'\n    session_recording:\n        enabled: true\n        brokers: 'kafka:9092'\n        topic: 'session_recording_snapshot_item_events'\n        security_protocol: 'PLAINTEXT'\n        group_id: 'livestream-session-recordings'\n    notification:\n        enabled: false\nmmdb:\n    path: 'GeoLite2-City.mmdb'\n"
     }
-  ]
+  ],
+  "fixed": true
 }

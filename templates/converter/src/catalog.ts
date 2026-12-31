@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { convertCoolify } from "./coolify.ts";
 import { convertDokploy } from "./dokploy.ts";
+import { fixedSecrets, replaceSecrets } from "./secrets.ts";
 import type { Template } from "./types.ts";
 
 export interface BuildOptions {
@@ -40,7 +41,7 @@ function merge(base: any, patch: any): any {
 }
 
 function fixed(template: Template, fix: any): Template {
-  const { use, skip, variables = [], compose, ...rest } = fix;
+  const { use, skip, notSecret, variables = [], compose, ...rest } = fix;
   const byName = new Map(template.variables.map((v) => [v.name, v]));
   for (const v of variables) byName.set(v.name, v);
   return { ...template, ...rest, fixed: true, variables: [...byName.values()], compose: merge(template.compose, compose ?? {}) };
@@ -113,7 +114,17 @@ export function build({ dokploy, coolify, out, fixes, commits }: BuildOptions) {
     let template: Template = { ...chosen, slug };
     if (other) template.also = { collection: other.source.collection, path: other.source.path };
     if (template.description) template.description = template.description.replace(AD, "");
+    const before = new Set([...template.variables, ...(fix?.variables ?? [])].map((v) => v.name));
+    template = replaceSecrets(template, fix?.notSecret);
     if (fix) template = fixed(template, fix);
+    // A fix may have taken over from a new password. People should not see one that opens nothing.
+    const text = JSON.stringify(template);
+    template.variables = template.variables.filter((v) => before.has(v.name) || text.includes(`\${${v.name}}`));
+    const secret = fixedSecrets(template, fix?.notSecret)[0];
+    if (secret) {
+      skipped.push({ slug, reason: `has a fixed secret: ${secret.name} in ${secret.where}` });
+      continue;
+    }
     listed.push(template);
 
     const dir = join(out, slug);

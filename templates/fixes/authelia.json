@@ -1,0 +1,42 @@
+{
+  "variables": [
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "admin_password_hash",
+      "value": ""
+    }
+  ],
+  "files": [
+    {
+      "path": "configuration.yml",
+      "content": "###############################################################\n#                   Authelia configuration                    #\n###############################################################\n\n# SECURITY NOTE: This template starts with one-factor auth for easier setup.\n# After configuring SMTP/notifications, change the policy to 'two_factor'\n\n# Server Configuration\nserver:\n  address: 'tcp://0.0.0.0:9091'\n  headers:\n    csp_template: ''\n\n# Log Configuration\nlog:\n  level: info\n  format: text\n\n# Theme\ntheme: auto\n\n# TOTP Configuration\ntotp:\n  disable: false\n  issuer: authelia.com\n  algorithm: sha1\n  digits: 6\n  period: 30\n  skew: 1\n  secret_size: 32\n\n# WebAuthn/FIDO2 Configuration\nwebauthn:\n  disable: false\n  timeout: 60s\n  display_name: Authelia\n  attestation_conveyance_preference: indirect\n  user_verification: preferred\n\n# NTP Configuration\nntp:\n  address: 'time.cloudflare.com:123'\n  version: 4\n  max_desync: 3s\n  disable_startup_check: false\n  disable_failure: false\n\n# Authentication Backend Configuration\nauthentication_backend:\n  password_reset:\n    disable: false\n    custom_url: ''\n  refresh_interval: 5m\n  file:\n    path: /config/users_database.yml\n    watch: false\n    search:\n      email: false\n      case_insensitive: false\n    password:\n      algorithm: argon2\n      argon2:\n        variant: argon2id\n        iterations: 3\n        memory: 65536\n        parallelism: 4\n        key_length: 32\n        salt_length: 16\n\n# Password Policy\npassword_policy:\n  standard:\n    enabled: false\n    min_length: 8\n    max_length: 0\n    require_uppercase: true\n    require_lowercase: true\n    require_number: true\n    require_special: true\n  zxcvbn:\n    enabled: false\n    min_score: 3\n\n# Session Configuration\nsession:\n  name: authelia_session\n  domain: ${main_domain}\n  same_site: lax\n  secret: ${session_secret}\n  expiration: 1h\n  inactivity: 5m\n  remember_me_duration: 1M\n  redis:\n    host: redis\n    port: 6379\n    password: ${redis_password}\n    database_index: 0\n    maximum_active_connections: 8\n    minimum_idle_connections: 0\n\n# Storage Configuration\nstorage:\n  encryption_key: ${storage_encryption_key}\n  postgres:\n    host: postgres\n    port: 5432\n    database: authelia\n    schema: public\n    username: authelia\n    password: ${postgres_password}\n    timeout: 5s\n\n# Notifier Configuration\nnotifier:\n  disable_startup_check: true\n  filesystem:\n    filename: /config/notification.txt\n\n# Regulation Configuration\nregulation:\n  max_retries: 3\n  find_time: 10m\n  ban_time: 12h\n\n# Access Control Configuration - MODIFIED FOR EASIER INITIAL SETUP\naccess_control:\n  default_policy: deny\n  rules:\n    - domain: ${main_domain}\n      policy: one_factor  # Changed from one_factor to two_factor for production\n"
+    },
+    {
+      "path": "users_database.yml",
+      "content": "# Copied to /config/users_database.yml at the first start, with the hash of ADMIN_PASSWORD.\nusers:\n  ${admin_username}:\n    disabled: false\n    displayname: \"Authelia Admin\"\n    password: \"$HASH\"\n    email: ${admin_email}\n    groups:\n      - admins\n      - dev\n"
+    }
+  ],
+  "compose": {
+    "services": {
+      "authelia": {
+        "entrypoint": [
+          "/bin/sh",
+          "-c",
+          "if [ ! -f /config/users_database.yml ]; then\n  hash=$$(authelia crypto hash generate argon2 --password \"$$ADMIN_PASSWORD\" | sed -n 's/^Digest: //p')\n  [ -n \"$$hash\" ] || exit 1\n  sed \"s|[$$]HASH|$$hash|\" /podnest/users_database.yml > /config/users_database.yml\nfi\nexec /app/entrypoint.sh --config /config/configuration.yml\n"
+        ],
+        "environment": {
+          "ADMIN_PASSWORD": "${admin_password}"
+        },
+        "volumes": [
+          "authelia_config:/config",
+          "./files/configuration.yml:/config/configuration.yml:ro",
+          "./files/users_database.yml:/podnest/users_database.yml:ro"
+        ]
+      }
+    }
+  }
+}

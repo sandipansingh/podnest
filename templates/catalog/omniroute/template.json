@@ -87,7 +87,7 @@
     },
     {
       "name": "MACHINE_ID_SALT",
-      "value": "endpoint-proxy-salt"
+      "value": "${MACHINE_ID_SALT_2}"
     },
     {
       "name": "AUTH_COOKIE_SECURE",
@@ -136,6 +136,11 @@
     {
       "name": "API_HOST",
       "make": "input"
+    },
+    {
+      "name": "MACHINE_ID_SALT_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

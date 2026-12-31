@@ -31,6 +31,16 @@
       "name": "root_password",
       "make": "password",
       "length": 16
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

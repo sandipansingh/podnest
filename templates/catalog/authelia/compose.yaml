@@ -6,12 +6,13 @@ services:
     volumes:
       - authelia_config:/config
       - ./files/configuration.yml:/config/configuration.yml:ro
-      - ./files/users_database.yml:/config/users_database.yml
+      - ./files/users_database.yml:/podnest/users_database.yml:ro
     environment:
       AUTHELIA_JWT_SECRET: $JWT_SECRET
       AUTHELIA_SESSION_SECRET: $SESSION_SECRET
       AUTHELIA_STORAGE_ENCRYPTION_KEY: $STORAGE_ENCRYPTION_KEY
       AUTHELIA_STORAGE_POSTGRES_PASSWORD: $POSTGRES_PASSWORD
+      ADMIN_PASSWORD: ${admin_password}
     depends_on:
       redis:
         condition: service_healthy
@@ -19,6 +20,16 @@ services:
         condition: service_healthy
     expose:
       - 9091
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ ! -f /config/users_database.yml ]; then
+          hash=$$(authelia crypto hash generate argon2 --password "$$ADMIN_PASSWORD" | sed -n 's/^Digest: //p')
+          [ -n "$$hash" ] || exit 1
+          sed "s|[$$]HASH|$$hash|" /podnest/users_database.yml > /config/users_database.yml
+        fi
+        exec /app/entrypoint.sh --config /config/configuration.yml
   redis:
     image: redis:7-alpine
     restart: unless-stopped

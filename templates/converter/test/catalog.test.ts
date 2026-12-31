@@ -80,3 +80,25 @@ test("no text that people read names another platform", () => {
   });
   assert.deepEqual(found, []);
 });
+
+test("gives each install its own password, and refuses a template where that is not possible", () => {
+  const root = collections();
+  const put = (id: string, value: string) => {
+    mkdirSync(join(root, "dokploy/blueprints", id));
+    writeFileSync(join(root, "dokploy/blueprints", id, "docker-compose.yml"), `services:\n  a:\n    image: d:1\n    environment:\n      APP_KEY: ${value}\n`);
+    writeFileSync(join(root, "dokploy/blueprints", id, "template.toml"), "");
+  };
+  put("simple", "hunter2");
+  put("long", "k".repeat(44));
+  put("known", "k".repeat(44));
+  put("overruled", "hunter2");
+  mkdirSync(join(root, "fixes"));
+  writeFileSync(join(root, "fixes/overruled.json"), JSON.stringify({ variables: [{ name: "OWN", make: "hex" }], compose: { services: { a: { environment: { APP_KEY: "${OWN}" } } } } }));
+  writeFileSync(join(root, "fixes/known.json"), JSON.stringify({ notSecret: ["kkkk"] }));
+  const report = run(root);
+  assert.deepEqual(read(root, "simple").variables, [{ name: "APP_KEY", make: "password", length: 32 }]);
+  assert.deepEqual(readdirSync(join(root, "catalog")).sort(), ["both", "checked-elsewhere", "known", "only", "overruled", "simple"]);
+  assert.deepEqual(read(root, "overruled").variables, [{ name: "OWN", make: "hex" }], "no password that nothing uses");
+  assert.equal(read(root, "known").notSecret, undefined);
+  assert.equal(report.skipped.find((s) => s.slug === "long")?.reason, "has a fixed secret: APP_KEY in a environment");
+});

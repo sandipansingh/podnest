@@ -50,6 +50,11 @@
     {
       "name": "ADMIN_FIRST_LOGIN_PASSWD",
       "value": "${admin_password}"
+    },
+    {
+      "name": "RADIUSSECRET",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
@@ -63,7 +68,7 @@
   "files": [
     {
       "path": "app.conf",
-      "content": "appname = casdoor\nhttpport = 8000\nrunmode = prod\nSessionOn = true\ncopyrequestbody = true\ndriverName = postgres\ndataSourceName = user=casdoor password=${postgres_password} host=casdoor-db port=5432 sslmode=disable dbname=casdoor\ndbName = casdoor\nshowSql = false\nredisEndpoint =\ndefaultStorageProvider =\nisCloudIntranet = false\nauthState = \"casdoor\"\nsocks5Proxy = \"127.0.0.1:10808\"\nverificationCodeTimeout = 10\ninitData = \"./init_data.json\"\nlogPostOnly = true\nisUsernameLowered = false\norigin = \"https://${main_domain}\"\nstaticBaseUrl = \"https://cdn.casbin.org\"\nisDemoMode = false\nbatchSize = 100\nenableGzip = true\nldapServerPort = 389\nradiusServerPort = 1812\nradiusSecret = \"secret\"\nquota = {\"organization\": -1, \"user\": -1, \"application\": -1, \"provider\": -1}\nlogConfig = {\"filename\": \"logs/casdoor.log\", \"maxdays\":99999, \"perm\":\"0770\"}\ninitDataFile = \"./init_data.json\"\nfrontendBaseDir = \"../web/build\"\n"
+      "content": "appname = casdoor\nhttpport = 8000\nrunmode = prod\nSessionOn = true\ncopyrequestbody = true\ndriverName = postgres\ndataSourceName = user=casdoor password=${postgres_password} host=casdoor-db port=5432 sslmode=disable dbname=casdoor\ndbName = casdoor\nshowSql = false\nredisEndpoint =\ndefaultStorageProvider =\nisCloudIntranet = false\nauthState = \"casdoor\"\nsocks5Proxy = \"127.0.0.1:10808\"\nverificationCodeTimeout = 10\ninitData = \"./init_data.json\"\nlogPostOnly = true\nisUsernameLowered = false\norigin = \"https://${main_domain}\"\nstaticBaseUrl = \"https://cdn.casbin.org\"\nisDemoMode = false\nbatchSize = 100\nenableGzip = true\nldapServerPort = 389\nradiusServerPort = 1812\nradiusSecret = \"${RADIUSSECRET}\"\nquota = {\"organization\": -1, \"user\": -1, \"application\": -1, \"provider\": -1}\nlogConfig = {\"filename\": \"logs/casdoor.log\", \"maxdays\":99999, \"perm\":\"0770\"}\ninitDataFile = \"./init_data.json\"\nfrontendBaseDir = \"../web/build\"\n"
     },
     {
       "path": "init_data.json",
