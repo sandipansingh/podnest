@@ -184,6 +184,18 @@ test('a restore asks first, and names the database, the time and what is lost', 
   expect(changes).toEqual([{ request: 'POST /backups/bkp_1/restore', body: null }])
 })
 
+test('a backup that a plan makes appears by itself', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const backups: Item[] = []
+  await standIn(page, { backups })
+  await page.clock.install()
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText('There are no backups yet.')).toBeVisible()
+  backups.push(backup)
+  await page.clock.fastForward(31_000)
+  await expect(page.getByText('Check passed')).toBeVisible()
+})
+
 test('a restore that worked says so', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const restored = { ...backup, restore: { state: 'done', finished_at: at } }
