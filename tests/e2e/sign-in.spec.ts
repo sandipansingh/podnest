@@ -166,7 +166,7 @@ test('the sign-in page finds the company login, and keeps where to go', async ({
     const error = { code: 'sign_in_again', message: 'Please sign in again first.' }
     return route.fulfill({ status: 403, json: { error } })
   })
-  await region(page, 'Company login').getByRole('button', { name: 'Connect Acme' }).click()
+  await region(page, 'Other accounts').getByRole('button', { name: 'Connect Acme' }).click()
   const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
   await dialog.getByRole('button', { name: 'Use company login' }).click()
   await dialog.getByRole('link', { name: 'Continue with Acme' }).click()
@@ -274,10 +274,112 @@ test.describe('passkeys', () => {
 })
 
 test('the account page works on a phone', async ({ page, podnest }) => {
-  await page.setViewportSize({ width: 360, height: 740 })
   await account(page, podnest)
+  await page.setViewportSize({ width: 360, height: 740 })
   await region(page, 'Two-factor codes').getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(360)
+})
+
+test.describe('other accounts', () => {
+  test.use({ domain: 'podnest.localhost' })
+
+  /** Lets people sign in with GitLab, as the Owner does in the settings. */
+  async function withGitLab(page: Page, podnest: Podnest) {
+    const saved = await page.request.put(`${podnest.url}/api/v1/sign-in-providers/gitlab`, {
+      headers: { origin: podnest.url },
+      data: { settings: { client_id: 'podnest', client_secret: 'do-not-show-this' } },
+    })
+    expect(saved.ok(), await saved.text()).toBe(true)
+  }
+
+  test('someone connects GitLab, and signs in with it and a code', async ({ page, podnest }) => {
+    await account(page, podnest)
+    await withGitLab(page, podnest)
+    const { recovery } = await switchOn(page)
+    await page.reload()
+    const asked: string[] = []
+    await page.route('https://gitlab.com/**', (route) => {
+      asked.push(route.request().url())
+      return route.fulfill({ contentType: 'text/html', body: '<h1>GitLab</h1>' })
+    })
+    const part = region(page, 'Other accounts')
+    await expect(part.getByText('You have not connected an account yet.')).toBeVisible()
+    await part.getByRole('button', { name: 'Connect GitLab' }).click()
+    await expect(page.getByRole('heading', { name: 'GitLab' })).toBeVisible()
+    expect(new URL(asked[0]!).pathname).toBe('/oauth/authorize')
+
+    await page.goto(`${podnest.url}/account`)
+    await signOut(page)
+    await page.goto(`${podnest.url}/sign-in?next=/teams`)
+    const link = page.getByRole('link', { name: 'Continue with GitLab' })
+    const start = await link.getAttribute('href')
+    const answer = await page.request.get(`${podnest.url}${start}`, { maxRedirects: 0 })
+    expect(answer.headers().location).toContain('https://gitlab.com/oauth/authorize')
+
+    // GitLab is not asked in this test, so the ticket is the one that a password gives.
+    await page.route('**/sign-in/with/gitlab/start', async (route) => {
+      const first = await page.request.post(`${podnest.url}/api/v1/sign-in`, {
+        headers: { origin: podnest.url },
+        data: { email: owner.email, password: owner.password },
+      })
+      const { ticket } = await first.json()
+      const to = `/sign-in#ticket=${encodeURIComponent(ticket)}`
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<script>location.replace(${JSON.stringify(to)})</script>`,
+      })
+    })
+    await link.click()
+    await page.getByLabel('Two-factor code').fill(recovery[0]!)
+    expect(page.url()).toBe(`${podnest.url}/sign-in`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(`${podnest.url}/teams`)
+  })
+
+  test('a login page that is a script is never opened', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await withGitLab(page, podnest)
+    const url = "javascript:document.title='stolen';void 0"
+    await page.route('**/api/v1/me/linked-accounts', (route) =>
+      route.request().method() === 'POST' ? route.fulfill({ json: { url } }) : route.fallback(),
+    )
+    // A company login can have the same name, and then both stay.
+    await page.route('**/api/v1/sso/find?*', (route) =>
+      route.fulfill({ json: [{ id: 'sso_1', name: 'GitLab' }] }),
+    )
+    await page.goto(`${podnest.url}/account`)
+    const buttons = page.getByRole('button', { name: 'Connect GitLab' })
+    await expect(buttons).toHaveCount(2)
+    await buttons.nth(1).click()
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('is not a web address')
+    await expect(page).not.toHaveTitle('stolen')
+  })
+
+  test('an account is disconnected, and one that ended says so', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await withGitLab(page, podnest)
+    let items = [
+      { id: 'lnk_1', name: 'GitLab', works: true },
+      { id: 'lnk_2', name: 'GitHub', works: false },
+    ]
+    await page.route('**/api/v1/me/linked-accounts', (route) =>
+      route.fulfill({ json: { items, next: null } }),
+    )
+    await page.route('**/api/v1/me/linked-accounts/lnk_1', (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      items = items.slice(1)
+      return route.fulfill({ json: { id: 'lnk_1', audit_event_id: 'evt_1' } })
+    })
+    await page.goto(`${podnest.url}/account`)
+    const part = region(page, 'Other accounts')
+    await expect(part.getByRole('listitem')).toHaveCount(2)
+    await expect(part.getByRole('listitem').nth(1)).toContainText('does not work any more')
+    await expect(part.getByRole('button', { name: 'Connect GitLab', exact: true })).toHaveCount(0)
+    await part.getByRole('button', { name: 'Disconnect GitLab' }).click()
+    await page.getByRole('button', { name: 'Disconnect account' }).click()
+    await expect(part.getByRole('listitem')).toHaveCount(1)
+    await expect(part.getByRole('button', { name: 'Connect GitLab', exact: true })).toBeVisible()
+  })
 })

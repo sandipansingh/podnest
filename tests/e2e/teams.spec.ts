@@ -3,8 +3,6 @@ import { expect, openSettings, setUp, test, type Podnest } from './podnest.ts'
 
 const part = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name })
-const area = (page: Page, name: string) =>
-  page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name })
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const choose = (box: Locator, label: string, option: string) =>
   box.getByLabel(label, { exact: true }).selectOption({ label: option })
