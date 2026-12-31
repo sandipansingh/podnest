@@ -8,6 +8,7 @@ pub mod host;
 pub mod monitoring;
 pub mod network;
 pub mod repair;
+mod repo_settings;
 pub mod routes;
 pub mod saml;
 pub mod servers;
