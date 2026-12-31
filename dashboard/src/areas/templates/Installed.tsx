@@ -339,7 +339,6 @@ const Restart = (props: Props) =>
     </div>
   ) : null
 
-/** An update, a second try, or a start with changed env vars. The API has one route for all. */
 /** Podnest tested what is in its list, but not what a team wrote. So this says what will run. */
 function WhatItBrings({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
   if (!plan.data)
@@ -360,6 +359,7 @@ function WhatItBrings({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
   )
 }
 
+/** An update, a second try, or a start with changed env vars. The API has one route for all. */
 function Start(own: Props & { action: string; look?: Look }) {
   const { action, look = 'main', ...props } = own
   const { service } = props
