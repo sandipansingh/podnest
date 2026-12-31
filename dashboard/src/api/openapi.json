@@ -10623,10 +10623,6 @@
       },
       "ServerSafety": {
         "properties": {
-          "available": {
-            "description": "Whether Podnest can look after this server. Its own is still to come.",
-            "type": "boolean"
-          },
           "problem": {
             "description": "Why the last look or change failed, for people.",
             "type": [
@@ -10651,7 +10647,6 @@
           }
         },
         "required": [
-          "available",
           "working"
         ],
         "type": "object"

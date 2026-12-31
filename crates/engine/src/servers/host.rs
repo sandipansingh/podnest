@@ -24,7 +24,7 @@ use super::{
 use crate::{
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server, only,
+        ServerUsage, Task, of_server, only,
     },
     inspect::Inside,
     routes::Caddy,
@@ -250,9 +250,9 @@ impl Host for SshHost {
         Ok(Box::pin(Whole { output, door }))
     }
 
-    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.run_on_server(command)).await?;
+        let output = self.there(host.run_on_server(task, command)).await?;
         Ok(Box::pin(Whole { output, door }))
     }
 

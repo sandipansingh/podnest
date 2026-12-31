@@ -29,7 +29,7 @@ use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
 pub use images::{SCANNER, Scanner, allow, allow_with, scan_with};
-pub use shell::{Here, Shell};
+pub use shell::Shell;
 
 use crate::{Engine, servers::SshHost, work::Handler};
 use script::Way;
@@ -127,12 +127,10 @@ impl Safety {
 }
 
 async fn safety(engine: &Engine, server_id: &str) -> Result<Safety> {
-    area::check_server(server_id)?;
     Safety::new(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
         // Whatever its ID is, a server without SSH is Podnest's own.
-        None if area::OWN_SERVER => Shell::Here(Here::from_env()),
-        None => return Err(Error::conflict("This server has no SSH connection to work over.")),
+        None => Shell::Here(engine.host(server_id).await?),
     })
 }
 

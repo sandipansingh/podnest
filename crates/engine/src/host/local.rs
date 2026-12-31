@@ -36,7 +36,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
-    Files, Health, Host, MANAGED, ServerUsage, apart, beside,
+    Files, Health, Host, MANAGED, ServerUsage, Task, apart, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -471,9 +471,14 @@ impl Host for LocalHost {
         Ok(Box::pin(StreamReader::new(Box::pin(tar))))
     }
 
-    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
         self.pull_image(on_server::IMAGE).await?;
-        on_server::run(self.docker().await?, self.first_process, command).await
+        on_server::run(self.docker().await?, self.first_process, task, command).await
+    }
+
+    async fn make_on_server(&self, task: Task, command: &[String]) -> Result<String> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::make(self.docker().await?, self.first_process, task, command).await
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

@@ -25,6 +25,7 @@ use crate::inspect::Inside;
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
@@ -134,7 +135,12 @@ pub trait Host: Send + Sync {
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
     /// for it.
-    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, _task: Task, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Like `run_on_server`, but only makes the container and returns its name. Attach to it and
+    /// start it through `inside`. For a terminal.
+    async fn make_on_server(&self, _task: Task, _command: &[String]) -> Result<String> {
         Err(Error::NotBuiltYet)
     }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
