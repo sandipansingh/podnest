@@ -72,11 +72,26 @@ impl Error {
             Self::NotFound { what } => format!("This {what} was not found."),
             Self::TooMany => "Too many tries. Please wait and try again.".into(),
             Self::NotBuiltYet => "This is planned, but not built yet.".into(),
+            Self::Internal(error) if is_disk_full(error) => {
+                "A disk of the server is full, so this could not be saved. Free some space and try \
+                 again."
+                    .into()
+            }
             Self::Internal(_) => {
                 "Something went wrong. The details are in Podnest's log.".to_owned()
             }
         }
     }
+}
+
+/// How Linux, SQLite and PostgreSQL say it. By its text, because it may come out of Docker or a
+/// container, too.
+fn is_disk_full(error: &anyhow::Error) -> bool {
+    let says = ["no space left on device", "database or disk is full"];
+    error.chain().any(|cause| {
+        let text = cause.to_string().to_lowercase();
+        says.iter().any(|full| text.contains(full))
+    })
 }
 
 /// Turns the error of another library into `Error::Internal`: `read(path).internal()?`.
@@ -141,6 +156,16 @@ mod tests {
             error.public_message(),
             "Something went wrong. The details are in Podnest's log."
         );
+    }
+
+    #[test]
+    fn a_full_disk_is_named() {
+        let linux = std::io::Error::from_raw_os_error(28);
+        let sqlite = anyhow!("(code: 13) database or disk is full").context("database");
+        for error in [linux.into(), Error::Internal(sqlite)] {
+            assert_eq!(error.code(), "internal", "{error}");
+            assert!(error.public_message().contains("full"), "{error}");
+        }
     }
 
     #[test]

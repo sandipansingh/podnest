@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep Podnest running through a full disk
+Documentation=https://github.com/sandipansingh/podnest
+After=docker.service podnest-recover.service
+StartLimitIntervalSec=0
+# Going back to an older version takes the script away, but not this unit.
+ConditionPathExists=/opt/podnest/files/podnest-room
+
+[Service]
+Type=oneshot
+# Not two lines in the log every minute, but what the script says.
+LogLevelMax=notice
+SyslogLevel=notice
+ExecStart=/opt/podnest/files/podnest-room
+TimeoutStartSec=5min
