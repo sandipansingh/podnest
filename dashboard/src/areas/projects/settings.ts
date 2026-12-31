@@ -75,6 +75,7 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
       Object.assign(next, { kind, repo })
     }
   }
+  if (form.connection_id !== undefined) next.connection_id = form.connection_id || null
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
   if (form.deploy_on !== undefined) {

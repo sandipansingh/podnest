@@ -167,3 +167,19 @@ test('tags deploy instead of commits, and back', () => {
     source: { ...tags, tag_pattern: null },
   })
 })
+
+test('an image is read with the chosen connection', () => {
+  const image = {
+    ...app,
+    source: { kind: 'image' as const, repo: 'ghcr.io/acme/web', root_dir: '' },
+  }
+  const written = { ...form, repo: 'ghcr.io/acme/web' }
+  expect(editOf(image, { ...written, connection_id: '' })).toBeUndefined()
+  expect(editOf(image, { ...written, connection_id: 'con_2' })?.source).toMatchObject({
+    ...image.source,
+    connection_id: 'con_2',
+  })
+  const saved = { ...image, source: { ...image.source, connection_id: 'con_2' } }
+  expect(editOf(saved, written)).toBeUndefined()
+  expect(editOf(saved, { ...written, connection_id: '' })?.source?.connection_id).toBeNull()
+})

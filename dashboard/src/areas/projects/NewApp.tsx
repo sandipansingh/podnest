@@ -13,6 +13,7 @@ import { type Created, createApp, type Plan } from './create'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
 import { FieldGroup, Pick } from './parts'
+import { RegistryChoice } from './RegistryChoice'
 import { type Form, formOf, settingsOf } from './settings'
 import { connectedSource, gitSource } from './source'
 import { Trail } from './tabs'
@@ -122,7 +123,9 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
   const sourceOf = (form: Form): SourceSpec => {
     const written = form.repo ?? ''
-    if (kind === 'image') return { kind, repo: written }
+    if (kind === 'image') {
+      return { kind, repo: written, connection_id: form.connection_id || null }
+    }
     const found = connection ? connectedSource(written, connection) : gitSource(written)
     return {
       ...found,
@@ -171,7 +174,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const mayAddVars = environments.some(({ id }) =>
     can('env_vars.create', { ...place, environment_id: id }),
   )
-  const fields = ['name', 'repo', ...MORE]
+  const fields = ['name', 'repo', ...(kind === 'image' ? ['connection_id'] : []), ...MORE]
   return (
     <form
       className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]"
@@ -202,15 +205,18 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
         <Panel>
           {kind === 'image' ? (
-            <Field
-              key="image"
-              label="Image"
-              name="repo"
-              required
-              autoCapitalize="none"
-              placeholder="nginx:1.29"
-              error={create.error}
-            />
+            <div className="flex flex-col gap-5">
+              <Field
+                key="image"
+                label="Image"
+                name="repo"
+                required
+                autoCapitalize="none"
+                placeholder="nginx:1.29"
+                error={create.error}
+              />
+              <RegistryChoice teamId={project.team_id} error={create.error} />
+            </div>
           ) : (
             <div className="flex flex-col gap-5">
               <Account
