@@ -5,16 +5,21 @@ mod world;
 use std::time::Duration;
 
 use podnest_actions::{
-    LOCAL_SERVER,
+    LOCAL_SERVER, Outcome,
     areas::{
         deploys::Rollback,
-        image_updates::{ChangeImageUpdates, HOUR_MS, Mode, Seen, State, Wanted, seen, state},
-        services::{ChangeService, DeleteService, SourceSpec},
+        image_updates::{
+            ChangeImageUpdates, HOUR_MS, Mode, Seen, State, Updating, Wanted, save_seen, seen,
+            state,
+        },
+        projects::CreateProject,
+        services::{ChangeService, CreateService, DeleteService, SourceSpec},
     },
+    testing::Team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, services, templates},
+    entities::{deploys, environments, services, templates},
     kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -383,4 +388,96 @@ fn the_builder_takes_the_newer_version_of_the_same_name() {
         take(&image).await;
         assert_eq!(text(), "two");
     });
+}
+
+/// Also not with a registry that never answers, and with many apps that wait for their deploy.
+#[test]
+fn one_team_cannot_hold_up_another() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let image = format!("{}/shop:1", quiet.local_addr().unwrap());
+        let change = async |id: &str, change: &(dyn Fn(&mut Seen) + Sync)| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            save_seen(&tx, id, change).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let now = world.cx.clock.now_ms();
+        // This team has the first places in every order.
+        let mut waiting = Vec::new();
+        for number in 0..44 {
+            let app = world.image_app(&format!("app-{number}"), &image).await;
+            choose(&world, &app.id, Mode::Tell).await;
+            change(&app.id, &|seen| seen.look_at = 0).await;
+            if number < 22 {
+                waiting.push(app.id);
+            }
+        }
+        let tx = world.cx.db.begin_write().await.unwrap();
+        deploys::Entity::insert(deploys::ActiveModel {
+            id: Set("dep_1".into()),
+            service_id: Set(waiting[0].clone()),
+            number: Set(1),
+            state: Set(DeployState::Queued),
+            url_id: Set("one".into()),
+            trigger: Set(DeployTrigger::Schedule),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let updating = Updating { deploy_id: "dep_1".into(), image: image.clone() };
+        for id in &waiting {
+            change(id, &|seen| seen.updating = Some(updating.clone())).await;
+        }
+
+        let other = Team::add(&world.cx, "other").await;
+        let act = async |project: CreateProject| match podnest_actions::run(
+            &world.cx,
+            &other.owner,
+            project,
+        )
+        .await
+        .unwrap()
+        {
+            Outcome::Done { value, .. } => value.id,
+            _ => panic!("it waits for approval"),
+        };
+        let project = act(CreateProject::new(&other.id, "Their shop")).await;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        // It is that team's hour, and its next ordinary look is far away.
+        let mut theirs = CreateService::new(&environment.id, ServiceKind::App, "theirs");
+        let repo = Some("127.0.0.1:9/shop:1".into());
+        theirs.source = Some(SourceSpec { repo, ..SourceSpec::of(SourceKind::Image) });
+        let Outcome::Done { value: theirs, .. } =
+            podnest_actions::run(&world.cx, &other.owner, theirs).await.unwrap()
+        else {
+            panic!("it waits for approval")
+        };
+        let auto = Wanted { mode: Mode::Auto, hour: Some(3), time_zone: Some("UTC".into()) };
+        let auto = ChangeImageUpdates { service_id: theirs.id.clone(), wanted: auto };
+        podnest_actions::run(&world.cx, &other.owner, auto).await.unwrap();
+        change(&theirs.id, &|seen| {
+            (seen.look_at, seen.update_at) = (now + 6 * HOUR_MS, Some(now - 1));
+        })
+        .await;
+
+        let (engine, id) = (world.engine.clone(), theirs.id.clone());
+        let looking = tokio::spawn(async move { look(&engine).await });
+        let started = std::time::Instant::now();
+        while seen_of(&world, &id).await.0.update_at.unwrap() < now {
+            assert!(started.elapsed() < Duration::from_secs(12), "the other team had to wait");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        looking.abort();
+        // Those that wait for their deploy were left alone.
+        assert_eq!(seen_of(&world, &waiting[0]).await.0.updating, Some(updating));
+        drop(quiet);
+    }));
 }

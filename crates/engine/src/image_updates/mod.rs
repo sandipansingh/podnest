@@ -26,9 +26,9 @@ use podnest_actions::{
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, services, templates},
+    entities::{deploys, environments, projects, services, templates},
     kinds::{DeployState, DeployTrigger, ServiceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter, QuerySelect},
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use tokio::time::timeout;
@@ -51,8 +51,10 @@ const SPREAD_MS: i64 = HOUR_MS / 2;
 const LATE_MS: i64 = HOUR_MS;
 /// For signing in and asking.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// Of all teams, each minute. The others are next.
-const MOST_AT_A_TIME: usize = 20;
+/// How many teams get a turn each minute, and with how many apps. The others are next.
+const TEAMS_AT_A_TIME: usize = 20;
+const MOST_OF_A_TEAM: usize = 3;
+/// Teams, not apps: a registry that does not answer holds up only the team that uses it.
 const SIDE_BY_SIDE: usize = 4;
 
 /// Looks at every service that is due.
@@ -63,12 +65,13 @@ pub async fn look(engine: &Engine) -> Result<()> {
         return Ok(());
     }
     let ids: Vec<_> = all.iter().map(|(id, _)| id.clone()).collect();
-    let mut rows = HashMap::new();
+    let (mut rows, mut teams) = (HashMap::new(), HashMap::new());
     // Databases allow only so many values in one question.
     for ids in ids.chunks(500) {
         let found =
             services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
         rows.extend(found.into_iter().map(|row| (row.id.clone(), row)));
+        teams.extend(teams_of(db, ids).await?);
     }
     let now = engine.cx.clock.now_ms();
     let mut due = Vec::new();
@@ -79,40 +82,107 @@ pub async fn look(engine: &Engine) -> Result<()> {
             tx.commit().await?;
             continue;
         };
-        let seen = saved::seen(db, &id).await?;
-        let is_due = seen.look_at <= now
-            || seen.update_at.is_some_and(|at| at <= now)
-            || seen.updating.is_some()
-            || seen.live != row.live_deploy_id;
-        if row.deleted_at.is_none() && is_due {
-            due.push((seen.look_at, id, wanted));
+        let Some(team) = teams.remove(&id).filter(|_| row.deleted_at.is_none()) else { continue };
+        let mut seen = saved::seen(db, &id).await?;
+        // Those that only wait for their deploy take no turn from others.
+        if let Some(updating) = seen.updating.take() {
+            match ended(engine, &id, &updating).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::error!("the update of the image of {id}: {error}");
+                    continue;
+                }
+            }
         }
+        // An update whose hour has come goes before those that only look.
+        let turn = match seen.update_at {
+            Some(at) if at <= now => (false, at),
+            _ if seen.look_at <= now || seen.live != row.live_deploy_id => (true, seen.look_at),
+            _ => continue,
+        };
+        due.push(Due { team, turn, app: (id, wanted) });
     }
-    due.sort_by_key(|(at, ..)| *at);
-    due.truncate(MOST_AT_A_TIME);
-    stream::iter(due)
-        .for_each_concurrent(SIDE_BY_SIDE, |(_, id, wanted)| async move {
-            if let Err(error) = one(engine, &id, &wanted).await {
-                tracing::error!("newer versions of the image of {id}: {error}");
+    stream::iter(turns(due))
+        .for_each_concurrent(SIDE_BY_SIDE, |apps| async move {
+            for (id, wanted) in apps {
+                if let Err(error) = one(engine, &id, &wanted).await {
+                    tracing::error!("newer versions of the image of {id}: {error}");
+                    if let Err(error) = put_off(engine, &id, &wanted).await {
+                        tracing::error!("newer versions of the image of {id}: {error}");
+                    }
+                }
             }
         })
         .await;
     Ok(())
 }
 
+struct Due<T> {
+    team: String,
+    /// Whether it only looks, and since when it is due.
+    turn: (bool, i64),
+    app: T,
+}
+
+/// The apps that have their turn now, by team. The team that waits longest comes first.
+fn turns<T>(mut due: Vec<Due<T>>) -> Vec<Vec<T>> {
+    due.sort_by_key(|due| due.turn);
+    let mut teams: Vec<(String, Vec<T>)> = Vec::new();
+    for Due { team, app, .. } in due {
+        match teams.iter().position(|(id, _)| *id == team) {
+            Some(at) if teams[at].1.len() < MOST_OF_A_TEAM => teams[at].1.push(app),
+            None if teams.len() < TEAMS_AT_A_TIME => teams.push((team, vec![app])),
+            _ => {}
+        }
+    }
+    teams.into_iter().map(|(_, apps)| apps).collect()
+}
+
+/// The team of each of these services, by the service's ID.
+async fn teams_of(db: &DatabaseConnection, ids: &[String]) -> Result<Vec<(String, String)>> {
+    let environment = services::Entity::belongs_to(environments::Entity)
+        .from(services::Column::EnvironmentId)
+        .to(environments::Column::Id)
+        .into();
+    let project = environments::Entity::belongs_to(projects::Entity)
+        .from(environments::Column::ProjectId)
+        .to(projects::Column::Id)
+        .into();
+    let teams = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .column(projects::Column::TeamId)
+        .join(JoinType::InnerJoin, environment)
+        .join(JoinType::InnerJoin, project)
+        .filter(services::Column::Id.is_in(ids))
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(teams)
+}
+
+/// After a mistake, so that the same app does not come first again every minute.
+async fn put_off(engine: &Engine, id: &str, wanted: &Wanted) -> Result<()> {
+    let now = engine.cx.clock.now_ms();
+    let next = wanted.next(now)?;
+    let service = services::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
+    let tx = engine.cx.db.begin_write().await?;
+    saved::save_seen(&tx, id, |seen| {
+        seen.look_at = now + HOUR_MS;
+        seen.live = service.and_then(|service| service.live_deploy_id);
+        if seen.update_at.is_some_and(|at| at <= now) {
+            seen.update_at = next;
+        }
+    })
+    .await?;
+    tx.commit().await
+}
+
 async fn one(engine: &Engine, id: &str, wanted: &Wanted) -> Result<()> {
     let db = engine.cx.db.read();
-    let found = match Found::find_active(db, id).await {
-        Err(Error::NotFound { .. }) => return Ok(()),
-        found => found?,
-    };
-    let mut before = saved::seen(db, id).await?;
-    if let Some(updating) = before.updating.take() {
-        if !ended(engine, &found, &updating).await? {
-            return Ok(());
-        }
-        before = saved::seen(db, id).await?;
-    }
+    let found = Found::find_active(db, id).await?;
+    let before = saved::seen(db, id).await?;
     let now = engine.cx.clock.now_ms();
     let update_at = before.update_at.filter(|at| *at <= now);
     let answer = version_now(engine, &found).await;
@@ -270,11 +340,12 @@ async fn update(engine: &Engine, found: &Found, seen: &Seen) -> Result<()> {
 
 /// Whether an update by itself is over. Says so to the team if it is live. If it failed, the deploy
 /// has said that already.
-async fn ended(engine: &Engine, found: &Found, updating: &Updating) -> Result<bool> {
+async fn ended(engine: &Engine, id: &str, updating: &Updating) -> Result<bool> {
     let row = deploys::Entity::find_by_id(&updating.deploy_id).one(engine.cx.db.read()).await?;
     if row.as_ref().is_some_and(|row| RUNNING.contains(&row.state)) {
         return Ok(false);
     }
+    let found = Found::find(engine.cx.db.read(), id).await?;
     let live = found.service.live_deploy_id.as_ref() == Some(&updating.deploy_id);
     let tx = engine.cx.db.begin_write().await?;
     saved::save_seen(&tx, &found.service.id, |seen| seen.updating = None).await?;
@@ -285,7 +356,7 @@ async fn ended(engine: &Engine, found: &Found, updating: &Updating) -> Result<bo
              on the app's page.",
             updating.image
         );
-        say(engine, &tx, found, ("deploy.updated", Level::Success, title, text)).await?;
+        say(engine, &tx, &found, ("deploy.updated", Level::Success, title, text)).await?;
     }
     tx.commit().await?;
     Ok(true)
@@ -332,4 +403,21 @@ async fn say(
         at_ms: engine.cx.clock.now_ms(),
     };
     notifications::send(tx, &*engine.cx.clock, &place.project.team_id, &notice).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn teams_take_turns() {
+        let due = |team: &str, turn, app| Due { team: team.to_owned(), turn, app };
+        let mut all: Vec<_> = (0..50).map(|app| due("a", (true, app), app)).collect();
+        all.push(due("a", (false, 900), 100));
+        all.push(due("b", (false, 800), 200));
+        all.push(due("c", (true, 700), 300));
+        assert_eq!(turns(all), [vec![200], vec![100, 0, 1], vec![300]]);
+        let many = (0..50).map(|team| due(&team.to_string(), (true, 0), team)).collect();
+        assert_eq!(turns(many).len(), TEAMS_AT_A_TIME);
+    }
 }
