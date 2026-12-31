@@ -686,7 +686,9 @@ async fn a_lost_tunnel_opens_the_server_only_if_the_owner_allows_it() {
         world.edge.refuse(None);
         docker(&["restart", &world.container()]);
         assert!(follow_until_connected(&follower, &cx).await.is_used);
-        assert_eq!(told(&cx).await, ["tunnel.lost", "tunnel.back"]);
+        // Each time it opened or closed, the team heard about it.
+        let all = ["tunnel.lost", "tunnel.lost", "tunnel.lost", "tunnel.back"];
+        assert_eq!(told(&cx).await, all);
         assert_eq!(open_alerts(&cx).await, 0);
     })
     .await;

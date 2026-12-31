@@ -88,7 +88,8 @@ fn who_gets_in(is_used: bool) -> &'static str {
 
 /// What the team hears about the change, if anything.
 fn notice(old: &Status, new: &Status, now: i64) -> Option<Notice> {
-    let (event, level, title, text) = if new.is_told && !old.is_told {
+    let (event, level, title, text) = if new.is_told && (!old.is_told || old.is_used != new.is_used)
+    {
         let text = who_gets_in(new.is_used);
         (LOST, Level::Error, "The Cloudflare Tunnel is away", text)
     } else if old.is_told && new.state == TunnelState::Connected {
@@ -542,4 +543,31 @@ async fn save_made(cx: &Cx, made: Option<&Made>) -> Result<()> {
     let tx = cx.db.begin_write().await?;
     save(&tx, MADE, None, sealed).await?;
     tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_team_hears_it_when_a_wrong_new_token_opens_the_server() {
+        let away = |mark: &str| Status {
+            state: TunnelState::Connecting,
+            mark: Some(mark.into()),
+            ..Status::default()
+        };
+        let connected = Status { state: TunnelState::Connected, ..away("good") };
+        let connected = usage(&Status::default(), connected, false, 0);
+        let lost = usage(&connected, away("good"), false, 0);
+        let closed = usage(&lost, away("good"), false, AWAY_AFTER_MS);
+        assert!(closed.is_used && notice(&lost, &closed, 0).unwrap().text.contains("Nobody"));
+
+        let changed = usage(&closed, away("wrong"), false, AWAY_AFTER_MS);
+        assert!(changed.is_used && notice(&closed, &changed, 0).is_none());
+        let open = usage(&changed, away("wrong"), false, 2 * AWAY_AFTER_MS);
+        assert!(!open.is_used);
+        assert!(notice(&changed, &open, 0).unwrap().text.contains("directly"));
+        let later = usage(&open, away("wrong"), false, 3 * AWAY_AFTER_MS);
+        assert!(notice(&open, &later, 0).is_none());
+    }
 }
