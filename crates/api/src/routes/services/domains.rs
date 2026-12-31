@@ -10,15 +10,17 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks, of_service,
-            read_host,
+            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks, read_host,
         },
         services::Found,
         tunnel,
     },
 };
 use podnest_core::Error;
-use podnest_db::entities::domains;
+use podnest_db::{
+    entities::domains,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Select},
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -26,6 +28,7 @@ use utoipa::ToSchema;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query,
     later::Id,
+    list::{Order, PageQuery},
 };
 
 /// A certificate usually takes a few seconds. After this many milliseconds something is wrong.
@@ -43,7 +46,7 @@ pub struct Domain {
     pub redirect_to: Option<String>,
     pub certificate_id: Option<String>,
     /// Added to every answer
-    #[schema(value_type = Object)]
+    #[schema(value_type = BTreeMap<String, String>)]
     pub headers: Value,
     pub access_rules: Value,
     /// `waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`
@@ -76,7 +79,6 @@ pub struct EditDomain {
     pub redirect_to: Option<Option<String>>,
     pub certificate_id: Option<String>,
     /// Replaces all of them
-    #[schema(value_type = Option<Object>)]
     pub headers: Option<BTreeMap<String, String>>,
     pub access_rules: Option<Value>,
 }
@@ -115,33 +117,40 @@ impl Domain {
     }
 }
 
-/// The domains of a service that the caller may see.
-async fn domains_of(state: &AppState, caller: &Caller, id: &str) -> Result<Vec<Domain>, Error> {
+/// One page of the domains of a service, if the caller may see them.
+async fn domains_of(
+    state: &AppState,
+    caller: &Caller,
+    id: &str,
+    page: PageQuery,
+    rows: Select<domains::Entity>,
+) -> Result<Page<Domain>, Error> {
     let db = state.cx.db.read();
     let found = Found::find_active(db, id).await?;
     caller.require("domains.read", &Target { id: None, ..found.place.target("domain", "") })?;
-    let rows = of_service(db, id).await?;
-    let mut checks = checks(db, rows.iter().map(|row| &*row.id)).await?;
+    let rows = rows.filter(domains::Column::ServiceId.eq(id));
+    let id_of = |row: &domains::Model| row.id.clone();
+    let found = page.read(db, rows, domains::Column::Id, Order::OldestFirst, id_of, Some).await?;
+    let mut checks = checks(db, found.items.iter().map(|row| &*row.id)).await?;
     let through_tunnel = tunnel::describe(db).await?["on"] == true;
     let now = state.cx.clock.now_ms();
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let check = checks.remove(&row.id);
-            Domain::new(row, check, through_tunnel, now)
-        })
-        .collect())
+    let show = |row: domains::Model| {
+        let check = checks.remove(&row.id);
+        Domain::new(row, check, through_tunnel, now)
+    };
+    Ok(Page { items: found.items.into_iter().map(show).collect(), next: found.next })
 }
 
 /// Domains of a service, each with what is still missing
 #[utoipa::path(get, path = "/services/{id}/domains", operation_id = "list_domains",
-    params(("id" = String, Path)), responses((status = 200, body = Page<Domain>)))]
+    params(("id" = String, Path), PageQuery), responses((status = 200, body = Page<Domain>)))]
 pub async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
+    Query(page): Query<PageQuery>,
 ) -> Answer<Page<Domain>> {
-    Ok(Json(Page { items: domains_of(&state, &caller, &id).await?, next: None }))
+    Ok(Json(domains_of(&state, &caller, &id, page, domains::Entity::find()).await?))
 }
 
 /// One domain
@@ -153,9 +162,9 @@ pub async fn read(
     caller: Caller,
     Path((id, item)): Path<(String, String)>,
 ) -> Answer<Domain> {
-    let all = domains_of(&state, &caller, &id).await?;
-    let one = all.into_iter().find(|domain| domain.id == item);
-    Ok(Json(one.ok_or_else(|| Error::not_found("domain"))?))
+    let row = domains::Entity::find_by_id(item);
+    let mut found = domains_of(&state, &caller, &id, PageQuery::default(), row).await?;
+    Ok(Json(found.items.pop().ok_or_else(|| Error::not_found("domain"))?))
 }
 
 /// Add a domain. It goes live once its DNS leads to the server

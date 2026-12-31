@@ -1304,7 +1304,13 @@
             ]
           },
           "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
             "description": "Added to every answer",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": "object"
           },
           "host": {
@@ -1503,7 +1509,13 @@
             ]
           },
           "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
             "description": "Replaces all of them",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": [
               "object",
               "null"
@@ -4111,7 +4123,13 @@
                   ]
                 },
                 "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
                   "description": "Added to every answer",
+                  "propertyNames": {
+                    "type": "string"
+                  },
                   "type": "object"
                 },
                 "host": {
@@ -17302,6 +17320,26 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
             "schema": {
               "type": "string"
             }

@@ -47,6 +47,21 @@ async fn a_domain_is_added_followed_changed_and_removed() {
         let id = made["id"].as_str().unwrap();
         let one = format!("{path}/{id}");
         let read = async || web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+        let more = web.call(&owner, &format!("POST {path}"), json!({ "host": "b.com" })).await;
+        let more = more.is(200)["id"].clone();
+        let page = async |query: &str| {
+            web.call(&owner, &format!("GET {path}?limit=1{query}"), Value::Null).await.is(200)
+        };
+        let first = page("").await;
+        assert_eq!(
+            (first["items"].as_array().unwrap().len(), &first["items"][0]["id"]),
+            (1, &json!(id))
+        );
+        let second = page(&format!("&after={}", first["next"].as_str().unwrap())).await;
+        assert_eq!(second["items"][0]["id"], more);
+        let more = format!("DELETE {path}/{}", more.as_str().unwrap());
+        web.call(&owner, &more, Value::Null).await.is(200);
+
         let domain = read().await;
         assert_eq!((&domain["host"], &domain["path"]), (&json!("shop.com"), &json!("/")));
         assert_eq!(
