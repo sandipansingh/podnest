@@ -599,6 +599,10 @@ fn database(row: &Row) -> FoundService {
                 .into(),
         );
     }
+    if matches!(kind.engine, "redis" | "keydb" | "dragonfly") {
+        // The one in every address that Coolify shows for it.
+        username.get_or_insert_with(|| "default".into());
+    }
     let (version, image) = version(row.text("image").unwrap_or_default(), kind.image);
     let (memory, cpu_milli) = limits(row, 64, &mut notes);
     let memory_mb = memory.unwrap_or(Limits::default().memory_mb);

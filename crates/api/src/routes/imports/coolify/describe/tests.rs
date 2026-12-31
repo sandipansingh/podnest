@@ -218,3 +218,21 @@ fn addresses_keep_their_path_and_port() {
     assert_eq!(found, [("a.example", "/api", Some(3000)), ("b.example", "/", None)]);
     assert_eq!(notes.len(), 1);
 }
+
+#[test]
+fn every_kind_of_database_has_its_login() {
+    use podnest_integrations::{Settings, databases::DatabaseEngine, open};
+
+    for kind in &KINDS {
+        let mut fields = json!({ "database_type": kind.theirs });
+        fields[kind.password] = "x".into();
+        if !kind.username.is_empty() {
+            fields[kind.username] = "shop".into();
+        }
+        let found = database_with(fields);
+        let What::Database { engine, username, .. } = &found.what else { panic!() };
+        assert!(open::<dyn DatabaseEngine>(engine, Settings::new()).is_ok(), "{engine}");
+        let expected = if kind.username.is_empty() { "default" } else { "shop" };
+        assert_eq!(username.as_deref(), Some(expected), "{engine}");
+    }
+}
