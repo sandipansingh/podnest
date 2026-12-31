@@ -310,19 +310,12 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
       <Field
         label="Branch"
         name="branch"
-        list="branches"
+        suggestions={branches}
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
-      <datalist id="branches">
-        {branches.map((branch) => (
-          <option key={branch} value={branch}>
-            {branch}
-          </option>
-        ))}
-      </datalist>
       <Field
         label={`Folder of the ${noun}`}
         name="root_dir"

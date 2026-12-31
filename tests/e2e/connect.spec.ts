@@ -83,7 +83,9 @@ test('GitHub is connected on the way to a new app', async ({ page, podnest }) =>
   await expect(page.getByText('Name private Git submodules under More settings.')).toBeVisible()
   await page.getByLabel('Repository', { exact: true }).fill('acme/web')
   await page.getByText('More settings', { exact: true }).click()
-  await expect(page.locator('#branches option')).toHaveText(['next'])
+  await page.getByRole('combobox', { name: 'Branch' }).click()
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['next'])
+  await page.keyboard.press('Escape')
   await expect(page.getByLabel('Private submodules from GitHub acme')).toBeVisible()
 })
 
