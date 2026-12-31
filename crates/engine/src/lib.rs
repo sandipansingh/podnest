@@ -5,6 +5,7 @@ pub mod databases;
 pub mod deploy;
 mod engine;
 pub mod git;
+mod github_builds;
 pub mod host;
 pub mod monitoring;
 pub mod network;

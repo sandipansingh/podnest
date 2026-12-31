@@ -25,6 +25,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    StartWorkflow, Workflow,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -70,18 +71,18 @@ inventory::submit! {
     }
 }
 
-struct GitHub {
-    http: Http,
-    place: Place,
+pub(super) struct GitHub {
+    pub(super) http: Http,
+    pub(super) place: Place,
     app_id: Secret,
     key: RsaKeyPair,
     hook_secret: Option<Secret>,
 }
 
 /// Where the API and the repositories are.
-struct Place {
-    api: Url,
-    web: Url,
+pub(super) struct Place {
+    pub(super) api: Url,
+    pub(super) web: Url,
 }
 
 impl Place {
@@ -264,7 +265,7 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|_| unclear())
 }
 
-fn split(repo: &str) -> Result<(&str, &str)> {
+pub(super) fn split(repo: &str) -> Result<(&str, &str)> {
     let plain = |part: &str| !matches!(part, "" | "." | "..") && !part.contains('/');
     repo.split_once('/')
         .filter(|(owner, name)| plain(owner) && plain(name))
@@ -371,7 +372,12 @@ impl GitHub {
         Ok(format!("{signed}.{}", BASE64_URL_SAFE_NO_PAD.encode(signature)).into())
     }
 
-    fn request(&self, method: Method, path: &[&str], token: &Secret) -> Result<RequestBuilder> {
+    pub(super) fn request(
+        &self,
+        method: Method,
+        path: &[&str],
+        token: &Secret,
+    ) -> Result<RequestBuilder> {
         let url = join(&self.place.api, path.iter().copied())?;
         Ok(versioned(self.http.request(method, url)).bearer_auth(token.expose()))
     }
@@ -406,7 +412,12 @@ impl GitHub {
     }
 
     /// A token for one repository.
-    async fn token_for(&self, owner: &str, name: &str, permissions: Value) -> Result<Secret> {
+    pub(super) async fn token_for(
+        &self,
+        owner: &str,
+        name: &str,
+        permissions: Value,
+    ) -> Result<Secret> {
         let path = ["repos", owner, name, "installation"];
         let request = self.request(Method::GET, &path, &self.proof()?)?;
         let installation: Installation = match self.http.json(request).await {
@@ -467,6 +478,14 @@ impl GitHost for GitHub {
             Some("pull_request") => pull_request(body),
             _ => Ok(None),
         }
+    }
+
+    async fn start_workflow(&self, start: &StartWorkflow) -> Result<String> {
+        self.start(start).await
+    }
+
+    async fn check_workflow(&self, token: &Secret, audience: &str) -> Result<Workflow> {
+        self.check(token, audience).await
     }
 
     async fn report(&self, status: &CommitStatus) -> Result<()> {

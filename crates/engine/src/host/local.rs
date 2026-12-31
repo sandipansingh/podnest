@@ -29,8 +29,8 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
-    ServerUsage, beside,
+    Architecture, BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
+    Host, MANAGED, ServerUsage, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -446,6 +446,15 @@ impl Host for LocalHost {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
             _ => Ok(()),
+        }
+    }
+
+    async fn architecture(&self) -> Result<Architecture> {
+        let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
+        match info.architecture.as_deref() {
+            Some("x86_64" | "amd64") => Ok(Architecture::X86_64),
+            Some("aarch64" | "arm64") => Ok(Architecture::Arm64),
+            other => Err(anyhow!("an unknown processor: {other:?}").into()),
         }
     }
 

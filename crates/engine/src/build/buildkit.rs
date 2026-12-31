@@ -42,7 +42,7 @@ use super::{
 use crate::host::Host;
 
 /// Version 0.35.2.
-const IMAGE: &str =
+pub const IMAGE: &str =
     "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
 /// How much cache is kept, how much disk stays free, and the most the cache may take, in MB.
 const CACHE: &str = "2000,5000,20000";

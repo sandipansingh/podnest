@@ -1,0 +1,72 @@
+# Builds one deploy on GitHub's machine and sends the image to Podnest. The lines above it hold the
+# app's settings, and `web` puts the env vars before them.
+set -euo pipefail
+
+work="$(mktemp -d)"
+builder="podnest-$$"
+
+# GitHub's tokens last only minutes, so each call gets a new one.
+send() {
+  local at="$1" token
+  shift
+  token="$(curl -fsS -H "authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$PODNEST" | jq -r .value)"
+  # Not on the command line, where other programs could see it.
+  curl -fsS -X POST -H @- "$@" "$PODNEST$at" <<<"authorization: bearer $token" >/dev/null
+}
+
+finish() {
+  local code=$?
+  if [ "$code" != 0 ]; then
+    echo "The build failed. Podnest keeps the old version."
+    send /failed || true
+  fi
+  docker buildx rm -f "$builder" >/dev/null 2>&1 || true
+  rm -rf "$work"
+  exit "$code"
+}
+trap finish EXIT
+
+build() {
+  docker buildx build --builder "$builder" --progress plain --provenance=false --sbom=false \
+    --output "type=docker,name=$image,compression=uncompressed,dest=$work/image.tar" \
+    "${secrets[@]}" "$@"
+}
+
+with_railpack() {
+  mkdir "$work/plan"
+  docker run --rm --cap-drop ALL --security-opt no-new-privileges --entrypoint /railpack \
+    -v "$PWD:/app:ro" -v "$work/plan:/plan" "${values[@]}" "$railpack" \
+    prepare /app --plan-out=/plan/railpack-plan.json "${names[@]}"
+  build --build-arg "BUILDKIT_SYNTAX=$railpack" -f "$work/plan/railpack-plan.json" .
+}
+
+with_files() {
+  mkdir "$work/extra"
+  printf %s "$static_dockerfile" >"$work/extra/Dockerfile"
+  printf '.git\n.env*\n' >"$work/extra/Dockerfile.dockerignore"
+  printf %s "$static_caddyfile" >"$work/extra/Caddyfile"
+  build --build-context "extra=$work/extra" -f "$work/extra/Dockerfile" "./$path"
+}
+
+if [ -e .gitmodules ]; then
+  git submodule update -q --init --recursive --depth=1
+fi
+if [ -n "$patch" ]; then
+  printf '%s\n' "$patch" | git apply -
+fi
+cd "./$root"
+docker buildx create --name "$builder" --driver docker-container \
+  --driver-opt "image=$buildkit" >/dev/null
+
+case "$method" in
+  dockerfile) build -f "./$path" . ;;
+  static) with_files ;;
+  railpack) with_railpack ;;
+  auto) if [ -e Dockerfile ]; then build -f Dockerfile .; else with_railpack; fi ;;
+esac
+
+echo "Sending the image to Podnest"
+gzip -1 "$work/image.tar"
+send "" -T "$work/image.tar.gz" --speed-limit 1000 --speed-time 60
+echo "Podnest has the image and starts it now"

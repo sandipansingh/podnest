@@ -1,8 +1,11 @@
 //! Places that hold Git repositories. GitHub has its own code, because it works as an app there.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use http::HeaderMap;
-use podnest_core::{Result, Secret};
+use podnest_core::{Error, Result, Secret};
+use serde::Deserialize;
 
 automod::dir!("src/git");
 
@@ -30,6 +33,46 @@ pub trait GitHost: Send + Sync {
 
     /// Shows a deploy's state next to its commit. Does nothing if the host cannot show it.
     async fn report(&self, status: &CommitStatus) -> Result<()>;
+
+    /// Starts a workflow of the repository on the host's own machines, and returns where people can
+    /// watch it. Only GitHub can.
+    async fn start_workflow(&self, _start: &StartWorkflow) -> Result<String> {
+        Err(only_github())
+    }
+
+    /// Checks the signed token with which a running workflow says who it is. `audience` is what it
+    /// must be made for. Whether it is the right repository is for the caller to check.
+    async fn check_workflow(&self, _token: &Secret, _audience: &str) -> Result<Workflow> {
+        Err(only_github())
+    }
+}
+
+fn only_github() -> Error {
+    Error::conflict("Only GitHub can build an app.")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartWorkflow {
+    pub repo: String,
+    pub branch: String,
+    /// The name of the file in `.github/workflows`.
+    pub file: String,
+    pub inputs: BTreeMap<String, String>,
+}
+
+/// Who a running workflow is, as GitHub signed it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Workflow {
+    pub repository: String,
+    /// What it was started for, such as `refs/heads/main`.
+    pub r#ref: String,
+    /// The file with the workflow, such as `acme/shop/.github/workflows/podnest.yml@refs/heads/main`.
+    pub workflow_ref: String,
+    /// `workflow_dispatch` if it was started by a person or a program.
+    pub event_name: String,
+    /// Where people can watch it.
+    #[serde(skip)]
+    pub url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

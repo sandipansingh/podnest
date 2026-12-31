@@ -97,6 +97,10 @@ pub trait Host: Send + Sync {
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
     async fn pull_image(&self, image: &str) -> Result<()>;
+    /// The kind of processor, which an image must be made for.
+    async fn architecture(&self) -> Result<Architecture> {
+        Ok(if cfg!(target_arch = "aarch64") { Architecture::Arm64 } else { Architecture::X86_64 })
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
@@ -108,6 +112,12 @@ pub trait Host: Send + Sync {
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.
     async fn server_usage(&self) -> Result<ServerUsage>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Architecture {
+    X86_64,
+    Arm64,
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;

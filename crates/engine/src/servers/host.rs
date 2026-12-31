@@ -20,8 +20,8 @@ use super::{
 };
 use crate::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server,
+        Architecture, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host,
+        LocalHost, ServerUsage, of_server,
     },
     routes::Caddy,
 };
@@ -221,6 +221,10 @@ impl Host for SshHost {
 
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.there(self.calls.remove_image(image)).await
+    }
+
+    async fn architecture(&self) -> Result<Architecture> {
+        self.there(self.calls.architecture()).await
     }
 
     async fn disk(&self) -> Result<DiskSpace> {

@@ -33,6 +33,8 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
+    github_builds::{self, Progress},
+    host::Host,
     network,
     work::Handler,
 };
@@ -65,7 +67,7 @@ fn deploy_id(job: &Job) -> Result<&str> {
 }
 
 /// Builds a deploy, checks it, and makes it live unless a newer one is, or automatic deploys are
-/// paused. The state says how it ended. An error means that this could not even be saved.
+/// paused. The state says how it ended, or that it waits for GitHub. An error means that this could not even be saved.
 pub async fn deploy(
     engine: &Engine,
     deploy_id: &str,
@@ -86,9 +88,14 @@ pub async fn deploy(
     }
     .await;
     let ended = match result {
-        Ok(()) => Ok(DeployState::Ready),
+        Ok(state) => Ok(state),
         Err(error) => failed(engine, &row, error, &log).await,
     };
+    if ended.as_ref().is_ok_and(|state| !RUNNING.contains(state))
+        && let Err(error) = github_builds::folder(engine, &row).remove()
+    {
+        tracing::warn!("the files of {deploy_id} from GitHub stay for now: {error}");
+    }
     log.finish().await;
     ended
 }
@@ -100,54 +107,46 @@ async fn steps(
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
-) -> Result<()> {
+) -> Result<DeployState> {
     let id = &row.id;
+    let asked = github_builds::progress(engine, &row)?;
     let mut change = row.clone().into_active_model();
-    change.tries = Set(row.tries + 1);
-    change.started_at = Set(Some(engine.cx.clock.now_ms()));
+    if matches!(asked, Progress::New) {
+        change.tries = Set(row.tries + 1);
+        change.started_at = Set(Some(engine.cx.clock.now_ms()));
+    }
     advance(engine, id, DeployState::Building, change).await?;
 
-    // Kept next to the database, because `/tmp` is small in engine's container.
-    let folder = engine.config.data_dir.join(BUILDS);
-    tokio::fs::create_dir_all(&folder).await?;
-    let code = tempfile::tempdir_in(&folder)?;
-    let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
-    let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, &row).await?;
-    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
-    let commit = until(stop, get).await?;
-    let mut change = row.clone().into_active_model();
-    if row.commit_message.is_none() {
-        change.commit_message = Set(Some(commit.message));
-    }
-    if !commit.branch.is_empty() {
-        change.branch = Set(Some(commit.branch));
-    }
-    change.commit_sha = Set(Some(commit.id));
-    advance(engine, id, DeployState::Building, change).await?;
-
-    let mut settings = AppSettings::read(&row.settings.0)?;
-    let request = BuildRequest {
-        source: code.path().to_owned(),
-        root_dir: source.root_dir,
-        method: method(&settings.build),
-        env: env
-            .iter()
-            .filter(|(_, value)| value.build_time)
-            .map(|(name, value)| (name.clone(), value.value.clone()))
-            .collect(),
-        image: format!("podnest-app/{}:{id}", found.service.id),
-        memory_mb: build_memory_mb(),
-    };
     let host = engine.host(&found.service.server_id).await?;
-    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
-    drop(code);
+    let mut settings = AppSettings::read(&row.settings.0)?;
+    let port = match asked {
+        Progress::New => {
+            match build(engine, &*host, found, &row, &settings, env, log, stop).await? {
+                Built::Image { port } => port,
+                Built::Later => return Ok(DeployState::Building),
+            }
+        }
+        Progress::Waits { until } if until > engine.cx.clock.now_ms() => {
+            github_builds::wait(engine, found, &row).await?;
+            return Ok(DeployState::Building);
+        }
+        Progress::Waits { .. } => {
+            return Err(Error::conflict(
+                "GitHub did not send the image within 30 minutes. The log of the workflow at \
+                 GitHub says why.",
+            ));
+        }
+        Progress::Failed(reason) => return Err(Error::conflict(reason)),
+        Progress::Delivered(file) => {
+            log.say("Loading the image from GitHub").await;
+            until(stop, github_builds::load(&*host, file, &image_name(&row))).await?
+        }
+    };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
-    settings.port = Some(settings.port.or(own).or(built.port).unwrap_or(PORT));
+    settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
-    change.image = Set(Some(request.image));
+    change.image = Set(Some(image_name(&row)));
     change.settings = Set(Json(json!(settings)));
     advance(engine, id, DeployState::Starting, change).await?;
 
@@ -163,7 +162,77 @@ async fn steps(
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
-    Ok(())
+    Ok(DeployState::Ready)
+}
+
+enum Built {
+    /// The image is on the server. `port` is the one it says it listens on.
+    Image { port: Option<u16> },
+    /// GitHub builds it, and the deploy goes on when the image is here.
+    Later,
+}
+
+/// Gets the code of a deploy and makes its image, or lets GitHub make it.
+#[allow(clippy::too_many_arguments)]
+async fn build(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+    settings: &AppSettings,
+    env: &DeployEnv,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<Built> {
+    let id = &row.id;
+    // Kept next to the database, because `/tmp` is small in engine's container.
+    let folder = engine.config.data_dir.join(BUILDS);
+    tokio::fs::create_dir_all(&folder).await?;
+    let code = tempfile::tempdir_in(&folder)?;
+    let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
+    let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
+    log.say("Getting the source code").await;
+    let known = ran_before(engine, row).await?;
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
+    let commit = until(stop, get).await?;
+    let mut change = row.clone().into_active_model();
+    if row.commit_message.is_none() {
+        change.commit_message = Set(Some(commit.message));
+    }
+    if !commit.branch.is_empty() {
+        change.branch = Set(Some(commit.branch));
+    }
+    change.commit_sha = Set(Some(commit.id));
+    advance(engine, id, DeployState::Building, change).await?;
+
+    if github_builds::is_wanted(settings, &source) {
+        drop(code);
+        let row = find(engine, id).await?;
+        let ask = github_builds::ask(engine, found, &row, &source, settings, env, host);
+        let url = until(stop, ask).await?;
+        log.say(&format!("GitHub builds this version: {url}")).await;
+        github_builds::wait(engine, found, &row).await?;
+        return Ok(Built::Later);
+    }
+    let request = BuildRequest {
+        source: code.path().to_owned(),
+        root_dir: source.root_dir,
+        method: method(&settings.build),
+        env: env
+            .iter()
+            .filter(|(_, value)| value.build_time)
+            .map(|(name, value)| (name.clone(), value.value.clone()))
+            .collect(),
+        image: image_name(row),
+        memory_mb: build_memory_mb(),
+    };
+    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    Ok(Built::Image { port: built.port })
+}
+
+/// The own name of a deploy's image. Only this deploy uses it, so it can be removed with it.
+pub(crate) fn image_name(row: &deploys::Model) -> String {
+    format!("podnest-app/{}:{}", row.service_id, row.id)
 }
 
 /// Whether the service had a ready deploy of the same commit.
@@ -300,8 +369,7 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    let image = format!("podnest-app/{}:{}", row.service_id, row.id);
-    engine.host(&service.server_id).await?.remove_image(&image).await
+    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {

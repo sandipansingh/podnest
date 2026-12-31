@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     pub build: BuildMethod,
+    pub build_on: BuildPlace,
     /// Replaces the command of the image. It runs in a shell.
     pub start_command: Option<String>,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
@@ -18,6 +19,18 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+}
+
+/// Whose machines do the work of a build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildPlace {
+    /// The server Podnest runs on.
+    #[default]
+    Server,
+    /// GitHub's machines. The repository needs the file that `GET /services/{id}/github-workflow`
+    /// gives.
+    Github,
 }
 
 /// How the code becomes an image.
@@ -41,6 +54,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             build: BuildMethod::Auto,
+            build_on: BuildPlace::Server,
             start_command: None,
             port: None,
             health_path: "/".to_owned(),
