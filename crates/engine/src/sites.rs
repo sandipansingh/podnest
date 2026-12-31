@@ -35,7 +35,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
                 headers.insert(name.clone(), value.clone());
             }
         }
-        Site { host, to, headers, gate: gated.get(&service.id).cloned(), rules }
+        Site { host, path: None, to, headers, gate: gated.get(&service.id).cloned(), rules }
     };
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
@@ -52,7 +52,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             None => app(service, deploy, domain.port),
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        add(site(service, domain.host, to, headers));
+        let path = Some(domain.path).filter(|path| path != "/");
+        add(Site { path, ..site(service, domain.host, to, headers) });
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
@@ -67,7 +68,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let (headers, rules) = Default::default();
-        add(Site { host, to: SiteTarget::Dashboard, headers, gate: None, rules });
+        add(Site { host, path: None, to: SiteTarget::Dashboard, headers, gate: None, rules });
     }
     Ok(sites.into_values().collect())
 }

@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     build::Builder,
+    domains::{self, Outside},
     host::Host,
     routes::{Caddy, Tls},
     servers::{Places, Servers},
@@ -22,6 +23,8 @@ pub struct Engine {
     pub builder: Arc<Builder>,
     /// This run of the program, in the job queue.
     pub worker: String,
+    /// How the domains of apps are checked. Tests put a stand-in here.
+    pub outside: Outside,
     /// Podnest's own server and all others.
     pub servers: Servers,
     /// For each server, held while its routes are read and sent, so that an older list never
@@ -41,7 +44,8 @@ impl Engine {
         // Source code that a crash left behind.
         std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
         let servers = Servers::new(cx.clone(), config.clone(), host, caddy);
-        Self { cx, config, builder, worker, servers, routing: Mutex::default() }
+        let (outside, routing) = (Outside::default(), Mutex::default());
+        Self { cx, config, builder, worker, outside, servers, routing }
     }
 
     /// Where Podnest puts its files on other servers. For tests.
@@ -56,7 +60,7 @@ impl Engine {
     }
 
     pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        self.servers.caddy(server_id).await
+        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config)))
     }
 
     /// Makes Caddy send visitors where the database says.
@@ -67,7 +71,7 @@ impl Engine {
         self.caddy(server_id).await?.apply(&sites, &self.tls()).await
     }
 
-    fn tls(&self) -> Tls {
+    pub(crate) fn tls(&self) -> Tls {
         if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } }
     }
 }

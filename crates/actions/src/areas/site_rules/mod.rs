@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found},
+    areas::{domains::check_headers, gate::APPLY, services::Found},
     register_action,
 };
 
@@ -265,7 +265,7 @@ impl ChangeSiteRules {
             check::pages(pages)?;
         }
         if let Some(headers) = &self.headers {
-            check::headers(headers)?;
+            check_headers(headers)?;
         }
         let ips = |field, new: &Option<Vec<String>>, now| match new {
             Some(new) => check::addresses(field, new),

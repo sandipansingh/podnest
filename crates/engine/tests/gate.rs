@@ -167,6 +167,7 @@ impl World {
         let gate = gate.then(|| self.service_id.clone());
         let site = |host: &str, to, gate| Site {
             host: host.into(),
+            path: None,
             to,
             headers: BTreeMap::new(),
             gate,

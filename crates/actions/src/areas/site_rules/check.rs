@@ -10,21 +10,6 @@ use podnest_core::{Error, Result, Secret};
 use super::{LONGEST_PAGE, MAINTENANCE, MOST_ADDRESSES, SERVER_ERRORS};
 
 const MOST_PAGES: usize = 10;
-const MOST_HEADERS: usize = 50;
-
-/// These belong to one connection, so setting them would break the answers. A cookie could take
-/// the place of one of Podnest's own.
-const NOT_FOR_PEOPLE: [&str; 9] = [
-    "connection",
-    "content-encoding",
-    "content-length",
-    "keep-alive",
-    "set-cookie",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-];
 
 /// Addresses and ranges, each written in one way only and without repeats.
 pub(super) fn addresses(field: &str, texts: &[String]) -> Result<Vec<String>> {
@@ -85,32 +70,6 @@ pub(super) fn pages(pages: &BTreeMap<String, String>) -> Result<()> {
             let most = LONGEST_PAGE / 1024;
             return invalid(format!("The page for {name} is longer than {most} KB."));
         }
-    }
-    Ok(())
-}
-
-pub(super) fn headers(headers: &BTreeMap<String, String>) -> Result<()> {
-    let invalid = |message: String| Err(Error::invalid("headers", message));
-    if headers.len() > MOST_HEADERS {
-        return invalid(format!("At most {MOST_HEADERS} headers are possible."));
-    }
-    let mut seen = Vec::new();
-    for (name, value) in headers {
-        let small = name.to_ascii_lowercase();
-        let letter = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-        if name.is_empty() || name.len() > 100 || !name.bytes().all(letter) {
-            return invalid(format!("\"{name}\" is not a name for a header."));
-        }
-        if NOT_FOR_PEOPLE.contains(&&*small) {
-            return invalid(format!("{name} cannot be set here."));
-        }
-        if value.len() > 4000 || !value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-            return invalid(format!("{name} may only hold plain letters, digits and signs."));
-        }
-        if seen.contains(&small) {
-            return invalid(format!("{name} is there twice."));
-        }
-        seen.push(small);
     }
     Ok(())
 }

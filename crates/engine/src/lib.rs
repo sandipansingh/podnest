@@ -3,6 +3,7 @@
 pub mod build;
 pub mod databases;
 pub mod deploy;
+pub mod domains;
 mod engine;
 pub mod host;
 pub mod monitoring;

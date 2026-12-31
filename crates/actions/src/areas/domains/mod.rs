@@ -31,7 +31,7 @@ use crate::{
 };
 
 pub use check::{Check, checks, forget, save};
-pub use names::read_host;
+pub use names::{check_headers, read_host};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
 pub const WAITING: &str = "waiting_for_dns";
