@@ -363,10 +363,19 @@ impl Shop {
 
     /// Runs the jobs that wait, one after the other, as engine does. Returns why the last failed.
     async fn work(&self) -> Option<String> {
+        self.work_on(&[JobKind::Backup, JobKind::Restore, JobKind::Verify]).await
+    }
+
+    /// Also the changes of databases, which most tests make themselves.
+    async fn work_on_all(&self) -> Option<String> {
+        self.work_on(&[JobKind::Backup, JobKind::Restore, JobKind::Verify, JobKind::Update]).await
+    }
+
+    async fn work_on(&self, kinds: &[JobKind]) -> Option<String> {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify, JobKind::Update] {
+            for &kind in kinds {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)

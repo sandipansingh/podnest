@@ -58,7 +58,7 @@ impl Shop {
     async fn refuses_the_update(&self, to: &str, reason: &str) {
         let (before, container) = (self.saved().await, self.container());
         self.run(self.to(to)).await;
-        let error = self.work().await.unwrap();
+        let error = self.work_on_all().await.unwrap();
         assert!(error.contains(reason) && error.contains("nothing was changed"), "{error}");
         assert_eq!(self.saved().await, before);
         assert_eq!(self.container(), container);
@@ -82,7 +82,7 @@ async fn goes_to_a_newer_version(sample: &'static Sample, from: &str, to: &str) 
     let old_image = shop.image();
 
     shop.run(shop.to(to)).await;
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     let (service, row, _) = shop.saved().await;
     assert_eq!(row.version, to);
     assert_ne!(shop.image(), old_image);
@@ -94,7 +94,7 @@ async fn goes_to_a_newer_version(sample: &'static Sample, from: &str, to: &str) 
     // Used as always.
     shop.write("second");
     shop.run(SetPassword::new(&*shop.service, Some(Secret::from(NEW_PASSWORD))).unwrap()).await;
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     shop.password = NEW_PASSWORD;
     shop.holds("second");
     docker(&["rm", "-f", &shop.name]).unwrap();
@@ -110,11 +110,11 @@ async fn goes_to_a_newer_version(sample: &'static Sample, from: &str, to: &str) 
     };
     let (_, _, new_volume) = shop.saved().await;
     shop.run(go(&back.volume_id)).await;
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     assert_eq!(shop.image(), old_image);
     shop.holds("first");
     shop.run(go(&new_volume)).await;
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     shop.holds("second");
     shop.write("third");
     shop.holds("third");
@@ -251,7 +251,7 @@ async fn a_crash_during_an_update_loses_nothing() {
     shop.write("second");
 
     // Then the queue tries it again, with the data of now.
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     assert_eq!(shop.saved().await.1.version, "18");
     shop.holds("second");
     shop.left_only(2).await;
@@ -277,7 +277,7 @@ async fn a_new_version_that_does_not_start_is_taken_back() {
         copies(&shop, &upgrade).await;
         std::net::TcpListener::bind(("0.0.0.0", port)).unwrap()
     };
-    let (error, taken) = tokio::join!(shop.work(), take_port);
+    let (error, taken) = tokio::join!(shop.work_on_all(), take_port);
     let error = error.unwrap();
     assert!(error.contains("did not work") && error.contains("has all its data"), "{error}");
     assert_eq!(shop.saved().await.1.version, "17");
@@ -318,7 +318,7 @@ async fn what_an_app_saves_during_an_update_is_not_lost() {
     docker(&[&command[..], &["postgres:17", "bash", "-c", script]].concat()).unwrap();
 
     shop.run(shop.to("18")).await;
-    assert_eq!(shop.work().await, None);
+    assert_eq!(shop.work_on_all().await, None);
     let confirmed = || -> Vec<u32> {
         docker(&["logs", &app]).unwrap().lines().map(|line| line.parse().unwrap()).collect()
     };
