@@ -26,7 +26,9 @@ use podnest_actions::{
         domains::{ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, RemoveRecords},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
-        services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
+        services::{
+            AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, SourceSpec,
+        },
         templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
@@ -58,7 +60,7 @@ pub struct Service {
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
-    /// The address that always shows the live deploy
+    /// The address that always shows the live deploy. Empty if visitors may not open it
     pub url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -232,6 +234,7 @@ impl Service {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
+                .filter(|_| Reach::of(&service) == Reach::Public)
                 .map(|domain| format!("https://{}.{domain}", service.slug)),
             id: service.id,
             environment_id: service.environment_id,

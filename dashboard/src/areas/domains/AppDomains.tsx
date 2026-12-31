@@ -16,6 +16,7 @@ import { LoginGate } from './LoginGate'
 import { Address, Certificate, RowButtons, State } from './parts'
 import { useTunnel } from './tunnel'
 import { nounOf } from '../projects/noun'
+import { NoAddress, reachOf } from '../projects/Reach'
 
 /** The domains of one app, inside the app's page. */
 export default function AppDomains({ app, project }: { app: Service; project: Project }) {
@@ -25,7 +26,8 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
   const tunnel = useTunnel(app.server_id)
   const can = useCan()
   const place = placeOf(app, project.team_id)
-  const mayAdd = can('domains.create', place)
+  const open = reachOf(app) === 'public'
+  const mayAdd = can('domains.create', place) && open
   const mayChange = can('domains.update', place)
   const mayRemove = can('domains.delete', place)
   const chosen = domains.data?.items.find(({ id }) => id === opened?.domain)
@@ -34,7 +36,11 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
     <>
       <Section
         title="Your domains"
-        about={`Visitors reach ${app.name} at these addresses.`}
+        about={
+          open
+            ? `Visitors reach ${app.name} at these addresses.`
+            : `Visitors cannot open ${app.name}, so its domains do not answer. Its settings say who can open it.`
+        }
         actions={
           domains.data &&
           mayAdd && (
@@ -69,25 +75,29 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
 
       <Section title="Address from Podnest">
         <List>
-          <Row
-            title={app.url ?? `This ${nounOf(app)} has no address of its own`}
-            about={
-              app.url
-                ? `It always leads to this ${nounOf(app)}, also without a domain of your own.`
-                : 'This install has no domain for apps.'
-            }
-          >
-            {app.url && (
-              <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
-                <ExternalLink size={16} />
-                Open
-              </a>
-            )}
-          </Row>
+          {open ? (
+            <Row
+              title={app.url ?? `This ${nounOf(app)} has no address of its own`}
+              about={
+                app.url
+                  ? `It always leads to this ${nounOf(app)}, also without a domain of your own.`
+                  : 'This install has no domain for apps.'
+              }
+            >
+              {app.url && (
+                <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
+                  <ExternalLink size={16} />
+                  Open
+                </a>
+              )}
+            </Row>
+          ) : (
+            <Row title={<NoAddress app={app} />} />
+          )}
         </List>
       </Section>
 
-      <LoginGate app={app} mayChange={can('services.update', place)} />
+      {open && <LoginGate app={app} mayChange={can('services.update', place)} />}
 
       {adding && domains.data && (
         <AddDomain
