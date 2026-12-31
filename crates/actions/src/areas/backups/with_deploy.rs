@@ -104,6 +104,7 @@ pub async fn save_before_deploy(
     let Some(store_id) = store_id else { return Ok(None) };
     let new = NewBackup {
         service_id: database_id.to_owned(),
+        part: None,
         store_id,
         plan_id: None,
         reason: BackupReason::BeforeDeploy,
@@ -532,6 +533,7 @@ impl Action for GoBackWithDatabase {
         let now = cx.clock.now_ms();
         let new = NewBackup {
             service_id: database.service.id.clone(),
+            part: None,
             store_id: copy.store_id,
             plan_id: None,
             reason: BackupReason::BeforeRestore,

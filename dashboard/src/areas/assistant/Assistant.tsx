@@ -1,5 +1,5 @@
 import { Coins, MessageSquare, Send, ShieldCheck } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Assistant as State } from '../../api/schema'
@@ -204,7 +204,6 @@ function SwitchOn({ team_id, stopped }: { team_id: string; stopped: boolean }) {
 
 /** The provider's own list helps to find the name, but a model that is not in it can be typed too. */
 function Model({ connection_id, error }: { connection_id: string; error: unknown }) {
-  const list = useId()
   const models = api.useQuery(
     'get',
     '/assistant/models',
@@ -216,7 +215,7 @@ function Model({ connection_id, error }: { connection_id: string; error: unknown
       <Field
         label="Model"
         name="model"
-        list={list}
+        suggestions={models.data ?? []}
         hint="Its name, as the provider writes it. It must be able to use tools."
         autoCapitalize="none"
         autoComplete="off"
@@ -224,13 +223,6 @@ function Model({ connection_id, error }: { connection_id: string; error: unknown
         required
         error={error}
       />
-      <datalist id={list}>
-        {models.data?.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </datalist>
       <Problem error={models.error} />
     </>
   )

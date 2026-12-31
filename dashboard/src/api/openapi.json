@@ -362,6 +362,14 @@
               "null"
             ]
           },
+          "submodules": {
+            "default": [],
+            "description": "The private repositories that the Git submodules of the app's code may come from. Podnest signs\nin for no others, because whoever can push writes the addresses. Everyone who can push to the\napp's repository can read these too.",
+            "items": {
+              "$ref": "#/components/schemas/PrivateSubmodule"
+            },
+            "type": "array"
+          },
           "undo_on_errors": {
             "default": false,
             "description": "Watches a new version for its first 10 minutes. If clearly more visitors get server errors\nthan with the version before, that one goes live again. It needs the app's request log. It\ndoes not happen if the structure of the app's database changed, but Podnest knows only a\ndatabase that it runs in the same environment. With another one, leave this off if new\nversions change the structure.",
@@ -582,6 +590,13 @@
             "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
             "type": "boolean"
           },
+          "part": {
+            "description": "The database inside a Compose project that it holds, by its name in the file. Empty means\neverything",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "plan_id": {
             "type": [
               "string",
@@ -676,6 +691,13 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -2022,6 +2044,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_ShownDockerfile": {
+        "allOf": [
+          {
+            "properties": {
+              "dockerfile": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dockerfile"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_SignInProviderId": {
         "allOf": [
           {
@@ -2307,6 +2357,24 @@
         "required": [
           "id",
           "ticket"
+        ],
+        "type": "object"
+      },
+      "ComposeDatabase": {
+        "description": "A database that a project brings itself.",
+        "properties": {
+          "engine": {
+            "description": "Such as `PostgreSQL`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the Compose file",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "engine"
         ],
         "type": "object"
       },
@@ -3092,6 +3160,10 @@
           "number": {
             "format": "int64",
             "type": "integer"
+          },
+          "pasted": {
+            "description": "Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it",
+            "type": "boolean"
           },
           "ready_at": {
             "format": "int64",
@@ -4207,6 +4279,13 @@
       },
       "EditService": {
         "properties": {
+          "dockerfile": {
+            "description": "The text of a Dockerfile, only for an app. It takes the place of the source",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -6706,6 +6785,13 @@
       },
       "NewBackup": {
         "properties": {
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "service_id": {
             "description": "A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data",
             "type": "string"
@@ -6733,6 +6819,13 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -7747,6 +7840,13 @@
               }
             ]
           },
+          "dockerfile": {
+            "description": "The text of a Dockerfile, only for an app. It takes the place of a source: there are no\nfiles beside it. It is saved as a secret",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "environment_id": {
             "type": "string"
           },
@@ -8391,6 +8491,13 @@
                   "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
                   "type": "boolean"
                 },
+                "part": {
+                  "description": "The database inside a Compose project that it holds, by its name in the file. Empty means\neverything",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "plan_id": {
                   "type": [
                     "string",
@@ -8503,6 +8610,13 @@
                   "format": "int64",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "part": {
+                  "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+                  "type": [
+                    "string",
                     "null"
                   ]
                 },
@@ -8719,6 +8833,42 @@
                 "domains",
                 "expires_at",
                 "used"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeDatabase": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A database that a project brings itself.",
+              "properties": {
+                "engine": {
+                  "description": "Such as `PostgreSQL`",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in the Compose file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "engine"
               ],
               "type": "object"
             },
@@ -9154,6 +9304,10 @@
                 "number": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "pasted": {
+                  "description": "Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it",
+                  "type": "boolean"
                 },
                 "ready_at": {
                   "format": "int64",
@@ -12231,6 +12385,25 @@
         ],
         "type": "object"
       },
+      "PrivateSubmodule": {
+        "additionalProperties": false,
+        "description": "A private repository that is used as a Git submodule.",
+        "properties": {
+          "connection_id": {
+            "description": "The connection that may read it.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The host's own name for it, as `GET /connections/{id}/repos` gives it, such as `acme/lib`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "connection_id"
+        ],
+        "type": "object"
+      },
       "Project": {
         "properties": {
           "created_at": {
@@ -14349,6 +14522,17 @@
         ],
         "type": "object"
       },
+      "ShownDockerfile": {
+        "properties": {
+          "dockerfile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dockerfile"
+        ],
+        "type": "object"
+      },
       "SignIn": {
         "properties": {
           "email": {
@@ -15199,6 +15383,244 @@
         ],
         "type": "object"
       },
+      "Timeline": {
+        "properties": {
+          "alerts": {
+            "description": "Whether the caller may see alerts",
+            "type": "boolean"
+          },
+          "changes": {
+            "description": "Whose changes are here: `all`, or `own` for people who may not read the audit log",
+            "type": "string"
+          },
+          "deploys": {
+            "description": "Whether the caller may see deploys",
+            "type": "boolean"
+          },
+          "from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "description": "The newest first",
+            "items": {
+              "$ref": "#/components/schemas/TimelineItem"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether something in this time was left out, because it was too much",
+            "type": "boolean"
+          },
+          "to": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "items",
+          "more",
+          "deploys",
+          "alerts",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "TimelineAlert": {
+        "properties": {
+          "about_server": {
+            "description": "Whether it is about the server that the app runs on",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rule": {
+            "description": "`site.down`, `disk.full` or `server.lost`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "about_server"
+        ],
+        "type": "object"
+      },
+      "TimelineChange": {
+        "description": "A change that somebody made. It says what was changed, and never the values",
+        "properties": {
+          "action": {
+            "description": "The name of the action, such as `services.change`",
+            "type": "string"
+          },
+          "actor_name": {
+            "description": "The name of the person or the key today. Empty once they are gone",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_type": {
+            "description": "`person`, `api_key`, `mcp` or `system`",
+            "type": "string"
+          },
+          "fields": {
+            "description": "What is different, such as `settings.memory_mb`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The name of what was changed, if it is something in the app",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "description": "For an env var: `service`, `environment`, `project` or `team`",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_type": {
+            "description": "What kind of thing was changed, such as `service` or `env var`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "actor_type",
+          "target_type",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "TimelineDeploy": {
+        "properties": {
+          "commit_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed_step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "live": {
+            "description": "Whether visitors see this one now",
+            "type": "boolean"
+          },
+          "live_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeployState"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/DeployTrigger"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "live",
+          "trigger",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TimelineItem": {
+        "description": "One thing that happened. Exactly one of `deploy`, `change` and `alert` is there",
+        "properties": {
+          "alert": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineAlert"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "description": "When visitors first got a deploy, or when it was made if they never did. When a change was\nmade, or an alert began",
+            "format": "int64",
+            "type": "integer"
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineDeploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at"
+        ],
+        "type": "object"
+      },
       "Tunnel": {
         "properties": {
           "on": {
@@ -15871,6 +16293,18 @@
           "service",
           "port"
         ],
+        "type": "object"
+      },
+      "WhichDockerfile": {
+        "properties": {
+          "deploy_id": {
+            "description": "The version whose text to show. Empty means the one that the next deploy uses",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "WildcardCertificate": {
@@ -17865,7 +18299,7 @@
         "summary": "Backups, newest first"
       },
       "post": {
-        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself.",
+        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself. With `part`, the backup holds one database of\na project, and nothing goes offline.",
         "operationId": "create_backup",
         "parameters": [
           {
@@ -18102,7 +18536,7 @@
     },
     "/backups/{id}/restore": {
       "post": {
-        "description": "The data that is there now is saved first, as a backup with the reason `before_restore`.",
+        "description": "The data that is there now is saved first, as a backup with the reason `before_restore`. A backup\nof one database inside a project goes into the database with the same name, while the project runs.",
         "operationId": "restore_backup",
         "parameters": [
           {
@@ -19292,6 +19726,34 @@
         "summary": "Change a Compose project. The next deploy uses it",
         "x-podnest-action": "compose.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/databases": {
+      "get": {
+        "description": "Those of the live version with an official image of PostgreSQL, MySQL, MariaDB or MongoDB.",
+        "operationId": "list_compose_databases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeDatabase"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The databases in a Compose project that can be backed up on their own"
       }
     },
     "/compose/{id}/services": {
@@ -31432,6 +31894,99 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/dockerfile/show": {
+      "post": {
+        "description": "It may hold passwords, so this is no plain read: it is written to the audit log.",
+        "operationId": "show_dockerfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhichDockerfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_ShownDockerfile"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Show the pasted Dockerfile of an app, or the one that a version of it was made from",
+        "x-podnest-action": "services.show_dockerfile",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/domains": {
       "get": {
         "operationId": "list_domains",
@@ -35295,6 +35850,43 @@
           }
         },
         "summary": "A terminal in a container of a service, as a WebSocket"
+      }
+    },
+    "/services/{id}/timeline": {
+      "get": {
+        "operationId": "read_service_timeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many hours back, from 1 to 720, which are 30 days. Without it, 24",
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What happened to a service: deploys, changes and alerts"
       }
     },
     "/services/{id}/update": {

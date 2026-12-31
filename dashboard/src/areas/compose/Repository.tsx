@@ -64,18 +64,11 @@ export function Repository({ project, here, git, error }: Props) {
         name="repo"
         required
         autoCapitalize="none"
-        list="repos"
+        suggestions={repos.data?.items.map(({ name }) => name) ?? []}
         placeholder="https://github.com/owner/name"
         hint="An address, or owner/name for GitHub."
         error={error}
       />
-      <datalist id="repos">
-        {repos.data?.items.map((repo) => (
-          <option key={repo.name} value={repo.name}>
-            {repo.name}
-          </option>
-        ))}
-      </datalist>
     </>
   )
 }

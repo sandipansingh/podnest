@@ -4,7 +4,7 @@
 //! file, which holds the key of the old install and the login for the place of that backup.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::Write,
     os::unix::fs::OpenOptionsExt,
@@ -331,7 +331,8 @@ async fn adopt(db: &Db, secrets: &SecretBox) -> Result<Vec<backups::ActiveModel>
         };
         for file in files {
             let Some((folder, id)) = parse(&file.name) else { continue };
-            let (service, team) = match services.get(folder) {
+            let (slug, part) = area::from_folder(folder);
+            let (service, team) = match services.get(slug) {
                 Some((id, team)) => (Some(id), *team),
                 None => (None, (folder == OWN_FOLDER).then_some(&first_team)),
             };
@@ -345,14 +346,17 @@ async fn adopt(db: &Db, secrets: &SecretBox) -> Result<Vec<backups::ActiveModel>
             if seal::open(secrets, id, data).await.is_err() {
                 continue;
             }
-            let plan = plans
-                .iter()
-                .find(|plan| plan.service_id.as_ref() == service && plan.store_id == place.id);
+            let plan = plans.iter().find(|plan| {
+                plan.service_id.as_ref() == service
+                    && plan.part.as_deref() == part
+                    && plan.store_id == place.id
+            });
             let made_at = created_at_ms(id).unwrap_or_default();
             new.push(backups::ActiveModel {
                 id: Set(id.to_owned()),
                 plan_id: Set(plan.map(|plan| plan.id.clone())),
                 service_id: Set(service.cloned()),
+                part: Set(part.map(str::to_owned)),
                 store_id: Set(place.id.clone()),
                 state: Set(BackupState::Done),
                 size_bytes: Set(Some(file.size.try_into().unwrap_or(i64::MAX))),
@@ -373,6 +377,8 @@ struct Report {
     files: usize,
     /// Those without any backup that can be used.
     empty: Vec<String>,
+    /// Databases inside projects with a backup that is newer than what the project gets.
+    by_hand: Vec<String>,
     apps: usize,
 }
 
@@ -436,7 +442,13 @@ async fn clean_up(
             report.empty.push(format!("{} (it is stopped)", service.name));
             continue;
         }
-        let Some(backup) = newest_data(tx, &service.id).await? else {
+        let backup = newest_data(tx, &service.id).await?;
+        if project {
+            let since = backup.as_ref().map(|backup| &*backup.id);
+            let parts = newer_parts(tx, &service.id, since).await?;
+            report.by_hand.extend(parts.iter().map(|part| format!("{part} in {}", service.name)));
+        }
+        let Some(backup) = backup else {
             report.empty.push(service.name);
             continue;
         };
@@ -467,6 +479,8 @@ async fn newest_data(tx: &WriteTx, service_id: &str) -> Result<Option<backups::M
     };
     let mut rows = good()
         .filter(backups::Column::ServiceId.eq(service_id))
+        // It is not all the data of the project, and needs the database to run.
+        .filter(backups::Column::Part.is_null())
         // Somebody sent it. It is the data of the service only if it was restored.
         .filter(backups::Column::Reason.ne(BackupReason::Upload))
         .order_by_desc(backups::Column::Id)
@@ -486,6 +500,23 @@ async fn newest_data(tx: &WriteTx, service_id: &str) -> Result<Option<backups::M
     // It is deleted by now.
     let wanted = rows.iter().position(|row| row.reason != BackupReason::BeforeRestore);
     Ok((!rows.is_empty()).then(|| rows.swap_remove(wanted.unwrap_or(0))))
+}
+
+/// The databases inside a project that have a backup made after this one.
+async fn newer_parts(
+    tx: &WriteTx,
+    service_id: &str,
+    since: Option<&str>,
+) -> Result<BTreeSet<String>> {
+    let rows = backups::Entity::find()
+        .filter(backups::Column::ServiceId.eq(service_id))
+        .filter(backups::Column::Part.is_not_null())
+        .filter(backups::Column::State.eq(BackupState::Done))
+        .filter(backups::Column::VerifyResult.is_null())
+        .filter(backups::Column::Id.gt(since.unwrap_or_default()))
+        .all(&**tx)
+        .await?;
+    Ok(rows.into_iter().filter_map(|row| row.part).collect())
 }
 
 async fn order(tx: &WriteTx, payload: serde_json::Value, group_key: Option<String>) -> Result<()> {
@@ -515,6 +546,13 @@ impl Report {
         );
         if found.damaged > 0 {
             text += &format!("\n{} newer backups could not be opened.", found.damaged);
+        }
+        if !self.by_hand.is_empty() {
+            text += &format!(
+                "\nThese databases have a newer backup of their own. When their project runs again, \
+                 restore it in the dashboard, under Backups: {}.",
+                self.by_hand.join(", ")
+            );
         }
         if !self.empty.is_empty() {
             text += &format!(

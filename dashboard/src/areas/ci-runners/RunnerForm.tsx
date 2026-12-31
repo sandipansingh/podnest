@@ -74,7 +74,7 @@ export function RunnerForm({ saved, connections, close }: RunnerFormProps) {
           ref={focus}
           label="Repository"
           name="repo"
-          list="runner-repos"
+          suggestions={repos.data?.items.map(({ name }) => name) ?? []}
           placeholder="acme/shop"
           defaultValue={start.repo}
           autoComplete="off"
@@ -84,13 +84,6 @@ export function RunnerForm({ saved, connections, close }: RunnerFormProps) {
           hint="Everyone who can push to it can run their own programs on the server."
           error={error}
         />
-        <datalist id="runner-repos">
-          {repos.data?.items.map(({ name }) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </datalist>
         <Field
           label="Label"
           name="label"
