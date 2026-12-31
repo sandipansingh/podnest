@@ -8,12 +8,15 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.2, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+The newest one is 0.1.5-preview.3, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
 
-- It uses less memory. Podnest's own parts needed about 138 MB together after some use, measured on an
-  Intel server and not counting Docker. The first preview could reach about 170 MB.
-- New, experimental and off until you switch them on: a terminal for the server, sandboxes, and secrets
-  from a store such as Vault. No real secret store was tried yet.
+- New: apps can [open ports, and get config files and folders of the server](/docs/apps/ports-and-files/).
+  Everyone can reach a port that an app opens, past the server's firewall and the login page.
+- New: Podnest can make the [DNS record of a domain](/docs/domains/own-domain/), and you choose the server
+  when you make an app or database. DNS accounts and private registries were not tried with every real
+  provider yet.
+- Podnest's own parts needed about 140 MB of memory together after some use, measured on an Intel server
+  and not counting Docker.
 - Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
   Use your own domain before you put anything important on it.
 - Ports 80 and 443 must be open in your provider's firewall too. Otherwise your browser warns about
