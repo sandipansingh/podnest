@@ -116,7 +116,6 @@ pub fn describe(export: &Export) -> Found {
             "Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.".into(),
             "Nothing is deployed yet, and nothing changes on the old server.".into(),
         ],
-        ..Default::default()
     }
 }
 
