@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.97.0",
+  "checked_at": "2026-12-30T23:44:51.154Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for MAIL_DRIVER"
+}
