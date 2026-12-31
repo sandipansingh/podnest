@@ -156,6 +156,9 @@ elif mode == "admin" and sys.argv[2:] == ["restore-server"]:
     sql(f"INSERT INTO notes ({'body' if SCHEMA == 1 else 'words'}) VALUES ('restored')")
     os.remove(TOKEN)
     print("stand-in: restored")
+elif mode == "admin" and sys.argv[2] == "check-domains":
+    if sys.argv[3].startswith("taken."):
+        sys.exit("stand-in: an app already uses " + sys.argv[3])
 elif mode == "admin":
     print("admin", json.dumps(sys.argv[2:]), "stdin:", sys.stdin.read())
 else:

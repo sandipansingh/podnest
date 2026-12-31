@@ -8,6 +8,7 @@
 #   install/tests/on-server.sh to-postgres         # moves an install from SQLite to PostgreSQL
 #   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
+#   install/tests/on-server.sh change-domain       # gives Podnest other domains, and goes back
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -477,6 +478,46 @@ damaged_database() {
   remove_all
 }
 
+of_now() { sed -n 's/^PODNEST_\(DASHBOARD_DOMAIN\|APPS_DOMAIN\|TLS\)=//p' /opt/podnest/.env | sort | tr '\n' ' '; }
+of_web() { docker exec podnest-web printenv PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_TLS | sort | tr '\n' ' '; }
+change_domain() {
+  local old="apps.podnest.test deploy.podnest.test internal " new="apps.new.test internal new.test " caddy
+  export PODNEST_CERTIFICATE_SECONDS=1
+  echo "== other domains for Podnest"
+  newest 0.2.0; forget
+  check "installs" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app; caddy=$(id_of podnest-caddy)
+  check "installing again names the command" install_podnest
+  check "really" said "podnest-admin change-domain"
+  check "needs a domain" no admin change-domain --yes
+  check "refuses what is no domain" no admin change-domain --domain 'new.test|x' --yes
+  check "keeps the dashboard out of the apps domain" no admin change-domain --domain deploy.apps.podnest.test --yes
+  check "refuses the domain of an app" no admin change-domain --domain taken.new.test --yes
+  check "in the program's own words" said "already uses taken.new.test"
+  check "has nothing to go back to" no admin change-domain --back --yes
+  check "asks first" no admin change-domain --domain new.test
+  check "and warns about missing DNS" said "new.test has no DNS record"
+  check "nothing was changed by all that" is "$(of_now)$(of_web)" "$old$old"
+  check "nothing to do for the same ones" admin change-domain --domain $domain --yes
+  # The stand-in of engine does not tell Caddy, so the new address cannot answer here.
+  check "says when the new address does not answer" no admin change-domain --domain https://New.test/ --apps-domain '*.apps.new.test' --without-certificates --yes
+  check "and how to go back" said "change-domain --back"
+  check "Podnest uses the new ones" is "$(of_now)$(of_web)" "$new$new"
+  check "the settings stay secret" is "$(mode /opt/podnest/.env)" 600
+  check "a hosted app still answers" app_answers
+  check "Caddy was not replaced" is "$(id_of podnest-caddy)" "$caddy"
+  check "goes back" admin change-domain --back --yes
+  check "to the old ones, with the data" is "$(of_now)$(of_web)$(notes)" "$old$old"'["first"]'
+  # With a tunnel, Caddy listens on no port for HTTPS, and nothing on this server can ask for the new address.
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X PUT -H 'Content-Type: application/json' \
+    http://localhost/config/apps/http/servers/main -d '{"listen":[":8081"]}' || true
+  check "changes them behind a tunnel too" admin change-domain --domain new.test --apps-domain apps.new.test --yes
+  check "without advice that would break the tunnel" no said "type A"
+  check "and says so" said "through the tunnel"
+  remove_all
+}
+
 lost_server() {
   local file=$work/recovery
   echo "== a server that is lost for good"
@@ -583,12 +624,17 @@ case ${1:-all} in
     prepare
     lost_server
     ;;
+  change-domain)
+    trap cleanup EXIT
+    prepare
+    change_domain
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

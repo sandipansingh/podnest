@@ -117,10 +117,17 @@ case ${1:-set} in
       # Never at the start of the server: there, asking Docker would wait for Docker, which waits for us.
       mkdir -p "$(dirname "$old")"
       # One step at a time, so that a Docker that does not answer cannot empty the list.
-      networks=$(docker network ls -q --filter label=dev.podnest.managed=true)
-      # shellcheck disable=SC2086
-      [ -z "$networks" ] || networks=$(docker network inspect $networks \
-        -f '{{if not (index .Options "com.docker.network.bridge.name")}}{{slice .Id 0 12}}{{end}}')
+      # A network can be deleted between the two questions, so an error is only true the third time.
+      try=1
+      while :; do
+        networks=$(docker network ls -q --filter label=dev.podnest.managed=true)
+        [ -n "$networks" ] || break
+        # shellcheck disable=SC2086
+        ! found=$(docker network inspect $networks \
+          -f '{{if not (index .Options "com.docker.network.bridge.name")}}{{slice .Id 0 12}}{{end}}') || { networks=$found; break; }
+        [ "$try" -lt 3 ] || exit 1
+        try=$((try + 1))
+      done
       echo "$networks" | sed -n 's/^\([0-9a-f]\{12\}\)$/br-\1/p' >"$old.new"
       mv "$old.new" "$old"
     fi

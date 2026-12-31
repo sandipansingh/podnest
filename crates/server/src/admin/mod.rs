@@ -9,7 +9,7 @@ use podnest_actions::{
     Action, Actor, Cx, LOCAL_SERVER, Outcome, areas::tunnel::SwitchTunnelOff, run,
 };
 use podnest_core::{Config, Error, Result};
-use podnest_db::Db;
+use podnest_db::{Db, entities::domains, sea_orm::EntityTrait};
 use podnest_engine::backups;
 
 #[derive(Subcommand)]
@@ -32,6 +32,8 @@ pub enum Command {
     /// Switch the Cloudflare Tunnel off. While a lost one is on, the server lets no visitor in,
     /// so nobody could do it in the dashboard.
     TunnelOff,
+    /// Fail if an app has a domain of its own that Podnest would take away from it with these ones.
+    CheckDomains { dashboard: String, apps: String },
     /// Print what brings Podnest back on another server. It opens every backup: keep it secret,
     /// and not on this server.
     RecoveryFile,
@@ -54,6 +56,7 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
         Command::ChangeEmail { old, new } => recover::change_email(&cx, &old, &new).await,
         Command::CopyDatabase => copy_database::run(config, &cx).await,
         Command::TunnelOff => tunnel_off(config, &cx).await,
+        Command::CheckDomains { dashboard, apps } => check_domains(&cx, &dashboard, &apps).await,
         Command::RecoveryFile => {
             print!("{}", backups::recovery_file(config, &cx).await?);
             Ok(())
@@ -74,6 +77,27 @@ async fn tunnel_off(config: &Config, cx: &Cx) -> Result<()> {
         );
     }
     Ok(())
+}
+
+async fn check_domains(cx: &Cx, dashboard: &str, apps: &str) -> Result<()> {
+    let below = format!(".{apps}");
+    let mut taken: Vec<_> = domains::Entity::find()
+        .all(cx.db.read())
+        .await?
+        .into_iter()
+        .map(|domain| domain.host.to_ascii_lowercase())
+        .filter(|host| host == dashboard || host == apps || host.ends_with(&below))
+        .collect();
+    taken.sort();
+    taken.dedup();
+    if taken.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(format!(
+        "Apps already use {} as their own domain. Remove that in the dashboard first, or choose \
+         other domains for Podnest.",
+        taken.join(", ")
+    )))
 }
 
 /// Makes a change in the name of whoever sits at the terminal.
