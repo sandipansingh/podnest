@@ -70,6 +70,12 @@ test('an alert says what is wrong, also when the name is not known', () => {
     'The Cloudflare Tunnel is away',
   )
   expect(describeAlert({ ...alert, rule: 'app.crashing' }, 'Shop')).toBe('Shop keeps crashing')
+  expect(describeAlert({ ...alert, rule: 'app.restarted' }, 'Shop')).toBe(
+    'Shop hung and was restarted',
+  )
+  expect(describeAlert({ ...alert, rule: 'app.unresponsive' }, 'Shop')).toBe(
+    'Shop does not answer, and restarts do not help',
+  )
   const backup = { ...alert, rule: 'backup.failed' }
   expect(describeAlert({ ...backup, service_id: 'svc_1' }, 'Shop')).toBe('The backup of Shop fails')
   expect(describeAlert(backup, undefined)).toBe('The backup of Podnest itself fails')
