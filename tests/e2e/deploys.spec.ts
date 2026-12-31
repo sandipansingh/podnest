@@ -415,3 +415,30 @@ test('the pause says why it is there', async ({ page, podnest }) => {
     await expect(page.getByText(text)).toBeVisible()
   }
 })
+
+test('a person sees that Podnest went back by itself, and why', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const why = '24 of 60 requests to this version ended in a server error.'
+  const reason = `${why} With the version before it was 1 of 410. So Podnest went back to deploy #2. The next deploy goes live as usual.`
+  const live_at = Date.now() - 540_000
+  await standIn(page, [
+    deploy(app, 3, { live_at, reason }),
+    deploy(app, 2, { live: true, live_at }),
+    deploy(app, 1, { live_at }),
+  ])
+  await page.goto(`${podnest.url}/deploys`)
+  const row = page.getByRole('row').filter({ hasText: 'Deploy 3' })
+  await expect(row).toContainText('Undone')
+  await expect(row).toContainText('Visitors got errors')
+
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/deploys`)
+  const undone = page.getByRole('region', { name: 'History' }).getByRole('listitem').first()
+  await expect(undone).toContainText('Undone')
+  await expect(undone).toContainText('Visitors got errors')
+  await undone.getByRole('link', { name: 'Open deploy 3' }).click()
+
+  await expect(state(page)).toHaveText('Undone')
+  await expect(page.getByRole('main').getByText(why)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Deploy 2' })).toBeVisible()
+})
