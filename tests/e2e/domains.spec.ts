@@ -33,7 +33,7 @@ async function makeApp(page: Page, url: string) {
   return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
 }
 
-/** Stands in for the routes of domains, which the server does not have yet. */
+/** Stands in for the server, so that a domain can go live without a real one. */
 async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   const sent: { method: string; body: unknown }[] = []
   await page.route(`**/api/v1/services/${serviceId}/domains**`, async (route) => {
@@ -64,15 +64,22 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   return { domains, sent }
 }
 
-test('domains say "Planned" while the server has no routes for them', async ({ page, podnest }) => {
+test('a domain is saved by the server and can be removed', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const app = await makeApp(page, podnest.url)
   await page.getByRole('link', { name: 'Domains' }).first().click()
   await page.getByRole('link', { name: 'Web' }).click()
   await expect(page).toHaveURL(podnest.url + app.path)
   await expect(page.getByRole('heading', { name: 'Your domains' })).toBeVisible()
-  await expect(page.getByText('Planned').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add domain' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByLabel('Domain', { exact: true }).fill('shop.example')
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'shop.example' }).first()
+  await expect(row.getByText('Waiting for DNS')).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Remove shop.example' }).click()
+  await page.getByRole('button', { name: 'Remove domain' }).click()
+  await expect(page.getByText('This app has no domain of its own yet.')).toBeVisible()
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
@@ -152,6 +159,20 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await page.goto(`${podnest.url}/domains/tunnel`)
   await expect(page.getByText('Off', { exact: true })).toBeVisible()
 
+  const direct = page.getByLabel('If the tunnel is lost, let visitors reach the server directly')
+  await expect(direct).not.toBeChecked()
+  await direct.click()
+  await expect(page.getByRole('dialog')).toContainText("everyone who knows this server's address")
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(direct).not.toBeChecked()
+  await direct.click()
+  await page.getByRole('button', { name: 'Allow it' }).click()
+  await expect(direct).toBeChecked()
+  await page.reload()
+  await expect(direct).toBeChecked()
+  await direct.click()
+  await expect(direct).not.toBeChecked()
+
   await page.getByLabel('I made a tunnel there myself.').check()
   await page.getByLabel('Tunnel token').fill('not a token')
   await page.getByRole('button', { name: 'Switch on' }).click()
@@ -162,6 +183,7 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByLabel('API token', { exact: true }).fill('a-secret-token')
   await page.getByRole('button', { name: 'Switch on' }).click()
+  await expect(page.getByRole('dialog')).toContainText('does not connect within 2 minutes')
   await page.getByRole('button', { name: 'Switch on' }).last().click()
   await expect(page.getByText('Connecting', { exact: true })).toBeVisible()
   await expect(page.getByText('Podnest looks after the tunnel')).toBeVisible()

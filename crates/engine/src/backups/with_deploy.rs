@@ -282,6 +282,9 @@ impl<'a> Way<'a> {
             // Repair tries it again every minute.
             tracing::error!("{} does not start again: {error}", self.service_id);
         }
+        if let Err(error) = self.write_down(&error).await {
+            tracing::error!("the log does not say why {} failed: {error}", self.deploy_id);
+        }
         if let Err(error) = self.tell(&found, &error).await {
             tracing::error!("the team was not told about {}: {error}", self.service_id);
         }
@@ -331,6 +334,17 @@ impl<'a> Way<'a> {
         deploy::start(self.engine, found, &row).await
     }
 
+    /// The page of the deploy sends people to its log for the reason.
+    async fn write_down(&self, error: &Error) -> Result<()> {
+        let row = deploy::find(self.engine, self.deploy_id).await?;
+        let hidden = deploy::values(&open_env(&self.engine.cx, &row)?);
+        let log = deploy::log::Writer::start(self.engine, self.deploy_id, &hidden).await?;
+        let reason = log.hide(&error.public_message());
+        log.say(&format!("Going back with the database failed: {reason}")).await;
+        log.finish().await;
+        Ok(())
+    }
+
     /// Without the reason, because that can repeat what the app or the database printed.
     async fn tell(&self, found: &Found, error: &Error) -> Result<()> {
         tracing::warn!("{} could not go back: {error}", self.service_id);
@@ -339,7 +353,7 @@ impl<'a> Way<'a> {
             event: "deploy.rollback_failed".to_owned(),
             level: Level::Error,
             title: format!("{} could not go back with its database", found.service.name),
-            text: "The version from before is live again. Look at the reason in the dashboard."
+            text: "The version from before is live again. The log of the earlier deploy says why."
                 .to_owned(),
             facts: vec![Fact { name: "Project".into(), value: found.place.project.name.clone() }],
             url: None,

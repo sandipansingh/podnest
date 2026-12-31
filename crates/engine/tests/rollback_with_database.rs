@@ -18,7 +18,9 @@ use podnest_actions::{
 };
 use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{audit_events, backups, databases, deploys, jobs, notification_targets, services},
+    entities::{
+        audit_events, backups, build_logs, databases, deploys, jobs, notification_targets, services,
+    },
     kinds::{BackupReason, BackupState, DeployState, JobKind, StoreKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
@@ -224,6 +226,13 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         world.finish().await;
         let error = shop.error().await.unwrap();
         assert!(error.contains("nothing was changed"), "{error}");
+        let log = build_logs::Entity::find()
+            .filter(build_logs::Column::DeployId.eq(&one.id))
+            .all(world.cx.db.read())
+            .await
+            .unwrap();
+        let said: Vec<_> = log.iter().map(|line| &*line.line).collect();
+        assert!(said.join(" ").contains("Going back with the database failed"), "{said:?}");
         assert_eq!(shop.app.live().await.as_ref(), Some(&two.id));
         assert_eq!(runs(&one.id), None);
         shop.shows("old,new").await;

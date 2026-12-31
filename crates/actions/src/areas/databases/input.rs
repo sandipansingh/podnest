@@ -7,6 +7,8 @@ use super::Limits;
 
 /// No database here starts with less.
 const LEAST_MEMORY_MB: u64 = 64;
+/// What to try to find out how much a kind needs at least.
+pub const MEMORY_STEPS: [u64; 8] = [LEAST_MEMORY_MB, 128, 192, 256, 320, 512, 1024, 2048];
 /// 4 TB. Larger numbers are typing mistakes, and would not fit what Docker takes.
 const MOST_MEMORY_MB: u64 = 4 * 1024 * 1024;
 const MOST_CPU_MILLI: u64 = 1024 * 1000;

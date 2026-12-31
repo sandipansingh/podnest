@@ -24,6 +24,7 @@ use crate::{
         git::{PushJob, enqueue},
         projects::{move_services, services_in},
         services::{Found, free_slug},
+        site_rules,
         teams::limits,
     },
     register_action,
@@ -543,7 +544,7 @@ fn pr(row: &previews::Model) -> u64 {
     row.pull_request.try_into().unwrap_or_default()
 }
 
-/// Gives the copy what its original has now: source, settings, login gate and env vars. Says
+/// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
 /// whether it may use more than before.
 async fn follow(
     cx: &Cx,
@@ -563,6 +564,7 @@ async fn follow(
     if gate::is_on(&**tx, &from.id).await? {
         gate::save(tx, &copy.service.id, true).await?;
     }
+    site_rules::copy(cx, tx, &from.id, &copy.service.id).await?;
 
     let source = sources::Entity::find()
         .filter(sources::Column::ServiceId.eq(&from.id))

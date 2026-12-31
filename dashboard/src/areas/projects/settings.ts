@@ -4,11 +4,16 @@ import { gitSource } from './source'
 /** What the person wrote, by the name of the field. */
 export type Form = Record<string, string | undefined>
 
-export const formOf = (element: HTMLFormElement): Form =>
+export const formOf = (element: HTMLFormElement): Form => textsOf(new FormData(element))
+
+export const textsOf = (data: FormData): Form =>
   Object.fromEntries(
-    [...new FormData(element)].flatMap(([name, value]) =>
-      typeof value === 'string' ? [[name, value.trim()]] : [],
-    ),
+    [...data].flatMap(([name, value]) => {
+      if (typeof value !== 'string') return []
+      const text = value.trim()
+      // Spaces at the start and end of a patch have a meaning.
+      return [[name, name === 'patch' && text ? value : text]]
+    }),
   )
 
 /** The request for what changed in the settings of an app, or nothing. */
@@ -19,7 +24,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (source && !same(source, app.source)) edit.source = source
   const saved = app.settings as Record<string, unknown>
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
-    return !same(value, saved[name] ?? null)
+    // A switch that is off is not in the form, and off is the default.
+    return !same(value, saved[name] || null)
   })
   if (changed.length > 0) edit.settings = Object.fromEntries(changed) as EditService['settings']
   return Object.keys(edit).length > 0 ? edit : undefined
@@ -31,12 +37,14 @@ export function settingsOf(form: Form) {
   const cores = number(form.cpu_milli)
   return {
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
     port: number(form.port),
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
+    save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies { [name in keyof AppSettings]: unknown }

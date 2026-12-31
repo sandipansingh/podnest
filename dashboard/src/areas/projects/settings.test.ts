@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Service } from '../../api/schema'
-import { editOf } from './settings'
+import { editOf, settingsOf, textsOf } from './settings'
 
 const app: Service = {
   id: 'svc_1',
@@ -21,6 +21,7 @@ const app: Service = {
   },
   settings: {
     build: { method: 'auto' },
+    patch: null,
     start_command: null,
     before_live_command: null,
     port: null,
@@ -38,6 +39,7 @@ const form = {
   root_dir: '',
   method: 'auto',
   build: '',
+  patch: '',
   start_command: '',
   before_live_command: '',
   port: '',
@@ -55,10 +57,30 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
   })
+  expect(editOf(app, { ...form, save_database: 'on' })).toEqual({
+    settings: { save_database: true },
+  })
+  const saving = (save_database: boolean) => ({
+    ...app,
+    settings: { ...(app.settings as object), save_database },
+  })
+  expect(editOf(saving(true), form)).toEqual({ settings: { save_database: null } })
+  expect(editOf(saving(false), form)).toBeUndefined()
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },
   })
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
+})
+
+test('a patch keeps its spaces and lines, because they have a meaning', () => {
+  const patchOf = (text: string) => {
+    const data = new FormData()
+    data.set('patch', text)
+    return settingsOf(textsOf(data)).patch
+  }
+  const patch = '--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n \n'
+  expect(patchOf(patch)).toBe(patch)
+  expect(patchOf(' \n')).toBeNull()
 })
 
 test('an empty field goes back to the default', () => {

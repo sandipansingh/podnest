@@ -15,6 +15,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -106,6 +107,9 @@ struct Message {
     #[serde(rename = "eventType")]
     event: String,
     resource: Option<Value>,
+    /// When the message was written, so it also grows with each change.
+    #[serde(rename = "createdDate")]
+    created: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +165,13 @@ struct PullRequestResource {
     last_merge_source_commit: Head,
     /// Only there if the change comes from a fork.
     fork_source: Option<Value>,
+    created_by: Option<Person>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Person {
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -226,11 +237,17 @@ fn push(push: PushResource) -> Result<Option<HookEvent>> {
     Ok(None)
 }
 
-fn pull_request(pull: PullRequestResource) -> Result<Option<HookEvent>> {
+fn pull_request(pull: PullRequestResource, created: Option<&str>) -> Result<Option<HookEvent>> {
     let commit = pull.last_merge_source_commit.commit_id;
     if !is_commit(&commit) {
         return Err(unclear());
     }
+    let from_repo = match &pull.fork_source {
+        None => Some(pull.repository.full()),
+        Some(fork) => {
+            RepoName::deserialize(&fork["repository"]).ok().map(|repository| repository.full())
+        }
+    };
     Ok(Some(HookEvent::PullRequest(PullRequest {
         repo: pull.repository.full(),
         number: pull.pull_request_id,
@@ -240,6 +257,9 @@ fn pull_request(pull: PullRequestResource) -> Result<Option<HookEvent>> {
         into: branch_name(&pull.target_ref_name),
         from_fork: pull.fork_source.is_some(),
         open: pull.status == "active",
+        author: pull.created_by.and_then(|person| person.display_name),
+        from_repo,
+        changed_at: moment(created),
     })))
 }
 
@@ -361,7 +381,7 @@ impl GitHost for AzureDevops {
             "git.push" => push(read(message.resource)?),
             // Not `merged`, which only says that a merge was tried.
             "git.pullrequest.created" | "git.pullrequest.updated" => {
-                pull_request(read(message.resource)?)
+                pull_request(read(message.resource)?, message.created.as_deref())
             }
             _ => Ok(None),
         }
@@ -547,7 +567,8 @@ mod tests {
     }
 
     fn pull_request(event: &str, status: &str) -> Value {
-        json!({ "eventType": event, "resource": {
+        json!({ "eventType": event, "createdDate": "2026-12-31T00:00:01.0000000Z", "resource": {
+            "createdBy": { "displayName": "Ada" },
             "repository": repository(), "pullRequestId": 7, "status": status,
             "title": "Add search",
             "sourceRefName": "refs/heads/search", "targetRefName": "refs/heads/main",
@@ -567,6 +588,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: Some("Ada".into()),
+            from_repo: Some("Web Team/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         let read = hook(&body, Some(HOOK)).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));

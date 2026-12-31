@@ -326,7 +326,9 @@ impl Action for GoBackWithDatabase {
                  it.",
                 moment(from)
             ),
-            "The data that is there now is saved first and kept for 7 days.".to_owned(),
+            "A fresh copy of the data that is there now is made first and kept for 7 days, so this \
+             can be undone."
+                .to_owned(),
             "The app is offline until the data is back.".to_owned(),
             "New deploys wait until you resume automatic deploys.".to_owned(),
         ];

@@ -4,14 +4,17 @@
 
 mod hide;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, new_id, secret::for_sealing};
 use podnest_db::{
     WriteTx,
     entities::{deploys, env_vars, jobs},
-    kinds::{DeployState, DeployTrigger, JobState, ScopeType, ServiceKind},
+    kinds::{DeployState, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -73,7 +76,7 @@ fn env_place(deploy_id: &str) -> String {
 }
 
 /// Deploys the newest commit of a service's branch, or a chosen one.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CreateDeploy {
     id: String,
     url_id: String,
@@ -133,6 +136,9 @@ impl Action for CreateDeploy {
         let source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
             Error::conflict("Choose first where the code of this service comes from.")
         })?;
+        if source.kind == SourceKind::Upload && self.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
         let after = json!({
             "service": service.name,
             "repo": source.repo,
@@ -184,6 +190,87 @@ impl Action for CreateDeploy {
         enqueue(cx, tx, &found, JobKind::Deploy, "deploy", &self.id).await?;
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// The biggest upload that is accepted, gzipped.
+pub const LARGEST_UPLOAD: u64 = 500 * 1024 * 1024;
+
+/// What the server's disk keeps free: uploads and builds end before it. Then Podnest and the sites
+/// go on.
+pub const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// What a deploy of files shows in place of a commit's message.
+pub const UPLOADED: &str = "Files from a computer";
+
+/// The folder with everything that was uploaded. There is one folder in it for each service.
+pub fn uploads(data_dir: &Path) -> PathBuf {
+    data_dir.join("uploads")
+}
+
+/// Where `web` saves an upload, and `engine` finds it.
+pub fn upload_file(data_dir: &Path, service_id: &str, deploy_id: &str) -> PathBuf {
+    uploads(data_dir).join(service_id).join(format!("{deploy_id}.tgz"))
+}
+
+/// Deploys files that were sent from a computer. They are saved in [`upload_file`] first, under the
+/// ID of the deploy, so a plan that waits for approval can only ever deploy what was sent with it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct UploadDeploy {
+    pub deploy: CreateDeploy,
+    /// Of the archive. For the record.
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+impl UploadDeploy {
+    pub fn new(service_id: impl Into<String>) -> Self {
+        let mut deploy = CreateDeploy::new(service_id, None);
+        deploy.commit_message = Some(UPLOADED.to_owned());
+        Self { deploy, size_bytes: 0, sha256: String::new() }
+    }
+
+    /// The ID of the new deploy.
+    pub fn id(&self) -> &str {
+        &self.deploy.id
+    }
+}
+
+register_action!(UploadDeploy);
+
+#[async_trait]
+impl Action for UploadDeploy {
+    const NAME: &'static str = "deploys.upload";
+    const PERMISSION: &'static str = "deploys.create";
+    // It replaces the code of the app, which holds the app's secrets.
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        self.deploy.target(tx).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let service = Found::find_active(&**tx, &self.deploy.service_id).await?.service;
+        if service.kind != ServiceKind::App {
+            return Err(Error::conflict("Files can only be deployed to an app."));
+        }
+        let source = SourceSpec::find(&**tx, &service.id).await?;
+        if source.is_none_or(|source| source.kind != SourceKind::Upload) {
+            return Err(Error::conflict(
+                "This app gets its code from somewhere else. Change its source to uploaded files \
+                 first.",
+            ));
+        }
+        let after = json!({
+            "service": service.name,
+            "files": { "size_bytes": self.size_bytes, "sha256": self.sha256 },
+        });
+        Ok(Change { after, ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        self.deploy.apply(cx, tx).await
     }
 }
 

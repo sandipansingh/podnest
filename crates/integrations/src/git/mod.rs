@@ -82,6 +82,21 @@ pub struct PullRequest {
     pub from_fork: bool,
     /// False once it is merged or closed.
     pub open: bool,
+    /// Who opened it, by the name the host shows. Empty if the message does not say it.
+    pub author: Option<String>,
+    /// The repository with the change. Empty if it was deleted.
+    pub from_repo: Option<String>,
+    /// When it changed last, by the host's clock, in milliseconds. Messages can arrive in the wrong
+    /// order.
+    pub changed_at: Option<i64>,
+}
+
+/// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
+fn moment(text: Option<&str>) -> Option<i64> {
+    let text = text?;
+    let iso = chrono::DateTime::parse_from_rfc3339(text).map(|time| time.timestamp_millis());
+    let own = || chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S UTC");
+    iso.or_else(|_| own().map(|time| time.and_utc().timestamp_millis())).ok()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,4 +115,22 @@ pub enum CommitState {
     Pending,
     Success,
     Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moment;
+
+    #[test]
+    fn every_way_to_write_a_time_is_read() {
+        for text in [
+            "2026-12-31T00:00:01Z",
+            "2026-12-31T00:00:01.0000000Z",
+            "2026-12-31T05:30:01.000000+05:30",
+            "2026-12-31 00:00:01 UTC",
+        ] {
+            assert_eq!(moment(Some(text)), Some(1_798_675_201_000), "{text}");
+        }
+        assert_eq!((moment(Some("yesterday")), moment(None)), (None, None));
+    }
 }

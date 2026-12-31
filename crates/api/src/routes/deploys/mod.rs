@@ -1,17 +1,17 @@
 //! Deploys, their logs, and going back to an earlier one.
 
 mod logs;
+mod upload;
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     ActorKind, Ref,
     areas::{
         backups::GoBackWithDatabase,
-        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
         services::Found,
     },
 };
@@ -28,7 +28,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -83,11 +83,7 @@ pub fn routes() -> Routes {
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
-        .planned([later::act::<Id>(
-            Method::POST,
-            "/services/{id}/upload",
-            "Deploy files from a computer",
-        )])
+        .change::<UploadDeploy>(routes!(upload::upload))
 }
 
 impl Deploy {
@@ -208,7 +204,8 @@ async fn cancel(
 
 /// Go back to this deploy
 #[utoipa::path(post, path = "/deploys/{id}/rollback", operation_id = "rollback",
-    params(("id" = String, Path)), request_body = GoBack,
+    params(("id" = String, Path),
+        ("plan" = Option<bool>, Query, description = "Only shows what would happen")), request_body = GoBack,
     responses((status = 200, body = Changed<Id>)))]
 async fn go_back(
     State(state): State<AppState>,
