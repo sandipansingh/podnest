@@ -15,10 +15,10 @@ const rules = [
 ];
 ---
 <Site title="Security of Podnest" description="How Podnest protects your server, and how to report a security problem in private.">
-  <PageTop label="Security" tone="violet" title={['Built so that one mistake', 'is not the end.']} center>What Podnest does to protect your server, and how to tell us when we missed something.</PageTop>
-  <section class="part"><div class="lines" aria-hidden="true"></div><div class="wrap"><Head label="How" tone="violet" title="The rules we build by">The docs have the <a class="link" href="/docs/security/">full security model</a>.</Head>
-    <ul class="grid cards" data-in style="--a: var(--tone-violet)">{rules.map(([icon, name, about]) => <li><span class="tile"><Icon name={icon} /></span><h3>{name}</h3><p>{about}</p></li>)}</ul></div></section>
-  <section class="part"><div class="wrap two top-align"><Head label="Report" tone="white" title="Found a problem?">Please tell us in private, not in a public issue.</Head>
+  <PageTop title={['Built so that one mistake', 'is not the end.']}>What Podnest does to protect your server, and how to tell us when we missed something.</PageTop>
+  <section class="part"><div class="wrap"><Head title="The rules we build by">The docs have the <a class="link" href="/docs/security/">full security model</a>.</Head>
+    <ul class="facts" data-in>{rules.map(([icon, name, about]) => <li><Icon name={icon} size={22} /><h3>{name}</h3><p>{about}</p></li>)}</ul></div></section>
+  <section class="part"><div class="wrap two top-align"><Head title="Found a problem?">Please tell us in private, not in a public issue.</Head>
     <div class="prose" data-in><p>Open the <a class="link" href={`${REPO}/security/advisories/new`}>private report form on GitHub</a>. Only the maintainers can read it. It helps to say:</p><ul><li>which version or commit you used</li><li>what somebody could do with it, and what rights they need first</li><li>the steps to repeat it</li></ul><p>Please leave out real passwords and data of other people, and test only on a server of your own. Until the first stable version, only the newest version gets fixes.</p></div></div></section>
   <Cta />
 </Site>
