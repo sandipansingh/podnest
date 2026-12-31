@@ -20,6 +20,9 @@ use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 pub struct CreateBackup {
     id: String,
     pub service_id: String,
+    /// Only this database inside a project. Then the project stays online.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
     pub store_id: String,
     #[serde(default)]
     offline: bool,
@@ -28,7 +31,16 @@ pub struct CreateBackup {
 impl CreateBackup {
     pub fn new(service_id: impl Into<String>, store_id: impl Into<String>) -> Self {
         let (service_id, store_id) = (service_id.into(), store_id.into());
-        Self { id: new_id("bak"), service_id, store_id, offline: false }
+        Self { id: new_id("bak"), service_id, part: None, store_id, offline: false }
+    }
+
+    /// Only this database inside a project, by its name in the Compose file.
+    pub fn only(self, part: Option<String>) -> Self {
+        Self { part, ..self }
+    }
+
+    async fn thing(&self, tx: &WriteTx) -> Result<Thing> {
+        Thing::find(&**tx, &self.service_id, self.part.as_deref()).await
     }
 
     /// What `goes_offline` says about the service. A wrong answer is refused.
@@ -51,15 +63,15 @@ impl Action for CreateBackup {
     }
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(Thing::find(&**tx, &self.service_id).await?.target("backup", &self.id))
+        Ok(self.thing(tx).await?.target("backup", &self.id))
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(Thing::find(&**tx, &self.service_id).await?.needs_to_stop())
+        Ok(self.thing(tx).await?.needs_to_stop())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let thing = Thing::find(&**tx, &self.service_id).await?;
+        let thing = self.thing(tx).await?;
         thing.check_ready(&**tx).await?;
         thing.check_told(self.offline)?;
         let store = store_of_team(&**tx, &self.store_id, thing.team_id()).await?;
@@ -68,8 +80,10 @@ impl Action for CreateBackup {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        self.thing(tx).await?.check_part(cx, tx).await?;
         let new = NewBackup {
             service_id: self.service_id.clone(),
+            part: self.part.clone(),
             store_id: self.store_id.clone(),
             plan_id: None,
             reason: BackupReason::Manual,

@@ -4,6 +4,7 @@ import { type ComponentProps, type ReactNode, useId, useState } from 'react'
 import { ApiError, codeOf } from '../api/client'
 import { useTitle } from './branding'
 import { box } from './fields'
+import { Suggest } from './Suggest'
 import { BarActions, BarTitle } from './Trail'
 
 /** What a button does, as its color. The solid ones are for the one button that does it. */
@@ -66,26 +67,31 @@ export function Submit(props: { pending: boolean; done?: boolean; children: Reac
   )
 }
 
-type FieldProps = ComponentProps<'input'> & { label: string; hint?: string; error?: unknown }
+type FieldProps = ComponentProps<'input'> & {
+  label: string
+  hint?: string
+  error?: unknown
+  /** Names to choose from while typing, in our own list. Anything else can be typed too. */
+  suggestions?: string[]
+}
 
 /** A text field. An error of the API is shown here if it names this field. */
-export function Field({ label, hint, error, name, ...props }: FieldProps) {
+export function Field({ label, hint, error, name, suggestions, ...props }: FieldProps) {
   const id = useId()
   const problem = error instanceof ApiError && error.field === name ? error.message : undefined
   const note = problem ?? hint
   const [shown, setShown] = useState(false)
   const secret = props.type === 'password'
-  const input = (
-    <input
-      id={id}
-      name={name}
-      aria-invalid={problem !== undefined}
-      aria-describedby={note ? `${id}-note` : undefined}
-      className={`h-10 ${box} ${secret ? 'pr-11' : ''}`}
-      {...props}
-      {...(secret && shown && { type: 'text' })}
-    />
-  )
+  const all = {
+    id,
+    name,
+    'aria-invalid': problem !== undefined,
+    'aria-describedby': note ? `${id}-note` : undefined,
+    className: `h-10 ${box} ${secret ? 'pr-11' : ''}`,
+    ...props,
+    ...(secret && shown && { type: 'text' }),
+  }
+  const input = suggestions ? <Suggest suggestions={suggestions} {...all} /> : <input {...all} />
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id} className="font-medium">

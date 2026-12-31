@@ -6,7 +6,8 @@ sidebar:
 ---
 
 An app is a program that Podnest runs and gives an address. It comes from a Git repository, a ready
-Docker image, or a folder on your computer with `podnest up`.
+Docker image, a [Dockerfile that you paste](/docs/guides/dockerfile/#paste-a-dockerfile), or a folder on
+your computer.
 
 ## A deploy
 

@@ -38,6 +38,12 @@ async fn a_download_needs_the_rights_to_the_data_and_is_written_down() {
         assert_eq!(needs, [("databases.update".into(), None), ("volumes.update".into(), None)]);
         let change = action.preview(&tx).await.unwrap();
         assert_eq!(change.after["file"], "shop-db-2027-01-01T03-00Z.backup");
+        // No other program can read the copy of a database inside a project.
+        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
+        row.part = Set(Some("db".into()));
+        row.update(&*tx).await.unwrap();
+        let error = action.preview(&tx).await.unwrap_err().public_message();
+        assert!(error.contains("inside a project"), "{error}");
         drop(tx);
 
         // Podnest's own data is that of all teams.

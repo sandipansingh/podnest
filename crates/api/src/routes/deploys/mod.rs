@@ -49,6 +49,9 @@ pub struct Deploy {
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
+    /// Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it
+    #[serde(default)]
+    pub pasted: bool,
     pub trigger: DeployTrigger,
     pub actor_id: Option<String>,
     pub created_at: i64,
@@ -98,6 +101,8 @@ impl Deploy {
         Self {
             live: service.live_deploy_id.as_ref() == Some(&row.id),
             url: addresses.of(service, &row).map(|host| format!("https://{host}")),
+            // Those of a Compose project are not called this.
+            pasted: row.settings.0["dockerfile"].is_string(),
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             id: row.id,
             service_id: row.service_id,

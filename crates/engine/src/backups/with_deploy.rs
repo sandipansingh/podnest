@@ -486,7 +486,7 @@ impl<'a> Way<'a> {
             if self.tries > 1 {
                 backups.end_old_work(&database).await?;
             }
-            backups.load(&database, self.before_id).await
+            backups.put_back(&database, self.before_id).await
         };
         match back.await {
             Ok(()) => Failure {

@@ -47,7 +47,8 @@ describe('typing the start of a choice', () => {
   })
 })
 
-test("no page opens the system's menu", () => {
-  const wrong = Object.entries(files).filter(([, text]) => /<select[\s>]/.test(text))
+test("no page opens the browser's own menu, suggestions or calendar", () => {
+  const own = /<(select|datalist)[\s>]|type="(date|datetime-local|month|week)"/
+  const wrong = Object.entries(files).filter(([, text]) => own.test(text))
   expect(wrong.map(([file]) => file)).toEqual([])
 })
