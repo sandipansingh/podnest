@@ -25,9 +25,10 @@ The app gets these when it runs, and so does its build:
 | `PODNEST_COMMIT` | The full ID of the commit |
 | `PODNEST_BRANCH` | The branch or tag |
 
-The running app also gets `PORT`, where it must listen.
+The running app also gets `PORT`, where it must listen, unless it opens no port.
 
-- What is not known is left out. Uploaded files have no commit.
+- What is not known is left out. Uploaded files have no commit, and an app that visitors cannot
+  open has no address.
 - If you set one of these names yourself, your value is used.
 - In a Dockerfile, write `ARG PODNEST_COMMIT` before the step that needs it.
 - If a new commit changes no file of the app, the build uses what it kept, with the old commit and
