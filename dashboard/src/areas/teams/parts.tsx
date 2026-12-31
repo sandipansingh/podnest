@@ -1,9 +1,10 @@
-import { ChevronDown, type LucideIcon } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { type ComponentProps, type FormEvent, type ReactNode, useId } from 'react'
 import type { Team } from '../../api/schema'
 import { Button, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { CopyButton } from '../../ui/Copy'
+import { Dropdown } from '../../ui/Dropdown'
 import { useNow } from '../../ui/now'
 import { List } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
@@ -76,18 +77,12 @@ export function IconButton({
 /** A small choice in the row above a table. */
 export function Filter({ label, ...props }: ComponentProps<'select'> & { label: string }) {
   return (
-    <div className="relative max-w-full">
-      <select
-        aria-label={label}
-        className="h-9 max-w-full appearance-none truncate rounded-sm border border-line bg-panel pr-8 pl-2.5"
-        {...props}
-      />
-      <ChevronDown
-        size={14}
-        aria-hidden="true"
-        className="pointer-events-none absolute top-2.75 right-2.5 text-muted"
-      />
-    </div>
+    <Dropdown
+      place="max-w-full"
+      aria-label={label}
+      className="h-9 rounded-sm border border-line bg-panel pl-2.5 group-hover/dropdown:border-line-strong"
+      {...props}
+    />
   )
 }
 

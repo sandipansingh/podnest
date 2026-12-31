@@ -83,7 +83,8 @@ test('GitHub is connected on the way to a new app', async ({ page, podnest }) =>
   await expect(page.getByText('Git submodules must be public.')).toBeVisible()
   await page.getByLabel('Repository', { exact: true }).fill('acme/web')
   await page.getByText('More settings').click()
-  await expect(page.locator('#branches option')).toHaveText(['next'])
+  await page.getByRole('combobox', { name: 'Branch' }).click()
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['next'])
 })
 
 test('an old or strange link to the GitHub page says what to do', async ({ page, podnest }) => {

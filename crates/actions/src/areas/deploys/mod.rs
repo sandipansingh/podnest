@@ -1,6 +1,7 @@
 //! Starting and stopping deploys, and going back. The work itself is done by jobs in `engine`.
 //!
-//! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
+//! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`. That of
+//! a deploy can also have `"no_cache": true`.
 
 mod address;
 mod hide;
@@ -21,20 +22,20 @@ use podnest_db::{
     kinds::{DeployState, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
-        QueryFilter, QueryOrder, sea_query::Expr,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QueryOrder, sea_query::Expr,
     },
     values::Sealed,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
         env_vars::{FromDatabase, FromStore, open},
-        previews,
+        pending_changes, previews,
         services::{Found, Reach, SourceSpec},
         teams::limits,
         volumes::{beside_folders, needs_for_version},
@@ -109,6 +110,9 @@ pub struct CreateDeploy {
     url_id: String,
     service_id: String,
     commit_sha: Option<String>,
+    /// Builds everything again, and the builds after it use what this one made.
+    #[serde(default)]
+    pub no_cache: bool,
     pub commit_message: Option<String>,
     pub trigger: DeployTrigger,
     /// The person or key that asked for it.
@@ -122,6 +126,7 @@ impl CreateDeploy {
             url_id: new_url_id(),
             service_id: service_id.into(),
             commit_sha,
+            no_cache: false,
             commit_message: None,
             trigger: DeployTrigger::Manual,
             actor_id: None,
@@ -175,6 +180,7 @@ impl Action for CreateDeploy {
             "repo": source.repo,
             "branch": source.branch,
             "commit_sha": self.commit_sha,
+            "no_cache": self.no_cache,
         });
         let warnings = power::stays_stopped(tx, &self.service_id).await?;
         Ok(Change { after, warnings, ..Default::default() })
@@ -215,7 +221,7 @@ impl Action for CreateDeploy {
             .exec(&**tx)
             .await?;
 
-        let env = current_env(cx, tx, &found).await?;
+        let env = current_env(cx, &**tx, &found).await?;
         deploys::Entity::insert(deploys::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
@@ -233,7 +239,12 @@ impl Action for CreateDeploy {
         })
         .exec_without_returning(&**tx)
         .await?;
-        enqueue(cx, tx, &found, JobKind::Deploy, "deploy", &self.id).await?;
+        let mut payload = json!({ "handler": "deploy", "deploy_id": self.id });
+        if self.no_cache {
+            payload[NO_CACHE] = true.into();
+        }
+        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
+        enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
@@ -442,7 +453,8 @@ impl Action for Rollback {
         let (deploy, found) = find(tx, &self.deploy_id).await?;
         limits::hold_version(tx, &found.service, &deploy).await?;
         queue::cancel_waiting(tx, &switch_group(&deploy.service_id)).await?;
-        enqueue(cx, tx, &found, JobKind::Switch, "rollback", &deploy.id).await?;
+        let payload = json!({ "handler": "rollback", "deploy_id": deploy.id });
+        enqueue(cx, tx, &found, JobKind::Switch, payload).await?;
         let mut service = found.service.into_active_model();
         service.auto_deploy_paused_at = Set(Some(cx.clock.now_ms()));
         service.update(&**tx).await?;
@@ -506,7 +518,8 @@ impl Action for ResumeDeploys {
         {
             limits::hold_version(tx, &found.service, &newest).await?;
             queue::cancel_waiting(tx, &switch_group(&self.service_id)).await?;
-            enqueue(cx, tx, &found, JobKind::Switch, "switch", &newest.id).await?;
+            let payload = json!({ "handler": "switch", "deploy_id": newest.id });
+            enqueue(cx, tx, &found, JobKind::Switch, payload).await?;
         }
         let mut service = found.service.into_active_model();
         service.auto_deploy_paused_at = Set(None);
@@ -543,20 +556,37 @@ pub fn switch_group(service_id: &str) -> String {
     format!("switch:{service_id}")
 }
 
+/// In the job of a deploy.
+const NO_CACHE: &str = "no_cache";
+
+/// Whether a deploy was asked for without the build cache. Its first job says it, also when a later
+/// one goes on with it.
+pub async fn is_without_cache(db: &impl ConnectionTrait, deploy: &deploys::Model) -> Result<bool> {
+    // IDs begin with their time, and the job is made after the deploy got its own.
+    let since = deploy.id.split_once('_').map_or("", |(_, time)| time);
+    let jobs = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(deploy_group(&deploy.service_id)))
+        .filter(jobs::Column::Id.gte(format!("job_{since}")))
+        .all(db)
+        .await?;
+    Ok(jobs
+        .iter()
+        .any(|job| job.payload.0["deploy_id"] == *deploy.id && job.payload.0[NO_CACHE] == true))
+}
+
 async fn enqueue(
     cx: &Cx,
     tx: &WriteTx,
     found: &Found,
     kind: JobKind,
-    handler: &str,
-    deploy_id: &str,
+    payload: Value,
 ) -> Result<()> {
     let service_id = &found.service.id;
     let deploy = kind == JobKind::Deploy;
     let group = if deploy { deploy_group(service_id) } else { switch_group(service_id) };
     let job = NewJob {
         kind,
-        payload: json!({ "handler": handler, "deploy_id": deploy_id }),
+        payload,
         server_id: found.service.server_id.clone(),
         group_key: Some(group),
         run_at_ms: cx.clock.now_ms(),
@@ -566,10 +596,21 @@ async fn enqueue(
 }
 
 /// What a deploy made now would get. The nearest one wins: service, environment, project, team.
-async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
+pub(crate) async fn current_env(
+    cx: &Cx,
+    db: &impl ConnectionTrait,
+    found: &Found,
+) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
-    let fork = previews::is_fork(&**tx, &found.service.id).await?;
-    let swap = previews::Swap::find(cx, tx, &found.service.id).await?;
+    // First, so that what a person sets wins.
+    if let Some(number) = previews::number_of(db, &found.service.environment_id).await? {
+        let value = number.to_string().into();
+        let value =
+            EnvValue { value, build_time: true, secret: false, store: None, database: None };
+        env.insert(previews::NUMBER.to_owned(), value);
+    }
+    let fork = previews::is_fork(db, &found.service.id).await?;
+    let swap = previews::Swap::find(cx, db, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {
         // A stranger's code gets only what a person set for it on purpose.
         if fork && scope_type != ScopeType::Service {
@@ -578,7 +619,7 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
         let vars = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeType.eq(scope_type))
             .filter(env_vars::Column::ScopeId.eq(scope_id))
-            .all(&**tx)
+            .all(db)
             .await?;
         for var in vars {
             let mut value = open(cx, &var)?.unwrap_or_else(|| "".into());

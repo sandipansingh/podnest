@@ -6,7 +6,7 @@ use podnest_actions::LOCAL_SERVER;
 use podnest_db::queue::JobKind;
 use tokio::sync::Mutex;
 
-use super::{Meter, Watch, check, notify};
+use super::{Meter, Watch, check, notify, space};
 use crate::{
     Engine, repair,
     routes::Tls,
@@ -36,6 +36,21 @@ inventory::submit! {
         name: "usage",
         seconds: 60,
         run: |engine| Box::pin(async move { METER.lock().await.measure(&watch(&engine)).await }),
+    }
+}
+
+inventory::submit! {
+    // Counting files can take minutes.
+    Every {
+        name: "disk space",
+        seconds: 60,
+        run: |engine| Box::pin(async move {
+            // Right after a restart the servers have enough to do.
+            if !repair::may_build(&engine, LOCAL_SERVER).await? {
+                return Ok(());
+            }
+            space::check(&watch(&engine), &engine.cx).await
+        }),
     }
 }
 

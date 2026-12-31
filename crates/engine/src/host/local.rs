@@ -39,11 +39,11 @@ use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
-    Files, Health, Host, MANAGED, ServerUsage, Task, apart, beside,
+    Files, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
-    on_server,
+    on_server, space,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -707,6 +707,14 @@ impl Host for LocalHost {
         });
         let disks = disks.collect::<Result<Vec<_>>>()?;
         Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+    }
+
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        if !of.volumes.is_empty() {
+            self.pull_image(beside::IMAGE).await?;
+        }
+        let docker = self.docker().await?.clone().with_timeout(space::LONGEST + TIMEOUT);
+        space::measure(&docker, of).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {

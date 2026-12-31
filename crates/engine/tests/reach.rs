@@ -34,12 +34,14 @@ fn a_worker_goes_live_without_a_port_or_an_address() {
         let world = World::on(db).await;
         let app = world.app("worker").await;
         app.set("reach", json!("nobody")).await;
-        let work = |word: &str| runs_only(&format!("echo {word} port=$PORT.; sleep 600"));
+        let work = |word: &str| {
+            runs_only(&format!("echo {word} port=$PORT. url=$PODNEST_URL.; sleep 600"))
+        };
         app.push(&[("Dockerfile", &work("one"))]);
         let first = app.deploy().await;
         is_live(&first);
         assert_eq!(app.live().await.as_deref(), Some(&*first.id));
-        assert_eq!(docker(&["logs", &first.id]), "one port=.");
+        assert_eq!(docker(&["logs", &first.id]), "one port=. url=.");
         assert!(app.visit_error().await);
         assert!(!world.caddy_config().contains(&first.id), "Caddy knows it");
 

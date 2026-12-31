@@ -13,6 +13,7 @@ use podnest_actions::{
         backups::{CreatePlan, CreateStore, Fields, GoBackWithDatabase, VERIFY},
         databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, is_stopped},
+        notifications::only,
         request_logs::SetRequestLogs,
     },
     preview, undo,
@@ -212,7 +213,7 @@ impl<'a> Shop<'a> {
         let id = new_id("ntt");
         let sealed = cx.secrets.seal(b"{}", &format!("notification_targets:{id}")).unwrap();
         notification_targets::ActiveModel {
-            id: Set(id),
+            id: Set(id.clone()),
             team_id: Set(self.world.team.id.clone()),
             provider: Set("webhook".into()),
             name: Set("Chat".into()),
@@ -222,6 +223,7 @@ impl<'a> Shop<'a> {
         .insert(&*tx)
         .await
         .unwrap();
+        only::save(&tx, &id, std::slice::from_ref(&self.app.id)).await.unwrap();
         tx.commit().await.unwrap();
     }
 }
