@@ -17,6 +17,13 @@ pub trait DatabaseEngine: Send + Sync {
 
     fn port(&self) -> u16;
 
+    /// Whether the database is a file that apps open themselves, and not a server. It then has no
+    /// port, no password and no connections: apps get its volume as a folder. The container only
+    /// looks after the file.
+    fn is_file(&self) -> bool {
+        false
+    }
+
     /// Where it answers with TLS when `DbSpec::tls` is set. Only this port is ever opened to the
     /// internet for a database with TLS.
     fn tls_port(&self) -> u16 {
