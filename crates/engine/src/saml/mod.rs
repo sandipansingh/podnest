@@ -36,7 +36,7 @@ use podnest_db::{
 };
 use tokio::{
     net::UnixStream,
-    sync::Mutex,
+    sync::{Mutex, OnceCell},
     time::{Instant, sleep},
 };
 
@@ -73,7 +73,8 @@ pub fn image() -> String {
 pub struct Helper(Arc<Inner>);
 
 struct Inner {
-    docker: Docker,
+    /// Connected on first use, because Docker may start after engine.
+    docker: OnceCell<Docker>,
     name: String,
     image: String,
     socket: PathBuf,
@@ -88,16 +89,15 @@ struct Last {
 }
 
 impl Helper {
-    /// Does not talk to Docker yet, so it works while Docker is stopped.
-    pub fn new(name: &str, image: &str, config: &Config) -> Result<Self> {
-        let docker = Docker::connect_with_defaults().internal()?;
-        Ok(Self(Arc::new(Inner {
-            docker: docker.with_timeout(Duration::from_secs(5 * 60)),
+    /// Does not connect to Docker yet, so it works while Docker is stopped.
+    pub fn new(name: &str, image: &str, config: &Config) -> Self {
+        Self(Arc::new(Inner {
+            docker: OnceCell::new(),
             name: name.into(),
             image: image.into(),
             socket: socket(config),
             last: Arc::default(),
-        })))
+        }))
     }
 
     /// Call this with every look for jobs. It returns at once and works in the background. Docker
@@ -174,8 +174,16 @@ impl Last {
 }
 
 impl Inner {
+    async fn docker(&self) -> Result<&Docker> {
+        let connect = async || {
+            let docker = Docker::connect_with_defaults().internal()?;
+            Ok(docker.with_timeout(Duration::from_secs(5 * 60)))
+        };
+        self.docker.get_or_try_init(connect).await
+    }
+
     async fn inspect(&self) -> Result<Option<ContainerInspectResponse>> {
-        match self.docker.inspect_container(&self.name, None).await {
+        match self.docker().await?.inspect_container(&self.name, None).await {
             Ok(found) => Ok(Some(found)),
             Err(error) if is_missing(&error) => Ok(None),
             Err(error) => Err(error).internal(),
@@ -188,13 +196,13 @@ impl Inner {
     }
 
     async fn pull(&self) -> Result<()> {
-        match self.docker.inspect_image(&self.image, None::<InspectImageOptions>).await {
+        match self.docker().await?.inspect_image(&self.image, None::<InspectImageOptions>).await {
             Ok(_) => return Ok(()),
             Err(error) if is_missing(&error) => {}
             Err(error) => return Err(error).internal(),
         }
         let options = CreateImageOptionsBuilder::default().from_image(&self.image).build();
-        let mut steps = self.docker.create_image(Some(options), None, None);
+        let mut steps = self.docker().await?.create_image(Some(options), None, None);
         while let Some(step) = steps.next().await {
             step.with_context(|| format!("could not download the SAML helper {}", self.image))?;
         }
@@ -216,8 +224,8 @@ impl Inner {
 
     async fn create_and_wait(&self) -> Result<()> {
         let options = CreateContainerOptionsBuilder::default().name(&self.name).build();
-        self.docker.create_container(Some(options), self.body()).await.internal()?;
-        self.docker.start_container(&self.name, None).await.internal()?;
+        self.docker().await?.create_container(Some(options), self.body()).await.internal()?;
+        self.docker().await?.start_container(&self.name, None).await.internal()?;
         let began = Instant::now();
         while UnixStream::connect(&self.socket).await.is_err() {
             let found = self.inspect().await?;
@@ -273,7 +281,8 @@ impl Inner {
 
     async fn last_words(&self) -> String {
         let options = LogsOptionsBuilder::default().stdout(true).stderr(true).tail("5").build();
-        let logs = self.docker.logs(&self.name, Some(options));
+        let Ok(docker) = self.docker().await else { return "Docker is gone".into() };
+        let logs = docker.logs(&self.name, Some(options));
         let lines: Vec<String> =
             logs.filter_map(async |line| Some(line.ok()?.to_string())).collect().await;
         match lines.concat().trim() {
@@ -285,7 +294,7 @@ impl Inner {
     async fn remove(&self) -> Result<()> {
         // It keeps nothing, so there is no reason to wait for it.
         let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
-        match self.docker.remove_container(&self.name, Some(options)).await {
+        match self.docker().await?.remove_container(&self.name, Some(options)).await {
             Err(error) if !is_missing(&error) => Err(error).internal(),
             _ => Ok(()),
         }
