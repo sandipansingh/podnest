@@ -16,6 +16,7 @@ mod github_builds;
 pub mod gpu;
 pub mod hide;
 pub mod host;
+pub mod image_updates;
 pub mod inspect;
 pub mod log_export;
 pub mod monitoring;
