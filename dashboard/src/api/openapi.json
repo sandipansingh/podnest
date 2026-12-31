@@ -370,6 +370,10 @@
               "null"
             ]
           },
+          "of_podnest": {
+            "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+            "type": "boolean"
+          },
           "plan_id": {
             "type": [
               "string",
@@ -391,7 +395,7 @@
             ]
           },
           "service_id": {
-            "description": "Empty means that the service was removed for good",
+            "description": "Empty for Podnest's own data, or if the service was removed for good",
             "type": [
               "string",
               "null"
@@ -502,6 +506,34 @@
           "before_deploy",
           "before_update",
           "before_restore"
+        ],
+        "type": "string"
+      },
+      "BackupRecovery": {
+        "properties": {
+          "file_made_at": {
+            "description": "When the recovery file was made, if it still fits",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupRecoveryState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "BackupRecoveryState": {
+        "enum": [
+          "no_backup",
+          "no_file",
+          "old_file",
+          "ready"
         ],
         "type": "string"
       },
@@ -3299,6 +3331,7 @@
       "NewBackup": {
         "properties": {
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -3332,6 +3365,7 @@
             "type": "string"
           },
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -4624,6 +4658,10 @@
                     "null"
                   ]
                 },
+                "of_podnest": {
+                  "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+                  "type": "boolean"
+                },
                 "plan_id": {
                   "type": [
                     "string",
@@ -4645,7 +4683,7 @@
                   ]
                 },
                 "service_id": {
-                  "description": "Empty means that the service was removed for good",
+                  "description": "Empty for Podnest's own data, or if the service was removed for good",
                   "type": [
                     "string",
                     "null"
@@ -10028,6 +10066,23 @@
         "summary": "Change a backup plan",
         "x-podnest-action": "backups.plans.change",
         "x-podnest-permission": "backups.update"
+      }
+    },
+    "/backup-recovery": {
+      "get": {
+        "operationId": "read_backup_recovery",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRecovery"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Could everything come back if the server is lost?"
       }
     },
     "/backup-stores": {

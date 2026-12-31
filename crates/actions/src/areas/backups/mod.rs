@@ -5,6 +5,7 @@
 
 mod make;
 mod plans;
+mod recovery;
 mod restore;
 mod schedule;
 mod stores;
@@ -16,7 +17,7 @@ use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{backup_plans, backup_stores, backups, jobs, services},
-    kinds::{BackupReason, BackupState, JobState, ServiceKind},
+    kinds::{BackupReason, BackupState, JobState, ServiceKind, StoreKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
@@ -24,10 +25,13 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 
-use crate::{Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place};
+use crate::{
+    Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place, instance_team,
+};
 
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
+pub use recovery::{Recovery, RecoveryFileMade, recovery};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
 pub use stores::{
@@ -46,6 +50,13 @@ const KEEP_AFTER_SERVICE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the copy from right before a restore is kept.
 const KEEP_BEFORE_RESTORE_MS: i64 = 7 * DAY_MS;
+
+/// In place of a service's ID: Podnest's own data, with everything that people set up. In the tables
+/// this is an empty `service_id`.
+pub const PODNEST: &str = "podnest";
+/// Where files with Podnest's own data are in a store. An address cannot hold a dot, so no service
+/// ever uses the same folder.
+pub const OWN_FOLDER: &str = "podnest.install";
 
 /// A service that has something to back up, and where it belongs.
 #[derive(Clone, Debug)]
@@ -86,9 +97,91 @@ impl Subject {
     }
 }
 
+/// What a backup is of.
+#[derive(Clone, Debug)]
+pub enum Thing {
+    Service(Box<Subject>),
+    Podnest { team_id: String },
+}
+
+impl Thing {
+    /// `id` is that of a service, or `PODNEST`.
+    pub async fn find(db: &impl ConnectionTrait, id: &str) -> Result<Self> {
+        if id == PODNEST {
+            return Ok(Self::Podnest { team_id: instance_team(db).await? });
+        }
+        Ok(Self::Service(Box::new(Subject::find(db, id).await?)))
+    }
+
+    /// `id` is as it is saved, where Podnest itself is empty.
+    pub async fn find_saved(db: &impl ConnectionTrait, id: Option<&str>) -> Result<Self> {
+        Self::find(db, id.unwrap_or(PODNEST)).await
+    }
+
+    pub fn service_id(&self) -> Option<&str> {
+        match self {
+            Self::Service(subject) => Some(&subject.service.id),
+            Self::Podnest { .. } => None,
+        }
+    }
+
+    pub fn team_id(&self) -> &str {
+        match self {
+            Self::Service(subject) => &subject.place.project.team_id,
+            Self::Podnest { team_id } => team_id,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Service(subject) => &subject.service.name,
+            Self::Podnest { .. } => "Podnest",
+        }
+    }
+
+    pub fn target(&self, kind: &'static str, id: &str) -> Target {
+        match self {
+            Self::Service(subject) => subject.target(kind, id),
+            Self::Podnest { team_id } => team_target(team_id, kind, id),
+        }
+    }
+
+    pub fn check_running(&self) -> Result<()> {
+        match self {
+            Self::Service(subject) => subject.check_running(),
+            Self::Podnest { .. } => Ok(()),
+        }
+    }
+
+    /// What a person should know before it is saved in this place.
+    fn warnings(&self, store: &backup_stores::Model) -> Vec<String> {
+        let local = store.kind == StoreKind::Local;
+        let own = matches!(self, Self::Podnest { .. });
+        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE)]
+            .into_iter()
+            .filter(|(applies, _)| *applies)
+            .map(|(_, text)| text.to_owned())
+            .collect()
+    }
+}
+
+const ON_THIS_SERVER: &str = "This place is on the server itself. If the server is lost, the backups \
+                              are lost with it.";
+const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need its recovery file. Run \
+                                   podnest-admin recovery-file on this server, and keep what it \
+                                   prints somewhere else. Without it nobody can open the backups.";
+
+/// Whether a backup holds Podnest's own data. Its `service_id` is also empty if the service was
+/// removed for good, but then the folder tells.
+pub fn is_own(backup: &backups::Model) -> bool {
+    let in_folder = |name: &String| name.split('/').next() == Some(OWN_FOLDER);
+    backup.service_id.is_none() && backup.location.as_ref().is_none_or(in_folder)
+}
+
 /// What to back up, and why.
 #[derive(Clone, Debug)]
 pub struct NewBackup {
+    /// Or `PODNEST`.
     pub service_id: String,
     pub store_id: String,
     pub plan_id: Option<String>,
@@ -106,14 +199,18 @@ pub async fn enqueue(cx: &Cx, tx: &WriteTx, new: NewBackup) -> Result<String> {
 }
 
 async fn enqueue_as(cx: &Cx, tx: &WriteTx, id: &str, new: NewBackup) -> Result<()> {
-    let subject = Subject::find(&**tx, &new.service_id).await?;
-    insert(tx, id, new, &subject).await?;
+    let thing = Thing::find(&**tx, &new.service_id).await?;
+    insert(tx, id, new, &thing).await?;
+    let (server_id, group_key) = match thing {
+        Thing::Service(subject) => (subject.service.server_id, subject.service.id),
+        Thing::Podnest { .. } => (LOCAL_SERVER.to_owned(), PODNEST.to_owned()),
+    };
     let job = NewJob {
         kind: JobKind::Backup,
         payload: json!({ "handler": MAKE, "backup_id": id }),
-        server_id: subject.service.server_id,
+        server_id,
         // The same as for every other change of this service, so that they never overlap.
-        group_key: Some(subject.service.id),
+        group_key: Some(group_key),
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await?;
@@ -121,12 +218,12 @@ async fn enqueue_as(cx: &Cx, tx: &WriteTx, id: &str, new: NewBackup) -> Result<(
 }
 
 /// Saves only the row. Something else must make the backup.
-async fn insert(tx: &WriteTx, id: &str, new: NewBackup, subject: &Subject) -> Result<()> {
-    store_of_team(&**tx, &new.store_id, &subject.place.project.team_id).await?;
+async fn insert(tx: &WriteTx, id: &str, new: NewBackup, thing: &Thing) -> Result<()> {
+    store_of_team(&**tx, &new.store_id, thing.team_id()).await?;
     let row = backups::ActiveModel {
         id: Set(id.to_owned()),
         plan_id: Set(new.plan_id),
-        service_id: Set(Some(new.service_id)),
+        service_id: Set(thing.service_id().map(str::to_owned)),
         store_id: Set(new.store_id),
         state: Set(BackupState::Queued),
         reason: Set(new.reason),
