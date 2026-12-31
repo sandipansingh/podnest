@@ -15,14 +15,21 @@ use axum::{
 };
 use machine::{CADDY, Machine, there};
 use podnest_actions::areas::{
+    databases::{CreateDatabase, NewDatabase},
     deploys::Rollback,
     gate::SetLoginGate,
     servers::{AddServer, CheckServer, OFFLINE, ONLINE},
 };
-use podnest_core::Secret;
+use podnest_core::{Result as Answer, Secret};
 use podnest_db::{entities::servers, kinds::DeployState, sea_orm::EntityTrait, testing::both};
-use podnest_engine::{repair::repair, servers::Places};
-use tokio::{net::TcpListener, time::sleep};
+use podnest_engine::{
+    Engine, databases::tunnel, host::Host, monitoring::Hosts, repair::repair, servers::Places,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::sleep,
+};
 use world::{World, docker, run};
 
 /// The cookie of somebody who may open the app.
@@ -126,6 +133,10 @@ impl Drop for Second {
         let label = format!("label=dev.podnest.environment={}", self.environment);
         for id in there(&["ps", "-aq", "--filter", &label]).unwrap_or_default().split_whitespace() {
             there(&["rm", "-fv", id]).ok();
+        }
+        let volumes = there(&["volume", "ls", "-q", "--filter", &label]).unwrap_or_default();
+        for volume in volumes.lines() {
+            there(&["volume", "rm", volume]).ok();
         }
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
@@ -245,5 +256,73 @@ fn a_lost_server_does_not_stop_the_others() {
         world.engine.servers.look().await.unwrap();
         assert_eq!(second.status(&world).await, ONLINE);
         assert_eq!(away.deploy().await.state, DeployState::Ready);
+    });
+}
+
+struct All(Arc<Engine>);
+
+#[async_trait::async_trait]
+impl Hosts for All {
+    async fn host(&self, server_id: &str) -> Answer<Arc<dyn Host>> {
+        self.0.servers.host(server_id).await
+    }
+}
+
+/// Opens a tunnel and asks PostgreSQL for TLS. Returns the status of the tunnel and the answer.
+async fn ask_through_tunnel(address: &str, path: &str) -> (String, Option<u8>) {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: engine\r\nConnection: upgrade\r\nUpgrade: tcp\r\n\r\n"
+    );
+    stream.write_all(ask.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let status = String::from_utf8(head).unwrap().split(' ').nth(1).unwrap().to_owned();
+    if status != "101" {
+        return (status, None);
+    }
+    stream.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).await.unwrap();
+    (status, Some(stream.read_u8().await.unwrap()))
+}
+
+#[test]
+fn a_tunnel_reaches_a_database_on_a_second_server() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "deploy").await;
+        let new = NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: second.id.clone(),
+            name: "Far DB".into(),
+            engine: "postgres".into(),
+            version: Some("17-alpine".into()),
+            ..Default::default()
+        };
+        let id = world.act(CreateDatabase::new(new).unwrap()).await.id;
+        world.finish().await;
+
+        let servers = Arc::new(All(world.engine.clone()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let routes = tunnel::routes(servers, Default::default());
+        tokio::spawn(async { axum::serve(listener, routes).await });
+        let (_, found) =
+            podnest_actions::areas::databases::connection(world.cx.db.read(), &id).await.unwrap();
+        assert_eq!(found.server_id, second.id);
+        let path = |server: &str| {
+            let (name, environment) = (&found.host, &world.environment);
+            format!(
+                "/servers/{server}/databases/{id}/tunnel?name={name}&environment_id={environment}&port=5432"
+            )
+        };
+        let (status, answer) = ask_through_tunnel(&address, &path(&second.id)).await;
+        assert_eq!((status.as_str(), answer), ("101", Some(b'N')));
+        assert_eq!(ask_through_tunnel(&address, &path("srv_missing")).await.0, "404");
+
+        docker(&["stop", "-t", "1", &second.machine.name]);
+        let (status, _) = ask_through_tunnel(&address, &path(&second.id)).await;
+        assert_eq!(status, "409");
     });
 }

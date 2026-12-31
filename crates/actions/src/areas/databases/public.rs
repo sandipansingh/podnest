@@ -37,7 +37,7 @@ struct Access {
 impl SetPublicAccess {
     async fn access(&self, tx: &WriteTx, found: &Found) -> Result<Access> {
         let engine = input::engine(&found.database.engine)?;
-        let (can_tls, tls_only) = (engine.supports_tls(), refuses_plain(&*engine));
+        let (can_tls, tls_only) = (engine.supports_tls(), engine.refuses_plain());
         if !self.enabled {
             return Ok(Access { port: None, tls: false, can_tls, tls_only });
         }
@@ -118,8 +118,8 @@ impl Action for SetPublicAccess {
         if port.is_some() && tls && !tls_only {
             warnings.push(
                 "This kind of database also lets programs in that do not ask for encryption. Set \
-                 it in every program that connects from outside, such as with sslmode=verify-ca for \
-                 PostgreSQL."
+                 it in every program that connects from outside, such as with ssl-mode=VERIFY_CA for \
+                 MySQL."
                     .to_owned(),
             );
         }

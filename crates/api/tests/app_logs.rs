@@ -42,6 +42,7 @@ impl Engine {
         let listener = UnixListener::bind(web.folder.path().join("engine.sock")).unwrap();
         let app = Router::new()
             .route("/servers/{server}/containers/{id}/logs", get(answer))
+            .route("/compose/{server}/{service}", get(parts))
             .route("/wake", axum::routing::post(async || StatusCode::NO_CONTENT))
             .with_state(engine.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -99,6 +100,28 @@ async fn answer(
     Body::from_stream(pieces).into_response()
 }
 
+/// Two containers of a project, whatever its name.
+async fn parts() -> axum::Json<Value> {
+    let part = |name: &str, state: &str, exit_code: Option<i64>| json!({ "name": name, "state": state, "exit_code": exit_code, "restarts": 2 });
+    axum::Json(json!([part("setup", "finished", Some(0)), part("web", "running", None)]))
+}
+
+async fn compose(web: &Web, team: &Team) -> (String, String) {
+    let owner = web.session(&team.owner).await;
+    let project = web.new_project(&owner, team, "Shop").await;
+    let line = format!("GET /environments?project_id={project}");
+    let environments = web.call(&owner, &line, Value::Null).await.is(200);
+    let new = json!({
+        "environment_id": environments["items"][0]["id"],
+        "name": "Shop",
+        "compose": "services: { web: { image: 'a:${TAG}' }, setup: { image: b }, db: { image: c } }",
+        "env": { "TAG": "one-secret" },
+        "web": [{ "service": "web", "port": 80 }],
+    });
+    let service = web.call(&owner, "POST /compose", new).await.is(200);
+    (owner, service["id"].as_str().unwrap().to_owned())
+}
+
 async fn app(web: &Web, team: &Team) -> (String, String) {
     let owner = web.session(&team.owner).await;
     let project = web.new_project(&owner, team, "Shop").await;
@@ -133,7 +156,11 @@ struct Events(BodyDataStream, String);
 
 impl Events {
     async fn open(web: &Web, cookie: &str, service: &str, last: Option<&str>) -> Self {
-        let mut request = request(cookie, &format!("GET /services/{service}/logs"), Value::Null);
+        Self::open_at(web, cookie, &format!("GET /services/{service}/logs"), last).await
+    }
+
+    async fn open_at(web: &Web, cookie: &str, line: &str, last: Option<&str>) -> Self {
+        let mut request = request(cookie, line, Value::Null);
         if let Some(last) = last {
             request.headers_mut().insert("last-event-id", last.parse().unwrap());
         }
@@ -314,6 +341,73 @@ async fn without_the_secret_values_no_line_is_shown() {
         tx.commit().await.unwrap();
         let line = format!("GET /services/{service}/logs");
         web.call(&owner, &line, Value::Null).await.fails(500, "internal");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn each_service_of_a_project_has_its_own_log() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = compose(&web, &team).await;
+        let line = format!("GET /services/{service}/logs");
+        let why = web.call(&owner, &line, Value::Null).await.fails(400, "invalid");
+        assert!(why.contains("db, setup, web"), "{why}");
+
+        go_live(&web, &db, &owner, &service).await;
+        let (container, line) = (format!("{service}-web"), format!("{line}?service=web"));
+        engine.write(&format!("{service}-db"), 1, "of the database");
+        engine.write(&container, 1, "one, one-secret");
+        let mut log = Events::open_at(&web, &owner, &line, None).await;
+        let (_, first) = log.next().await;
+        assert_eq!((&first["source"], &first["text"]), (&json!("web"), &json!("one, ***")));
+
+        // The container of the next version has the same name, and it writes before it is live.
+        let vars = format!("GET /services/{service}/env-vars");
+        let vars = web.call(&owner, &vars, Value::Null).await.is(200);
+        let var = vars["items"][0]["id"].as_str().unwrap().to_owned();
+        let change = format!("PATCH /services/{service}/env-vars/{var}");
+        web.call(&owner, &change, json!({ "value": "second-secret" })).await.is(200);
+        let deploy = format!("POST /services/{service}/deploys");
+        web.call(&owner, &deploy, json!({})).await.is(200);
+        engine.write(&container, 2, "one-secret and second-secret");
+        let mut again = Events::open_at(&web, &owner, &line, None).await;
+        assert_eq!(again.texts(2).await, ["one, ***", "*** and ***"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_project_shows_what_each_of_its_services_does() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let (owner, service) = compose(&web, &team).await;
+        let line = format!("GET /compose/{service}/services");
+        // engine is away.
+        let all = web.call(&owner, &line, Value::Null).await.is(200);
+        let states = |all: &Value| {
+            let items = all["items"].as_array().unwrap().iter();
+            items
+                .map(|item| format!("{} {}", item["name"], item["state"]).replace('"', ""))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(states(&all), ["db unknown", "setup unknown", "web unknown"]);
+
+        Engine::start(&web);
+        go_live(&web, &db, &owner, &service).await;
+        let all = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(states(&all), ["db stopped", "setup finished", "web running"]);
+        assert_eq!(all["items"][1]["exit_code"], 0);
+        assert_eq!(all["items"][2]["restarts"], 2);
+        assert!(!all.to_string().contains("one-secret"), "{all}");
+
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
+        let (owner, app) = app(&web, &team).await;
+        let line = format!("GET /compose/{app}/services");
+        web.call(&owner, &line, Value::Null).await.fails(404, "not_found");
     })
     .await;
 }

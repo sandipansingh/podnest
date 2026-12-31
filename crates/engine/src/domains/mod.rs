@@ -31,7 +31,8 @@ use podnest_db::{
     entities::{domains, servers, services},
     queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+        IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -41,10 +42,11 @@ use tokio::{
 };
 
 pub use dns::{Dns, Silent};
+pub(crate) use place::cloudflare;
 
 use crate::{
     Engine,
-    routes::{Certificate, HERE, Tls},
+    routes::{Certificate, HERE, Site, Tls},
     site_rules::certificates,
     sites,
     work::{Every, Handler},
@@ -184,6 +186,22 @@ async fn remove_unproven(engine: &Engine, rows: &[domains::Model]) -> Result<()>
     Ok(())
 }
 
+/// Of the sites with a domain of their own, those whose DNS leads to Cloudflare and nowhere else.
+pub(crate) async fn behind_cloudflare(
+    db: &DatabaseConnection,
+    sites: &[Site],
+) -> Result<Vec<String>> {
+    let hosts = sites.iter().map(|site| &*site.host);
+    let rows = domains::Entity::find()
+        .filter(domains::Column::Host.is_in(hosts))
+        .filter(domains::Column::Status.eq(ACTIVE))
+        .all(db)
+        .await?;
+    let checks = checks(db, rows.iter().map(|row| &*row.id)).await?;
+    let is_behind = |id: &str| checks.get(id).is_some_and(|check| check.cloudflare);
+    Ok(rows.into_iter().filter(|row| is_behind(&row.id)).map(|row| row.host).collect())
+}
+
 /// How long to wait before the next look. Somebody waits in the first minutes.
 fn pause(row: &domains::Model, check: &Check, now: i64) -> i64 {
     let since = if row.status == ACTIVE { check.active_since } else { created_at_ms(&row.id) };
@@ -238,8 +256,7 @@ impl<'a> Server<'a> {
         };
         let tls = engine.tls(id).await?;
         let (certificates, own) = match tls {
-            // A tunnel that is not ready yet changes nothing about them.
-            Tls::Public { .. } | Tls::Internal | Tls::TunnelAway(_) => {
+            Tls::Public { .. } | Tls::Internal => {
                 let mut own = certificates::of(engine, &sites::of(engine, id).await?).await?;
                 if let Some(refused) = engine.refused.lock().await.get(id) {
                     own.retain(|own| !refused.contains(&own.id));
@@ -260,8 +277,7 @@ impl<'a> Server<'a> {
         })
     }
 
-    /// Looks at one domain and saves what it finds. Returns whether Caddy has to learn
-    /// about it.
+    /// Looks at one domain and saves what it finds. Returns whether Caddy has to know.
     async fn check(&self, row: domains::Model, shown: bool, before: Check) -> Result<bool> {
         let (host, now) = (&*row.host, self.engine.cx.clock.now_ms());
         let team = if self.several_teams && row.status == WAITING {
@@ -330,7 +346,14 @@ impl<'a> Server<'a> {
                  certificate, or replace this one."
             ));
         }
+        let cloudflare = if seen.silent {
+            before.cloudflare
+        } else {
+            !seen.leads.is_empty() && seen.leads.iter().all(|(ip, _)| place::is_cloudflare(*ip))
+        };
+        let changed = row.status == ACTIVE && cloudflare != before.cloudflare;
         let check = Check {
+            cloudflare,
             record: self.record(host),
             unproven_since: proof.as_ref().map(|_| before.unproven_since.unwrap_or(now)),
             proof: proof.map(|(name, value)| format!("TXT {name} {value}")),
@@ -341,7 +364,7 @@ impl<'a> Server<'a> {
         };
         let new = self.save(&row, active, check).await?;
         // Caddy may still have the one that ends. It ignores a config that changes nothing.
-        Ok(new || unused)
+        Ok(new || changed || unused)
     }
 
     async fn see(&self, host: &str) -> Seen {

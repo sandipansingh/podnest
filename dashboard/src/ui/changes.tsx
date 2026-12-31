@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useId, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { api } from '../api/client'
 import { Button, Problem } from '.'
 import { closeUndo, type Undoable, useUndo } from './undo'
+import { Window } from './Window'
 
 export { offerUndo } from './undo'
 
@@ -21,40 +22,19 @@ type ConfirmProps = {
 
 /** Asks before something risky. Show it only while the question is open. */
 export function Confirm(props: ConfirmProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const title = useId()
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={title}
-      onCancel={(event) => {
-        // The parent takes it away, so that both never disagree.
-        event.preventDefault()
-        props.close()
-      }}
-      className="m-auto w-full max-w-md rounded-md border border-line bg-panel p-6 text-text backdrop:bg-page/70"
-    >
-      <div className="flex flex-col gap-4">
-        <h2 id={title} className="text-lg font-medium break-words">
-          {props.title}
-        </h2>
-        {props.children}
-        <Problem error={props.error} />
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button look="plain" onClick={props.close}>
-            Cancel
-          </Button>
-          <Button disabled={props.pending} onClick={props.onConfirm}>
-            {props.action}
-          </Button>
-        </div>
+    <Window title={props.title} close={props.close}>
+      {props.children}
+      <Problem error={props.error} />
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button look="plain" onClick={props.close}>
+          Cancel
+        </Button>
+        <Button disabled={props.pending} onClick={props.onConfirm}>
+          {props.action}
+        </Button>
       </div>
-    </dialog>
+    </Window>
   )
 }
 

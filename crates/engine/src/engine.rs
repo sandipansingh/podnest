@@ -102,8 +102,10 @@ impl Engine {
         let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
+        let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let certificates = certificates::of(self, &sites).await?;
         let caddy = self.caddy(server_id).await?;
+        let caddy = caddy.with_cloudflare(domains::cloudflare(), behind);
         let refused = caddy.apply_with(&sites, &tls, certificates).await?;
         self.refused.lock().await.insert(server_id.to_owned(), refused);
         Ok(())
@@ -120,7 +122,6 @@ impl Engine {
         if tunnel::status(db).await?.is_used {
             return Ok(self.tunnel.tls());
         }
-        let is_on = tunnel::describe(db).await?["on"] == true;
-        Ok(if is_on { Tls::TunnelAway(Box::new(direct)) } else { direct })
+        Ok(direct)
     }
 }

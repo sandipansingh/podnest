@@ -204,6 +204,8 @@ fn a_broken_update_goes_back_with_its_data() {
         // After that, one that works is installed as usual.
         blog.update(&self::blog("4", WORKS, DATA)).await;
         world.finish().await;
+        let last = blog.last().await;
+        assert_eq!(last.state, DeployState::Ready, "{:?}", last.reason);
         assert_eq!(blog.page().await, "1 1 4");
         blog.is_tidy().await;
     }));
