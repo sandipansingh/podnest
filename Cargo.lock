@@ -3292,6 +3292,7 @@ dependencies = [
  "podnest-integrations",
  "rcgen",
  "regex",
+ "reqwest",
  "rustix",
  "scrypt",
  "serde",
