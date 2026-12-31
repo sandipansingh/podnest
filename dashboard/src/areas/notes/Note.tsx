@@ -100,7 +100,7 @@ export function NoteForm({ app, saved, mayWrite = true, done, first }: FormProps
     },
   })
   const room = left(text)
-  const { error } = save
+  const error: unknown = save.error
   const problem = error instanceof ApiError && error.field === 'text' ? error.message : undefined
   return (
     <form
@@ -117,7 +117,7 @@ export function NoteForm({ app, saved, mayWrite = true, done, first }: FormProps
           <textarea
             id={id}
             ref={first ? focus : undefined}
-            rows={4}
+            rows={6}
             value={text}
             placeholder="Ask Dana before you restart this."
             aria-invalid={room < 0 || problem !== undefined}
