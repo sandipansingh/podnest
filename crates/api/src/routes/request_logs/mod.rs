@@ -16,7 +16,10 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{request_logs, visitor_counts},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ColumnTrait, EntityTrait, QueryFilter,
+        sea_query::{Expr, ExprTrait, LikeExpr},
+    },
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -179,7 +182,7 @@ async fn list_requests(
         rows = rows.filter(request_logs::Column::Status.between(digit * 100, digit * 100 + 99));
     }
     if let Some(path) = which.path.filter(|path| !path.is_empty()) {
-        rows = rows.filter(request_logs::Column::Path.starts_with(path));
+        rows = rows.filter(Expr::col(request_logs::Column::Path).like(starts_with(&path)));
     }
     let show = |row: request_logs::Model| {
         Some(RequestEntry {
@@ -260,4 +263,11 @@ async fn read_visitors(
         countries: most(COUNTRY),
         days: by_day.into_values().collect(),
     }))
+}
+
+/// `%` and `_` are ordinary in addresses, but not for the database.
+fn starts_with(text: &str) -> LikeExpr {
+    let mut pattern = text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_");
+    pattern.push('%');
+    LikeExpr::new(pattern).escape('\\')
 }

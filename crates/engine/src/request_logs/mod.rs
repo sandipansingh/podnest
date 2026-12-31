@@ -5,8 +5,9 @@
 //! output and saves the lines in batches. With none on, Caddy writes nothing and nothing runs here.
 //!
 //! After a restart the reader goes back to the last line it saved, so an update loses nothing.
-//! Docker keeps the newest 30 MB of Caddy's output. If more comes in than can be saved, the oldest
-//! lines are lost, and the sites are not slowed down.
+//! Docker keeps the newest 30 MB of Caddy's output, for however long that takes, also after the log
+//! is switched off. If more comes in than can be saved, the oldest lines are lost, and the sites do
+//! not wait for the reader. They do wait for Docker to write each line to the disk.
 
 mod caddy;
 mod line;
@@ -40,7 +41,8 @@ inventory::submit! {
         name: "request_logs.tidy",
         seconds: 60 * 60,
         run: |engine| Box::pin(async move {
-            save::tidy(&engine.cx.db, engine.cx.clock.now_ms()).await
+            save::tidy(&engine.cx.db, engine.cx.clock.now_ms()).await?;
+            save::forget_deleted(&engine.cx.db).await
         }),
     }
 }

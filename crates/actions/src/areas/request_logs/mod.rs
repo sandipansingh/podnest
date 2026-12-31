@@ -61,6 +61,11 @@ fn key(service_id: &str) -> String {
     format!("{KEY}{service_id}")
 }
 
+/// Switches it off for a service that was deleted for good, so there is nobody to ask or to tell.
+pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
+    save(tx, service_id, false).await
+}
+
 async fn save(tx: &WriteTx, service_id: &str, on: bool) -> Result<()> {
     settings::Entity::delete_many()
         .filter(settings::Column::Key.eq(key(service_id)))

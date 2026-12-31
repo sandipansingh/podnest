@@ -20,7 +20,7 @@ const TOKEN: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
 
 /// Like a browser that opens a page, with everything that must not be written down.
 async fn open(world: &World, host: &str, path: &str) -> u16 {
-    let address = world.caddy(443);
+    let address = world.caddy_at(443);
     let client = reqwest::Client::builder()
         .no_proxy()
         .resolve(host, address)
@@ -43,7 +43,7 @@ async fn open(world: &World, host: &str, path: &str) -> u16 {
 
 /// Everything that Caddy wrote, its own messages too.
 fn written(world: &World) -> String {
-    let name = world.caddy_name();
+    let name = world.caddy();
     let out = Command::new("docker").args(["logs", &name]).output().unwrap();
     String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
 }
@@ -99,11 +99,15 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         assert_eq!(open(&world, shop, &format!("/{private}")).await, 200);
         assert_eq!(open(&world, shop, &format!("/reset/{TOKEN}{private}")).await, 404);
         assert_eq!(open(&world, "other.apps.test", "/").await, 200);
+        for private in ["/invite/V1StGXR8_Z5jdHi6B-myT", "/unsubscribe/jane%40mail.test"] {
+            assert_eq!(open(&world, shop, private).await, 404);
+        }
         // Podnest's own check is not a visitor.
         open(&world, shop, "/.well-known/podnest").await;
-        let rows = saved(&world, 2).await;
+        let rows = saved(&world, 4).await;
         assert_eq!((&*rows[0].path, rows[0].status), ("/", 200));
         assert_eq!((&*rows[1].path, rows[1].status), ("/reset/*", 404));
+        assert_eq!((&*rows[2].path, &*rows[3].path), ("/invite/*", "/unsubscribe/*"));
         for row in &rows {
             assert_eq!((&row.service_id, row.deploy_id.as_ref()), (&id, Some(&deploy_id)));
             assert_eq!((&*row.method, row.country.as_deref()), ("GET", None));
@@ -115,11 +119,11 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         // An app that is down. Caddy also writes a message of its own about it.
         docker(&["stop", "-t", "0", &deploy_id]);
         assert_eq!(open(&world, shop, &format!("/down{private}")).await, 502);
-        assert_eq!(saved(&world, 3).await[2].status, 502);
+        assert_eq!(saved(&world, 5).await[4].status, 502);
         assert_eq!(counted(&world, "errors").await, [(String::new(), 1)]);
         let written = written(&world);
         assert!(written.contains("http.log.error"), "{written}");
-        for private in ["private-", TOKEN, "203.0.113.77"] {
+        for private in ["private-", TOKEN, "203.0.113.77", "V1StGXR8", "mail.test"] {
             assert!(!written.contains(private), "{private} is in {written}");
         }
 
@@ -134,12 +138,12 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         world.work.kill();
         assert_eq!(open(&world, shop, "/between").await, 502);
         world.restart_engine();
-        assert_eq!(saved(&world, 4).await[3].path, "/between");
+        assert_eq!(saved(&world, 6).await[5].path, "/between");
 
         // The reader also takes an app that is switched on later.
         switch(&world, &other, true).await;
         assert_eq!(open(&world, "other.apps.test", "/late").await, 404);
-        assert_eq!(saved(&world, 5).await[4].service_id, other);
+        assert_eq!(saved(&world, 7).await[6].service_id, other);
 
         switch(&world, &id, false).await;
         switch(&world, &other, false).await;
@@ -147,6 +151,6 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         open(&world, "other.apps.test", "/off").await;
         // Longer than it takes to save.
         sleep(Duration::from_secs(7)).await;
-        saved(&world, 5).await;
+        saved(&world, 7).await;
     });
 }

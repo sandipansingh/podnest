@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use anyhow::Context;
 use podnest_actions::areas::request_logs::{
     BROWSER, COUNTRY, DAY_MS, ERRORS, KEEP_COUNTS_DAYS, KEEP_REQUESTS, KEEP_REQUESTS_DAYS, PAGE,
-    REFERRER, REQUESTS, VIEWS, VISITORS,
+    REFERRER, REQUESTS, VIEWS, VISITORS, all_on, forget,
 };
 use podnest_core::Result;
 use podnest_db::{
     Db,
-    entities::{request_logs, visitor_counts, visitor_salts, visitors_seen},
+    entities::{request_logs, services, visitor_counts, visitor_salts, visitors_seen},
     sea_orm::{
         ActiveValue::Set,
         ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -239,9 +239,12 @@ async fn salt(tx: &DatabaseTransaction, day: i64) -> Result<String> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).context("no random numbers")?;
     let salt: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    // The reader of another server may save the first one of the day at the same moment.
     let row = visitor_salts::ActiveModel { day: Set(day), salt: Set(salt.clone()) };
-    visitor_salts::Entity::insert(row).exec_without_returning(tx).await?;
-    Ok(salt)
+    let first = OnConflict::column(visitor_salts::Column::Day).do_nothing().to_owned();
+    visitor_salts::Entity::insert(row).on_conflict(first).exec_without_returning(tx).await?;
+    let saved = visitor_salts::Entity::find_by_id(day).one(tx).await?;
+    Ok(saved.map_or(salt, |row| row.salt))
 }
 
 /// Removes the oldest requests of an app that has too many.
@@ -300,6 +303,51 @@ pub(super) async fn tidy(db: &Db, now_ms: i64) -> Result<()> {
     keep_frequent_names(db, today, NAMES_LATER).await
 }
 
+/// Removes everything about services that were deleted for good. One in the bin keeps it.
+pub(super) async fn forget_deleted(db: &Db) -> Result<()> {
+    let (usage, on) = (db.usage(), all_on(db.read()).await?);
+    let mut gone: BTreeSet<String> = on.iter().cloned().collect();
+    // Each saved request was counted too, so the counts name every service.
+    let counted = visitor_counts::Entity::find()
+        .select_only()
+        .column(visitor_counts::Column::ServiceId)
+        .distinct()
+        .into_tuple::<String>();
+    gone.extend(counted.all(usage).await?);
+    let all: Vec<String> = gone.iter().cloned().collect();
+    for part in all.chunks(PART) {
+        let there = services::Entity::find()
+            .select_only()
+            .column(services::Column::Id)
+            .filter(services::Column::Id.is_in(part))
+            .into_tuple::<String>();
+        for id in there.all(db.read()).await? {
+            gone.remove(&id);
+        }
+    }
+    for id in &gone {
+        if on.contains(id) {
+            let tx = db.begin_write().await?;
+            forget(&tx, id).await?;
+            tx.commit().await?;
+        }
+        // The counts go last, because they are how the rest is found again after a crash.
+        request_logs::Entity::delete_many()
+            .filter(request_logs::Column::ServiceId.eq(id))
+            .exec(usage)
+            .await?;
+        visitors_seen::Entity::delete_many()
+            .filter(visitors_seen::Column::ServiceId.eq(id))
+            .exec(usage)
+            .await?;
+        visitor_counts::Entity::delete_many()
+            .filter(visitor_counts::Column::ServiceId.eq(id))
+            .exec(usage)
+            .await?;
+    }
+    Ok(())
+}
+
 async fn keep_frequent_names(db: &Db, today: i64, keep: u64) -> Result<()> {
     use visitor_counts::Column::{Count, Day, Kind, Name, ServiceId};
     let long: Vec<(String, i64, String)> = visitor_counts::Entity::find()
@@ -336,7 +384,13 @@ async fn keep_frequent_names(db: &Db, today: i64, keep: u64) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use podnest_db::testing::both;
+    use podnest_actions::{
+        LOCAL_SERVER, Outcome,
+        areas::{projects::CreateProject, request_logs::SetRequestLogs},
+        run,
+        testing::Team,
+    };
+    use podnest_db::{entities::environments, kinds::ServiceKind, testing::both};
     use serde_json::{Value, json};
 
     use super::{
@@ -498,6 +552,54 @@ mod tests {
             assert_eq!(left().await, (0, 0, 0, 104));
             tidy(&db, (DAY + 90) * DAY_MS).await.unwrap();
             assert_eq!(left().await, (0, 0, 0, 0));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_app_that_is_deleted_for_good_leaves_nothing() {
+        both(|db| async move {
+            let (cx, team) = Team::new(db).await;
+            let db = &cx.db;
+            let project = CreateProject::new(&team.id, "Shop");
+            let Outcome::Done { .. } = run(&cx, &team.owner, project).await.unwrap() else {
+                panic!("it waits for approval");
+            };
+            let environment = environments::Entity::find().one(db.read()).await.unwrap().unwrap();
+            for id in ["svc_1", "svc_2"] {
+                let tx = db.begin_write().await.unwrap();
+                services::Entity::insert(services::ActiveModel {
+                    id: Set(id.to_owned()),
+                    environment_id: Set(environment.id.clone()),
+                    server_id: Set(LOCAL_SERVER.to_owned()),
+                    kind: Set(ServiceKind::App),
+                    name: Set(id.to_owned()),
+                    slug: Set(id.replace('_', "-")),
+                    ..Default::default()
+                })
+                .exec_without_returning(&*tx)
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                let on = SetRequestLogs { service_id: id.to_owned(), on: true };
+                run(&cx, &team.owner, on).await.unwrap();
+            }
+            save(db, many(["svc_1", "svc_2"].map(|id| json!({ "service": id })))).await.unwrap();
+            forget_deleted(db).await.unwrap();
+            assert_eq!(all_on(db.read()).await.unwrap().len(), 2);
+
+            let tx = db.begin_write().await.unwrap();
+            services::Entity::delete_by_id("svc_1").exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            forget_deleted(db).await.unwrap();
+            assert_eq!(all_on(db.read()).await.unwrap(), HashSet::from(["svc_2".to_owned()]));
+            let usage = db.usage();
+            let requests = request_logs::Entity::find().all(usage).await.unwrap();
+            let seen = visitors_seen::Entity::find().all(usage).await.unwrap();
+            let counts = visitor_counts::Entity::find().all(usage).await.unwrap();
+            assert_eq!((requests.len(), seen.len()), (1, 1));
+            assert!(requests[0].service_id == "svc_2" && seen[0].service_id == "svc_2");
+            assert!(!counts.is_empty() && counts.iter().all(|row| row.service_id == "svc_2"));
         })
         .await;
     }

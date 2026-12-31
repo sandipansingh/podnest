@@ -57,6 +57,10 @@ function Switch(props: { app: Service; state: RequestLogs; mayChange: boolean })
           Requests stay for {state.keep_days} days, at most {number(state.keep_requests)} of them.
           Visitor numbers stay for {state.keep_visitors_days} days.
         </p>
+        <p className="text-muted">
+          The web server writes the same lines to its own log, also cut short. That log holds 30 MB,
+          so on a quiet server the lines can stay there for months, even after you switch this off.
+        </p>
         {mayChange && (
           <Button
             look={state.on ? 'plain' : 'main'}

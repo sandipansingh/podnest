@@ -63,6 +63,8 @@ async fn an_app_shows_its_newest_requests_first() {
         assert_eq!(paths(&list(&format!("limit=2&after={after}")).await.is(200)), ["/a"]);
         assert_eq!(paths(&list("status=5").await.is(200)), ["/admin"]);
         assert_eq!(paths(&list("path=/a").await.is(200)), ["/admin", "/a"]);
+        assert!(paths(&list("path=/_").await.is(200)).is_empty());
+        assert!(paths(&list("path=%25").await.is(200)).is_empty());
         list("status=9").await.is(400);
     })
     .await;
