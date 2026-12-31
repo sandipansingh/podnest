@@ -96,7 +96,16 @@ impl<'a> Blog<'a> {
     }
 
     async fn page(&self) -> String {
-        let (status, text) = self.world.visit("blog.apps.test", "/").await.unwrap();
+        let mut answer = self.world.visit("blog.apps.test", "/").await;
+        // Caddy makes the certificate of a new site just after it has the site.
+        for _ in 0..50 {
+            if !answer.as_ref().is_err_and(|error| error.is_connect()) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            answer = self.world.visit("blog.apps.test", "/").await;
+        }
+        let (status, text) = answer.unwrap();
         assert_eq!(status, 200, "{text}");
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
