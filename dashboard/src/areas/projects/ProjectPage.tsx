@@ -51,10 +51,15 @@ function Page({ project, data }: { project: Project; data: Data }) {
           mayAdd && (
             <>
               <Link to="/templates" className={buttonLook('plain')}>
-                One-click service
+                {/* Short on a phone, where the bar has no room for more. */}
+                <span>
+                  One-click<span className="max-sm:hidden"> service</span>
+                </span>
               </Link>
               <Link to={`/compose/new/${project.id}`} className={buttonLook('plain')}>
-                Compose project
+                <span>
+                  Compose<span className="max-sm:hidden"> project</span>
+                </span>
               </Link>
               <Link to={`${base}/new-app`} className={buttonLook()}>
                 <Plus size={16} />
