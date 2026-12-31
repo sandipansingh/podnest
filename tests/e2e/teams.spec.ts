@@ -23,12 +23,12 @@ async function newProject(page: Page, name: string) {
 
 /** Makes an invite on the page of the team, and gives its link. */
 async function invite(page: Page, email: string, role: string, where = 'The whole team') {
-  const invites = region(page, 'Open invites')
-  await invites.getByRole('button', { name: 'Invite someone' }).click()
-  await invites.getByLabel('Email').fill(email)
-  await choose(invites, 'Where', where)
-  await choose(invites, 'Role', role)
-  await invites.getByRole('button', { name: 'Make invite link' }).click()
+  await page.getByRole('button', { name: 'Invite someone' }).click()
+  const form = page.getByRole('dialog', { name: /^Invite someone to/ })
+  await form.getByLabel('Email').fill(email)
+  await choose(form, 'Where', where)
+  await choose(form, 'Role', role)
+  await form.getByRole('button', { name: 'Make invite link' }).click()
   const link = await page.getByLabel('Invite link', { exact: true }).inputValue()
   await page.getByRole('button', { name: 'I saved it' }).click()
   await expect(page.getByLabel('Invite link', { exact: true })).toBeHidden()
@@ -49,7 +49,7 @@ async function join(browser: Browser, link: string, name: string) {
 
 async function teamName(page: Page) {
   await openSettings(page, 'Teams')
-  return await page.getByRole('main').getByRole('listitem').getByRole('link').first().innerText()
+  return await page.getByRole('main').getByRole('table').getByRole('link').first().innerText()
 }
 
 async function start(page: Page, podnest: Podnest) {
@@ -68,29 +68,37 @@ test('someone is invited, joins, gets another role and is removed', async ({
   const team = await start(page, podnest)
   const link = await invite(page, 'bob@example.com', 'Member', 'Only My Shop')
   const invites = region(page, 'Open invites')
-  await expect(invites.getByText('Member in My Shop')).toBeVisible()
+  await expect(invites.getByRole('row', { name: 'bob@example.com Member My Shop' })).toBeVisible()
 
   const bob = await join(browser, link, 'Bob')
   await expect(bob.getByRole('main').getByRole('link', { name: team })).toBeVisible()
 
   await page.reload()
-  await expect(invites.getByText('No invite is open.')).toBeVisible()
   const people = region(page, 'People')
-  await expect(people.getByText('Member in My Shop')).toBeVisible()
+  const bobIs = (role: string) => people.getByRole('row', { name: `Bob bob@example.com ${role}` })
+  await expect(bobIs('Member My Shop')).toBeVisible()
+  await expect(invites).toHaveCount(0)
 
   await people.getByRole('button', { name: 'Change Bob: Member in My Shop' }).click()
-  await choose(people, 'Where', 'The whole team')
-  await choose(people, 'Role', 'Admin')
-  await people.getByRole('button', { name: 'Save role' }).click()
-  await expect(people.getByText('Admin in the whole team')).toBeVisible()
+  const form = page.getByRole('dialog', { name: 'Change the role of Bob' })
+  await choose(form, 'Where', 'The whole team')
+  await choose(form, 'Role', 'Admin')
+  await form.getByRole('button', { name: 'Save role' }).click()
+  await expect(bobIs('Admin The whole team')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(people.getByText('Member in My Shop')).toBeVisible()
+  await expect(bobIs('Member My Shop')).toBeVisible()
+
+  await people.getByLabel('Find a person').fill('ada@')
+  await expect(bobIs('')).toHaveCount(0)
+  await people.getByLabel('Find a person').fill('')
+  await people.getByLabel('Role', { exact: true }).selectOption({ label: 'Member' })
+  await expect(people.getByRole('row')).toHaveCount(2)
 
   await people.getByRole('button', { name: 'Remove Bob: Member in My Shop' }).click()
   const question = page.getByRole('dialog', { name: 'Remove Bob from the team?' })
   await expect(question.getByText('bob@example.com: Member in My Shop.')).toBeVisible()
   await question.getByRole('button', { name: 'Remove from team' }).click()
-  await expect(people.getByRole('heading', { name: 'Bob' })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /^Bob/ })).toHaveCount(0)
 
   await bob.reload()
   await expect(bob.getByText('You are not in a team.')).toBeVisible()
@@ -111,17 +119,18 @@ test('an Admin is only offered what they may give', async ({ page, podnest, brow
   await openTeam(bob, team)
   await expect(bob.getByRole('button', { name: /^Change Bob/ })).toBeVisible()
   await expect(bob.getByRole('button', { name: /^Remove Ada/ })).toHaveCount(0)
-  const invites = region(bob, 'Open invites')
-  await invites.getByRole('button', { name: 'Invite someone' }).click()
-  await expect(invites.getByLabel('Role', { exact: true }).getByRole('option')).toHaveText([
+  await bob.getByRole('button', { name: 'Invite someone' }).click()
+  const form = bob.getByRole('dialog')
+  await expect(form.getByLabel('Role', { exact: true }).getByRole('option')).toHaveText([
     'Choose a role',
     'Admin',
     'Member',
   ])
+  await form.getByRole('button', { name: 'Cancel' }).click()
   await part(bob, 'Settings').click()
   await expect(bob.getByText('Only an Owner of this team can change it.')).toBeVisible()
   await part(bob, 'Roles').click()
-  await expect(bob.getByRole('heading', { name: /^Owner/ })).toBeVisible()
+  await expect(bob.getByRole('row', { name: /^Owner Everything/ })).toBeVisible()
   await expect(bob.getByRole('button', { name: 'New role' })).toHaveCount(0)
 })
 
@@ -130,7 +139,7 @@ test('an invite that was taken back does not work', async ({ page, podnest, brow
   const link = await invite(page, 'bob@example.com', 'Member')
   await page.getByRole('button', { name: 'Take back the invite for bob@example.com' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Take back invite' }).click()
-  await expect(page.getByText('No invite is open.')).toBeVisible()
+  await expect(region(page, 'Open invites')).toHaveCount(0)
 
   const context = await browser.newContext()
   const stranger = await context.newPage()
@@ -176,33 +185,42 @@ test('a role is made, changed and deleted', async ({ page, podnest }) => {
   await start(page, podnest)
   await part(page, 'Roles').click()
   const roles = region(page, 'Roles')
-  await roles.getByRole('button', { name: 'New role' }).click()
-  await roles.getByLabel('Name', { exact: true }).fill('Tester')
-  await roles.getByLabel('Read everything').check()
-  const deploys = roles.getByRole('group', { name: 'Deploys' })
+  await page.getByRole('button', { name: 'New role' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Name', { exact: true }).fill('Tester')
+  await form.getByLabel('Read everything').check()
+  const deploys = form.getByRole('group', { name: 'Deploys' })
   await expect(deploys.getByLabel('read')).toBeChecked()
   await expect(deploys.getByLabel('read')).toBeDisabled()
   await deploys.getByLabel('create').check()
-  await roles.getByRole('button', { name: 'Create role' }).click()
-  await expect(roles.getByText('Read everything, Deploys: create.')).toBeVisible()
+  await form.getByRole('button', { name: 'Create role' }).click()
+  await expect(roles.getByText('Read everything, Deploys: create')).toBeVisible()
 
   await roles.getByRole('button', { name: 'Change Tester' }).click()
   await expect(deploys.getByLabel('create')).toBeChecked()
   await deploys.getByLabel('everything').check()
-  await roles.getByLabel('Other permissions').fill('not a permission')
-  await roles.getByRole('button', { name: 'Save role' }).click()
-  await expect(roles.getByRole('alert')).toContainText('A permission looks like')
-  await roles.getByLabel('Other permissions').fill('servers.mount')
-  await roles.getByRole('button', { name: 'Save role' }).click()
+  await form.getByLabel('Other permissions').fill('not a permission')
+  await form.getByRole('button', { name: 'Save role' }).click()
+  await expect(form.getByRole('alert')).toContainText('A permission looks like')
+  await form.getByLabel('Other permissions').fill('servers.mount')
+  await form.getByRole('button', { name: 'Save role' }).click()
   await expect(
-    roles.getByText('Read everything, Deploys: everything, Servers: mount.'),
+    roles.getByText('Read everything, Deploys: everything, Servers: mount'),
   ).toBeVisible()
+
+  await roles.getByRole('button', { name: 'Show what Tester may do' }).click()
+  await expect(form.getByRole('listitem')).toHaveText([
+    'Read everything',
+    'Deployseverything',
+    'Serversmount',
+  ])
+  await form.getByRole('button', { name: 'Close' }).click()
 
   await roles.getByRole('button', { name: 'Delete Tester' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete role' }).click()
-  await expect(roles.getByRole('heading', { name: 'Tester' })).toHaveCount(0)
+  await expect(roles.getByRole('row', { name: /^Tester/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(roles.getByRole('heading', { name: 'Tester' })).toBeVisible()
+  await expect(roles.getByRole('row', { name: /^Tester/ })).toBeVisible()
   // The built-in roles never change.
   await expect(roles.getByRole('button', { name: 'Change Admin' })).toHaveCount(0)
 })
@@ -211,25 +229,30 @@ test('a limit is set, changed and removed', async ({ page, podnest }) => {
   await start(page, podnest)
   await part(page, 'Limits').click()
   const limits = region(page, 'Limits')
-  await expect(limits.getByText('There are no limits.')).toBeVisible()
-  await limits.getByRole('button', { name: 'Set a limit' }).click()
-  await choose(limits, 'For', 'My Shop')
-  await limits.getByRole('button', { name: 'Set limit' }).click()
-  await expect(limits.getByRole('alert')).toContainText('Give at least one limit.')
-  await limits.getByLabel('Processor cores').fill('1.5')
-  await limits.getByLabel('Memory in MB').fill('1024')
-  await limits.getByRole('button', { name: 'Set limit' }).click()
-  await expect(limits.getByText('At most 1.5 processor cores, 1 GB memory.')).toBeVisible()
+  await expect(limits.getByText('There are no limits.', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Set a limit' }).click()
+  const form = page.getByRole('dialog')
+  await choose(form, 'For', 'My Shop')
+  await form.getByRole('button', { name: 'Set limit' }).click()
+  await expect(form.getByRole('alert')).toContainText('Give at least one limit.')
+  await form.getByLabel('Processor cores').fill('1.5')
+  await form.getByLabel('Memory in MB').fill('1024')
+  await form.getByRole('button', { name: 'Set limit' }).click()
+  await expect(
+    limits.getByRole('row', { name: 'My Shop Project 1.5 cores 1 GB No limit' }),
+  ).toBeVisible()
 
   await limits.getByRole('button', { name: 'Change the limit of My Shop' }).click()
-  await limits.getByLabel('Memory in MB').fill('')
-  await limits.getByLabel('Number of apps and services').fill('3')
-  await limits.getByRole('button', { name: 'Save limit' }).click()
-  await expect(limits.getByText('At most 1.5 processor cores, 3 services.')).toBeVisible()
+  await form.getByLabel('Memory in MB').fill('')
+  await form.getByLabel('Number of apps and services').fill('3')
+  await form.getByRole('button', { name: 'Save limit' }).click()
+  await expect(
+    limits.getByRole('row', { name: 'My Shop Project 1.5 cores No limit 3' }),
+  ).toBeVisible()
 
   await limits.getByRole('button', { name: 'Remove the limit of My Shop' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove limit' }).click()
-  await expect(limits.getByText('There are no limits.')).toBeVisible()
+  await expect(limits.getByText('There are no limits.', { exact: false })).toBeVisible()
 })
 
 test('a team is renamed, gets a logo and is deleted', async ({ page, podnest }) => {
@@ -243,7 +266,7 @@ test('a team is renamed, gets a logo and is deleted', async ({ page, podnest }) 
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('heading', { name: 'Second team', level: 1 })).toBeVisible()
 
-  const picture = page.getByLabel('Picture')
+  const picture = page.getByLabel('Logo', { exact: true })
   await picture.setInputFiles({
     name: 'big.png',
     mimeType: 'image/png',
@@ -274,4 +297,16 @@ test('a team is renamed, gets a logo and is deleted', async ({ page, podnest }) 
   await page.getByRole('button', { name: 'Delete team' }).click()
   await page.getByRole('button', { name: 'Delete team for good' }).click()
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('the first team')
+})
+
+test('people and their buttons fit on a phone', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const button = page.getByRole('button', { name: 'Change Ada: Owner in the whole team' })
+  await expect(button).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const table = page.getByRole('table', { name: 'People' }).locator('..')
+  expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0)
+  await button.click()
+  await expect(page.getByRole('dialog', { name: 'Change the role of Ada' })).toBeVisible()
 })

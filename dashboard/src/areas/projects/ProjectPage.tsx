@@ -38,6 +38,9 @@ function Page({ project, data }: { project: Project; data: Data }) {
   const mayAdd = all.some(({ id }) =>
     can('services.create', { ...project, project_id: project.id, environment_id: id }),
   )
+  const mayAddDatabase =
+    place !== undefined &&
+    can('databases.create', { ...project, project_id: project.id, environment_id: place.id })
   const mayAddEnvironment = can('environments.create', { ...project, project_id: project.id })
   return (
     <div>
@@ -48,25 +51,36 @@ function Page({ project, data }: { project: Project; data: Data }) {
         status={<ProjectStatus all={all.flatMap(({ items }) => items)} />}
         about={countOf(data)}
         actions={
-          mayAdd && (
-            <>
-              <Link to="/templates" className={buttonLook('plain')}>
-                {/* Short on a phone, where the bar has no room for more. */}
-                <span>
-                  One-click<span className="max-sm:hidden"> service</span>
-                </span>
+          <>
+            {mayAdd && (
+              <Link to="/templates" className={`${buttonLook('plain')} max-lg:hidden`}>
+                One-click service
               </Link>
-              <Link to={`/compose/new/${project.id}`} className={buttonLook('plain')}>
-                <span>
-                  Compose<span className="max-sm:hidden"> project</span>
-                </span>
+            )}
+            {mayAdd && (
+              <Link
+                to={`/compose/new/${project.id}`}
+                className={`${buttonLook('plain')} max-lg:hidden`}
+              >
+                New Compose project
               </Link>
+            )}
+            {mayAddDatabase && (
+              <Link
+                to="/databases/new"
+                search={{ environment: place.id }}
+                className={`${buttonLook('plain')} max-lg:hidden`}
+              >
+                New database
+              </Link>
+            )}
+            {mayAdd && (
               <Link to={`${base}/new-app`} className={buttonLook()}>
                 <Plus size={16} />
                 New app
               </Link>
-            </>
-          )
+            )}
+          </>
         }
       >
         <Tabs

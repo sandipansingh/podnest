@@ -1,7 +1,10 @@
+import { ChevronDown } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import { ApiError } from '../api/client'
 
-const box = 'rounded-sm border border-line-strong bg-page px-3 py-1.5 disabled:opacity-60'
+/** The look of everything that takes text or a choice. */
+export const box =
+  'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong focus:border-muted focus:outline-2 focus:outline-offset-0 focus:outline-text/15 disabled:opacity-60'
 
 /** `ref={focus}` for the first field of a form that a click has opened. */
 export const focus = (element: HTMLElement | null) => element?.focus()
@@ -15,8 +18,10 @@ function Around(props: Shared & { name?: string; children: (common: object) => R
   const problem = error instanceof ApiError && error.field === name ? error.message : undefined
   const note = problem ?? hint
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id}>{props.label}</label>
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-medium">
+        {props.label}
+      </label>
       {props.children({
         id,
         name,
@@ -35,7 +40,16 @@ function Around(props: Shared & { name?: string; children: (common: object) => R
 export function Select({ label, hint, error, name, ...props }: ComponentProps<'select'> & Shared) {
   return (
     <Around label={label} hint={hint} error={error} name={name}>
-      {(common) => <select className={`h-9 ${box}`} {...common} {...props} />}
+      {(common) => (
+        <div className="relative">
+          <select className={`h-10 appearance-none truncate pr-9 ${box}`} {...common} {...props} />
+          <ChevronDown
+            size={16}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-3 right-3 text-muted"
+          />
+        </div>
+      )}
     </Around>
   )
 }
@@ -55,7 +69,7 @@ export function TextArea({
           spellCheck={false}
           autoCapitalize="none"
           autoComplete="off"
-          className={`${box} font-mono`}
+          className={`py-2 font-mono ${box}`}
           {...common}
           {...props}
         />

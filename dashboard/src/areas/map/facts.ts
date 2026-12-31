@@ -70,11 +70,13 @@ export function statusOf({ kind, live, last_deploy: last }: MapService): Status 
   }
 }
 
-function screenOf(projectId: string, { id, kind }: MapService) {
+/** The page of a service, if its kind has one. */
+export function screenOf(projectId: string, { id, kind }: { id: string; kind: string }) {
   if (kind === 'app') return `/projects/${projectId}/apps/${id}`
   if (kind === 'database') return `/databases/${id}`
   if (kind === 'template') return `/templates/installed/${id}`
-  return `/compose/${id}`
+  if (kind === 'compose') return `/compose/${id}`
+  return undefined
 }
 
 const nameOf = ({ host, path }: MapDomain) => (path === '/' ? host : host + path)

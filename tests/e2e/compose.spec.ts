@@ -20,7 +20,7 @@ async function newProject(page: Page, podnest: Podnest) {
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name', { exact: true }).fill('My Shop')
   await page.getByRole('button', { name: 'Create project' }).click()
-  await page.getByRole('link', { name: 'Compose project', exact: true }).click()
+  await page.getByRole('link', { name: 'New Compose project' }).click()
   await expect(page.getByRole('heading', { name: 'New Compose project' })).toBeVisible()
 }
 
@@ -75,7 +75,7 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
   await question.getByRole('button', { name: 'Delete Compose project' }).click()
   await expect(page.getByText('Nothing runs here yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await page.getByRole('table').getByRole('link', { name: 'Stack', exact: true }).click()
+  await page.getByRole('row').getByRole('link', { name: 'Stack', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
