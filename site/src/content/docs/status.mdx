@@ -3,8 +3,19 @@ title: Status
 description: What works today and what comes next.
 ---
 
-**As of 31 December 2026 there is nothing to install yet.** The design is written and building has
-started. No feature is finished.
+**As of 31 December 2026 there is nothing to install yet** as a download: no release is published.
+Much of Podnest works, and you can [build it from its code](/docs/get-started/install/) to try it.
+
+## What works
+
+- Deploys from Git, from a ready Docker image or from a folder, with rollback.
+- Your own domains with HTTPS, passwords, IP rules and a login gate.
+- Databases with encrypted backups, and Docker Compose projects.
+- Teams, roles, passkeys, company login, audit history, undo and API keys.
+- A command line tool, an SDK, Terraform and an MCP server for AI apps.
+
+It was tried on one real ARM64 server. Everything that talks to an outside service, such as a Git
+host or a cloud, was tested against stand-ins only, so treat it as experimental.
 
 ## Dates
 
