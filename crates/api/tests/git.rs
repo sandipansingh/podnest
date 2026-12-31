@@ -230,6 +230,26 @@ async fn a_push_only_reaches_the_team_of_its_connection() {
     .await;
 }
 
+/// Another repository has the same name there.
+#[tokio::test]
+async fn a_github_of_their_own_says_nothing_about_public_repositories() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let settings = json!({
+            "url": "https://github.example.com", "app_id": "4711", "private_key": *KEY,
+            "hook_secret": "s3cret",
+        });
+        let own = connect(&web, &team, "github", settings).await;
+        follow(&web, &team, None).await;
+        let there = follow(&web, &team, Some(&own)).await;
+        deliver(&web, "4711", "s3cret", push("acme/shop", "main")).await.is(200);
+        let jobs = waiting(&web).await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["service_id"], json!(there));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_service_that_follows_tags_or_is_in_the_bin_is_left_alone() {
     both(|db| async move {

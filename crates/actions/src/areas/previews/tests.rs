@@ -752,6 +752,28 @@ async fn only_wanted_branches_get_a_preview() {
 }
 
 #[tokio::test]
+async fn a_github_of_their_own_says_nothing_about_a_public_repository() {
+    both(|db| async {
+        let mut shop = Shop::at(db, "github").await;
+        let mut public = ChangeService::new(&shop.app);
+        public.source = Some(SourceSpec {
+            repo: Some("acme/shop".into()),
+            branch: Some("main".into()),
+            ..SourceSpec::of(SourceKind::Github)
+        });
+        shop.act(public).await;
+        let own = json!({ "url": "https://github.example.com" });
+        for (settings, previews) in [(own, 0), (json!({}), 1)] {
+            let place = format!("connections:{}", shop.connection.id);
+            let sealed = shop.cx.secrets.seal(settings.to_string().as_bytes(), &place).unwrap();
+            shop.connection.settings_sealed = sealed.into();
+            assert_eq!(shop.hear(&pull(ONE)).await, previews);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn branches_and_pull_requests_share_the_places() {
     both(|db| async move {
         let shop = Shop::new(db).await;

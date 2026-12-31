@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Actor, Change, Cx,
-    areas::{previews, services::Found},
+    areas::{connections::is_github_com, previews, services::Found},
     record,
 };
 
@@ -117,7 +117,7 @@ pub async fn received(
     pushed: &Pushed,
 ) -> Result<usize> {
     let mut wanted = Condition::any().add(sources::Column::ConnectionId.eq(&connection.id));
-    if connection.provider == "github" {
+    if is_github_com(&cx.secrets, connection) {
         // A public repository needs no connection to be read, but its pushes count as well.
         let open = Condition::all()
             .add(sources::Column::Kind.eq(SourceKind::Github))
