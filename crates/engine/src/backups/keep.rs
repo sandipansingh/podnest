@@ -1,1 +1,191 @@
+use std::collections::{HashMap, HashSet};
 
+use podnest_actions::areas::backups::{self as area, open_jobs};
+use podnest_core::{Result, created_at_ms};
+use podnest_db::{
+    entities::{backup_plans, backups},
+    kinds::BackupState,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
+};
+
+use super::Backups;
+
+/// How long a person can see that a backup failed.
+const KEEP_FAILED_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+impl Backups<'_> {
+    /// Ends backups that nobody works on any more, and has those deleted that are no longer wanted.
+    pub async fn tidy(&self) -> Result<()> {
+        let cx = &self.engine.cx;
+        // All in one transaction, so that nobody can start to restore one of them meanwhile.
+        let tx = cx.db.begin_write().await?;
+        let jobs = open_jobs(&*tx).await?;
+        let rows = backups::Entity::find().order_by_desc(backups::Column::Id).all(&*tx).await?;
+        let plans: HashMap<_, _> = backup_plans::Entity::find()
+            .all(&*tx)
+            .await?
+            .into_iter()
+            .map(|plan| (plan.id.clone(), plan))
+            .collect();
+        let rows: Vec<_> =
+            rows.into_iter().map(|row| (area::is_named(&jobs, &row.id), row)).collect();
+
+        for row in too_old(&rows, &plans, cx.clock.now_ms()) {
+            area::remove_later(cx, &tx, &row.id).await?;
+        }
+        for (_, row) in rows.into_iter().filter(|(named, row)| !named && is_open(row.state)) {
+            tracing::warn!("the backup {} was interrupted too often, or canceled", row.id);
+            let mut row = row.into_active_model();
+            row.state = Set(BackupState::Failed);
+            row.update(&*tx).await?;
+        }
+        tx.commit().await
+    }
+
+    /// Deletes a backup and its file.
+    pub(super) async fn remove(&self, id: &str) -> Result<()> {
+        let cx = &self.engine.cx;
+        let Some(row) = backups::Entity::find_by_id(id).one(cx.db.read()).await? else {
+            return Ok(());
+        };
+        if let Some(name) = &row.location {
+            self.store(&row.store_id).await?.remove(name).await?;
+        }
+        let tx = cx.db.begin_write().await?;
+        backups::Entity::delete_by_id(id).exec(&*tx).await?;
+        tx.commit().await
+    }
+}
+
+fn is_open(state: BackupState) -> bool {
+    matches!(state, BackupState::Queued | BackupState::Running)
+}
+
+/// Which backups can go. `rows` has the newest first, each with whether a job needs it.
+///
+/// The newest good backup of a service always stays, even if it is too old: when backups have
+/// stopped working, it is the only one left.
+fn too_old<'a>(
+    rows: &'a [(bool, backups::Model)],
+    plans: &HashMap<String, backup_plans::Model>,
+    now: i64,
+) -> Vec<&'a backups::Model> {
+    let mut has_newer = HashSet::new();
+    let mut of_plan: HashMap<&str, i64> = HashMap::new();
+    let mut old = Vec::new();
+    for (named, row) in rows {
+        match row.state {
+            BackupState::Queued | BackupState::Running => {}
+            BackupState::Failed => {
+                let made_at = created_at_ms(&row.id).unwrap_or_default();
+                if !named && made_at + KEEP_FAILED_MS <= now {
+                    old.push(row);
+                }
+            }
+            BackupState::Done => {
+                let only_one =
+                    row.service_id.as_ref().is_some_and(|service| has_newer.insert(service));
+                let plan = row.plan_id.as_ref().and_then(|id| plans.get(id));
+                let over = plan.is_some_and(|plan| {
+                    let count = of_plan.entry(&row.plan_id.as_ref().unwrap()[..]).or_default();
+                    *count += 1;
+                    plan.keep_count.is_some_and(|most| *count > most)
+                });
+                let expired = row.expires_at.is_some_and(|end| end <= now);
+                if (over || expired) && !only_one && !named {
+                    old.push(row);
+                }
+            }
+        }
+    }
+    old
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_core::new_id;
+    use podnest_db::kinds::BackupReason;
+
+    use super::*;
+
+    const NOW: i64 = 4_000_000_000_000;
+
+    fn backup(state: BackupState, plan: Option<&str>, expires_at: Option<i64>) -> backups::Model {
+        backups::Model {
+            id: new_id("bak"),
+            plan_id: plan.map(str::to_owned),
+            service_id: Some("svc_1".into()),
+            store_id: "bst_1".into(),
+            state,
+            size_bytes: None,
+            checksum: None,
+            location: None,
+            reason: BackupReason::Schedule,
+            verified_at: None,
+            verify_result: None,
+            expires_at,
+        }
+    }
+
+    fn plans(keep_count: Option<i64>) -> HashMap<String, backup_plans::Model> {
+        let plan = backup_plans::Model {
+            id: "bpl_1".into(),
+            service_id: Some("svc_1".into()),
+            store_id: "bst_1".into(),
+            schedule: "0 3 * * *".into(),
+            time_zone: "UTC".into(),
+            keep_count,
+            keep_days: None,
+            enabled: true,
+        };
+        HashMap::from([(plan.id.clone(), plan)])
+    }
+
+    /// The positions of those that go.
+    fn gone(rows: Vec<backups::Model>, keep_count: Option<i64>, named: &[usize]) -> Vec<usize> {
+        let rows: Vec<_> =
+            rows.into_iter().enumerate().map(|(i, row)| (named.contains(&i), row)).collect();
+        let old = too_old(&rows, &plans(keep_count), NOW);
+        old.iter().map(|old| rows.iter().position(|(_, row)| row.id == old.id).unwrap()).collect()
+    }
+
+    #[test]
+    fn only_the_wanted_number_of_a_plan_stays() {
+        use BackupState::*;
+        let plan = Some("bpl_1");
+        let rows = || {
+            vec![
+                backup(Queued, plan, None),
+                backup(Done, plan, None),
+                backup(Done, None, None),
+                backup(Done, plan, None),
+                backup(Done, plan, None),
+                backup(Done, plan, None),
+            ]
+        };
+        assert_eq!(gone(rows(), Some(2), &[]), [4, 5]);
+        assert_eq!(gone(rows(), Some(2), &[4]), [5], "a job still needs it");
+        assert_eq!(gone(rows(), None, &[]), [0; 0]);
+    }
+
+    #[test]
+    fn the_newest_good_one_stays_even_if_it_is_too_old() {
+        use BackupState::*;
+        let past = Some(NOW - 1);
+        let rows = vec![
+            backup(Running, None, past),
+            backup(Done, None, past),
+            backup(Done, None, past),
+            backup(Done, None, Some(NOW + 1)),
+        ];
+        assert_eq!(gone(rows, None, &[]), [2]);
+    }
+
+    #[test]
+    fn a_failure_can_be_seen_for_a_while() {
+        let mut old = backup(BackupState::Failed, None, None);
+        assert_eq!(too_old(&[(false, old.clone())], &plans(None), 0).len(), 0);
+        old.expires_at = None;
+        assert_eq!(too_old(&[(false, old)], &plans(None), NOW).len(), 1);
+    }
+}

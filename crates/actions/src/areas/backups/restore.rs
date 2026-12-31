@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    KEEP_BEFORE_RESTORE_MS, NewBackup, RESTORE, Subject, find_backup, insert, is_named, open_jobs,
+    KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, RESTORE, Subject, find_backup, insert, open_jobs,
 };
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
@@ -45,7 +45,7 @@ register_action!(RestoreData);
 impl Action for RestoreData {
     // Not `backups.restore`: the bin takes that ending for something that was deleted.
     const NAME: &'static str = "backups.restore_data";
-    const PERMISSION: &'static str = "backups.update";
+    const PERMISSION: &'static str = "backups.restore";
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
@@ -60,8 +60,13 @@ impl Action for RestoreData {
         }
         subject.check_running()?;
         let jobs = open_jobs(&**tx).await?;
-        if jobs.iter().any(|job| job["handler"] == RESTORE && is_named(&[job.clone()], &self.id)) {
-            return Err(Error::conflict("This backup is already being restored."));
+        for job in jobs.iter().filter(|job| job["backup_id"] == *self.id) {
+            if job["handler"] == RESTORE {
+                return Err(Error::conflict("This backup is already being restored."));
+            }
+            if job["handler"] == REMOVE {
+                return Err(Error::conflict("This backup is being deleted."));
+            }
         }
         let name = &subject.service.name;
         let mut warnings = vec![format!(
