@@ -12,15 +12,26 @@ const other = 'cursor-pointer border-transparent text-muted hover:text-text'
 export function Tabs(props: {
   /** What a screen reader calls them, such as `Servers and alerts`. */
   label: string
-  tabs: { to: string; title: string; icon?: LucideIcon }[]
+  tabs: {
+    to: string
+    title: string
+    icon?: LucideIcon
+    /** For tabs that share an address and differ in what stands after the `?`. */
+    search?: Record<string, string>
+    active?: boolean
+  }[]
+  /** Something after them, such as a link to add one. */
+  children?: ReactNode
 }) {
   return (
     <nav aria-label={props.label} className={row}>
-      {props.tabs.map(({ to, title, icon: Icon }) => (
+      {props.tabs.map(({ to, title, icon: Icon, search, active }) => (
         <Link
-          key={to}
+          key={`${to} ${title}`}
           to={to}
-          activeOptions={{ exact: true, includeSearch: false }}
+          search={search ?? {}}
+          // What is not chosen has another search, so comparing it keeps that one inactive.
+          activeOptions={{ exact: true, includeSearch: active === false }}
           className={tab}
           activeProps={{ className: chosen }}
           inactiveProps={{ className: other }}
@@ -29,6 +40,7 @@ export function Tabs(props: {
           {title}
         </Link>
       ))}
+      {props.children}
     </nav>
   )
 }

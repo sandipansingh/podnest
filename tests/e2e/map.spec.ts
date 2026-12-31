@@ -54,32 +54,63 @@ test('the map shows who uses whom and opens the right screen', async ({ page, po
   await app('Old page')
 
   await page.goto(`${podnest.url}/projects/${id}`)
-  await page.getByRole('link', { name: 'Map', exact: true }).click()
   const map = page.getByRole('list', { name: 'Map of production' })
   await expect(map.getByRole('listitem')).toHaveCount(4)
-  await expect(map.locator('xpath=..').locator('svg > path')).toHaveCount(2)
+  await expect(map.locator('xpath=..').locator('> svg > path')).toHaveCount(2)
   const shown = map.getByRole('link', { name: 'Shop DB' })
-  await expect(shown).toHaveAttribute('href', `/databases/${db}`)
   await expect(map.getByText('PostgreSQL database')).toBeVisible()
 
-  await page.getByRole('button', { name: 'List' }).click()
-  await expect(page.getByText('Uses Api through API_URL')).toBeVisible()
-  await expect(page.getByText('Used by Api through DATABASE_URL')).toBeVisible()
-  await expect(page.getByText('Used by Web through API_URL')).toBeVisible()
+  const table = page.getByRole('table', { name: 'Services in production' })
+  await expect(table.getByRole('row', { name: 'Web' })).toContainText('Api through API_URL')
+  await expect(table.getByRole('row', { name: 'Api' }).last()).toContainText(
+    'Shop DB through DATABASE_URL',
+  )
+  await expect(table.getByRole('link', { name: 'Shop DB' })).toHaveAttribute(
+    'href',
+    `/databases/${db}`,
+  )
   expect(await page.content()).not.toContain('hunter2')
 
-  await page.getByLabel('Find').fill('web')
-  await expect(page.getByRole('link', { name: 'Old page' })).toBeHidden()
-  await expect(page.getByRole('link', { name: 'Api', exact: true })).toBeVisible()
+  // A panel opens over the map. The keyboard goes there, and back again.
+  await shown.click()
+  await expect(page.getByRole('region', { name: 'Shop DB' })).toContainText('Used byApi')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('region', { name: 'Shop DB' })).toBeHidden()
+  await expect(shown).toBeFocused()
 
-  await page.getByRole('button', { name: 'Map' }).click()
   await map.getByRole('link', { name: 'Web' }).focus()
   await page.keyboard.press('Enter')
+  const panel = page.getByRole('region', { name: 'Web' })
+  await expect(panel.getByText('There are no deploys yet.')).toBeVisible()
+  await panel.getByRole('button', { name: 'Env vars' }).click()
+  await expect(panel.getByRole('row', { name: /API_URL/ })).toBeVisible()
+  await page.reload()
+  await panel.getByRole('link', { name: 'Open page' }).click()
   await expect(page).toHaveURL(`${podnest.url}/projects/${id}/apps/${web}`)
   await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
 })
 
-test('the map stays usable with 100 apps, and starts as a list on a phone', async ({
+test('each environment has its own tab with its own map', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const { id, app } = await project(page)
+  await app('Web')
+  await call(page, 'POST', '/environments', { project_id: id, name: 'staging' })
+  await page.goto(`${podnest.url}/projects/${id}`)
+  const tab = (name: string) =>
+    page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })
+  await expect(tab('production')).toHaveAttribute('aria-current', 'page')
+  await tab('staging').click()
+  await expect(page.getByText('Nothing runs here yet.')).toBeVisible()
+  await expect(tab('staging')).toHaveAttribute('aria-current', 'page')
+  await expect(tab('production')).not.toHaveAttribute('aria-current')
+  await page.reload()
+  await expect(tab('staging')).toHaveAttribute('aria-current', 'page')
+  await tab('production').click()
+  const map = page.getByRole('list', { name: 'Map of production' })
+  await expect(map.getByRole('link', { name: 'Web' })).toBeVisible()
+})
+
+test('the map stays usable with 100 apps, and a phone shows only the table', async ({
   page,
   podnest,
 }) => {
@@ -88,7 +119,7 @@ test('the map stays usable with 100 apps, and starts as a list on a phone', asyn
   await app('Api')
   for (let i = 1; i < 100; i++) await app(`App ${i}`, i <= 30 ? { API: 'http://api' } : {})
 
-  await page.goto(`${podnest.url}/projects/${id}/map`)
+  await page.goto(`${podnest.url}/projects/${id}`)
   const map = page.getByRole('list', { name: 'Map of production' })
   await expect(map.getByRole('listitem')).toHaveCount(100)
   const wide = () =>
@@ -102,7 +133,7 @@ test('the map stays usable with 100 apps, and starts as a list on a phone', asyn
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
-  await expect(page.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('link', { name: /^App \d+$/ })).toHaveCount(99)
+  await expect(map.getByRole('link')).toHaveCount(0)
   expect(await wide()).toBe(false)
 })

@@ -6,12 +6,20 @@ export type Box = { key: string; x: number; y: number } & (
   { item: Item; domain?: undefined } | { item: Item; domain: Domain }
 )
 
-export type Line = { key: string; path: string }
+export type Line = {
+  key: string
+  path: string
+  /** The env vars that make the connection, and where their names stand. */
+  envVars: string[]
+  middle: Point
+}
 
-// Four columns fit beside the navigation on a common screen.
-const size = { width: 188, height: 64 }
-const gap = { x: 56, y: 16 }
-const PER_ROW = 4
+const size = { width: 208, height: 64 }
+// Between two columns stands the name of an env var.
+const gap = { x: 128, y: 24 }
+const PER_ROW = 5
+const ROW_GAP = 24
+const NAME_HEIGHT = 26
 
 /** A place in a column that keeps a long line away from the boxes there. */
 type Bend = { key: string; x: number; y: number; bend: true }
@@ -51,10 +59,12 @@ export function layout(items: Item[]) {
   const left = new Map<string, string[]>()
   const routes = connected
     .flatMap((item) => [
-      ...item.domains.map((domain) => [domain.id, item.id] as const),
-      ...uses.get(item.id)!.map((id) => [item.id, id] as const),
+      ...item.domains.map((domain) => [domain.id, item.id, []] as const),
+      ...item.uses
+        .filter(({ id }) => shown.has(id))
+        .map(({ id, envVars }) => [item.id, id, envVars] as const),
     ])
-    .map(([from, to]) => {
+    .map(([from, to, envVars]) => {
       const key = `${from} ${to}`
       // In a circle, a line can also lead back to the left.
       const back = columnOf.get(from)! > columnOf.get(to)!
@@ -69,7 +79,7 @@ export function layout(items: Item[]) {
       for (const [i, stop] of stops.entries()) {
         if (i > 0) left.set(stop, [...(left.get(stop) ?? []), stops[i - 1]!])
       }
-      return { key, back, stops }
+      return { key, back, stops, envVars: [...envVars] }
     })
 
   // An empty column, as without domains, takes no space.
@@ -99,15 +109,16 @@ export function layout(items: Item[]) {
     .map((item, i) => ({
       key: item.id,
       item,
-      x: (i % PER_ROW) * (size.width + gap.x),
-      y: height + Math.floor(i / PER_ROW) * (size.height + gap.y),
+      x: (i % PER_ROW) * (size.width + ROW_GAP),
+      y: height + Math.floor(i / PER_ROW) * (size.height + ROW_GAP),
     }))
   const boxes: Box[] = [...filled.flatMap((column) => column.filter(isBox)), ...rest]
   boxes.sort((a, b) => a.x - b.x || a.y - b.y)
-  const lines = routes.map(({ key, back, stops }): Line => {
+  const lines = routes.map(({ key, back, stops, envVars }): Line => {
     const slots = stops.map((stop) => at.get(stop)!)
-    return { key, path: draw(slots, back) }
+    return { key, envVars, ...draw(slots, back) }
   })
+  spread(lines)
   return {
     boxes,
     lines,
@@ -121,6 +132,18 @@ const isBox = (slot: Slot): slot is Box => !('bend' in slot)
 
 type Point = [x: number, y: number]
 
+/** Moves names down that would cover each other. Lines into one box meet closely. */
+function spread(lines: Line[]) {
+  const lowest = new Map<number, number>()
+  const named = lines.filter((line) => line.envVars.length > 0)
+  for (const line of named.toSorted((a, b) => a.middle[1] - b.middle[1])) {
+    const [x, y] = line.middle
+    const free = Math.max(y, (lowest.get(x) ?? -Infinity) + NAME_HEIGHT)
+    lowest.set(x, free)
+    line.middle = [x, free]
+  }
+}
+
 /** A line from the first slot to the last one, or the other way round. */
 function draw(slots: Slot[], back: boolean) {
   const points = slots.flatMap((slot, i): Point[] => {
@@ -131,15 +154,18 @@ function draw(slots: Slot[], back: boolean) {
     return i === slots.length - 1 ? [enter] : [enter, leave]
   })
   if (back) points.reverse()
+  // In the space before the last box, where each line is alone.
+  const [last, before] = [points.at(back ? 1 : -1)!, points.at(back ? 0 : -2)!]
+  const middle: Point = [(last[0] + before[0]) / 2, (last[1] + before[1]) / 2]
   const [first, ...others] = points
   let [x, y] = first!
   let path = `M ${x} ${y}`
   for (const [nextX, nextY] of others) {
-    const middle = (x + nextX) / 2
-    path += ` C ${middle} ${y}, ${middle} ${nextY}, ${nextX} ${nextY}`
+    const half = (x + nextX) / 2
+    path += ` C ${half} ${y}, ${half} ${nextY}, ${nextX} ${nextY}`
     ;[x, y] = [nextX, nextY]
   }
-  return path
+  return { path, middle }
 }
 
 /** How many steps each one stands behind the ones that nothing uses. A circle is cut open. */

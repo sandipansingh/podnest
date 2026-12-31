@@ -1,73 +1,112 @@
-import { type ReactNode, useMemo, useState } from 'react'
-import { api } from '../../api/client'
-import type { Project, ProjectMap as Data } from '../../api/schema'
-import { Button, Empty, Field, Load } from '../../ui'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import type { Project } from '../../api/schema'
+import { Empty } from '../../ui'
+import { Status } from '../../ui/Status'
+import { type Column, Table, Tools } from '../../ui/Table'
 import { Drawing } from './Drawing'
-import { filter, type Place, places } from './facts'
-import { List } from './List'
+import { filter, type Item, type Place } from './facts'
+import { ItemPanel } from './ItemPanel'
 
-export default function ProjectMap({ project }: { project: Project }) {
-  const map = api.useQuery(
-    'get',
-    '/projects/{id}/map',
-    { params: { path: { id: project.id } } },
-    // Deploys also start by themselves, for example after a push.
-    { refetchInterval: 10_000 },
-  )
-  return <Load query={map}>{(data) => <Found projectId={project.id} data={data} />}</Load>
-}
+/** From here on, people search instead of look. */
+const MANY = 6
 
-function Found({ projectId, data }: { projectId: string; data: Data }) {
-  // A drawing is hard to use on a phone, so that starts with the list.
-  const [drawn, setDrawn] = useState(() => matchMedia('(min-width: 768px)').matches)
+/** One environment: its map, the same as a table, and what is opened in a panel over both. */
+export default function ProjectMap({ project, place }: { project: Project; place: Place }) {
+  const { open } = useSearch({ strict: false }) as { open?: string }
+  const navigate = useNavigate()
   const [text, setText] = useState('')
-  const all = useMemo(() => places(projectId, data), [projectId, data])
-  const shown = useMemo(() => filter(all, text), [all, text])
-  if (all.length === 0) return <Empty>Nothing runs in this project yet.</Empty>
+  const shown = useMemo(() => filter(place.items, text), [place, text])
+  const opened = place.items.find((item) => item.id === open)
+  if (place.items.length === 0) return <Empty>Nothing runs here yet.</Empty>
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <Field
-          label="Find"
-          type="search"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
+      {place.items.length >= MANY && <Tools label="Find" text={text} find={setText} />}
+      <output className="sr-only">{text.trim() && `${shown.length} found`}</output>
+      {shown.length === 0 ? (
+        <Empty>Nothing matches “{text.trim()}”.</Empty>
+      ) : (
+        <>
+          <Drawing name={place.name} items={shown} {...(open && { open })} />
+          <Table
+            label={`Services in ${place.name}`}
+            rows={shown}
+            id={(item) => item.id}
+            columns={columns}
+            empty=""
+          />
+        </>
+      )}
+      {opened && (
+        <ItemPanel
+          key={opened.id}
+          item={opened}
+          project={project}
+          close={() =>
+            void navigate({
+              to: '.',
+              search: (now: object) => ({ ...now, open: undefined }),
+            })
+          }
         />
-        <fieldset className="flex gap-1">
-          <legend className="sr-only">Show as</legend>
-          <Choice chosen={drawn} choose={() => setDrawn(true)}>
-            Map
-          </Choice>
-          <Choice chosen={!drawn} choose={() => setDrawn(false)}>
-            List
-          </Choice>
-        </fieldset>
-      </div>
-      <output className="sr-only">{text.trim() && `${count(shown)} found`}</output>
-      {shown.length === 0 && <Empty>Nothing matches “{text.trim()}”.</Empty>}
-      {shown.map((place) => (
-        <section key={place.id} aria-labelledby={place.id} className="flex flex-col gap-3">
-          <h2 id={place.id} className="font-medium">
-            {place.name}
-          </h2>
-          {drawn ? <Drawing place={place} /> : <List items={place.items} />}
-        </section>
-      ))}
+      )}
     </>
   )
 }
 
-const count = (shown: Place[]) => shown.reduce((sum, place) => sum + place.items.length, 0)
+const columns: Column<Item>[] = [
+  {
+    title: 'Service',
+    cell: (item) =>
+      item.to ? (
+        <Link to={item.to} className="hover:underline">
+          {item.name}
+        </Link>
+      ) : (
+        item.name
+      ),
+  },
+  { title: 'Kind', wideOnly: true, cell: (item) => item.what },
+  {
+    title: 'Domains',
+    wideOnly: true,
+    cell: ({ domains }) => (
+      <Lines>
+        {domains.map(
+          ({ name, status, redirectTo }) =>
+            `${name}${redirectTo ? ` sends visitors to ${redirectTo}` : ''} (${status})`,
+        )}
+      </Lines>
+    ),
+  },
+  {
+    title: 'Connected to',
+    wideOnly: true,
+    cell: ({ uses }) => (
+      <Lines>
+        {uses.map(
+          ({ name, envVars, elsewhere }) =>
+            `${name}${elsewhere ? ` in ${elsewhere}` : ''} through ${envVars.join(', ')}`,
+        )}
+      </Lines>
+    ),
+  },
+  {
+    title: 'Status',
+    cell: ({ status }) =>
+      status && (
+        <Status quiet look={status.look}>
+          {status.word}
+        </Status>
+      ),
+  },
+]
 
-function Choice(props: { chosen: boolean; choose: () => void; children: ReactNode }) {
-  return (
-    <Button
-      look="plain"
-      aria-pressed={props.chosen}
-      className={props.chosen ? 'bg-selected' : 'text-muted'}
-      onClick={props.choose}
-    >
-      {props.children}
-    </Button>
+const Lines = ({ children }: { children: string[] }) =>
+  children.length > 0 && (
+    <ul className="wrap-anywhere text-muted">
+      {children.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
   )
-}

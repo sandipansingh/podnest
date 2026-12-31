@@ -139,3 +139,22 @@ test('a line to what is not shown is left out', () => {
 test('nothing gives an empty map', () => {
   expect(layout([])).toMatchObject({ boxes: [], lines: [], width: 0, height: 0 })
 })
+
+test('the names on a line stand between two boxes, never on one', () => {
+  const { boxes, lines, size } = drawn({
+    services: ['web', 'api', 'db'].map((id) => service(id)),
+    links: [link('web', 'api'), link('api', 'db'), link('web', 'db')],
+  })
+  expect(lines.map((line) => line.envVars)).toEqual([['X'], ['X'], ['X']])
+  for (const { middle } of lines) {
+    for (const box of boxes) {
+      expect(middle[0] > box.x && middle[0] < box.x + size.width).toBe(false)
+    }
+  }
+  const spots = lines.map(({ middle: [x, y] }) => [x, y] as const)
+  for (const [i, [x, y]] of spots.entries()) {
+    for (const [otherX, otherY] of spots.slice(i + 1)) {
+      if (x === otherX) expect(Math.abs(y - otherY)).toBeGreaterThan(20)
+    }
+  }
+})
