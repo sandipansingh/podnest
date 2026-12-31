@@ -256,6 +256,10 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             command: Set(cron.command),
             run_if_missed: Set(cron.run_if_missed),
             enabled: Set(false),
+            part: Set(cron.part),
+            overlap: Set(cron.overlap),
+            limit_minutes: Set(cron.limit_minutes),
+            next_at: Set(None),
         })
         .exec_without_returning(&**tx)
         .await?;
