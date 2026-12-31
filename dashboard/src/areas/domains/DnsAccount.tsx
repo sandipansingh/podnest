@@ -84,7 +84,7 @@ export function DnsAccount({
             </Button>
           )}
           {dns.made.length > 0 && (
-            <Button look="plain" onClick={remove}>
+            <Button look="danger-soft" onClick={remove}>
               <Trash2 size={16} />
               Remove from {dns.account}
             </Button>
@@ -116,6 +116,7 @@ export function RemoveRecords({ app, domain, dns, close }: Props & { close: () =
   const several = dns.made.length > 1
   return (
     <Confirm
+      look="danger"
       title={`Remove the DNS ${several ? 'records' : 'record'} of ${domain.host}?`}
       action={several ? 'Remove records' : 'Remove record'}
       pending={remove.isPending}
