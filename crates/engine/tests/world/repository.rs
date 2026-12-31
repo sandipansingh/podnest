@@ -46,6 +46,7 @@ pub fn git(folder: &Path, args: &[&str]) -> String {
 
 /// Serves every repository in a folder over HTTP, with the program that Git ships for this.
 pub async fn serve_git(root: PathBuf) -> String {
+    podnest_integrations::network::allow_this_machine();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {

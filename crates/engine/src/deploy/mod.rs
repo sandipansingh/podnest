@@ -12,9 +12,12 @@ mod switch;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, open_env},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    areas::{
+        deploys::{DeployEnv, RUNNING, open_env},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+    },
+    instance_team,
 };
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
@@ -26,6 +29,7 @@ use podnest_db::{
     },
     values::Json,
 };
+use podnest_integrations::network::Reach;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -115,7 +119,10 @@ async fn steps(
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, &row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    // Only that team may use Git servers in the server's own network.
+    let first_team = instance_team(engine.cx.db.read()).await? == found.place.project.team_id;
+    let reach = Reach::new(first_team);
+    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {

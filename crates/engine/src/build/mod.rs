@@ -20,6 +20,7 @@ use output::BuildLog;
 
 mod buildkit;
 mod dockerfile;
+mod gate;
 pub(crate) mod output;
 mod railpack;
 mod source;
