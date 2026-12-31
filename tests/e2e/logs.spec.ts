@@ -58,15 +58,21 @@ async function createApp(page: Page, podnest: Podnest) {
   const project = await send('/projects', { team_id: me.teams[0].id, name: 'My Shop' })
   const { items } = await get(`/environments?project_id=${project.id}`)
   const source = { kind: 'image', repo: 'nginx' }
-  return send('/services', { environment_id: items[0].id, name: 'Shop', kind: 'app', source })
+  const app = await send('/services', {
+    environment_id: items[0].id,
+    name: 'Shop',
+    kind: 'app',
+    source,
+  })
+  return `${podnest.url}/projects/${project.id}/apps/${app.id}/logs`
 }
 
 async function openLogs(page: Page, podnest: Podnest, stand: Stand) {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
+  const logs = await createApp(page, podnest)
   await page.route('**/api/v1/services/*/logs', (route) => route.continue({ url: stand.url }))
-  await page.goto(`${podnest.url}/logs/${app.id}`)
-  await expect(page.getByRole('heading', { name: 'Logs of Shop' })).toBeVisible()
+  await page.goto(logs)
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
   await expect.poll(() => stand.connections.length).toBeGreaterThan(0)
   await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
 }
@@ -74,8 +80,8 @@ const send = (stand: Stand, text: string) => stand.connections.at(-1)?.response.
 
 test('an app that never ran has an empty log', async ({ page, podnest }) => {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
-  await page.goto(`${podnest.url}/logs/${app.id}`)
+  const logs = await createApp(page, podnest)
+  await page.goto(logs)
   await expect(page.getByText('Nothing was written yet')).toBeVisible()
   await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -93,7 +99,7 @@ test('follows new lines, and shows HTML and colors as plain text', async ({
   await expect(log.getByText(attack)).toBeVisible()
   await expect(log.getByText('red word', { exact: true })).toBeVisible()
   await expect(log.locator('img, script')).toHaveCount(0)
-  await expect(page).toHaveTitle('Logs of Shop · Podnest')
+  await expect(page).toHaveTitle('Shop · Podnest')
 
   send(stand, lines(3, 503))
   await expect(log.getByText('line 502', { exact: true })).toBeInViewport()
@@ -145,6 +151,13 @@ test('searches, filters, pauses and downloads', async ({ page, podnest, stand })
   await expect(log.getByRole('listitem')).toHaveCount(5)
 })
 
+test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  send(stand, line(1) + line(2, 'Ready', { source: 'podnest', stream: 'podnest' }))
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByRole('listitem').last()).toHaveText(/^[\d:]+podnestReady$/)
+})
+
 test('connects again after a lost connection, without lines twice', async ({
   page,
   podnest,
@@ -165,13 +178,13 @@ test('connects again after a lost connection, without lines twice', async ({
 
 test('says why it was refused, and tries again when asked', async ({ page, podnest, stand }) => {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
+  const logs = await createApp(page, podnest)
   const error = { code: 'forbidden', message: 'You need the permission logs.read.', field: null }
   let allowed = false
   await page.route('**/api/v1/services/*/logs', (route) =>
     allowed ? route.continue({ url: stand.url }) : route.fulfill({ status: 403, json: { error } }),
   )
-  await page.goto(`${podnest.url}/logs/${app.id}`)
+  await page.goto(logs)
   await expect(page.getByRole('alert')).toHaveText(error.message)
   allowed = true
   await page.getByRole('button', { name: 'Try again' }).click()
