@@ -19,7 +19,7 @@ const BACK: &str = "server.front_back";
 const LONGEST_REASON: usize = 300;
 
 pub fn again(engine: &Engine, server: &servers::Model, container: &str) -> Notice {
-    let title = format!("Podnest started the web server on {} again", server.name);
+    let title = format!("Podnest started the web server on {} again", name(server));
     let text = format!(
         "Caddy, which receives all visitors, was stopped, so nobody could open a site there. Now it \
          runs. Did you stop it on purpose? To keep it stopped, run \"docker update --restart no \
@@ -29,8 +29,11 @@ pub fn again(engine: &Engine, server: &servers::Model, container: &str) -> Notic
 }
 
 pub fn down(engine: &Engine, server: &servers::Model, why: &str) -> Notice {
-    let title = format!("Nobody can open the sites on {}", server.name);
-    let text = format!("Caddy, which receives all visitors, does not run there. {why}");
+    let title = format!("Nobody can open the sites on {}", name(server));
+    let text = format!(
+        "Caddy, which receives all visitors, does not run there. {why} Podnest \
+         tells you when it runs again."
+    );
     repair::notice(engine, DOWN, Level::Error, title, text)
 }
 
@@ -40,7 +43,7 @@ pub fn gave_up(
     container: &str,
     why: Option<&str>,
 ) -> Notice {
-    let title = format!("Podnest stopped trying to start the web server on {}", server.name);
+    let title = format!("Podnest stopped trying to start the web server on {}", name(server));
     let why = why.unwrap_or("Caddy was stopped again each time.");
     let text = format!(
         "Nobody can open a site there. {why} When that is solved, run \"docker start {container}\" \
@@ -50,7 +53,7 @@ pub fn gave_up(
 }
 
 pub fn back(engine: &Engine, server: &servers::Model) -> Notice {
-    let title = format!("The web server on {} runs again", server.name);
+    let title = format!("The web server on {} runs again", name(server));
     let text = "Visitors can open the sites again.".to_owned();
     repair::notice(engine, BACK, Level::Success, title, text)
 }
@@ -75,6 +78,12 @@ pub fn plain(text: &str) -> String {
     let allowed = |c: &char| c.is_ascii_alphanumeric() || " .,:'+-_/".contains(*c);
     let text: String = text.chars().filter(allowed).take(LONGEST_REASON).collect();
     text.replace("//", "/")
+}
+
+/// Until a person changes it, the name of Podnest's own server is `This server`, which says nothing in
+/// a chat.
+fn name(server: &servers::Model) -> &str {
+    if server.name == "This server" { "Podnest's own server" } else { &server.name }
 }
 
 /// Opens an alert about the server and tells its team.

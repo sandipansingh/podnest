@@ -137,7 +137,7 @@ pub async fn look(engine: &Engine) -> Result<()> {
     let there = all.iter().filter(|server| ![WAITING, OFFLINE].contains(&&*server.status));
     let looks = there.map(async |server| {
         if let Err(error) = look_at(engine, server, alerts.get(&server.id)).await {
-            tracing::warn!("nobody knows whether Caddy runs on {}: {error}", server.name);
+            tracing::warn!("the watch over Caddy on {}: {error}", server.name);
         }
     });
     join_all(looks).await;
@@ -265,7 +265,8 @@ async fn start_again(
     if let Some(why) = &seen.why {
         tracing::error!("Caddy does not start on {}: {why}", server.name);
         if alert.is_none() {
-            tell::open(engine, server, &tell::down(engine, server, why)).await?;
+            let why = format!("{why} Podnest keeps trying.");
+            tell::open(engine, server, &tell::down(engine, server, &why)).await?;
         }
         return Ok(());
     }
