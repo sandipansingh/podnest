@@ -6,12 +6,18 @@ sidebar:
 ---
 
 :::caution
-This is an early preview. Much of it is experimental. Do not use it for anything important yet.
+This is an early preview, 0.1.5-preview.1, not the beta. Much of it is experimental. Do not use it for
+anything important yet.
 :::
+
+## Known faults
+
+- Podnest's own parts should stay under 150 MB of memory together. After some use they can reach
+  about 170 MB. The next preview fixes this.
 
 ## What you need
 
-- A server with **Ubuntu 22.04, Ubuntu 24.04 or Debian 12**, on x86-64 or ARM64. So far it was tried
+- A fresh server with **Ubuntu 22.04, Ubuntu 24.04 or Debian 12**, on x86-64 or ARM64. So far it was tried
   on Ubuntu 24.04 only.
 - At least 1 GB of memory and 5 GB of free disk.
 - Ports **80** and **443** free, and open to the internet, also in your provider's firewall. If they
@@ -30,6 +36,9 @@ starts at `https://podnest.<your server's IP, with dashes>.sslip.io`, and your a
 under `apps.<your server's IP, with dashes>.sslip.io`.
 
 ## Use your own domains
+
+sslip.io, which gives the free address, is run by somebody else. Use your own domain before you put
+anything important on your server.
 
 You need two names that do not overlap, such as `deploy.example.com` for the dashboard and
 `apps.example.com` for your apps. The dashboard cannot be under the apps domain. Add these two records
