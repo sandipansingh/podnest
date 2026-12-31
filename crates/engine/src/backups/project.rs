@@ -8,10 +8,11 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use podnest_actions::areas::{
     backups::volumes_of,
     compose::APPLY,
-    deploys::{POWER, switch_group},
+    deploys::{self, POWER, switch_group},
 };
 use podnest_core::{ContainerSpec, Error, Extras, Mount, OrInternal, Result};
 use podnest_db::{
+    WriteTx,
     entities::{services, volumes},
     kinds::{JobKind, ServiceKind},
     queue::{self, NewJob},
@@ -226,30 +227,52 @@ impl Backups<'_> {
         tx.commit().await
     }
 
+    /// Keeps it stopped until a person starts it, because its files may not be complete.
+    pub(super) async fn stay_off(&self, service_id: &str) -> Result<()> {
+        let service = self.service(service_id).await?;
+        let tx = self.engine.cx.db.begin_write().await?;
+        self.switch_off(&tx, service).await?;
+        tx.commit().await
+    }
+
+    pub(super) async fn switch_off(&self, tx: &WriteTx, service: services::Model) -> Result<()> {
+        if is_project(&service) {
+            set_stopped(service.clone(), true).update(&**tx).await?;
+        } else {
+            deploys::set_stopped(tx, &service.id, true).await?;
+        }
+        // Visitors get the page that says so.
+        self.follow(tx, service).await
+    }
+
     /// Lets a project run again, unless a person stopped it. Its live version starts in a job.
     pub(super) async fn wake(&self, service_id: &str) -> Result<()> {
-        let cx = &self.engine.cx;
         let service = self.service(service_id).await?;
-        let handler = if is_project(&service) {
-            APPLY
-        } else {
+        if !is_project(&service) {
             let host = self.engine.host(&service.server_id).await?;
             // On a new server it is deployed again once all files are back.
             match &service.live_deploy_id {
-                Some(live) if host.state(live).await?.is_some() => POWER,
+                Some(live) if host.state(live).await?.is_some() => {}
                 _ => return Ok(()),
             }
-        };
-        let tx = cx.db.begin_write().await?;
+        }
+        let tx = self.engine.cx.db.begin_write().await?;
+        self.follow(&tx, service).await?;
+        tx.commit().await
+    }
+
+    /// The job that starts or stops it, as its settings say.
+    async fn follow(&self, tx: &WriteTx, service: services::Model) -> Result<()> {
+        let handler = if is_project(&service) { APPLY } else { POWER };
         let job = NewJob {
             kind: JobKind::Switch,
-            payload: json!({ "handler": handler, "service_id": service_id }),
+            payload: json!({ "handler": handler, "service_id": service.id }),
             server_id: service.server_id,
-            group_key: Some(switch_group(service_id)),
-            run_at_ms: cx.clock.now_ms(),
+            group_key: Some(switch_group(&service.id)),
+            run_at_ms: self.engine.cx.clock.now_ms(),
         };
-        queue::enqueue(&tx, job).await?;
-        tx.commit().await
+        queue::enqueue(tx, job).await?;
+        Ok(())
     }
 }
 

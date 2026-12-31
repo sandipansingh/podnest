@@ -245,7 +245,9 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewBackup>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, CreateBackup::new(new.service_id, new.store_id)).await
+    let offline = area::goes_offline(state.cx.db.read(), &new.service_id).await?;
+    let action = CreateBackup::new(new.service_id, new.store_id).offline(offline);
+    caller.change(&state, plan, action).await
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

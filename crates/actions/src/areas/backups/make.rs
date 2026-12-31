@@ -21,11 +21,19 @@ pub struct CreateBackup {
     id: String,
     pub service_id: String,
     pub store_id: String,
+    #[serde(default)]
+    offline: bool,
 }
 
 impl CreateBackup {
     pub fn new(service_id: impl Into<String>, store_id: impl Into<String>) -> Self {
-        Self { id: new_id("bak"), service_id: service_id.into(), store_id: store_id.into() }
+        let (service_id, store_id) = (service_id.into(), store_id.into());
+        Self { id: new_id("bak"), service_id, store_id, offline: false }
+    }
+
+    /// What `goes_offline` says about the service. A wrong answer is refused.
+    pub fn offline(self, offline: bool) -> Self {
+        Self { offline, ..self }
     }
 }
 
@@ -38,13 +46,22 @@ impl Action for CreateBackup {
     const RISK: Risk = Risk::Safe;
     type Output = Ref;
 
+    fn risk(&self) -> Risk {
+        if self.offline { Risk::Risky } else { Self::RISK }
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(Thing::find(&**tx, &self.service_id).await?.target("backup", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(Thing::find(&**tx, &self.service_id).await?.needs_to_stop())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let thing = Thing::find(&**tx, &self.service_id).await?;
         thing.check_ready(&**tx).await?;
+        thing.check_told(self.offline)?;
         let store = store_of_team(&**tx, &self.store_id, thing.team_id()).await?;
         let after = json!({ "of": thing.name(), "saved_in": store.name });
         Ok(Change { after, warnings: thing.warnings(&store), ..Default::default() })

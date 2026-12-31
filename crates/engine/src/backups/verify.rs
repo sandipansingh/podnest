@@ -215,9 +215,8 @@ impl Backups<'_> {
         match verdict? {
             Verdict::Good => Ok(()),
             Verdict::Broken(reason) => Err(Error::conflict(format!(
-                "This backup does not fit into {}. It needs the same kind of database, a version \
-                 that is not older, and sometimes the same database name. {reason}",
-                service.name
+                "This backup does not fit. It needs the same kind of database, a version that is not \
+                 older, and sometimes the same database name. {reason}"
             ))),
         }
     }

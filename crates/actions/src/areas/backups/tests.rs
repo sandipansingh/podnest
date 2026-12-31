@@ -10,7 +10,7 @@ use podnest_db::{
 
 use super::*;
 use crate::{
-    Action, Actor, Outcome,
+    Action, Actor, ActorKind, Outcome,
     areas::{
         databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
@@ -117,6 +117,47 @@ impl Shop {
     async fn job(&self) -> jobs::Model {
         let jobs = jobs::Entity::find().order_by_desc(jobs::Column::Id);
         jobs.one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    async fn project(&self, service: &str) -> String {
+        let db = self.cx.db.read();
+        let row = services::Entity::find_by_id(service).one(db).await.unwrap().unwrap();
+        Place::find(db, &row.environment_id).await.unwrap().project.id
+    }
+
+    /// Gives a person exactly these permissions, each in one project.
+    async fn may(&self, person: &Actor, rights: &[(&str, &[&str])]) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let old = members::Entity::delete_many().filter(members::Column::UserId.eq(&person.id));
+        old.exec(&*tx).await.unwrap();
+        for (project, permissions) in rights {
+            let id = new_id("role");
+            let role = roles::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(Some(self.team.id.clone())),
+                name: Set(id.clone()),
+                permissions: Set(Json(json!(permissions))),
+                built_in: Set(false),
+            };
+            roles::Entity::insert(role).exec_without_returning(&*tx).await.unwrap();
+            let member = members::ActiveModel {
+                id: Set(new_id("mbr")),
+                team_id: Set(self.team.id.clone()),
+                user_id: Set(person.id.clone()),
+                role_id: Set(id),
+                project_id: Set(Some((*project).to_owned())),
+                ..Default::default()
+            };
+            members::Entity::insert(member).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn refuses<A: Action>(&self, person: &Actor, action: A, missing: &str) {
+        match crate::preview(&self.cx, person, action).await {
+            Err(Error::Forbidden { permission }) => assert_eq!(permission, missing),
+            other => panic!("{missing} was not asked for: {other:?}"),
+        }
     }
 
     async fn plan_row(&self, id: &str) -> Option<backup_plans::Model> {
@@ -299,7 +340,7 @@ async fn an_app_or_project_needs_volumes() {
     for of in [ServiceKind::App, ServiceKind::Compose, ServiceKind::Template] {
         both(|db| async move {
             let shop = Shop::new(db).await;
-            let make = || CreateBackup::new(&shop.service, &shop.store);
+            let make = || CreateBackup::new(&shop.service, &shop.store).offline(true);
             let kind = async |kind| {
                 let tx = shop.cx.db.begin_write().await.unwrap();
                 let row =
@@ -340,7 +381,34 @@ async fn an_app_or_project_needs_volumes() {
                 "{:?}",
                 shown.warnings
             );
-            let id = shop.backup().await;
+
+            // Now it stops something, so an AI asks first, and it takes the right to do so.
+            let plan = || shop.new_plan("0 3 * * *", None);
+            assert_eq!(shop.fails(plan()).await.code(), "conflict");
+            let untold = CreateBackup::new(&shop.service, &shop.store);
+            assert_eq!(shop.fails(untold).await.code(), "conflict");
+            let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+            let made = run(&shop.cx, &ai, make()).await.unwrap();
+            assert!(matches!(made, Outcome::Waiting { .. }));
+            let made = run(&shop.cx, &ai, plan().offline(true)).await.unwrap();
+            assert!(matches!(made, Outcome::Waiting { .. }));
+            let project = shop.project(&shop.service).await;
+            let member = &shop.team.member;
+            shop.may(member, &[(&project, &["backups.*"])]).await;
+            shop.refuses(member, make(), "services.restart").await;
+            shop.refuses(member, plan().offline(true), "services.restart").await;
+            let planned = shop.run(plan().offline(true)).await.0.id;
+            let edit = PlanEdit { keep_days: Some(3), ..Default::default() };
+            let change = ChangePlan { id: planned.clone(), edit };
+            shop.refuses(member, change, "services.restart").await;
+            let (_, event) = shop.run(DeletePlan { id: planned }).await;
+            let back = undo(&shop.cx, member, &event).await;
+            assert_eq!(back.err().map(|error| error.code()), Some("forbidden"));
+            shop.undo(&event).await;
+            shop.may(member, &[(&project, &["backups.*", "services.restart"])]).await;
+            done(run(&shop.cx, member, make()).await);
+
+            let id = shop.run(make()).await.0.id;
             shop.state(&id, BackupState::Done).await;
             shop.finish_jobs().await;
             shop.run(RestoreData::new(&id, false)).await;
@@ -587,6 +655,35 @@ async fn only_the_first_team_reaches_a_private_network() {
     .await;
 }
 
+/// Files that go into a project run beside its folders of the server.
+#[tokio::test]
+async fn files_from_elsewhere_need_the_folders_of_the_server_too() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let mut row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+        row.kind = ServiceKind::App;
+        row.clone().into_active_model().reset_all().update(&*tx).await.unwrap();
+        row.id = "svc_films".into();
+        row.slug = "films".into();
+        row.kind = ServiceKind::Compose;
+        row.settings = Json(json!({ "server_folders": ["/mnt/films"] }));
+        services::Entity::insert(row.into_active_model())
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        let into = RestoreData::new(&id, false).into_service(Some("svc_films".into()));
+        let needs = into.needs(&tx).await.unwrap();
+        let names: Vec<_> = needs.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(
+            names,
+            ["backups.restore", "services.update", "services.update", "servers.mount"]
+        );
+    })
+    .await;
+}
+
 /// The service can be gone for good. Its data must still be of use.
 #[tokio::test]
 async fn a_backup_can_go_into_another_database() {
@@ -628,10 +725,27 @@ async fn a_backup_can_go_into_another_database() {
         let source = Place::find(&*tx, &from.environment_id).await.unwrap().project.id;
         assert_ne!(two.target(&tx).await.unwrap().project_id, Some(source.clone()));
         let needs = two.needs(&tx).await.unwrap();
-        assert_eq!(needs[0].0, "backups.restore");
-        assert_eq!(needs[0].1.project_id, Some(source));
+        let target = shop.project(&other).await;
+        let needs: Vec<_> = needs.into_iter().map(|(name, at)| (name, at.project_id)).collect();
+        let need = |name: &str, project: &str| (name.to_owned(), Some(project.to_owned()));
+        assert_eq!(
+            needs,
+            [
+                need("backups.restore", &source),
+                need("databases.update", &source),
+                need("databases.update", &target)
+            ]
+        );
         assert!(into(&shop.service).needs(&tx).await.unwrap().is_empty());
         drop(tx);
+        let member = &shop.team.member;
+        let (some, all) = (&["backups.*"][..], &["backups.*", "databases.update"][..]);
+        for (from, to) in [(some, some), (some, all), (all, some)] {
+            shop.may(member, &[(&source, from), (&target, to)]).await;
+            shop.refuses(member, into(&other), "databases.update").await;
+        }
+        shop.may(member, &[(&source, all), (&target, all)]).await;
+        crate::preview(&shop.cx, member, into(&other)).await.unwrap();
 
         // Gone for good.
         let tx = shop.cx.db.begin_write().await.unwrap();
@@ -643,6 +757,22 @@ async fn a_backup_can_go_into_another_database() {
         tx.commit().await.unwrap();
         let error = shop.fails(RestoreData::new(&id, false)).await.public_message();
         assert!(error.contains("Choose another"), "{error}");
+        // Only the team is left, and what it was is not known.
+        shop.refuses(member, into(&other), "backups.restore").await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let needs = into(&other).needs(&tx).await.unwrap().into_iter();
+        let needs: Vec<_> = needs.map(|(name, at)| (name, at.project_id)).collect();
+        let of_team = |name: &str| (name.to_owned(), None);
+        assert_eq!(
+            needs,
+            [
+                of_team("backups.restore"),
+                of_team("services.update"),
+                of_team("databases.update"),
+                need("databases.update", &target)
+            ]
+        );
+        drop(tx);
         let (_, event) = shop.run(into(&other)).await;
         let job = shop.job().await;
         assert_eq!(job.group_key.as_ref(), Some(&other));

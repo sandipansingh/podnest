@@ -57,7 +57,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
     // Before the look: a backup stops the app while its files are copied.
-    let held = compose::lock(&row.service_id).await;
+    let held = compose::lock_soon(&row.service_id).await?;
     let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
     let result = async {
         if !awake {

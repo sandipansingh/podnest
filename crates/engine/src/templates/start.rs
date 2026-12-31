@@ -65,7 +65,17 @@ fn text<'j>(job: &'j Job, name: &str) -> Result<&'j str> {
 
 async fn run(engine: &Engine, job: &Job) -> Result<()> {
     let (service_id, deploy_id) = (text(job, "service_id")?, text(job, "deploy_id")?);
-    let _lock = compose::lock(service_id).await;
+    let _lock = match compose::lock_soon(service_id).await {
+        Ok(lock) => lock,
+        Err(error) => {
+            if let Some(start) = Start::find(engine, service_id, deploy_id).await?
+                && start.settings.update.is_none()
+            {
+                start.fail(&error).await?;
+            }
+            return Err(error);
+        }
+    };
     let Some(start) = Start::find(engine, service_id, deploy_id).await? else { return Ok(()) };
     start.run(text(job, "version")?).await
 }

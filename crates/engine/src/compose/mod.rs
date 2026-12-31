@@ -36,7 +36,10 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
-use tokio::{sync::OwnedMutexGuard, time::Instant};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -76,6 +79,20 @@ pub async fn lock(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
 }
 
+/// How long a job waits for others that work on the same service. A backup can hold it for an hour, and
+/// only a few jobs run at once on a server, also those of other teams.
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Like `lock`, for a job of its own that a person can order again.
+pub(crate) async fn lock_soon(service_id: &str) -> Result<OwnedMutexGuard<()>> {
+    timeout(LONGEST_WAIT, lock(service_id)).await.map_err(|_| {
+        Error::conflict(
+            "Podnest is still busy with this service after 5 minutes, such as copying its files for \
+             a backup. Try again when that is done.",
+        )
+    })
+}
+
 pub(crate) fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
     lock_of(service_id).try_lock_owned().ok()
 }
@@ -107,7 +124,7 @@ async fn go_live(
     let change = || row.clone().into_active_model();
     advance(engine, &row.id, DeployState::Starting, change()).await?;
     let version = Version::open(engine, found, row)?;
-    let _lock = until(stop, async { Ok(lock(&row.service_id).await) }).await?;
+    let _lock = until(stop, lock_soon(&row.service_id)).await?;
     // Only one version can run at a time, so this is known before the live one is touched.
     if !may_go_live(engine, row).await? {
         if switch::finish(engine, row).await? {
@@ -201,7 +218,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
-    let _lock = lock(&row.service_id).await;
+    let _lock = lock_soon(&row.service_id).await?;
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     if found.service.kind != ServiceKind::Compose {
         return Err(Error::NotBuiltYet);
@@ -405,5 +422,19 @@ impl Version {
     /// When it must work.
     fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_does_not_wait_an_hour_for_a_backup() {
+        let copying = lock("svc_busy").await;
+        let error = lock_soon("svc_busy").await.unwrap_err().public_message();
+        assert!(error.contains("still busy"), "{error}");
+        drop(copying);
+        lock_soon("svc_busy").await.unwrap();
     }
 }

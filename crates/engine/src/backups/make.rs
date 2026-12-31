@@ -17,6 +17,7 @@ use podnest_db::{
 };
 use podnest_integrations::backup_stores::BackupStore;
 use sha2::{Digest, Sha256};
+use tokio::time::timeout;
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
@@ -168,16 +169,31 @@ impl Backups<'_> {
                 saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Files(service) => {
+                let mut late = false;
                 let saved = async {
                     let (copying, data) = self.copy_project(&service.id).await?;
-                    let saved = self.save_file(&row.id, &*store, &name, data).await;
+                    let saving = self.save_file(&row.id, &*store, &name, data);
+                    let saved = timeout(self.longest_rest, saving).await;
                     copying.end().await?;
+                    let Ok(saved) = saved else {
+                        late = true;
+                        let minutes = self.longest_rest.as_secs() / 60;
+                        return Err(Error::conflict(format!(
+                            "Copying the files took more than {minutes} minutes, so it was ended and \
+                             the {} runs again. The place for backups may be too slow.",
+                            kind_name(service)
+                        )));
+                    };
                     saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
                 }
                 .await;
                 // Before a restore it stays stopped: what it writes now would be lost.
                 if row.reason != BackupReason::BeforeRestore {
                     self.wake(&service.id).await?;
+                }
+                // Last, because the store may take its time for this too.
+                if late {
+                    store.remove(&name).await.ok();
                 }
                 saved
             }

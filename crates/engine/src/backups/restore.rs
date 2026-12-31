@@ -1,12 +1,13 @@
 use std::time::Duration;
 
+use podnest_actions::areas::backups::RESTORE;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{backups, jobs, services},
     kinds::{BackupState, JobKind, JobState},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter,
     },
 };
@@ -28,14 +29,30 @@ const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
                            one.";
 
+const STAYS_OFF: &str = "It stays stopped, because its files may not be complete. Start it when they \
+                         are right again.";
+
+/// Restores that the queue gave up after two crashes, until `explain_given_up` has seen them.
+fn given_up() -> Condition {
+    Condition::all()
+        .add(jobs::Column::State.eq(JobState::Failed))
+        .add(jobs::Column::Error.starts_with("It was interrupted"))
+        .add(jobs::Column::Error.ends_with("so it was stopped."))
+}
+
 /// Whether a restore of this service has begun and not ended, also if engine was interrupted in it.
 pub(crate) async fn is_restoring(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let open = Condition::all()
+        .add(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .add(jobs::Column::Tries.gt(0));
     let begun = jobs::Entity::find()
         .filter(jobs::Column::Kind.eq(JobKind::Restore))
         .filter(jobs::Column::GroupKey.eq(service_id))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-        .filter(jobs::Column::Tries.gt(0));
-    Ok(begun.one(db).await?.is_some())
+        .filter(Condition::any().add(open).add(given_up()));
+    let ended = |job: &jobs::Model| job.state == JobState::Failed;
+    // Going back with the database ends in its own way.
+    let begun = begun.all(db).await?;
+    Ok(begun.iter().any(|job| !ended(job) || job.payload.0["handler"] == RESTORE))
 }
 
 /// A restore that did not work.
@@ -85,13 +102,25 @@ impl Backups<'_> {
         let service_id = into.or(row.service_id.as_deref()).ok_or_else(missing)?;
         let service = self.service(service_id).await.map_err(early)?;
         let restored = self.replace(&row, &service, before_id, into.is_some(), again, stop).await;
-        if has_files(&service)
-            && let Err(error) = self.wake(service_id).await
-        {
-            let kept = restored.as_ref().err().is_some_and(|failed| failed.kept);
-            return Err(Failed { error, kept });
+        if !has_files(&service) {
+            return restored;
         }
-        restored
+        let kept = restored.as_ref().err().is_none_or(|failed| failed.kept);
+        // Another worker has the job now, and goes on with it.
+        if !kept && stop.is_cancelled() {
+            return restored;
+        }
+        let end = if kept { self.wake(service_id).await } else { self.stay_off(service_id).await };
+        if let Err(error) = end {
+            return Err(Failed { error, kept: kept && restored.is_err() });
+        }
+        restored.map_err(|failed| match kept {
+            true => failed,
+            false => {
+                let error = format!("{} {STAYS_OFF}", sentence(&failed.error));
+                Failed { error: Error::conflict(error), kept }
+            }
+        })
     }
 
     async fn replace(
@@ -205,17 +234,28 @@ impl Backups<'_> {
     pub(super) async fn explain_given_up(&self, tx: &WriteTx) -> Result<()> {
         let given_up = jobs::Entity::find()
             .filter(jobs::Column::Kind.eq(JobKind::Restore))
-            .filter(jobs::Column::State.eq(JobState::Failed))
-            .filter(jobs::Column::Error.starts_with("It was interrupted"))
-            .filter(jobs::Column::Error.ends_with("so it was stopped."))
+            .filter(given_up())
             .all(&**tx)
             .await?;
         for job in given_up {
             let end = if job.payload.0["before_id"].is_string() { STILL_SAVED } else { "" };
-            let error = job.error.clone().unwrap_or_default();
+            let mut error = job.error.clone().unwrap_or_default();
+            error += " It may hold only a part of the data now.";
+            let service = match &job.group_key {
+                Some(id) if job.payload.0["handler"] == RESTORE => {
+                    services::Entity::find_by_id(id).one(&**tx).await?
+                }
+                _ => None,
+            };
+            let mut parts = vec![error.as_str(), end];
+            if let Some(service) = service.filter(has_files) {
+                self.switch_off(tx, service).await?;
+                parts.push(STAYS_OFF);
+            }
+            parts.retain(|part| !part.is_empty());
+            let error = parts.join(" ");
             let mut job = job.into_active_model();
-            let error = format!("{error} It may hold only a part of the data now. {end}");
-            job.error = Set(Some(error.trim_end().to_owned()));
+            job.error = Set(Some(error));
             job.update(&**tx).await?;
         }
         Ok(())

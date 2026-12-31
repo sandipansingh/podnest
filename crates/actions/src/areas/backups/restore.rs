@@ -5,7 +5,7 @@ use podnest_core::{Error, Result, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
     entities::{backups, databases, services},
-    kinds::{BackupReason, BackupState},
+    kinds::{BackupReason, BackupState, ServiceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
@@ -16,7 +16,9 @@ use super::{
     KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, RESTORE, Subject, Thing, find_backup, insert,
     is_own, open_jobs, target_of,
 };
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo, areas::compose::needs_inside, register_action,
+};
 
 /// Replaces the data of a service with that of a backup. The data that is there now is saved first,
 /// unless `without_copy` is set, for a database that is too broken to be copied.
@@ -116,13 +118,30 @@ impl Action for RestoreData {
         Ok(self.find(tx).await?.1.target("backup", &self.id))
     }
 
-    /// The data can be read afterwards where it goes, so whoever does this needs the right to it too.
+    /// Whoever moves data chooses what the other service runs with, and can read the data there. So it
+    /// takes someone who can change both, as for a copy.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let backup = find_backup(tx, &self.id).await?;
         if !self.moves(&backup) {
             return Ok(Vec::new());
         }
-        Ok(vec![(Self::PERMISSION.to_owned(), target_of(&**tx, &backup).await?)])
+        let change = |files| if files { "services.update" } else { "databases.update" }.to_owned();
+        let source = target_of(&**tx, &backup).await?;
+        let from = match &backup.service_id {
+            Some(id) => services::Entity::find_by_id(id).one(&**tx).await?,
+            None => None,
+        };
+        let mut needs = vec![(Self::PERMISSION.to_owned(), source.clone())];
+        match from {
+            Some(from) => needs.push((change(from.kind != ServiceKind::Database), source)),
+            // Nobody knows any more what it was.
+            None => needs.extend([true, false].map(|files| (change(files), source.clone()))),
+        }
+        let subject = self.find(tx).await?.1;
+        needs.push((change(subject.has_files()), subject.target("service", &subject.service.id)));
+        // Its programs would run these files beside folders of the server.
+        needs.extend(needs_inside(&**tx, &subject.service).await?);
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

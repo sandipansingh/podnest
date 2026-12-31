@@ -169,12 +169,29 @@ impl Thing {
         }
     }
 
+    fn has_files(&self) -> bool {
+        matches!(self, Self::Service(subject) if subject.has_files())
+    }
+
+    /// Copying files takes it offline, so that also needs the right to do this.
+    fn needs_to_stop(&self) -> Vec<(String, Target)> {
+        let target = self.target("service", self.service_id().unwrap_or_default());
+        self.has_files().then(|| ("services.restart".to_owned(), target)).into_iter().collect()
+    }
+
+    /// `offline` is what the action was told, and decides about its risk.
+    fn check_told(&self, offline: bool) -> Result<()> {
+        if self.has_files() && !offline {
+            return Err(Error::conflict(format!("{} is offline while it is copied.", self.name())));
+        }
+        Ok(())
+    }
+
     /// What a person should know before it is saved in this place.
     fn warnings(&self, store: &backup_stores::Model) -> Vec<String> {
         let local = store.kind == StoreKind::Local;
         let own = matches!(self, Self::Podnest { .. });
-        let files = matches!(self, Self::Service(subject) if subject.has_files());
-        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE), (files, STOPS)]
+        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE), (self.has_files(), STOPS)]
             .into_iter()
             .filter(|(applies, _)| *applies)
             .map(|(_, text)| text.to_owned())
@@ -190,6 +207,15 @@ const STOPS: &str = "It is offline while its volumes are copied, so that no file
 const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need its recovery file. Run \
                                    podnest-admin recovery-file on this server, and keep what it \
                                    prints somewhere else. Without it nobody can open the backups.";
+
+/// Whether something is offline while it is copied. `id` is that of a service, or `PODNEST`. One that
+/// is not there is refused later.
+pub async fn goes_offline(db: &impl ConnectionTrait, id: &str) -> Result<bool> {
+    match Thing::find(db, id).await {
+        Err(Error::NotFound { .. }) => Ok(false),
+        thing => Ok(thing?.has_files()),
+    }
+}
 
 /// Whether a backup holds Podnest's own data. Its `service_id` is also empty if the service was
 /// removed for good, even before the backup began, so only the folder tells.

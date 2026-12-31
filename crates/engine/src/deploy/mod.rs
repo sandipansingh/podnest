@@ -401,7 +401,7 @@ async fn hold(
         return Ok(held);
     }
     log.say("Waiting: Podnest works on this app now, such as copying its files for a backup").await;
-    until(stop, async { Ok(compose::lock(id).await) }).await
+    until(stop, compose::lock_soon(id)).await
 }
 
 /// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it. The caller

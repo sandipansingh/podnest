@@ -4,8 +4,8 @@ mod world;
 
 use podnest_actions::areas::{
     backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
-    compose::{ChangeCompose, CreateCompose, Stack, StopCompose},
-    deploys::{CreateDeploy, StopApp},
+    compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
+    deploys::{CreateDeploy, StartApp, StopApp},
     volumes::CreateVolume,
 };
 use podnest_core::Secret;
@@ -18,9 +18,14 @@ use podnest_db::{
     },
     testing::both,
 };
-use podnest_engine::{compose, repair::repair};
+use podnest_engine::{backups::Backups, compose, repair::repair};
 use serde_json::json;
-use tokio::time::{Duration, sleep};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::{Duration, sleep},
+};
+use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
 /// A real database, and a program that writes files.
@@ -105,7 +110,7 @@ impl<'a> Shop<'a> {
     }
 
     async fn backup(&self) -> backups::Model {
-        self.world.act(CreateBackup::new(&self.id, &self.store)).await;
+        self.world.act(CreateBackup::new(&self.id, &self.store).offline(true)).await;
         self.world.finish().await;
         self.rows().await.pop().unwrap()
     }
@@ -119,6 +124,47 @@ impl<'a> Shop<'a> {
         let row = row.unwrap().unwrap();
         assert!(row.verified_at.is_some(), "the check could not be done");
         row.verify_result
+    }
+
+    /// Lets no job of this kind run.
+    async fn forget_jobs(&self, kind: JobKind) {
+        let tx = self.world.cx.db.begin_write().await.unwrap();
+        let jobs = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(kind));
+        jobs.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A place for backups that never takes a file.
+    async fn slow_place(&self) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/backups", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut connection, _)) = listener.accept().await {
+                let mut start = vec![0; 1024];
+                let read = connection.read(&mut start).await.unwrap();
+                let start = String::from_utf8_lossy(&start[..read]).into_owned();
+                let mut words = start.split(' ');
+                let (method, path) = (words.next().unwrap(), words.next().unwrap());
+                if method != "PUT" {
+                    // Every folder is there.
+                    let text = format!(
+                        r#"<multistatus xmlns="DAV:"><response><href>{path}</href><propstat><prop>
+                        <resourcetype><collection/></resourcetype></prop></propstat></response>
+                        </multistatus>"#
+                    );
+                    let head = "HTTP/1.1 207 Multi-Status\r\nconnection: close";
+                    let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{text}", text.len());
+                    connection.write_all(answer.as_bytes()).await.unwrap();
+                }
+                open.push(connection);
+            }
+        });
+        let settings = [("url", &*url), ("username", "me"), ("password", "secret")];
+        let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
+        let team = self.world.team.id.clone();
+        let new = CreateStore::new(team, StoreKind::Webdav, "slow".into(), settings.into());
+        self.world.act(new).await.id
     }
 
     /// Returns why it failed.
@@ -228,6 +274,32 @@ fn a_project_never_stays_down_because_of_a_backup() {
         shop.holds("second");
         std::fs::rename(&away, shop.places.path()).unwrap();
 
+        // Nobody knows how long a place for backups takes.
+        let slow = shop.slow_place().await;
+        world.act(CreateBackup::new(&shop.id, &slow).offline(true)).await;
+        shop.forget_jobs(JobKind::Backup).await;
+        let late = shop.rows().await.pop().unwrap();
+        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let stop = CancellationToken::new();
+        let error = backups.make(&late.id, &stop).await.unwrap_err().public_message();
+        assert!(error.contains("too slow"), "{error}");
+        assert_eq!(shop.rows().await.pop().unwrap().state, BackupState::Failed);
+        world.finish().await;
+        shop.holds("second");
+
+        // Neither the backup nor the data from before can be put back, so its files may be half.
+        let bad = Some(&*other.id);
+        let backups = Backups::new(&world.engine);
+        let error = backups.restore(&other.id, bad, None, true, &stop).await.unwrap_err();
+        let error = error.public_message();
+        assert!(error.contains("It stays stopped"), "{error}");
+        world.finish().await;
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&format!("{}-web", shop.id)), None);
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        shop.holds("second");
+
         // engine was killed in the middle, so its helper is still there and the project is down.
         let web = format!("{}-web", shop.id);
         let helper = format!("backup-{}", shop.id);
@@ -289,7 +361,7 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         app.push_text("version one");
         let one = app.deploy().await.id;
         inside(&one, "echo cat > picture");
-        world.act(CreateBackup::new(&id, &store)).await;
+        world.act(CreateBackup::new(&id, &store).offline(true)).await;
         world.finish().await;
         let made = newest(&world).await;
         assert_eq!(made.state, BackupState::Done);
@@ -350,10 +422,37 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         world.finish().await;
         assert_eq!(inside(&two, "cat picture"), "cat");
 
+        // engine crashed twice in a restore, so nobody goes on with it. The files may be half.
+        world.act(RestoreData::new(&made.id, false)).await;
+        docker(&["stop", "-t", "0", &two]);
+        let given_up = "It was interrupted twice, so it was stopped.";
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::update_many()
+            .col_expr(jobs::Column::State, Expr::value(JobState::Failed))
+            .col_expr(jobs::Column::Error, Expr::value(given_up))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+        Backups::new(&world.engine).tidy().await.unwrap();
+        world.finish().await;
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+        let job = jobs::Entity::find().filter(jobs::Column::Error.starts_with(given_up));
+        let error = job.one(world.cx.db.read()).await.unwrap().unwrap().error.unwrap();
+        assert!(error.contains("restore that one. It stays stopped"), "{error}");
+        world.act(StartApp { id: id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&two), Some(true));
+
         // One that a person stopped stays so.
         world.act(StopApp { id: id.clone() }).await;
         world.finish().await;
-        world.act(CreateBackup::new(&id, &store)).await;
+        world.act(CreateBackup::new(&id, &store).offline(true)).await;
         world.finish().await;
         assert_eq!(newest(&world).await.state, BackupState::Done);
         repair(&world.engine).await.unwrap();

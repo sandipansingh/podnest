@@ -16,7 +16,7 @@ mod seal;
 pub mod verify;
 pub mod with_deploy;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
 use podnest_actions::areas::backups::{self as area, MAKE, REMOVE, RESTORE};
@@ -111,9 +111,13 @@ fn backup_id(job: &Job) -> Result<&str> {
     job.payload["backup_id"].as_str().ok_or_else(|| Error::not_found("backup"))
 }
 
+/// Then a backup of files fails, because an app that is offline for longer is worse.
+const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
+
 /// Everything that is done with backups.
 pub struct Backups<'a> {
     engine: &'a Engine,
+    longest_rest: Duration,
 }
 
 /// A database that runs, with the server it is on.
@@ -124,7 +128,12 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine }
+        Self { engine, longest_rest: LONGEST_REST }
+    }
+
+    /// An app or project may be offline for this long while its files are copied.
+    pub fn resting_at_most(self, longest_rest: Duration) -> Self {
+        Self { longest_rest, ..self }
     }
 
     /// The data of a finished backup, opened again. **Read it to the end:** if the file was cut off

@@ -543,7 +543,18 @@ impl Backups<'_> {
             .all(db)
             .await?;
         let (mut failed, mut waiting) = (Vec::new(), Vec::new());
+        let without_files = self.without_files().await?;
         for service in live {
+            if without_files.contains(&service.id) {
+                failed.push(format!(
+                    "{}: its files could not be restored, so it stays stopped. Restore a backup of it, \
+                     then deploy it again and start it.",
+                    service.name
+                ));
+                // Many programs fill empty volumes with something new.
+                self.stay_off(&service.id).await?;
+                continue;
+            }
             if !comes_back(&service)? {
                 continue;
             }
@@ -568,6 +579,17 @@ impl Backups<'_> {
             return Ok(());
         }
         Err(Error::conflict(format!("Not every app could be deployed. {}", failed.join(" "))))
+    }
+
+    /// The services whose data did not come back.
+    async fn without_files(&self) -> Result<HashSet<String>> {
+        let failed = jobs::Entity::find()
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::State.eq(JobState::Failed))
+            .all(self.engine.cx.db.read())
+            .await?;
+        let after_loss = failed.into_iter().filter(|job| job.payload.0[AFTER_LOSS] == true);
+        Ok(after_loss.filter_map(|job| job.group_key).collect())
     }
 
     async fn go_live(&self, ids: &[String]) -> Result<()> {

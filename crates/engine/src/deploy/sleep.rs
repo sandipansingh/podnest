@@ -74,7 +74,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
             && is_live(engine, &now, &row).await?
         {
             let found = Found::find_active(db, &row.service_id).await?;
-            let held = compose::lock(&row.service_id).await;
+            let held = compose::lock_soon(&row.service_id).await?;
             return start(engine, &found, &row, &held).await;
         }
     }

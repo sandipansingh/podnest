@@ -15,7 +15,7 @@ use podnest_db::{
 };
 
 use super::{
-    lock,
+    lock_soon,
     run::{self, Mode},
     stop, try_lock,
     version::Version,
@@ -43,7 +43,7 @@ inventory::submit! {
         name: APPLY,
         run: |engine, job, _| Box::pin(async move {
             let id = job.payload["service_id"].as_str().unwrap_or_default();
-            let _lock = lock(id).await;
+            let _lock = lock_soon(id).await?;
             engine.apply_routes(&job.server_id).await?;
             follow(&engine, id).await
         }),
