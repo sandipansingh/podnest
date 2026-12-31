@@ -7,7 +7,7 @@ use std::{
 use podnest_actions::areas::backups::{
     NewBackup, PODNEST, RESTORE, enqueue_later, hold_data, is_own,
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
     WriteTx,
     entities::{backup_plans, backups, jobs, services},
@@ -35,6 +35,8 @@ use crate::databases;
 const KEEP_NOTE_MS: i64 = 7 * 24 * 3_600_000;
 /// So that one is enough for many restores.
 const NOTE_AFTER_MS: i64 = 5 * 60_000;
+/// And they never fill a place, however often somebody restores something.
+const NOTE_EVERY_MS: i64 = 60 * 60_000;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
@@ -238,16 +240,19 @@ impl Backups<'_> {
             .all(&*tx)
             .await?;
         for store_id in plans.into_iter().map(|plan| plan.store_id).collect::<BTreeSet<_>>() {
-            // One that has not begun holds the note too.
-            let waits = backups::Entity::find()
+            let mut own = backups::Entity::find()
                 .filter(backups::Column::ServiceId.is_null())
                 .filter(backups::Column::StoreId.eq(&store_id))
-                .filter(backups::Column::State.eq(BackupState::Queued))
                 .all(&*tx)
                 .await?;
-            if waits.iter().any(is_own) {
+            own.retain(is_own);
+            // One that has not begun holds the note too.
+            if own.iter().any(|row| row.state == BackupState::Queued) {
                 continue;
             }
+            let last = own.iter().filter(|row| row.plan_id.is_none() && row.expires_at.is_some());
+            let last = last.filter_map(|row| created_at_ms(&row.id)).max();
+            let next = last.map_or(0, |last| last + NOTE_EVERY_MS - cx.clock.now_ms());
             let new = NewBackup {
                 service_id: PODNEST.to_owned(),
                 store_id,
@@ -256,7 +261,7 @@ impl Backups<'_> {
                 reason: BackupReason::Schedule,
                 expires_at: Some(cx.clock.now_ms() + KEEP_NOTE_MS),
             };
-            enqueue_later(cx, &tx, new, NOTE_AFTER_MS).await?;
+            enqueue_later(cx, &tx, new, next.max(NOTE_AFTER_MS)).await?;
         }
         tx.commit().await
     }
