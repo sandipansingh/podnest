@@ -47,6 +47,9 @@ use crate::{
     network::{self, network_name},
 };
 
+/// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
+/// that never stops.
+const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -377,6 +380,9 @@ impl Host for LocalHost {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
+            }
+            if result.out.len() + result.err.len() > MOST_OUTPUT {
+                return Err(Error::conflict("The command wrote too much, so it was given up."));
             }
         }
         result.exit_code = running.exit_code().await?;

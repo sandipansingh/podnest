@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, Ref, Risk, Target, Undo, areas::services::Found, instance_team,
-    register_action,
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{compose, services::Found},
+    instance_team, register_action,
 };
 
 pub use schedule::Schedule;
@@ -248,14 +249,14 @@ impl Owner {
         }
     }
 
-    /// A command in a database can do everything to its data.
-    fn needs(&self, cron_id: &str) -> Vec<(String, Target)> {
-        match self {
-            Self::Service(found) if found.service.kind == ServiceKind::Database => {
-                vec![(IN_DATABASE.to_owned(), self.target(cron_id))]
-            }
-            _ => Vec::new(),
+    /// A command in a database can do everything to its data, and one in a Compose project sees the
+    /// folders of the server that the project has.
+    async fn needs(&self, tx: &WriteTx, cron_id: &str) -> Result<Vec<(String, Target)>> {
+        let Self::Service(found) = self else { return Ok(Vec::new()) };
+        if found.service.kind == ServiceKind::Database {
+            return Ok(vec![(IN_DATABASE.to_owned(), self.target(cron_id))]);
         }
+        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
     }
 
     /// Several containers are one service, so somebody has to choose.
@@ -307,7 +308,7 @@ impl<P: Place> Action for CreateAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(self.owner(tx).await?.needs(&self.id))
+        self.owner(tx).await?.needs(tx, &self.id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -415,7 +416,7 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+        find::<P>(tx, &self.id).await?.1.needs(tx, &self.id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -489,7 +490,7 @@ impl<P: Place> Action for DeleteAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+        find::<P>(tx, &self.id).await?.1.needs(tx, &self.id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -563,7 +564,7 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+        find::<P>(tx, &self.id).await?.1.needs(tx, &self.id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
