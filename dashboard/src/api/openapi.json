@@ -2624,7 +2624,7 @@
                 "type": "string"
               },
               "was": {
-                "type": "string"
+                "$ref": "#/components/schemas/ServiceKind"
               }
             },
             "required": [

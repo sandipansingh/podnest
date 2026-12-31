@@ -73,6 +73,14 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     if found.count(&**tx).await? > 0 {
         warnings.push("Own domains stay with the original.".to_owned());
     }
+    let apps = copied.clone().filter(|service| service.kind == ServiceKind::App);
+    let found = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.is_in(apps.map(|service| &*service.id)))
+        .filter(volumes::Column::DeletedAt.is_null())
+        .filter(volumes::Column::Kind.eq(VolumeKind::Volume));
+    if found.count(&**tx).await? > 0 {
+        warnings.push("The storage of the copied apps starts empty.".to_owned());
+    }
     let found = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
         .filter(volumes::Column::DeletedAt.is_null())

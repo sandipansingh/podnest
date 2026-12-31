@@ -16,7 +16,7 @@ use podnest_actions::areas::{
     },
     services::{AppSettings, SourceSpec},
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, slug};
 use podnest_db::{
     entities::{crons, databases, env_vars, environments, projects, services, volumes},
     kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
@@ -112,7 +112,7 @@ pub enum FileKind {
         settings: Limits,
     },
     /// Podnest cannot put this into a file yet.
-    Other { was: String },
+    Other { was: ServiceKind },
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -177,6 +177,9 @@ pub async fn write(
             .order_by_asc(services::Column::Id);
         let mut services = Vec::new();
         for service in rows.all(db).await? {
+            if service.kind == ServiceKind::Database {
+                caller.require("databases.read", &place.target("database", &service.id))?;
+            }
             services.push(write_service(state, db, service).await?);
         }
         all.push(FileEnvironment {
@@ -258,12 +261,11 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
                     settings: Settings::read(service)?.limits,
                 });
             }
-            "database"
+            ServiceKind::Database
         }
-        ServiceKind::Compose => "Compose project",
-        ServiceKind::Template => "one-click service",
+        other => other,
     };
-    Ok(FileKind::Other { was: was.to_owned() })
+    Ok(FileKind::Other { was })
 }
 
 /// Only what differs from the default, as it is saved.
@@ -321,6 +323,12 @@ pub fn read(file: PodnestFile) -> Result<Found> {
 }
 
 fn read_service(service: FileService) -> Result<FoundService> {
+    // Podnest would not make another one, and env vars are searched for it.
+    if service.address.as_ref().is_some_and(|address| slug(address, |_| false) != *address) {
+        let message = "An address may only have small letters, digits and dashes, such as \
+                       \"shop-db\".";
+        return Err(Error::invalid("export", message));
+    }
     let mut notes = Vec::new();
     let what = match service.what {
         FileKind::App { source, private_source, settings, auto_deploy } => {
@@ -345,7 +353,13 @@ fn read_service(service: FileService) -> Result<FoundService> {
         }
         FileKind::Other { was } => {
             let reason = "The file does not hold what is in it. That is planned.".to_owned();
-            What::LeftOut { kind: was, reason }
+            let kind = match was {
+                ServiceKind::App => "app",
+                ServiceKind::Database => "database",
+                ServiceKind::Compose => "compose",
+                ServiceKind::Template => "template",
+            };
+            What::LeftOut { kind: kind.to_owned(), reason }
         }
     };
     let env = read_vars(service.env_vars, &mut notes);

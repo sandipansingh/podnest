@@ -55,7 +55,18 @@ pub struct Item {
     pub source: Option<SourceSpec>,
     pub settings: BTreeMap<String, Value>,
     pub env_vars: Vec<String>,
+    /// All of them and all of each command, because whoever approves this has to see what may run.
+    /// Notes can be cut.
+    pub scheduled_jobs: Vec<ShownJob>,
     pub notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShownJob {
+    pub name: String,
+    pub schedule: String,
+    pub time_zone: String,
+    pub command: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -447,22 +458,26 @@ impl Walk<'_> {
     async fn crons(&self, service_id: &str, crons: &[CronSpec], item: &mut Item) -> Result<()> {
         for cron in crons {
             let spec = CronSpec { enabled: false, ..cron.clone() };
-            let (name, time) = (&spec.name, &spec.schedule);
-            // Whoever approves this has to see what would run.
-            let note = format!(
-                "Its scheduled job {name} ({time}) is switched off here. It runs: {}",
-                spec.command
-            );
-            let left_out = format!("Its scheduled job {name} is left out.");
+            let shown = ShownJob {
+                name: spec.name.clone(),
+                schedule: spec.schedule.clone(),
+                time_zone: spec.time_zone.clone(),
+                command: spec.command.clone(),
+            };
             let create = CreateCron::new(service_id, spec);
             if let Err(error) = create.preview(self.tx).await {
-                item.notes.push(format!("{left_out} {}", refusal(error)?));
+                let name: String = shown.name.chars().take(LONGEST_NAME).collect();
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its scheduled job {name} is left out. {reason}"));
                 continue;
             }
             if let Some(cx) = self.cx {
                 create.apply(cx, self.tx).await?;
             }
-            item.notes.push(note);
+            item.scheduled_jobs.push(shown);
+        }
+        if !item.scheduled_jobs.is_empty() {
+            item.notes.push("Its scheduled jobs are switched off here.".to_owned());
         }
         Ok(())
     }
