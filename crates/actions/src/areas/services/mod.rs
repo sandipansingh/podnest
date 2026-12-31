@@ -452,10 +452,10 @@ impl ChangeService {
             _ => "This counts from its next deploy.",
         };
         let mut warnings = vec![warning.to_owned()];
-        if new != Reach::Public {
-            if let Some(open) = ports::open_to_everyone(&**tx, &self.id).await? {
-                warnings.push(format!("On the server, everyone can still reach {open}."));
-            }
+        if new != Reach::Public
+            && let Some(open) = ports::open_to_everyone(&**tx, &self.id).await?
+        {
+            warnings.push(format!("On the server, everyone can still reach {open}."));
         }
         Ok(warnings)
     }
