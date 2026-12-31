@@ -310,7 +310,9 @@ test('the bin lists what was deleted and brings it back', async ({ page, podnest
   await newProject(page)
   await tab(page, 'Settings').click()
   await page.getByRole('button', { name: 'Delete project' }).click()
-  const question = page.getByRole('dialog', { name: 'Delete the project My Shop?' })
+  const question = page.getByRole('dialog', {
+    name: 'Delete the project My Shop?',
+  })
   await question.getByRole('button', { name: 'Delete project' }).click()
   await expect(page.getByText('You have no projects yet.')).toBeVisible()
 
@@ -331,7 +333,7 @@ test('the first steps lead to a first app, and stay away once closed', async ({
 }) => {
   await setUp(page, podnest)
   const steps = page.getByRole('region', { name: 'First steps' })
-  await expect(steps.getByText(/^\d of 5 done$/)).toBeVisible()
+  await expect(steps.getByText('0 of 5 done')).toBeVisible()
   await steps.getByRole('link', { name: 'Create an app' }).click()
   await page.getByLabel('Name', { exact: true }).fill('My Shop')
   await page.getByRole('button', { name: 'Create project' }).click()
@@ -352,4 +354,31 @@ test('the first steps lead to a first app, and stay away once closed', async ({
   await page.reload()
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
   await expect(steps).toBeHidden()
+})
+
+test('every tab of an app is within reach, also on a small screen', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  const next = page.getByRole('button', { name: 'Show the next tabs' })
+  const back = page.getByRole('button', { name: 'Show the tabs before' })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(back).toBeHidden()
+    // Each click moves on, until the last tab is there and the button is gone.
+    await expect(async () => {
+      if (await next.isVisible()) await next.click({ timeout: 1000 })
+      await expect(next).toBeHidden({ timeout: 500 })
+    }).toPass()
+    await expect(tab(page, 'Settings')).toBeInViewport({ ratio: 1 })
+    await tab(page, 'Settings').click()
+    await expect(tab(page, 'Settings')).toHaveAttribute('aria-current', 'page')
+
+    await expect(async () => {
+      if (await back.isVisible()) await back.click({ timeout: 1000 })
+      await expect(back).toBeHidden({ timeout: 500 })
+    }).toPass()
+    await tab(page, 'Overview').click()
+    await expect(tab(page, 'Overview')).toHaveAttribute('aria-current', 'page')
+  }
 })
