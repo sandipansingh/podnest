@@ -8,6 +8,24 @@ sidebar:
 Podnest gets a certificate for every address by itself and renews it. For that, the domain must lead
 to your server and ports 80 and 443 must be open.
 
+## One certificate for all apps
+
+With a DNS account for your apps domain, Podnest gets one certificate for every address below it. A
+new app then needs no certificate of its own, and a name that no app uses shows a 404 page over HTTPS.
+
+1. At Cloudflare, make an API token for that one domain with **Zone, Zone: Read** and **Zone, DNS:
+   Edit**. The template "Edit zone DNS" gives only the DNS part.
+2. In Podnest, choose **Connections**, **New connection**, then **Cloudflare** under DNS. Paste the
+   token and save. The connection must belong to the first team.
+3. Podnest gets the certificate by itself within some minutes. It adds a DNS record for the check and
+   removes it again.
+
+An app's own domain, such as `shop.example.com`, still gets its own certificate. If your token has an
+end date, make a new one before then, or the certificate cannot be renewed.
+
+This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-preview.2. A renewal and
+other DNS providers were not tried.
+
 ## A certificate of your own
 
 Add your own only if you need a certain one, for example from your company.
