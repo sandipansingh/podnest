@@ -247,7 +247,10 @@ with place() as folder:
     target = connect(path)
     if real:
         source = connect(name)
-        check(source)
+        try:
+            check(source)
+        except sqlite3.DatabaseError as error:
+            sys.exit("The file is damaged: %s" % error)
         page = source.execute("PRAGMA page_size").fetchone()[0]
         if page != target.execute("PRAGMA page_size").fetchone()[0]:
             target.execute("PRAGMA journal_mode=DELETE")

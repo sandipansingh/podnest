@@ -4,6 +4,7 @@
 //! work. Files are encrypted before they leave the server, so a store never sees the data.
 
 mod download;
+mod import;
 mod make;
 mod plans;
 mod recovery;
@@ -33,6 +34,7 @@ use crate::{
 };
 
 pub use download::{DownloadBackup, file_name};
+pub use import::{BackupFromFile, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps};
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use recovery::{Recovery, RecoveryFileMade, recovery};

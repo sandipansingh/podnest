@@ -1,6 +1,7 @@
 //! Backups: where they are kept, when they are made, restoring and checking them.
 
 mod download;
+mod import;
 mod plans;
 mod recovery;
 mod stores;
@@ -14,7 +15,9 @@ use axum::{
 };
 use podnest_actions::{
     Ref,
-    areas::backups::{self as area, CreateBackup, DeleteBackup, RestoreData, target_of},
+    areas::backups::{
+        self as area, CreateBackup, DeleteBackup, FROM_FILE_FOLDER, RestoreData, target_of,
+    },
 };
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
@@ -43,7 +46,7 @@ pub fn routes() -> Routes {
         .change::<CreateBackup>(routes!(create))
         .change::<RestoreData>(routes!(restore))
         .change::<DeleteBackup>(routes!(delete));
-    recovery::add(verify::add(plans::add(stores::add(download::add(routes)))))
+    recovery::add(verify::add(plans::add(stores::add(download::add(import::add(routes))))))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -94,7 +97,11 @@ impl From<&jobs::Model> for BackupTask {
 
 impl From<backups::Model> for Backup {
     fn from(row: backups::Model) -> Self {
-        let folder = |name: &String| name.split_once('/').map(|(folder, _)| folder.to_owned());
+        // One that came from a file is in a folder of its own.
+        let folder = |name: &String| {
+            let folder = name.split_once('/')?.0;
+            Some(folder.trim_end_matches(FROM_FILE_FOLDER).to_owned())
+        };
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             of_podnest: area::is_own(&row),

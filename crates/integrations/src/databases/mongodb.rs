@@ -101,7 +101,8 @@ const IMPORT: &str = r#"
 set -e
 user=$1 database=$2
 copy=$(mktemp)
-trap 'rm -f "$copy"' EXIT
+log=$(mktemp)
+trap 'rm -f "$copy" "$log"' EXIT
 cat > "$copy"
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 if [ "$(od -An -tx1 -N4 "$copy" | tr -d ' ')" != 6de29981 ]; then
@@ -113,11 +114,12 @@ ask() {
         --eval "$2"
 }
 load() {
-    mongorestore --quiet --config=/dev/fd/3 --username="$user" --authenticationDatabase=admin \
+    mongorestore --config=/dev/fd/3 --username="$user" --authenticationDatabase=admin \
         --archive="$copy" --stopOnError \
-        --nsExclude='admin.*' --nsExclude='config.*' --nsExclude='local.*' "$@" 3<<END
+        --nsExclude='admin.*' --nsExclude='config.*' --nsExclude='local.*' "$@" 3<<END 2> "$log" ||
 $PODNEST_CONFIG
 END
+        fail "$(grep -iE 'fail|error' "$log" | tail -n 3)"
 }
 load
 names=$(ask '' 'db.adminCommand({ listDatabases: 1, nameOnly: true }).databases

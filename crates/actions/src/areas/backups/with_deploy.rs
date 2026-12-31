@@ -181,12 +181,14 @@ async fn others_with(tx: &WriteTx, database: &Subject, app_id: &str) -> Result<V
     Ok(apps.iter().filter(|app| uses(app)).map(|app| app.name.clone()).collect())
 }
 
-/// Finished ones that did not fail their check, the newest first.
+/// Finished ones that did not fail their check, the newest first. A file from elsewhere is not one of
+/// them: its data may never have been in this database.
 fn good_copies(database_id: &str) -> podnest_db::sea_orm::Select<backups::Entity> {
     backups::Entity::find()
         .filter(backups::Column::ServiceId.eq(database_id))
         .filter(backups::Column::State.eq(BackupState::Done))
         .filter(backups::Column::VerifyResult.is_null())
+        .filter(backups::Column::Reason.ne(BackupReason::Upload))
         .order_by_desc(backups::Column::Id)
 }
 

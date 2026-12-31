@@ -3,6 +3,9 @@
 #[path = "backups/verify.rs"]
 mod verify;
 
+#[path = "backups/files.rs"]
+mod files;
+
 use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{

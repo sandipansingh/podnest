@@ -142,10 +142,14 @@ mod tests {
     fn sent(
         data: BoxRead,
         stop: &CancellationToken,
-    ) -> (Room, impl futures_util::Stream<Item = io::Result<Bytes>> + Send) {
+    ) -> (Room, impl futures_util::Stream<Item = io::Result<Bytes>> + Send + use<>) {
         let room = Room::new(1, 1);
         let taken = room.take("a").ok().unwrap();
         (room, send(data, taken, stop.clone(), Duration::from_millis(50)))
+    }
+
+    fn never() -> CancellationToken {
+        CancellationToken::new()
     }
 
     async fn is_free(room: &Room) -> bool {
@@ -161,7 +165,7 @@ mod tests {
     #[tokio::test]
     async fn everything_arrives_and_then_the_room_is_free() {
         let data = vec![7; 10 * PIECE + 3];
-        let (room, stream) = sent(Box::pin(io::Cursor::new(data.clone())), &Default::default());
+        let (room, stream) = sent(Box::pin(io::Cursor::new(data.clone())), &never());
         let pieces: Vec<Bytes> = Box::pin(stream).try_collect().await.unwrap();
         assert_eq!(pieces.concat(), data);
         assert!(is_free(&room).await);
@@ -174,7 +178,7 @@ mod tests {
             Ok(Bytes::from_static(b"half")),
             Err(io::Error::other("damaged")),
         ]));
-        let (_room, stream) = sent(Box::pin(broken), &Default::default());
+        let (_room, stream) = sent(Box::pin(broken), &never());
         assert!(Box::pin(stream).try_collect::<Vec<_>>().await.is_err());
 
         // engine stops.
@@ -188,11 +192,11 @@ mod tests {
 
     #[tokio::test]
     async fn someone_who_takes_nothing_does_not_keep_the_room() {
-        let (room, stream) = sent(Box::pin(tokio::io::repeat(1)), &Default::default());
+        let (room, stream) = sent(Box::pin(tokio::io::repeat(1)), &never());
         assert!(is_free(&room).await);
         assert!(Box::pin(stream).try_collect::<Vec<_>>().await.is_err());
 
-        let (room, stream) = sent(Box::pin(tokio::io::repeat(1)), &Default::default());
+        let (room, stream) = sent(Box::pin(tokio::io::repeat(1)), &never());
         drop(stream);
         assert!(is_free(&room).await);
     }
