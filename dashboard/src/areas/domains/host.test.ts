@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { otherWww, readHost, recordNames } from './host'
+import { otherWww, readHost, readName, recordNames } from './host'
 
 test('takes the name out of what people paste', () => {
   for (const text of [
@@ -33,6 +33,16 @@ test('says what is wrong with anything that is no domain', () => {
   for (const text of wrong) {
     expect(readHost(text).problem, text).toMatch(/\.$/)
   }
+})
+
+test('takes a star for all names below a domain', () => {
+  expect(readName(' *.Shop.com ')).toEqual({ host: '*.shop.com' })
+  expect(readName('https://*.shop.com/')).toEqual({ host: '*.shop.com' })
+  expect(readName('shop.com')).toEqual({ host: 'shop.com' })
+  for (const text of ['*', '*.', '*.com', '*shop.com', 'a.*.shop.com', '*.*.shop.com']) {
+    expect(readName(text).problem, text).toMatch(/\.$/)
+  }
+  expect(recordNames('*.shop.com')).toEqual(['*', '*.shop.com'])
 })
 
 test('knows the other half of www and the bare domain', () => {

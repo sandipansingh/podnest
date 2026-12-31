@@ -1,4 +1,4 @@
-//! The certificate for all addresses of the apps domain. Caddy can also give certificates like
+//! The certificates for all names below the apps domain, and below a domain of a person. Caddy can also give certificates like
 //! Let's Encrypt does, so that is who gives them here. The DNS and the DNS provider are stand-ins.
 //! They need Docker.
 
@@ -17,17 +17,23 @@ use async_trait::async_trait;
 use podnest_actions::{
     areas::{
         connections::{CreateConnection, DeleteConnection},
-        domains::{WILDCARD, Wildcard, wildcard},
+        domains::{
+            CreateDomain, GetCertificate, StopCertificate, WILDCARD, Wildcard, checks, proof_value,
+            wildcard,
+        },
+        services::Found,
     },
     testing::Team,
 };
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
-    entities::{servers, settings},
+    entities::{projects, servers, settings},
     kinds::ConnectionKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_engine::domains::{Acme, Dns, Outside, look_after_wildcard};
+use podnest_engine::domains::{
+    Acme, Dns, Outside, look, look_after_records, look_after_stars, look_after_wildcard,
+};
 use podnest_integrations::{
     Field, Label, Provider,
     dns::{DnsProvider, Record, RecordKind, Zone},
@@ -187,7 +193,16 @@ impl Install {
         let authority = Authority::start(address).await;
         world.config.tls_internal = false;
         let dns = Dns::only(address);
-        world.see(Outside { dns, acme: authority.acme(), ..Outside::default() });
+        let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
+        let acme = authority.acme();
+        world.see(Outside {
+            dns,
+            acme,
+            port,
+            secure_port,
+            anywhere: true,
+            ..Outside::default()
+        });
         Self { world, names, authority, asked: Arc::default() }
     }
 
@@ -419,4 +434,114 @@ fn a_certificate_that_cannot_be_read_stops_no_site() {
         assert_eq!(install.look().await.unwrap().problem, None);
         assert!(world.engine.has_wildcard("srv_local").await.unwrap(), "it got a new one");
     });
+}
+
+const STAR: &str = "*.shop.test";
+const STAR_CHALLENGE: &str = "_acme-challenge.shop.test";
+
+impl Install {
+    /// What a person reads at the domain, after everything had its turn.
+    async fn problem(&self, id: &str) -> Option<String> {
+        let engine = &self.world.engine;
+        look(engine, None).await.unwrap();
+        look_after_records(engine, None).await.unwrap();
+        look_after_stars(engine).await.unwrap();
+        self.world.team.clock.advance(Duration::from_secs(5 * 60));
+        look(engine, None).await.unwrap();
+        checks(self.world.cx.db.read(), [id]).await.unwrap().remove(id).unwrap().problem
+    }
+}
+
+#[test]
+fn a_person_lets_podnest_get_the_certificate_of_a_star() {
+    run(async {
+        let install = Install::new().await;
+        let world = &install.world;
+        let (shop, www) = (world.app("shop").await, world.app("www").await);
+        for (app, text) in [(&shop, "every name"), (&www, "the exact name")] {
+            app.push_text(text);
+            app.deploy().await;
+        }
+        www.domain("www.shop.test").await;
+        install.names.leads(STAR, &[&world.caddy_at(443).ip().to_string()]);
+        install.connect("shop.test", false).await;
+        let id = world.act(CreateDomain::new(&shop.id, STAR)).await.id;
+
+        // An account is there, but nobody chose that Podnest may use it.
+        let problem = install.problem(&id).await.unwrap();
+        assert!(problem.contains("has no certificate") && problem.contains("shop.test"));
+        assert!(install.asked.lock().unwrap().is_empty());
+        let config = world.caddy_config();
+        assert!(config.contains("skip_certificates"), "Caddy would ask for it for ever");
+
+        let get = || GetCertificate { id: id.clone() };
+        world.act(get()).await;
+        assert_eq!(install.problem(&id).await, None);
+        assert_eq!(install.names.texts(STAR_CHALLENGE), 0, "the record is not needed any more");
+        assert_eq!(install.visit("blue.shop.test").await.unwrap(), "every name");
+        assert_eq!(install.visit("www.shop.test").await.unwrap(), "the exact name");
+        assert_ne!(install.visit("a.blue.shop.test").await.ok().as_deref(), Some("every name"));
+        assert!(!world.caddy_config().contains("skip_certificates"));
+
+        // It gets a new one in time, and no other one before that.
+        let asked = || install.asked.lock().unwrap().len();
+        let first = asked();
+        install.problem(&id).await;
+        assert_eq!(asked(), first);
+        world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
+        assert_eq!(install.problem(&id).await, None);
+        assert_eq!(install.visit("red.shop.test").await.unwrap(), "every name");
+
+        world.act(StopCertificate { id: id.clone() }).await;
+        assert!(install.problem(&id).await.unwrap().contains("has no certificate"));
+        assert!(!world.caddy_config().contains("PRIVATE KEY"));
+        let left = settings::Entity::find().filter(settings::Column::Key.starts_with("domain_star"));
+        assert!(left.all(world.cx.db.read()).await.unwrap().is_empty());
+        install.visit("blue.shop.test").await.unwrap_err();
+    });
+}
+
+#[test]
+fn a_star_gives_no_certificate_to_the_visitors_of_another_team() {
+    run(async {
+        let install = Install::new().await;
+        let world = &install.world;
+        let other = Team::add(&world.cx, "other").await;
+        let (shop, theirs) = (world.app("shop").await, world.app("theirs").await);
+        for app in [&shop, &theirs] {
+            app.push_text("hello");
+            app.deploy().await;
+        }
+        install.names.leads(STAR, &[&world.caddy_at(443).ip().to_string()]);
+        install.connect("shop.test", false).await;
+        let id = world.act(CreateDomain::new(&shop.id, STAR)).await.id;
+        let problem = install.problem(&id).await.unwrap();
+        assert!(problem.contains("_podnest.shop.test"), "{problem}");
+
+        install.names.only_text("_podnest.shop.test", &proof_value(&world.team.id));
+        install.problem(&id).await;
+        world.act(GetCertificate { id: id.clone() }).await;
+        assert_eq!(install.problem(&id).await, None);
+        assert_eq!(install.visit("blue.shop.test").await.unwrap(), "hello");
+
+        // The other team shows later that a name below it is its own.
+        give_project_to(world, &theirs.id, &other.id).await;
+        theirs.domain("theirs.shop.test").await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert!(!world.caddy_config().contains("PRIVATE KEY"));
+        assert!(install.problem(&id).await.unwrap().contains("another team"));
+    });
+}
+
+/// The project of this service belongs to another team from now on.
+async fn give_project_to(world: &World, service_id: &str, team_id: &str) {
+    let found = Found::find(world.cx.db.read(), service_id).await.unwrap();
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let change = projects::ActiveModel {
+        id: Set(found.place.project.id),
+        team_id: Set(team_id.to_owned()),
+        ..Default::default()
+    };
+    change.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
