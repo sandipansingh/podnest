@@ -28,11 +28,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, instance_team, mark, register_action,
+    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, areas::settings::Logo, instance_team,
+    mark, register_action,
 };
 
-/// About 150 KB as a picture.
-const LONGEST_LOGO: usize = 200 * 1024;
 const MOST_COLORS: usize = 30;
 
 /// Makes a team with one Owner. Only the owner of the install may do it.
@@ -104,7 +103,7 @@ pub struct ChangeTeam {
     pub id: String,
     pub name: Option<String>,
     pub require_sso: Option<bool>,
-    /// A small picture as a `data:` address. `Some(None)` removes it.
+    /// A picture that [`Logo`] accepts, as a `data:` address. `Some(None)` removes it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub logo: Option<Option<String>>,
     /// Names and colors, such as `{"accent": "#ff8800"}`. `Some(None)` removes them.
@@ -144,7 +143,7 @@ impl ChangeTeam {
             team.require_sso = require_sso;
         }
         if let Some(logo) = &self.logo {
-            logo.as_deref().map_or(Ok(()), check_logo)?;
+            logo.as_deref().map(Logo::parse).transpose()?;
             team.logo = logo.clone();
         }
         if let Some(colors) = &self.colors {
@@ -375,22 +374,6 @@ where
     D: Deserializer<'de>,
 {
     Option::deserialize(from).map(Some)
-}
-
-/// Only a picture inside the address itself. One from another website would tell that website who
-/// opens the dashboard, and an SVG can hold a script.
-fn check_logo(logo: &str) -> Result<()> {
-    let picture = ["png", "jpeg", "webp"]
-        .iter()
-        .find_map(|kind| logo.strip_prefix(&format!("data:image/{kind};base64,")));
-    let letters = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
-    if !picture.is_some_and(|picture| !picture.is_empty() && picture.chars().all(letters)) {
-        return Err(Error::invalid("logo", "The logo must be a PNG, JPEG or WebP picture."));
-    }
-    if logo.len() > LONGEST_LOGO {
-        return Err(Error::invalid("logo", "The logo is larger than 150 KB."));
-    }
-    Ok(())
 }
 
 fn check_colors(colors: &Value) -> Result<()> {
