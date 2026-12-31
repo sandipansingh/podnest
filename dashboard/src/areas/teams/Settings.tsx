@@ -8,6 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
 import { List, Row } from '../../ui/Table'
+import { CodesForAll } from './CodesForAll'
 import { Section } from './parts'
 
 export default function Settings({ team }: { team: Team }) {
@@ -27,6 +28,7 @@ export default function Settings({ team }: { team: Team }) {
           </Panel>
         </Section>
       )}
+      {mayChange && can('sso.update', place) && <CodesForAll team={team} />}
       {mayDelete && <Delete team={team} />}
     </>
   )

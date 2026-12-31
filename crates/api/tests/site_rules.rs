@@ -32,7 +32,8 @@ async fn rules_are_read_and_changed_one_by_one() {
         let change = async |body| web.call(&owner, &format!("PATCH {path}"), body).await;
         let nothing = json!({
             "maintenance": false, "pages": {}, "allow_ips": [], "block_ips": [], "headers": {},
-            "redirects": [], "login": null,
+            "redirects": [], "compress": false, "login": null,
+            "bots": { "ai": false, "probes": false, "names": [], "paths": [] },
         });
         assert_eq!(read().await, nothing);
 
@@ -51,8 +52,18 @@ async fn rules_are_read_and_changed_one_by_one() {
         let circle = json!({ "redirects": [{ "from": "/old", "to": "/old" }] });
         assert_eq!(change(circle).await.is(400)["error"]["field"], "redirects");
 
+        change(json!({ "compress": true })).await.is(200);
+        assert_eq!(read().await["compress"], true);
+
+        change(json!({ "bots": { "ai": true, "paths": ["/admin/*"] } })).await.is(200);
+        let bots = json!({ "ai": true, "probes": false, "names": [], "paths": ["/admin"] });
+        assert_eq!(read().await["bots"], bots);
+        let everybody = json!({ "bots": { "names": ["Mozilla"] } });
+        assert_eq!(change(everybody).await.is(400)["error"]["field"], "bots");
+
         let none = json!({
-            "maintenance": false, "allow_ips": [], "redirects": [], "login": null
+            "maintenance": false, "allow_ips": [], "redirects": [], "compress": false,
+            "login": null, "bots": {}
         });
         change(none).await.is(200);
         assert_eq!(read().await, nothing);

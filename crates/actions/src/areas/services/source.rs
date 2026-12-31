@@ -158,6 +158,12 @@ impl SourceSpec {
         Ok(())
     }
 
+    /// Whether it is the same repository, maybe at another branch or folder.
+    pub(super) fn is_same_code(&self, other: &Self) -> bool {
+        (self.kind, &self.connection_id, &self.repo)
+            == (other.kind, &other.connection_id, &other.repo)
+    }
+
     /// Whoever takes code through a connection can read that code, so they must be allowed to use
     /// the connection. A person who only works on one project is not. `now` is the source before
     /// the change, which may stay.

@@ -8,7 +8,7 @@ use std::{
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use podnest_actions::areas::site_rules::{ChangeSiteRules, Login, MAINTENANCE, Redirect};
+use podnest_actions::areas::site_rules::{Bots, ChangeSiteRules, Login, MAINTENANCE, Redirect};
 use podnest_core::Secret;
 use podnest_db::{
     entities::domains,
@@ -21,9 +21,11 @@ use world::{App, World, docker, run};
 
 const DOCKERFILE: &str = "FROM python:3.14-alpine\nCOPY app.py /\nCMD [\"python\", \"/app.py\"]\n";
 
+/// `/as/<type>` answers with a long text of that type, `/slowly/<type>` with four parts that come one
+/// by one, and `/socket` says back what it gets after it switched to another protocol.
 /// `/404` answers with the error 404, and everything else with the request it got.
 const APP: &str = r#"
-import json, os
+import json, os, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class App(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -32,6 +34,18 @@ class App(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         got = {name.lower(): value for name, value in self.headers.items()}
         text = json.dumps({"path": self.path, "headers": got}).encode()
+        kind = self.path.split("?")[0].split("/", 2)
+        if kind[1] in ("as", "slowly"):
+            return self.typed(kind[2], kind[1] == "slowly")
+        if kind[1] == "socket":
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.end_headers()
+            for _ in range(3):
+                self.wfile.write(self.connection.recv(100))
+            self.close_connection = True
+            return
         number = self.path.split("?")[0].strip("/")
         self.send_response(int(number) if number.isdigit() else 200)
         self.send_header("Content-Length", str(len(text)))
@@ -39,7 +53,26 @@ class App(BaseHTTPRequestHandler):
         self.send_header("CDN-Cache-Control", "public, max-age=600")
         self.end_headers()
         self.wfile.write(text)
-    do_GET = do_POST = answer
+    def typed(self, kind, slowly):
+        first = int(self.headers.get("Range", "bytes=0-")[6:].split("-")[0])
+        body = b"0123456789" * 1000
+        self.send_response(206 if first else 200)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        if slowly:
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for part in range(4):
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(body), body))
+                self.wfile.flush()
+                time.sleep(0.5)
+            return self.wfile.write(b"0\r\n\r\n")
+        if first:
+            self.send_header("Content-Range", f"bytes {first}-{len(body) - 1}/{len(body)}")
+        self.send_header("ETag", '"one"')
+        self.send_header("Content-Length", str(len(body) - first))
+        self.end_headers()
+        self.wfile.write(body[first:])
+    do_GET = do_POST = do_PUT = answer
 ThreadingHTTPServer(("0.0.0.0", int(os.environ["PORT"])), App).serve_forever()
 "#;
 
@@ -125,8 +158,10 @@ fn rules_hold_at_every_address() {
 
         a_password_is_needed(&shop).await;
         only_some_addresses_get_in(&shop).await;
+        bots_are_kept_out(&shop).await;
         own_headers_are_sent_as_typed(&shop).await;
         people_see_the_own_pages(&shop).await;
+        answers_get_smaller_on_their_way(&shop).await;
         paths_lead_elsewhere(&shop).await;
         maintenance_hides_the_app(&shop).await;
         an_app_that_is_down_shows_the_own_page(&shop).await;
@@ -309,6 +344,109 @@ async fn only_some_addresses_get_in(shop: &Shop<'_>) {
     assert_eq!(shop.everywhere().await, [200, 200, 308]);
 }
 
+const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                       Chrome/140.0.0.0 Safari/537.36";
+
+async fn bots_are_kept_out(shop: &Shop<'_>) {
+    let ask = async |host: &str, agent: &str, path: &str| {
+        let ask = shop.world.ask("GET", host, path).header("user-agent", agent);
+        ask.send().await.unwrap().status().as_u16()
+    };
+    let gpt = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; \
+               +https://openai.com/gptbot)";
+    let tries = [
+        "/.env",
+        "/api/.env.local",
+        "/.git/config",
+        "/%2eenv",
+        "//.env",
+        "/x/../.ENV",
+        "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+    ];
+    assert_eq!(ask(OPEN[0], gpt, "/").await, 200, "it is off by default");
+    assert_eq!(ask(OPEN[0], BROWSER, tries[0]).await, 200);
+
+    let set = async |bots: Bots| shop.rules(|rules| rules.bots = Some(bots)).await;
+    set(Bots { ai: true, ..Bots::default() }).await;
+    for host in [OPEN[0], OPEN[1], REDIRECT] {
+        for agent in [gpt, "CCBot/2.0 (https://commoncrawl.org/faq/)", "claudebot"] {
+            assert_eq!(ask(host, agent, "/").await, 403, "{host} {agent}");
+        }
+    }
+    // So that it can read what the app has to say to it.
+    assert_eq!(ask(OPEN[0], gpt, "/robots.txt").await, 200);
+    // Search engines, and those that a person sends.
+    for agent in [
+        BROWSER,
+        "",
+        "Mozilla/5.0 (compatible; Googlebot/2.1)",
+        "ChatGPT-User/1.0",
+        "Claude-User/1.0",
+        "curl/8.0",
+    ] {
+        assert_eq!(ask(OPEN[0], agent, "/").await, 200, "{agent}");
+    }
+    assert_eq!(ask(OPEN[0], BROWSER, tries[0]).await, 200);
+
+    set(Bots { probes: true, ..Bots::default() }).await;
+    assert_eq!(ask(OPEN[0], gpt, "/").await, 200);
+    for path in tries {
+        let answer = shop.untidy(OPEN[1], path);
+        assert!(answer.starts_with("http/1.1 403"), "{path} {answer}");
+        assert!(answer.contains("cache-control: no-store"), "{answer}");
+    }
+    for path in [
+        "/",
+        "/env",
+        "/environment",
+        "/a.env",
+        "/me/shop/src/main/.env",
+        "/wp-login.php",
+        "/shop.git/config",
+        "/.well-known/security.txt",
+    ] {
+        assert_eq!(ask(OPEN[0], BROWSER, path).await, 200, "{path}");
+    }
+
+    let odd = "Bad.Bot (+{env.PATH}) [1]";
+    set(Bots {
+        names: vec![odd.into(), "Scraper".into()],
+        paths: vec!["/admin".into(), "/wp-login.php".into()],
+        ..Bots::default()
+    })
+    .await;
+    for agent in ["Mozilla/5.0 bad.bot (+{env.PATH}) [1]", "my-scraper/2"] {
+        assert_eq!(ask(OPEN[0], agent, "/").await, 403, "{agent}");
+    }
+    assert_eq!(ask(OPEN[0], "BadxBot (+{env.PATH}) [1]", "/").await, 200);
+    for path in ["/admin", "/admin/", "/Admin/users?a=1", "//admin", "/x/../admin", "/wp-login.php"]
+    {
+        let answer = shop.untidy(OPEN[0], path);
+        assert!(answer.starts_with("http/1.1 403"), "{path} {answer}");
+    }
+    for path in ["/administrator", "/x/admin", "/?/admin"] {
+        assert_eq!(ask(OPEN[0], BROWSER, path).await, 200, "{path}");
+    }
+
+    // Names that are as hard to compare as possible, and none of them is in what the visitor sends.
+    let hard =
+        |n: usize| format!("{}{}c", if n.is_multiple_of(2) { "a" } else { "b" }, "a".repeat(n));
+    set(Bots { names: (2..98).map(hard).collect(), ..Bots::default() }).await;
+    for (lines, signs, answer) in [(1, 900, 200), (1, 10_000, 403), (100, 99, 403)] {
+        let start = Instant::now();
+        let mut ask = shop.world.ask("GET", OPEN[0], "/");
+        for _ in 0..lines {
+            ask = ask.header("user-agent", "a".repeat(signs));
+        }
+        assert_eq!(ask.send().await.unwrap().status(), answer, "{lines} {signs}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{lines} {signs} {:?}", start.elapsed());
+    }
+    let real = format!("{BROWSER} {}", "x/1 ".repeat(100));
+    assert_eq!(ask(OPEN[0], &real, "/").await, 200);
+    set(Bots::default()).await;
+    assert_eq!(ask(OPEN[0], gpt, "/admin").await, 200);
+}
+
 async fn own_headers_are_sent_as_typed(shop: &Shop<'_>) {
     let odd = r"a {env.PATH} \{x\} {http.request.uri} } \ b";
     let tx = shop.world.cx.db.begin_write().await.unwrap();
@@ -349,6 +487,159 @@ async fn people_see_the_own_pages(shop: &Shop<'_>) {
         assert!(shop.open("GET", path).await.1.contains("\"path\""), "{path}");
     }
     assert!(!shop.get(OPEN[0], "/404").await.headers()["x-odd"].is_empty());
+}
+
+const LONG: usize = 10_000;
+
+impl Shop<'_> {
+    /// As browsers ask, which can all read gzip.
+    async fn small(&self, path: &str, headers: &[(&str, &str)]) -> Response {
+        let mut ask = self.world.ask("GET", OPEN[0], path).header("accept-encoding", "gzip, br");
+        for (name, value) in headers {
+            ask = ask.header(*name, *value);
+        }
+        ask.send().await.unwrap()
+    }
+
+    /// Whether the answer to this is smaller than what the app sent.
+    async fn is_small(&self, path: &str, headers: &[(&str, &str)]) -> bool {
+        let answer = self.small(path, headers).await;
+        let small = answer.headers().get("content-encoding").is_some_and(|name| name == "gzip");
+        let body = answer.bytes().await.unwrap();
+        assert_eq!(small, body.starts_with(&[0x1f, 0x8b]), "{path} {headers:?}");
+        if small {
+            assert!(body.len() < LONG / 10, "{path}");
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&*body), &mut text)
+                .unwrap();
+            assert_eq!(text, "0123456789".repeat(LONG / 10));
+        }
+        small
+    }
+}
+
+async fn answers_get_smaller_on_their_way(shop: &Shop<'_>) {
+    assert!(!shop.is_small("/as/text/html", &[]).await, "it is off by default");
+    shop.rules(|rules| rules.compress = Some(true)).await;
+    for kind in [
+        "text/html",
+        "text/css",
+        "text/javascript",
+        "application/json",
+        "application/problem+json",
+        "image/svg+xml",
+        "application/wasm",
+    ] {
+        assert!(shop.is_small(&format!("/as/{kind}"), &[]).await, "{kind}");
+    }
+    // What is small already, what people save, and live events.
+    for kind in [
+        "image/png",
+        "video/mp4",
+        "application/zip",
+        "application/octet-stream",
+        "text/csv",
+        "text/event-stream",
+    ] {
+        assert!(!shop.is_small(&format!("/as/{kind}"), &[]).await, "{kind}");
+    }
+    let plain = shop.get(OPEN[0], "/as/text/html").await;
+    assert_eq!(plain.headers()["vary"], "Accept-Encoding");
+    assert_eq!(plain.content_length(), Some(LONG as u64));
+
+    a_secret_does_not_get_small_for_another_site(shop).await;
+    a_part_of_a_file_stays_as_it_is(shop).await;
+    live_answers_are_not_held_back(shop).await;
+    a_socket_works(shop).await;
+    shop.rules(|rules| rules.compress = Some(false)).await;
+    assert!(!shop.is_small("/as/text/html", &[]).await);
+}
+
+/// Another site can make a browser open a page again and again, and see how long the answer is.
+async fn a_secret_does_not_get_small_for_another_site(shop: &Shop<'_>) {
+    let html = "/as/text/html";
+    let (cookie, basic) = (("cookie", "session=1"), ("authorization", "Bearer 1"));
+    for from in ["cross-site", "same-site"] {
+        let from = ("sec-fetch-site", from);
+        assert!(shop.is_small(html, &[from]).await, "nothing tells who asks");
+        assert!(!shop.is_small(html, &[from, cookie]).await);
+        assert!(!shop.is_small(html, &[from, basic]).await);
+    }
+    for from in ["same-origin", "none"] {
+        assert!(shop.is_small(html, &[("sec-fetch-site", from), cookie, basic]).await, "{from}");
+    }
+    // An old browser does not say who asks. Only a program sends a token by itself.
+    assert!(!shop.is_small(html, &[cookie]).await);
+    assert!(!shop.is_small(html, &[("authorization", "Basic YTpi")]).await);
+    assert!(shop.is_small(html, &[basic]).await);
+    // Here the password itself opens the page, and the app never sees it.
+    let login = Login::new("guest", &Secret::from(PASSWORD)).unwrap();
+    shop.rules(|rules| rules.login = Some(Some(login))).await;
+    let basic = format!("Basic {}", BASE64_STANDARD.encode(format!("guest:{PASSWORD}")));
+    let basic = ("authorization", &*basic);
+    assert!(!shop.is_small(html, &[basic, ("sec-fetch-site", "cross-site")]).await);
+    assert!(!shop.is_small(html, &[basic]).await);
+    assert!(shop.is_small(html, &[basic, ("sec-fetch-site", "same-origin")]).await);
+    shop.rules(|rules| rules.login = Some(None)).await;
+}
+
+async fn a_part_of_a_file_stays_as_it_is(shop: &Shop<'_>) {
+    let part = shop.small("/as/text/html", &[("range", "bytes=9995-")]).await;
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.headers()["content-range"], "bytes 9995-9999/10000");
+    assert_eq!(part.text().await.unwrap(), "56789");
+    // The app only knows its own mark, or it would refuse a change by somebody who has the newest.
+    let tag = shop.small("/as/text/html", &[]).await.headers()["etag"].clone();
+    let tag = tag.to_str().unwrap();
+    assert_ne!(tag, "\"one\"");
+    for name in ["if-match", "if-none-match", "if-range"] {
+        let got: Value = shop.small("/", &[(name, tag)]).await.json().await.unwrap();
+        assert_eq!(got["headers"][name], "\"one\"", "{name}");
+    }
+}
+
+async fn live_answers_are_not_held_back(shop: &Shop<'_>) {
+    for kind in ["text/html", "text/event-stream", "application/json"] {
+        let start = Instant::now();
+        let mut answer = shop.small(&format!("/slowly/{kind}"), &[]).await;
+        let mut parts = Vec::new();
+        while let Some(part) = answer.chunk().await.unwrap() {
+            // The end of a compressed answer has some bytes of its own.
+            parts.extend((part.len() > 10).then(|| start.elapsed()));
+        }
+        // The app takes 2 seconds, with a part every half second.
+        assert!(parts[0] < Duration::from_millis(400), "{kind} {parts:?}");
+        for wanted in 1..4 {
+            let wanted = Duration::from_millis(500 * wanted);
+            let near = parts.iter().any(|at| at.abs_diff(wanted) < Duration::from_millis(400));
+            assert!(near, "{kind} {parts:?}");
+        }
+    }
+}
+
+const SOCKET: &str = r#"
+import socket, ssl, sys
+caddy, host = sys.argv[1], sys.argv[2]
+context = ssl._create_unverified_context()
+line = context.wrap_socket(socket.create_connection((caddy, 443), 5), server_hostname=host)
+line.sendall((f"GET /socket HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+    "Accept-Encoding: gzip\r\n\r\n").encode())
+said = b""
+while b"\r\n\r\n" not in said:
+    said += line.recv(1000)
+print(said.split(b" ")[1].decode())
+for word in (b"one", b"two", b"three"):
+    line.sendall(word)
+    print(line.recv(100).decode())
+"#;
+
+async fn a_socket_works(shop: &Shop<'_>) {
+    let network = format!("podnest-{}", shop.world.environment);
+    let format = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+    let caddy = docker(&["inspect", "-f", &format, &shop.world.caddy()]);
+    let app = shop.app.live().await.unwrap();
+    let said = docker(&["exec", &app, "python", "-c", SOCKET, &caddy, OPEN[0]]);
+    assert_eq!(said.split_whitespace().collect::<Vec<_>>(), ["101", "one", "two", "three"]);
 }
 
 async fn maintenance_hides_the_app(shop: &Shop<'_>) {

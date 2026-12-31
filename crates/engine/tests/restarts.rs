@@ -307,6 +307,7 @@ fn an_app_that_keeps_crashing_is_reported_once() {
         let world = World::new().await;
         target(&world).await;
         let app = world.app("shop").await;
+        world.hears_only_about(&app.id).await;
         app.env("API_KEY", "a-very-secret-key").await;
         app.push(&[("Dockerfile", BREAKS), ("www/index.html", "one")]);
         let live = app.deploy().await.id;

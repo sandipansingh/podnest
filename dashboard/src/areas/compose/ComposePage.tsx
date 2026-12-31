@@ -14,6 +14,7 @@ import { Tile } from '../../ui/Tile'
 import { useStartDeploy } from '../deploys/parts'
 import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
 import { PartLogs } from '../logs/PartLogs'
+import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useRefresh } from '../projects/data'
 import { sourceName } from '../projects/source'
 import { appTabs, TabLinks, Trail } from '../projects/tabs'
@@ -133,6 +134,7 @@ function Page({ service, project }: { service: Service; project: Project }) {
         actions={<Actions {...props} />}
       >
         <TabLinks base={`/compose/${service.id}`} first="Overview" tabs={tabs} />
+        <PendingChanges app={service} project={project} base={`/compose/${service.id}`} />
         {tab === undefined ? (
           <Load query={parts}>{() => <Overview {...props} />}</Load>
         ) : tab === 'logs' ? (

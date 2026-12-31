@@ -234,7 +234,10 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
-   Podnest's access is only for the repository itself, so Git submodules must be public.
+   Podnest's access is only for the repository itself, because whoever can push writes the addresses
+   of its Git submodules. So they must be public, or a person who may use the connection names their
+   repositories in the app's settings. Podnest signs in only at the address of a named one, which
+   comes from the Git host. The code of forks never gets one.
    A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
    tag that was pushed last, so a fix for an old version does not replace a newer one. With a
    branch as well, only tags on that branch count. A service can also watch some folders. Then a
@@ -500,6 +503,9 @@ their code as trusted. Pull requests from forks never build.
 - Sign-in: email and password, optional two-factor codes. Members join by invite link, so
   no email server is needed. A command on the server resets a forgotten password. If an Owner of the
   first team chooses an email connection for it, "Forgot password" sends a link too.
+- A team can require two-factor codes. The rule is a row in `settings`, and `Access` leaves the team
+  out for people without codes. So it holds wherever a permission is asked, and nobody is locked out:
+  everyone can still sign in and set codes up.
 - Roles: Owner, Admin, Member. Roles are lists of permissions stored as data, so stage 2's
   custom roles need a screen, not a rewrite. **(foundation)**
   - Member: view, deploy, roll back, read logs.

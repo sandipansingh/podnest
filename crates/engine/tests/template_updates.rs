@@ -15,8 +15,9 @@ use podnest_actions::{
         deploys::CancelDeploy,
         teams::limits::{Amounts, CreateLimit},
         templates::{
-            ChangeTemplateRegistries, Definition, DeleteTemplateService, InstallTemplate,
-            RestoreTemplateService, TemplateSettings, UpdateTemplateService, template_id,
+            ChangeTeamTemplate, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
+            DeleteTemplateService, InstallTemplate, RestoreTemplateService, TeamTemplateContent,
+            TemplateSettings, UpdateTemplateService, template_id,
         },
     },
 };
@@ -231,6 +232,70 @@ fn a_broken_update_goes_back_with_its_data() {
         assert_eq!(last.state, DeployState::Ready, "{:?}", last.reason);
         assert_eq!(blog.page().await, "1 1 4");
         blog.is_tidy().await;
+    }));
+}
+
+/// The same program, as a team writes it.
+fn own(version: &str, script: &str) -> TeamTemplateContent {
+    let from_list = blog(version, &format!("{script}; cat /page.txt >> /www/index.html"), DATA);
+    let compose = from_list.compose.replace("[KEY]", "[KEY, NAME]");
+    let compose = compose.replace("'data:/data'", "'data:/data', './page.txt:/page.txt:ro'");
+    serde_json::from_value(json!({
+        "name": "Blog", "compose": compose,
+        "files": { "page.txt": "${GREETING} at ${HOST}" },
+        "variables": [
+            { "name": "HOST", "from": "address" },
+            { "name": "KEY", "from": "password" },
+            { "name": "NAME", "from": "person", "required": true },
+            { "name": "GREETING", "from": "fixed", "value": "Hello ${NAME}" },
+        ],
+        "web": [{ "service": "app", "port": 80 }],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_team_installs_and_updates_a_template_of_its_own() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.finish().await;
+        let content = own("1", WORKS);
+        let id = world.act(CreateTeamTemplate::new(&world.team.id, content)).await.id;
+        let mut action = InstallTemplate::new(&world.cx, &id, &world.environment, "Blog");
+        action.apps_domain = Some("apps.test".into());
+        action.variables.insert("NAME".into(), "Ada".into());
+        let blog = Blog { world: &world, id: world.act(action).await.id };
+        world.finish().await;
+        let last = blog.last().await;
+        assert_eq!((last.state, last.reason), (DeployState::Ready, None));
+        assert_eq!(blog.page().await, "1 Hello Ada at blog.apps.test");
+        let key = blog.key();
+        assert_eq!(key.len(), 32);
+
+        let update = async |version: &str, script: &str| {
+            let content = own(version, script);
+            world.act(ChangeTeamTemplate { id: id.clone(), content }).await;
+            // Nothing happens to the service until somebody updates it.
+            world.finish().await;
+            let before = blog.last().await.id;
+            let mut action = UpdateTemplateService::new(&world.cx, &blog.id);
+            action.apps_domain = Some("apps.test".into());
+            world.act(action).await;
+            world.finish().await;
+            assert_ne!(blog.last().await.id, before);
+            blog.is_tidy().await;
+            blog.last().await.state
+        };
+        assert_eq!(update("2", WORKS).await, DeployState::Ready);
+        assert_eq!(blog.page().await, "1 2 Hello Ada at blog.apps.test");
+        assert_eq!(blog.key(), key);
+        assert_eq!(blog.service().await.version.as_deref(), Some("2"));
+
+        // One that breaks goes back, with its data.
+        assert_eq!(update("3", &format!("{WORKS}; {FALLS_OVER}")).await, DeployState::Failed);
+        assert_eq!(blog.page().await, "1 2 2 Hello Ada at blog.apps.test");
+        assert_eq!(blog.service().await.version.as_deref(), Some("2"));
+        assert_eq!(blog.key(), key);
     }));
 }
 

@@ -6,7 +6,7 @@ use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{domains, environments, projects, services, volumes},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, SourceKind, VolumeKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     values::Json,
 };
@@ -29,8 +29,8 @@ use crate::{
         environments::{CreateEnvironment, RenameEnvironment},
         gate,
         projects::CreateProject,
-        services::{CreateService, SourceSpec},
-        site_rules::{ChangeSiteRules, Redirect},
+        services::{CreateService, SourceSpec, copies, refused_dockerfile},
+        site_rules::{Bots, ChangeSiteRules, Redirect},
         teams::limits,
         volumes::CreateVolume,
     },
@@ -84,6 +84,8 @@ pub struct ShownRules {
     /// How many bytes each page has. The page itself is among the hidden values.
     pub pages: BTreeMap<String, usize>,
     pub redirects: Vec<Redirect>,
+    pub compress: bool,
+    pub bots: Bots,
 }
 
 #[derive(Debug, Serialize)]
@@ -276,15 +278,33 @@ impl Walk<'_> {
         let name = tidy(&found.name);
         let mut item = Item { notes: found.notes.clone(), ..place.item("", &name) };
         let made = match &found.what {
-            What::App { source, settings, auto_deploy } => {
+            What::App { source, settings, dockerfile, auto_deploy } => {
                 item.kind = "app".to_owned();
                 item.source = source.clone();
                 item.settings = settings.clone();
+                one_copy_with_files(&found.mounts, &mut item);
                 let mut create = CreateService::new(&place.id, ServiceKind::App, &name);
                 create.server_id = self.run.server_id.clone();
                 create.source = source.clone();
-                create.settings = settings.clone();
+                create.settings = item.settings.clone();
+                match dockerfile.as_ref().map(|text| (text, refused_dockerfile(text))) {
+                    None => {}
+                    Some((text, None)) => {
+                        create.dockerfile = Some(text.clone());
+                        item.source = Some(SourceSpec::of(SourceKind::Inline));
+                    }
+                    Some((_, Some(reason))) => item.notes.push(format!(
+                        "Its Dockerfile is not brought over. {reason} Choose its source before the \
+                         first deploy."
+                    )),
+                }
                 let made = self.make_service(place, &name, ServiceKind::App, create, None).await?;
+                if let Ok(Saved { shown, .. }) = &made
+                    && !shown["dockerfile"].is_null()
+                {
+                    // How long it is. The text itself is among the hidden values.
+                    item.settings.insert("dockerfile".to_owned(), shown["dockerfile"].clone());
+                }
                 if let (Ok(made), false) = (&made, auto_deploy) {
                     self.pause(&made.id, &mut item).await?;
                 }
@@ -761,13 +781,16 @@ impl Walk<'_> {
         if *rules == FoundRules::default() {
             return Ok(());
         }
-        let FoundRules { pages, allow_ips, block_ips, headers, redirects } = rules.clone();
+        let FoundRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
+            rules.clone();
         let shown = ShownRules {
             allow_ips: allow_ips.clone(),
             block_ips: block_ips.clone(),
             headers: headers.clone(),
             pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
             redirects: redirects.clone(),
+            compress,
+            bots: bots.clone(),
         };
         let change = ChangeSiteRules {
             pages: Some(pages),
@@ -775,6 +798,8 @@ impl Walk<'_> {
             block_ips: Some(block_ips),
             headers: Some(headers),
             redirects: Some(redirects),
+            compress: Some(compress),
+            bots: Some(bots),
             ..ChangeSiteRules::new(service_id)
         };
         if let Err(error) = change.preview(self.tx).await {
@@ -852,6 +877,20 @@ fn refusal(error: Error) -> Result<String> {
     match error {
         Error::Internal(_) => Err(error),
         error => Ok(error.public_message()),
+    }
+}
+
+/// Several copies of a program damage the files that they share. A folder of the old server counts
+/// too, because the app still wants its files somewhere.
+fn one_copy_with_files(mounts: &[FoundMount], item: &mut Item) {
+    let keeps = |mount: &FoundMount| !matches!(mount.what, MountKind::File { .. });
+    let there = copies(&json!(item.settings));
+    if there > 1 && mounts.iter().any(keeps) {
+        item.settings.remove("copies");
+        item.notes.push(format!(
+            "It had {there} copies there. It has one here, because it keeps files, and most \
+             programs damage their files if several copies write to them."
+        ));
     }
 }
 

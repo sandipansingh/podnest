@@ -257,7 +257,7 @@ fn an_app_runs_on_three_servers() {
         );
         let tx = world.cx.db.begin_write().await.unwrap();
         let visit = NewJob {
-            kind: JobKind::Check,
+            kind: JobKind::Wake,
             payload: json!({ "handler": WAKE, "deploy_id": two.id }),
             server_id: LOCAL_SERVER.into(),
             group_key: None,

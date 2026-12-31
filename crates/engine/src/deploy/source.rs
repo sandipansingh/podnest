@@ -7,7 +7,7 @@ use podnest_actions::{
         connections::{find_in_team, open},
         git::fits,
         previews::is_fork,
-        services::{BaseImage, Found, SourceSpec},
+        services::{BaseImage, Found, PrivateSubmodule, SourceSpec},
     },
     instance_team,
 };
@@ -197,14 +197,37 @@ pub async fn take_with_builder(
     Ok(built.port)
 }
 
+/// The addresses of the private repositories that a person named for submodules, each with its own
+/// sign-in. They come from the host and never from the code.
+pub async fn submodules(
+    engine: &Engine,
+    found: &Found,
+    named: &[PrivateSubmodule],
+) -> Result<Vec<Secret>> {
+    let mut addresses = vec![];
+    for PrivateSubmodule { repo, connection_id } in named {
+        let host = git::host(engine, &found.place.project.team_id, connection_id).await?;
+        addresses.push(host.clone_url(repo).await.map_err(|error| match error {
+            Error::NotFound { .. } => Error::invalid(
+                "submodules",
+                format!("The connection for private submodules has no repository \"{repo}\"."),
+            ),
+            error => error,
+        })?);
+    }
+    Ok(addresses)
+}
+
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
-/// `trusted` must be on the service's branch, or have a tag that it follows.
+/// `trusted` must be on the service's branch, or have a tag that it follows. `private` are the
+/// addresses of `submodules`.
 pub async fn get(
     engine: &Engine,
     found: &Found,
     source: &SourceSpec,
     commit: Option<&str>,
     trusted: bool,
+    private: &[Secret],
     into: &Path,
 ) -> Result<Commit> {
     // Git servers only give out whole ones.
@@ -239,7 +262,7 @@ pub async fn get(
             None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
         },
     }
-    let got = fetch(&url, &wanted.id, into, reach).await?;
+    let got = fetch(&url, &wanted.id, into, reach, private).await?;
     Ok(Commit { branch: wanted.branch, ..got })
 }
 

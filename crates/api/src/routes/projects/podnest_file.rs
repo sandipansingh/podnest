@@ -21,14 +21,18 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result, slug};
 use podnest_db::{
     entities::{crons, databases, env_vars, environments, projects, services, volumes},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, SourceKind, VolumeKind},
     sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{AppState, Caller, guard::new_token, routes::site_rules::SiteRedirect};
+use crate::{
+    AppState, Caller,
+    guard::new_token,
+    routes::site_rules::{SiteBots, SiteRedirect},
+};
 
 /// Goes up when an older Podnest could no longer read the file.
 const VERSION: u32 = 1;
@@ -143,6 +147,10 @@ pub struct FileRules {
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub redirects: Vec<SiteRedirect>,
+    #[serde(default)]
+    pub compress: bool,
+    #[serde(default)]
+    pub bots: SiteBots,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -242,13 +250,23 @@ async fn write_service(
         limit_minutes: row.limit_minutes,
     };
     let rules = site_rules::read(db, id).await?;
-    let site_rules::Shown { pages, allow_ips, block_ips, headers, redirects, .. } = rules.clone();
+    let site_rules::Shown {
+        pages, allow_ips, block_ips, headers, redirects, compress, bots, ..
+    } = rules.clone();
     let redirects = redirects.into_iter().map(Into::into).collect();
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
     let any = without != site_rules::Shown::default();
     Ok(FileService {
         password: rules.login.is_some(),
-        site_rules: any.then_some(FileRules { pages, allow_ips, block_ips, headers, redirects }),
+        site_rules: any.then_some(FileRules {
+            pages,
+            allow_ips,
+            block_ips,
+            headers,
+            redirects,
+            compress,
+            bots: bots.into(),
+        }),
         what: write_kind(db, &service).await?,
         login_gate: gate::is_on(db, id).await?,
         env_vars: write_vars(state, db, ScopeType::Service, id).await?,
@@ -268,7 +286,9 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
             let own = |(name, value): (&String, &Value)| {
                 let one = json!({ name.as_str(): value });
                 // Its connections belong to one team.
-                let fits = name != "base_images" && AppSettings::read(&one).is_ok();
+                // A pasted Dockerfile is secret, and sealed for this app alone.
+                let fits = !["base_images", "submodules", "dockerfile"].contains(&&**name)
+                    && AppSettings::read(&one).is_ok();
                 fits.then(|| (name.clone(), value.clone()))
             };
             let settings: Value =
@@ -372,7 +392,12 @@ fn read_service(service: FileService) -> Result<FoundService> {
                 let text = "Its source is private. Choose a connection for it before you deploy.";
                 notes.push(text.to_owned());
             }
-            What::App { source, settings: changed(&settings), auto_deploy }
+            if source.as_ref().is_some_and(|source| source.kind == SourceKind::Inline) {
+                let text = "Its pasted Dockerfile is not in the file, because it can hold \
+                            passwords. Paste it in its settings before you deploy.";
+                notes.push(text.to_owned());
+            }
+            What::App { source, settings: changed(&settings), dockerfile: None, auto_deploy }
         }
         FileKind::Database { engine, version, username, database_name, settings } => {
             let text = "It has a new password. Env vars that hold the old one need the new one.";
@@ -422,9 +447,18 @@ fn read_service(service: FileService) -> Result<FoundService> {
         crons: service.cron_jobs.into_iter().map(cron).collect(),
         protected: service.login_gate || service.password,
         rules: service.site_rules.map_or_else(FoundRules::default, |rules| {
-            let FileRules { pages, allow_ips, block_ips, headers, redirects } = rules;
+            let FileRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
+                rules;
             let redirects = redirects.into_iter().map(Into::into).collect();
-            FoundRules { pages, allow_ips, block_ips, headers, redirects }
+            FoundRules {
+                pages,
+                allow_ips,
+                block_ips,
+                headers,
+                redirects,
+                compress,
+                bots: bots.into(),
+            }
         }),
         notes,
         ..FoundService::new(service.name, what)

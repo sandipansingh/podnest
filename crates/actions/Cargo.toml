@@ -22,6 +22,7 @@ podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
 podnest-integrations = { path = "../integrations" }
 rcgen = "0.14"
+regex = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }

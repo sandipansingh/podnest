@@ -1,8 +1,8 @@
 //! Lets the Caddy of another server ask `web` whether a visitor may open an app.
 //!
 //! The other server opens a socket that leads back here through SSH. Only its Caddy can use that
-//! socket, and no app: it is a file, not a port. What comes through is not trusted. Only the two
-//! questions of the login gate go on to `web`, and only about apps on that server, so that nobody
+//! socket, and no app: it is a file, not a port. What comes through is not trusted. Only the
+//! questions of the login gate, and the one that wakes an app up, go on to `web`, and only about apps on that server, so that nobody
 //! there gets a way into Podnest's own API.
 
 use std::{
@@ -38,10 +38,13 @@ pub const INSIDE: &str = "/run/podnest-gate";
 pub const SOCKET: &str = "web.sock";
 
 const SERVICE: &str = "x-podnest-service";
-const PATHS: [&str; 2] = ["/api/v1/gate/check", "/api/v1/gate/enter"];
+const PATHS: [&str; 3] = ["/api/v1/gate/check", "/api/v1/gate/enter", ASLEEP];
+/// Here `web` holds the answer until an app is awake.
+const ASLEEP: &str = "/api/v1/gate/asleep";
 /// Everything that `web` answers here is a redirect or a short text.
 const LARGEST_ANSWER: usize = 64 * 1024;
 const LONGEST_ANSWER: Duration = Duration::from_secs(10);
+const LONGEST_START: Duration = Duration::from_secs(40);
 /// Caddy keeps few connections, and uses each for many requests.
 const CONNECTIONS: usize = 256;
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
@@ -67,7 +70,7 @@ impl Gate {
         Self { services, _stop: stop.drop_guard() }
     }
 
-    /// The gated apps on the server.
+    /// The gated apps on the server, and those that may sleep.
     pub fn set(&self, services: HashSet<String>) {
         *self.services.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = services;
     }
@@ -116,7 +119,11 @@ async fn answer_all(
         let head = request.map(drop);
         let answer = match question(&head, services) {
             Some(question) => {
-                let asked = timeout(LONGEST_ANSWER, ask(web, question)).await;
+                let longest = match question.uri().path() {
+                    ASLEEP => LONGEST_START,
+                    _ => LONGEST_ANSWER,
+                };
+                let asked = timeout(longest, ask(web, question)).await;
                 asked.map_err(|_| anyhow!("no answer in time")).flatten().unwrap_or_else(|error| {
                     tracing::warn!("the login gate cannot ask {web}: {error:#}");
                     empty(StatusCode::BAD_GATEWAY)
@@ -206,6 +213,7 @@ mod tests {
         let through = |request: &Request<()>| question(request, &services).is_some();
         assert!(through(&asked("GET", "/api/v1/gate/check", "svc_here")));
         assert!(through(&asked("GET", "/api/v1/gate/enter?code=x", "svc_here")));
+        assert!(through(&asked("GET", "/api/v1/gate/asleep", "svc_here")));
         for (method, target, service) in [
             ("GET", "/api/v1/gate/check", "svc_elsewhere"),
             ("GET", "/api/v1/gate/check", ""),

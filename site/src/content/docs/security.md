@@ -12,7 +12,7 @@ Parts of Podnest were reviewed by a second reader. There has been no outside sec
 - **Secrets are encrypted** in the database with AES-256-GCM. The key is a file on the server, kept
   outside the database. You will need to back up that file.
 - **Access to your code stays with that code.** The token for a private repository is not given to
-  its Git submodules, so submodules must be public.
+  its Git submodules. A person must name each private one in the app's settings.
 - **Projects are kept apart.** Each one gets its own Docker network.
 - **No telemetry.** Podnest does not report back to anyone.
 

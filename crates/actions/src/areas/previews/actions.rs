@@ -732,6 +732,19 @@ async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
     }
 }
 
+/// A preview has few visitors, and strangers can open many of them. It shows a branch, so it never
+/// uses a pasted Dockerfile, which is sealed for its app alone.
+fn for_preview(settings: &Json) -> Json {
+    let mut settings = settings.clone();
+    if let Some(all) = settings.0.as_object_mut() {
+        all.remove("dockerfile");
+    }
+    if settings.0.get("copies").is_some() {
+        settings.0["copies"] = json!(1);
+    }
+    settings
+}
+
 /// The settings of a preview. `copy` is what there is of it already.
 fn settings_of(
     original: &services::Model,
@@ -739,12 +752,7 @@ fn settings_of(
     from_fork: bool,
 ) -> Result<Json> {
     if original.kind != ServiceKind::Compose {
-        let mut settings = original.settings.clone();
-        // A preview has few visitors, and strangers can open many of them.
-        if settings.0.get("copies").is_some() {
-            settings.0["copies"] = json!(1);
-        }
-        return Ok(settings);
+        return Ok(for_preview(&original.settings));
     }
     let mut settings = StackSettings::read(&original.settings.0)?.for_copy();
     settings.sealed = None;
@@ -833,7 +841,7 @@ pub(super) async fn copy_vars(
     all.extend(own);
     // Nobody can see here where such a value leads, and it is read again at each deploy.
     all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
-    let swap = Swap::find(cx, tx, &details.copy_id).await?;
+    let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
     // The original's databases stay in its environment, where a preview cannot reach them. Only the
     // one that the preview has a copy of has another place to lead to.
     let mut hidden = Vec::new();

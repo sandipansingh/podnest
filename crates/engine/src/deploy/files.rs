@@ -23,7 +23,7 @@ pub(super) fn part(row: volumes::Model) -> VolumePart {
 }
 
 /// Writes the files of an app as they are now.
-pub(super) async fn put(
+pub(crate) async fn put(
     engine: &Engine,
     host: &dyn Host,
     found: &Found,

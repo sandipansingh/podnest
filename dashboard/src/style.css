@@ -139,8 +139,12 @@ textarea {
 .dropdown-menu {
   outline: none;
 }
+/* Chrome's clock looks like nothing else here. The time can be typed, and phones show their own. */
+input[type='time']::-webkit-calendar-picker-indicator {
+  display: none;
+}
 /* The field stays lighter while its menu is open. */
-div:has(> .dropdown-menu) > select {
+div:has(> .dropdown-menu) > :is(select, input) {
   background-color: var(--raised);
 }
 @media (prefers-reduced-motion: no-preference) {

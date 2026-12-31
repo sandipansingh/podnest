@@ -29,12 +29,20 @@ const UNTIL_STARTED: Duration = Duration::from_secs(1);
 /// All of an output that is known to be short. The server may be another one, so it is given up when it
 /// is not.
 pub(crate) async fn whole(
+    output: impl Stream<Item = Result<LogOutput, DockerError>> + Unpin,
+) -> Result<Vec<u8>, DockerError> {
+    up_to(MOST_OUTPUT, output).await
+}
+
+/// The same with a limit of its own.
+pub(crate) async fn up_to(
+    most: usize,
     mut output: impl Stream<Item = Result<LogOutput, DockerError>> + Unpin,
 ) -> Result<Vec<u8>, DockerError> {
     let mut all = Vec::new();
     while let Some(part) = output.try_next().await? {
         all.extend_from_slice(&part.into_bytes());
-        if all.len() > MOST_OUTPUT {
+        if all.len() > most {
             return Err(io::Error::other("the output is too large").into());
         }
     }

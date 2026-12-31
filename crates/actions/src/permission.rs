@@ -11,7 +11,7 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 
-use crate::{Actor, ActorKind, Target};
+use crate::{Actor, ActorKind, Target, areas::two_factor::team::required_of};
 
 pub const ROLE_OWNER: &str = "role_owner";
 pub const ROLE_ADMIN: &str = "role_admin";
@@ -156,11 +156,16 @@ impl Access {
             }
         };
         let user = users::Entity::find_by_id(&user_id).one(db).await?;
-        if user.is_none_or(|user| user.disabled_at.is_some()) {
+        let Some(user) = user.filter(|user| user.disabled_at.is_none()) else {
             return Ok(access);
-        }
-        let joined =
+        };
+        let mut joined =
             members::Entity::find().filter(members::Column::UserId.eq(&user_id)).all(db).await?;
+        if user.totp_sealed.is_none() {
+            // Until they set codes up, it is as if they were not in these teams.
+            let closed = required_of(db, &user_id).await?;
+            joined.retain(|member| !closed.contains(&member.team_id));
+        }
         let role_ids = joined.iter().map(|member| member.role_id.as_str());
         let roles = roles::Entity::find().filter(roles::Column::Id.is_in(role_ids)).all(db).await?;
         access.person = (actor.kind == ActorKind::Person).then_some(user_id);

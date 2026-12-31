@@ -181,6 +181,25 @@ pub async fn finish(
     Ok(true)
 }
 
+/// Lets a running job wait again until `run_at_ms`, for one that cannot do its work yet. Its handler
+/// calls this last and then ends well. Interrupted after that, it does not run again.
+///
+/// Returns `false` and changes nothing if the job was canceled or claimed again.
+pub async fn postpone(db: &Db, job: &Job, worker: &str, run_at_ms: i64) -> Result<bool> {
+    let tx = db.begin_write().await?;
+    let result = jobs::Entity::update_many()
+        .col_expr(jobs::Column::State, Expr::value(JobState::Waiting))
+        .col_expr(jobs::Column::RunAt, Expr::value(run_at_ms))
+        .filter(jobs::Column::Id.eq(&job.id))
+        .filter(jobs::Column::Worker.eq(worker))
+        .filter(jobs::Column::Tries.eq(job.tries))
+        .filter(jobs::Column::State.eq(JobState::Running))
+        .exec(&*tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected == 1)
+}
+
 async fn end(
     tx: &WriteTx,
     clock: &dyn Clock,

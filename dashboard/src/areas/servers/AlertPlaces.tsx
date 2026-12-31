@@ -31,6 +31,7 @@ import { useRefresh } from '../projects/data'
 import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick, WORKED } from './alert'
 import { useAlertPlaces, useNotifiers } from './data'
 import { Buttons, Details, Tabs } from './parts'
+import { type Only, Scope, ScopeText } from './ScopeFields'
 
 const NEW = 'new'
 
@@ -121,7 +122,9 @@ export default function AlertPlaces() {
                           <span className="block truncate font-medium">{one.name}</span>
                           <span className="block truncate text-[13px] text-muted">
                             {nameOf(one)}
-                            {one.events.length === 0 && ', paused'}
+                            {one.events.length === 0
+                              ? ', paused'
+                              : one.only.length > 0 && ', only some apps'}
                           </span>
                         </span>
                       </button>
@@ -250,6 +253,11 @@ function Saved({ place, kind }: { place: NotificationTarget; kind: Provider | un
           title: kind?.fields.find(({ id }) => id === name)?.name ?? name,
           value: secret ? 'Saved' : value,
         })),
+        {
+          title: 'What it is for',
+          value: <ScopeText team={place.team_id} only={place.only} />,
+          long: true,
+        },
         { title: 'What it gets', value: describeEvents(place.events) },
       ]}
     />
@@ -270,6 +278,7 @@ function NewPlace({ kinds, teams, close, done }: NewPlaceProps) {
   const [name, setName] = useState('')
   const [values, setValues] = useState<Values>({})
   const [events, setEvents] = useState(['*'])
+  const [only, setOnly] = useState<Only>([])
   const kind = kinds.find(({ id }) => id === kindId) ?? kinds[0]
   const team_id = teamId || teams[0]?.id
   // `gcTime` forgets the typed secrets when the form is closed.
@@ -291,7 +300,7 @@ function NewPlace({ kinds, teams, close, done }: NewPlaceProps) {
       onSubmit={(event) => {
         event.preventDefault()
         const settings = newSettings(kind.fields, values)
-        create.mutate({ body: { team_id, provider: kind.id, name, settings, events } })
+        create.mutate({ body: { team_id, provider: kind.id, name, settings, events, only } })
       }}
     >
       <h2 className="text-lg font-semibold">Add a place</h2>
@@ -301,7 +310,10 @@ function NewPlace({ kinds, teams, close, done }: NewPlaceProps) {
           name="team_id"
           value={team_id}
           error={error}
-          onChange={(event) => setTeamId(event.target.value)}
+          onChange={(event) => {
+            setTeamId(event.target.value)
+            setOnly([])
+          }}
         >
           {teams.map((team) => (
             <option key={team.id} value={team.id}>
@@ -343,9 +355,10 @@ function NewPlace({ kinds, teams, close, done }: NewPlaceProps) {
         onChange={(event) => setName(event.target.value)}
       />
       <ProviderFields fields={kind.fields} values={values} change={setValues} error={error} />
+      <Scope key={team_id} team={team_id} only={only} change={setOnly} />
       <Events events={events} change={setEvents} />
       <Problem error={error} fields={shown(kind)} />
-      <Buttons action="Add" disabled={create.isPending} close={close} />
+      <Buttons action="Add" disabled={create.isPending || !only} close={close} />
     </form>
   )
 }
@@ -356,6 +369,7 @@ function EditPlace({ place, kind }: EditPlaceProps) {
   const refresh = useRefresh()
   const [name, setName] = useState(place.name)
   const [events, setEvents] = useState(place.events)
+  const [only, setOnly] = useState<Only>(place.only)
   const [values, setValues] = useState<Values>(() => savedValues(place))
   // `gcTime` forgets the typed secrets when the form is closed.
   const save = api.useMutation('patch', '/notification-targets/{id}', {
@@ -372,6 +386,7 @@ function EditPlace({ place, kind }: EditPlaceProps) {
       ...(name !== place.name && { name }),
       ...(Object.keys(settings).length > 0 && { settings }),
       ...(events.join() !== place.events.join() && { events }),
+      ...(only && only.toSorted().join() !== place.only.join() && { only }),
     }
     if (Object.keys(body).length === 0) return
     save.mutate({ params: { path: { id: place.id } }, body })
@@ -401,9 +416,10 @@ function EditPlace({ place, kind }: EditPlaceProps) {
         saved={place.settings.filter((field) => field.secret).map((field) => field.name)}
         again={needsSecrets(kind.fields, settings)}
       />
+      <Scope team={place.team_id} only={only} change={setOnly} />
       <Events events={events} change={setEvents} />
       <Problem error={error} fields={shown(kind)} />
-      <Button type="submit" look="plain" disabled={save.isPending} className="self-start">
+      <Button type="submit" look="plain" disabled={save.isPending || !only} className="self-start">
         Save
       </Button>
     </form>

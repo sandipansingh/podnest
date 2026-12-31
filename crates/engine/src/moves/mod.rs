@@ -7,7 +7,7 @@ use podnest_db::queue::JobKind;
 use crate::{
     Engine,
     backups::with_deploy,
-    deploy,
+    commands, deploy,
     host::{ContainerState, ENVIRONMENT},
     spread,
     work::Handler,
@@ -36,6 +36,8 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
     };
     with_deploy::wait_while_going_back(engine, service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
+    // It could still reach the databases there.
+    commands::leave(engine, &*host, &found).await?;
     let elsewhere = |state: &ContainerState| {
         let label = |name: &str| state.labels.get(name).map(String::as_str);
         label(deploy::SERVICE) == Some(service_id)

@@ -42,6 +42,7 @@ fn the_sample_has_everything() {
     assert_eq!(source.watch_paths, ["apps/web/**"]);
     let expected = json!({
         "build": { "method": "nixpacks" }, "port": 3000, "memory_mb": 1024, "cpu_milli": 1500,
+        "copies": 2,
     });
     assert_eq!(json!(settings), expected);
     let value = |name: &str| {
@@ -51,7 +52,7 @@ fn the_sample_has_everything() {
     assert_eq!(value("BASE_URL").as_deref(), Some("https://shop.example.com"));
     assert_eq!(value("MOTTO").as_deref(), Some("Fresh\nevery day"));
     assert_eq!(value("BROKEN"), None);
-    for note in ["BROKEN", "2 times", "Previews", "traefik.me"] {
+    for note in ["BROKEN", "Previews", "traefik.me"] {
         assert!(noted(web, note), "{note}: {:?}", web.notes);
     }
     assert_eq!(web.domains.len(), 1);
@@ -120,6 +121,30 @@ fn code_from_other_places() {
     assert_eq!(source.repo.as_deref(), Some("git@example.com:o/shop.git"));
     assert_eq!(source.tag_pattern.as_deref(), Some("v*"));
     assert!(noted(&tagged, "Several tag patterns"));
+}
+
+#[test]
+fn a_stage_and_the_number_of_copies_come_over() {
+    let git = json!({ "sourceType": "git", "customGitUrl": "https://git.example.com/o/shop.git" });
+    let with = |fields: Value| {
+        let mut all = git.clone();
+        all.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        one(all)
+    };
+    let service = with(json!({
+        "buildType": "dockerfile", "dockerBuildStage": "web", "replicas": 3,
+    }));
+    let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": "web" });
+    assert_eq!(json!(app_of(&service).1), json!({ "build": build, "copies": 3 }));
+
+    let service = with(json!({
+        "buildType": "dockerfile", "dockerBuildStage": "$hunter2", "replicas": 3,
+        "ports": [{ "publishedPort": 8080, "targetPort": 80 }],
+    }));
+    let build = json!({ "method": "dockerfile", "path": "Dockerfile" });
+    assert_eq!(json!(app_of(&service).1), json!({ "build": build }));
+    assert!(noted(&service, "stage") && noted(&service, "3 copies"), "{:?}", service.notes);
+    assert!(!noted(&service, "hunter2"));
 }
 
 #[test]

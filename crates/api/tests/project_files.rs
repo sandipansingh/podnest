@@ -123,26 +123,31 @@ async fn an_exported_project_can_be_imported() {
 }
 
 #[tokio::test]
-async fn an_exported_project_leaves_out_the_private_base_images() {
+async fn an_exported_project_leaves_out_what_belongs_to_connections() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
         let new = json!({ "team_id": team.id, "kind": "registry", "provider": "github",
             "name": "Images", "settings": { "username": "acme", "password": "hunter2" } });
         let connection = web.call(&owner, "POST /connections", new).await.is(200);
+        let new = json!({ "team_id": team.id, "kind": "git", "provider": "gitlab",
+            "name": "Code", "settings": { "token": "hunter2" } });
+        let code = web.call(&owner, "POST /connections", new).await.is(200);
         let project = web.new_project(&owner, &team, "Shop").await;
         let line = format!("GET /environments?project_id={project}");
         let list = web.call(&owner, &line, Value::Null).await.is(200);
         let bases = json!([{ "image": "ghcr.io/acme/base", "connection_id": connection["id"] }]);
         let new = json!({ "environment_id": list["items"][0]["id"], "kind": "app", "name": "web",
             "source": { "kind": "image", "repo": "nginx" },
-            "settings": { "memory_mb": 300, "base_images": bases } });
+            "settings": { "memory_mb": 300, "base_images": bases,
+                "submodules": [{ "repo": "acme/lib", "connection_id": code["id"] }] } });
         web.call(&owner, "POST /services", new).await.is(200);
 
         let line = format!("GET /projects/{project}/export");
         let file = web.call(&owner, &line, Value::Null).await.is(200);
         let settings = &file["environments"][0]["services"][0]["settings"];
         assert_eq!((&settings["memory_mb"], &settings["base_images"]), (&json!(300), &json!([])));
+        assert_eq!(settings["submodules"], json!([]));
     })
     .await;
 }
@@ -258,7 +263,8 @@ async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
             "maintenance": true, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
             "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
             "redirects": [{ "from": "/old", "to": "/new", "permanent": true }],
-            "login": { "username": "guest", "password": "correct horse" },
+            "bots": { "ai": true, "probes": true, "names": ["SomeBot"], "paths": ["/admin"] },
+            "compress": true, "login": { "username": "guest", "password": "correct horse" },
         });
         let line = format!("PATCH /services/{}/site-rules", app["id"].as_str().unwrap());
         web.call(&owner, &line, rules).await.is(200);
@@ -281,12 +287,15 @@ async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
         let (look, rules, gate) = import(&file).await;
         assert!(look.contains("Set a new one"), "{look}");
         let shown = json!({ "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
-            "headers": { "X-Own": "1" }, "pages": { "404": 13 },
+            "headers": { "X-Own": "1" }, "pages": { "404": 13 }, "compress": true,
+            "bots": { "ai": true, "probes": true, "names": ["SomeBot"], "paths": ["/admin"] },
             "redirects": [{ "from": "/old", "to": "/new", "permanent": true }] });
         assert!(look.contains(&format!("\"site_rules\":{shown}")), "{shown} is not in {look}");
         let expected = json!({
             "maintenance": false, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
             "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"], "login": null,
+            "compress": true,
+            "bots": { "ai": true, "probes": true, "names": ["SomeBot"], "paths": ["/admin"] },
             "redirects": [{ "from": "/old", "to": "/new", "permanent": true }],
         });
         assert_eq!((rules, &gate["on"]), (expected, &json!(true)));
