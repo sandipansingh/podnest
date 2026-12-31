@@ -577,3 +577,72 @@ test('a backup goes into another service, also when the first one is gone', asyn
   await expect(window).toBeHidden()
   expect(changes).toEqual([{ request: 'POST /backups/bkp_0/restore?into=svc_2', body: null }])
 })
+
+test('a backup is downloaded after a question, and a refusal is shown', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await standIn(page, {})
+  let allowed = false
+  const asked: string[] = []
+  await page.route(/\/api\/v1\/backups\/bkp_1\/download/, (route) => {
+    asked.push(new URL(route.request().url()).search)
+    if (!allowed) {
+      const error = { code: 'conflict', message: 'The place does not answer.' }
+      return route.fulfill({ status: 409, json: { error } })
+    }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: /^More for the backup of shop-db/ }).click()
+  await page.getByRole('button', { name: 'Download' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('it is not encrypted')
+  await question.getByRole('button', { name: 'Download' }).click()
+  await expect(question).toContainText('The place does not answer.')
+  allowed = true
+  const file = page.waitForEvent('download')
+  await question.getByRole('button', { name: 'Download' }).click()
+  // The browser saves it by itself, so no stand-in can answer this one.
+  expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
+  await expect(question).toBeHidden()
+  expect(asked).toEqual(['?check=true', '?check=true'])
+})
+
+test('a file becomes a backup of a database', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const backups: Item[] = []
+  await standIn(page, { backups })
+  const sent: string[] = []
+  await page.route(/\/api\/v1\/databases\/svc_1\/backup-from-file/, async (route) => {
+    const { searchParams } = new URL(route.request().url())
+    if (searchParams.get('plan') === 'true') {
+      const warnings = ['The data in shop-db does not change yet.']
+      return route.fulfill({
+        json: { plan_id: null, change: { before: null, after: {}, warnings } },
+      })
+    }
+    sent.push(`${searchParams.get('store_id')}: ${route.request().postData()}`)
+    if (sent.length === 1) {
+      const error = { code: 'invalid', message: 'The file is empty.', field: 'file' }
+      return route.fulfill({ status: 400, json: { error } })
+    }
+    backups.push({ ...backup, id: 'bkp_3', reason: 'upload', state: 'queued', verified_at: null })
+    return route.fulfill({ json: { id: 'bkp_3', audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/databases/svc_1/backups`)
+  await page.getByRole('button', { name: 'Load a file' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form).toContainText('pg_dump')
+  await expect(form).toContainText('does not change yet')
+  const file = { name: 'old.sql', mimeType: 'text/plain', buffer: Buffer.from('SELECT 1;') }
+  await form.getByLabel('File').setInputFiles(file)
+  await form.getByRole('button', { name: 'Send file' }).click()
+  await expect(form).toContainText('The file is empty.')
+  await form.getByRole('button', { name: 'Send file' }).click()
+  await expect(form).toBeHidden()
+  await expect(page.getByRole('list', { name: 'Backups' })).toContainText('From a file')
+  await expect(page.getByText('Waiting')).toBeVisible()
+  expect(sent).toEqual(['sto_1: SELECT 1;', 'sto_1: SELECT 1;'])
+})

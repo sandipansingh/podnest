@@ -19,8 +19,9 @@ export function ChangeConnection({ connection, groups, close }: Props & { groups
     gcTime: 0,
     onSuccess: async (answer) => {
       offerUndo(`${name.trim()} was changed.`, answer)
-      close()
+      // First, or a form that is opened again at once would begin with the old values.
       await refresh()
+      close()
     },
   })
   const { error } = save

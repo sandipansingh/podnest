@@ -1,7 +1,7 @@
 //! Deploys, their logs, and going back to an earlier one.
 
 mod logs;
-mod upload;
+pub(super) mod upload;
 
 use std::collections::HashMap;
 

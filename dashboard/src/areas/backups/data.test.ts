@@ -1,5 +1,15 @@
 import { expect, test } from 'vitest'
-import { backupName, mayMove, mayPlan, podnestOf, type Source, sourceName, targetsOf } from './data'
+import {
+  backupName,
+  mayDownload,
+  mayLoad,
+  mayMove,
+  mayPlan,
+  podnestOf,
+  type Source,
+  sourceName,
+  targetsOf,
+} from './data'
 
 test('a backup still says what it was made from after that is gone', () => {
   const sources = new Map([['svc_1', { label: 'db (Shop)' } as Source]])
@@ -57,4 +67,13 @@ test('taking an app offline and moving data need more than the right to backups'
   expect(mayMove(only('backups.restore', 'databases.update'), db)).toBe(true)
   expect(mayMove(only('backups.restore', 'databases.update'), app)).toBe(false)
   expect(mayMove(only('backups.restore', 'databases.update'), { team_id: 'a' })).toBe(false)
+  expect(mayDownload(only('backups.restore'), db)).toBe(false)
+  expect(mayDownload(only('backups.restore', 'databases.update'), db)).toBe(true)
+  expect(mayDownload(only('backups.restore', 'databases.update'), app)).toBe(false)
+  expect(mayDownload(only('backups.restore', 'volumes.update'), app)).toBe(true)
+  expect(mayDownload(only('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
+  expect(mayLoad(only('backups.create'), db)).toBe(false)
+  expect(mayLoad(only('backups.create', 'databases.update'), db)).toBe(true)
+  expect(mayLoad(() => true, app)).toBe(false)
+  expect(mayLoad(() => true, { ...db, engine: 'sqlite' })).toBe(false)
 })

@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found, site_rules::certificates},
+    areas::{gate::APPLY, services::Found, site_rules::certificates, system::dashboard_names},
     register_action,
 };
 
@@ -342,6 +342,11 @@ impl Wanted {
     /// `engine` sends all sites to Caddy at once, so one that Caddy refuses would hold up every
     /// change of every app. Whatever passes here has to be fine there.
     async fn checked(mut self, tx: &WriteTx, found: &Found) -> Result<Self> {
+        // It would get the sign-ins that are still sent there.
+        if dashboard_names(&**tx).await?.contains(&self.host) {
+            let message = "This is or was the address of the dashboard, so no app can have it.";
+            return Err(Error::invalid("host", message));
+        }
         names::check_path(&self.path)?;
         names::check_headers(&self.headers)?;
         if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {

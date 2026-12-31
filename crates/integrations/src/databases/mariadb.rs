@@ -32,7 +32,9 @@ const MARIADB: Server = Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::databases::mysql::tests::{answers_with_tls_and_without, explains_a_failure, works};
+    use crate::databases::mysql::tests::{
+        answers_with_tls_and_without, explains_a_failure, reads_files_from_elsewhere, works,
+    };
 
     #[test]
     fn mariadb_works() {
@@ -44,6 +46,11 @@ mod tests {
         for version in ["11.8", "11.4", "10.11"] {
             works(&MARIADB, version);
         }
+    }
+
+    #[test]
+    fn mariadb_reads_files_from_elsewhere() {
+        reads_files_from_elsewhere(&MARIADB, "11.8");
     }
 
     #[test]

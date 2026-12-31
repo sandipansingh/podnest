@@ -9,11 +9,14 @@ use std::{
     },
 };
 
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use tempfile::TempDir;
-use tokio::{net::UnixListener, task::JoinHandle};
+use tokio::{
+    net::{UnixListener, UnixStream},
+    task::JoinHandle,
+};
 
-use super::link::Link;
+use super::{answers::within_bounds, link::Link};
 
 pub struct Door {
     path: PathBuf,
@@ -36,9 +39,15 @@ impl Door {
             while let Ok((here, _)) = listener.accept().await {
                 let (link, socket, broke) = (link.clone(), socket.clone(), broke.clone());
                 tokio::spawn(async move {
-                    match link.open(&socket, own).await {
-                        Ok(way) => way.carry(here, &broke).await,
-                        Err(error) => tracing::warn!("{error}"),
+                    let work = async {
+                        let way = link.open(&socket, own).await?;
+                        let (inside, there) = UnixStream::pair()?;
+                        let asked = within_bounds(here, inside, broke.clone());
+                        tokio::join!(way.carry(there, &broke), asked);
+                        Ok::<_, Error>(())
+                    };
+                    if let Err(error) = work.await {
+                        tracing::warn!("{error}");
                     }
                 });
             }

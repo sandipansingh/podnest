@@ -1,4 +1,4 @@
-//! The files that people send with `podnest up`. `web` saves them, next to the database.
+//! The files that people send with `podnest up` or from the dashboard. `web` saves them, next to the database.
 //!
 //! The newest upload of a service is kept, so that it can be deployed again with other settings.
 
@@ -46,9 +46,7 @@ pub async fn get(engine: &Engine, row: &deploys::Model, into: &Path) -> Result<S
     let file = |id: &str| upload_file(&engine.config.data_dir, &row.service_id, id);
     let there = |id: &str| file(id).symlink_metadata().is_ok();
     if row.commit_message.as_deref() == Some(UPLOADED) && !there(&row.id) {
-        return Err(Error::conflict(
-            "The files of this deploy are gone. Please run \"podnest up\" again.",
-        ));
+        return Err(Error::conflict("The files of this deploy are gone. Please send them again."));
     }
     let with_files: Vec<deploys::Model> = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&row.service_id))
@@ -63,7 +61,7 @@ pub async fn get(engine: &Engine, row: &deploys::Model, into: &Path) -> Result<S
     let newest = with_files.iter().find(|deploy| deploy.state != DeployState::Canceled);
     let Some(newest) = newest else {
         return Err(Error::conflict(
-            "No files were sent to this app yet. Run \"podnest up\" in its folder.",
+            "No files were sent to this app yet. Choose them in its Deploys tab, or run \"podnest up\" in its folder.",
         ));
     };
     build::unpack(open(&uploads(&engine.config.data_dir), &file(&newest.id))?, into).await?;
