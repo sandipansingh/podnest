@@ -796,6 +796,44 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_InstalledTemplate": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "made": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "The names and passwords that were made for it, shown only this once. An AI does not get them",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_LogTargets": {
         "allOf": [
           {
@@ -3170,6 +3208,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "The values of what it asks for, by name",
             "propertyNames": {
               "type": "string"
             },
@@ -3178,8 +3217,28 @@
         },
         "required": [
           "environment_id",
-          "name",
-          "variables"
+          "name"
+        ],
+        "type": "object"
+      },
+      "InstalledTemplate": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The names and passwords that were made for it, shown only this once. An AI does not get them",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -7218,6 +7277,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "version": {
+                  "description": "The version of a one-click service that is installed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -8982,6 +9048,13 @@
           },
           "url": {
             "description": "The address that always shows the live deploy",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The version of a one-click service that is installed",
             "type": [
               "string",
               "null"
@@ -11713,7 +11786,8 @@
     },
     "/backups/{id}/verify": {
       "post": {
-        "operationId": "post_backups_id_verify",
+        "description": "The copy goes into a container of its own, so the real database is not touched. Podnest also does\nthis by itself after every backup. The backup's `check` says how far it is.",
+        "operationId": "verify_backup",
         "parameters": [
           {
             "in": "path",
@@ -11738,26 +11812,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11805,7 +11863,8 @@
           }
         },
         "summary": "Check a backup by restoring a copy",
-        "x-podnest-planned": true
+        "x-podnest-action": "backups.verify",
+        "x-podnest-permission": "backups.verify"
       }
     },
     "/bin": {
@@ -23962,7 +24021,8 @@
     },
     "/services/{id}/update": {
       "post": {
-        "operationId": "post_services_id_update",
+        "description": "It is offline while its data is copied and the new version starts. If that one does not work, the\nold one comes back with its data. This also starts it with env vars that were changed.",
+        "operationId": "update_template_service",
         "parameters": [
           {
             "in": "path",
@@ -23987,26 +24047,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -24053,8 +24097,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Update it, and go back if it breaks",
-        "x-podnest-planned": true
+        "summary": "Update a one-click service to its newest tested version",
+        "x-podnest-action": "templates.update",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/upload": {
@@ -26634,7 +26679,8 @@
     },
     "/templates/{slug}/install": {
       "post": {
-        "operationId": "post_templates_slug_install",
+        "description": "The answer comes before it runs. Its deploy says when it is ready, or why it did not start.",
+        "operationId": "install_template",
         "parameters": [
           {
             "in": "path",
@@ -26669,26 +26715,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_InstalledTemplate"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -26735,8 +26765,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Install it",
-        "x-podnest-planned": true
+        "summary": "Install a one-click service",
+        "x-podnest-action": "templates.install",
+        "x-podnest-permission": "services.create"
       }
     }
   },
