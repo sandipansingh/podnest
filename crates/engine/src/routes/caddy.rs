@@ -7,12 +7,13 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    API_DEFAULT_VERSION, Docker,
+    Docker,
     models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
+use podnest_actions::areas::spread::NAME;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
 use tokio::{
@@ -22,7 +23,7 @@ use tokio::{
 };
 
 use super::{
-    Cloudflare, Site, Tls,
+    Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
     targets,
 };
@@ -42,13 +43,15 @@ pub struct Caddy {
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
     cloudflare: Option<Cloudflare>,
+    /// The apps that run on several servers.
+    shares: Shares,
 }
 
 /// Long enough for the next request on every busy connection.
 const CLOSING_TIME: Duration = Duration::from_secs(1);
 
 /// In seconds.
-const DOCKER_TIMEOUT: u64 = 60;
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
@@ -60,6 +63,7 @@ impl Caddy {
             here: String::new(),
             web: None,
             cloudflare: None,
+            shares: Shares::default(),
         }
     }
 
@@ -98,6 +102,12 @@ impl Caddy {
         Self { cloudflare, ..self }
     }
 
+    /// For a server with apps that run on several servers.
+    #[must_use]
+    pub fn with_shares(self, shares: Shares) -> Self {
+        Self { shares, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
@@ -106,44 +116,65 @@ impl Caddy {
     /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
     /// one lost request in four changes. Downloads, uploads and WebSockets go on.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        self.apply_shared(sites, tls, &Shares::default()).await
+        self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
 
-    /// The same, for a server with apps that run on several servers.
-    pub async fn apply_shared(&self, sites: &[Site], tls: &Tls, shares: &Shares) -> Result<()> {
+    /// The same with certificates that people brought. One that Caddy refuses is left out, so that
+    /// it does not hold up every change of every app. Returns the IDs of those.
+    pub async fn apply_with(
+        &self,
+        sites: &[Site],
+        tls: &Tls,
+        mut certificates: Vec<Certificate>,
+    ) -> Result<Vec<String>> {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
-        let places = Places {
-            web: self.web.as_deref().unwrap_or(WEB),
-            here: &self.here,
-            unknown: &unknown,
-            cloudflare: self.cloudflare.as_ref(),
-            shares,
+        let new = |certificates: &[Certificate]| {
+            let places = Places {
+                web: self.web.as_deref().unwrap_or(WEB),
+                here: &self.here,
+                unknown: &unknown,
+                cloudflare: self.cloudflare.as_ref(),
+                certificates,
+                shares: &self.shares,
+            };
+            config(sites, tls, &places)
         };
-        let config = config(sites, tls, &places)?;
+        // Servers with copies know each other by this name, so nobody else may bring one for it.
+        let mut left_out: Vec<String> =
+            certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
+        let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
-        if current.as_ref() != Some(&config) {
-            let close = current.is_some_and(|current| targets::can_close(&current));
-            if close {
+        let mut closing = false;
+        while current.as_ref() != Some(&config) {
+            if !closing && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
+                closing = true;
                 sleep(CLOSING_TIME).await;
             }
-            if let Err(error) = self.load(&config).await {
-                // The first error is the one that helps.
-                if close
-                    && let Err(also) = targets::keep_connections(&docker, &self.container).await
-                {
-                    tracing::warn!("Caddy still closes each connection after an answer: {also}");
-                }
-                return Err(error);
+            let Err(error) = self.load(&config).await else { break };
+            if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
+            {
+                let id = certificates.remove(number).id;
+                tracing::error!("Caddy refuses the certificate {id}");
+                left_out.push(id);
+                config = new(&certificates)?;
+                continue;
             }
+            // The first error is the one that helps.
+            if closing && let Err(also) = targets::keep_connections(&docker, &self.container).await
+            {
+                tracing::warn!("Caddy still closes each connection after an answer: {also}");
+            }
+            return Err(error);
         }
-        targets::replace(&docker, &self.container, &targets).await
+        targets::replace(&docker, &self.container, &targets).await?;
+        Ok(left_out)
     }
 
     /// The config that Caddy has now.
@@ -254,7 +285,9 @@ impl Caddy {
             .to_str()
             .context("its path is not text")
             .and_then(|path| {
-                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+                // It names no version, because an older Docker refuses a newer one than its own.
+                let docker = Docker::connect_with_host(&format!("unix://{path}"))?;
+                Ok(docker.with_timeout(DOCKER_TIMEOUT))
             })
             .with_context(|| format!("Docker at {}", socket.display()))
             .internal()
@@ -285,4 +318,12 @@ impl Caddy {
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
         Ok(networks.unwrap_or_default())
     }
+}
+
+/// Which of the certificates Caddy could not read. It counts them from 0.
+fn refused_pair(error: &Error) -> Option<usize> {
+    let Error::Internal(error) = error else { return None };
+    let text = format!("{error:#}");
+    let (_, after) = text.split_once("PEM pair ")?;
+    after.split_once(':')?.0.parse().ok()
 }

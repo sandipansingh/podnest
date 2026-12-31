@@ -65,6 +65,44 @@ async fn a_connection_is_sealed_and_can_be_opened() {
 }
 
 #[tokio::test]
+async fn a_registry_and_an_ai_provider_can_be_connected() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let new = |kind, provider: &str, settings: &[(&str, &str)]| {
+            let name = provider.to_owned();
+            CreateConnection::new(team.id.clone(), kind, name.clone(), name, fields(settings))
+        };
+        let hub = new(
+            ConnectionKind::Registry,
+            "docker_hub",
+            &[("username", "dana"), ("password", "secret-token")],
+        );
+        let (id, _) = done(run(&cx, &team.owner, hub).await);
+        let hub = open::<dyn ImageRegistry>(&cx, &row(&cx, &id).await).await.unwrap();
+        assert_eq!(hub.address(), "docker.io");
+        let ai = new(ConnectionKind::Ai, "mistral", &[("api_key", "secret-token")]);
+        let (id, _) = done(run(&cx, &team.owner, ai).await);
+        let ai = open::<dyn AiProvider>(&cx, &row(&cx, &id).await).await.unwrap();
+        assert_eq!(ai.chat().key.unwrap().expose(), "secret-token");
+
+        // It is written without https://, and is still an address.
+        let own = |address: &str| {
+            let settings = [("address", address), ("username", "dana"), ("password", "x")];
+            new(ConnectionKind::Registry, "plain", &settings)
+        };
+        assert!(run(&cx, &team.owner, own("registry.example.com:5000")).await.is_ok());
+        for wrong in ["127.0.0.1:5000", "https://127.0.0.1:5000", "dana:pw@registry.example.com"] {
+            let error = preview(&cx, &team.owner, own(wrong)).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "address"),
+                "{wrong}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn wrong_input_is_explained() {
     both(|db| async move {
         let (cx, team) = Team::new(db).await;

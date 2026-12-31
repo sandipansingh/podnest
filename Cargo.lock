@@ -3251,6 +3251,7 @@ dependencies = [
  "podnest-db",
  "podnest-integrations",
  "rcgen",
+ "rustls",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -3262,6 +3263,7 @@ dependencies = [
  "tracing",
  "url",
  "utoipa",
+ "x509-parser",
 ]
 
 [[package]]

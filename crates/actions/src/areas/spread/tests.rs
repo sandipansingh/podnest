@@ -11,7 +11,7 @@ use crate::{
         moves::MoveService,
         projects::CreateProject,
         servers::{OFFLINE, WAITING},
-        services::CreateService,
+        services::{AppSettings, CreateService},
         teams::limits::{Amounts, CreateLimit},
         volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
@@ -253,6 +253,21 @@ async fn an_app_with_copies_gets_no_volume() {
         assert!(back.contains("runs on several servers"), "{back}");
         done(shop.to(&[]).await);
         done(run(&shop.cx, owner, restore()).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn each_copy_counts_in_the_limits() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let one = AppSettings::default().memory_mb as i64;
+        // Room for the app itself and one copy.
+        shop.limit(2 * one).await;
+        done(shop.to(&["srv_b"]).await);
+        assert!(shop.refused(&["srv_b", "srv_c"]).await.contains("MB of memory"));
+        assert_eq!(shop.copies().await, ["srv_b"]);
+        done(shop.to(&[]).await);
     })
     .await;
 }

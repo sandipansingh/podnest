@@ -3,6 +3,8 @@
 //! Text that a person typed only gets into the config as a value, with its braces escaped, so it
 //! can never become a setting or read one.
 
+pub(crate) mod certificates;
+
 use podnest_actions::areas::site_rules::{MAINTENANCE, Rules, SERVER_ERRORS};
 use serde_json::{Value, json};
 

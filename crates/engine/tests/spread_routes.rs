@@ -15,7 +15,7 @@ use std::{
 
 use podnest_actions::{
     areas::{
-        site_rules::Rules,
+        site_rules::{Rules, certificates::facts},
         spread::{Key, NAME, Spread, keys},
     },
     testing::Team,
@@ -27,7 +27,7 @@ use podnest_db::{
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use podnest_engine::{
-    routes::{Caddy, Site, SiteTarget, Tls},
+    routes::{Caddy, Certificate, Site, SiteTarget, Tls},
     spread::{Shared, Shares, Way, WayIn, address_of},
 };
 use reqwest::{Client, RequestBuilder};
@@ -263,6 +263,11 @@ impl World {
     }
 
     async fn apply_with(&self, number: usize, rules: Rules) {
+        assert!(self.apply_all(number, rules, Vec::new()).await.is_empty());
+    }
+
+    /// Returns the certificates that were left out.
+    async fn apply_all(&self, number: usize, rules: Rules, own: Vec<Certificate>) -> Vec<String> {
         let socket = self.dir.path().join(number.to_string()).join("run/admin.sock");
         let caddy = Caddy::new(socket).with_container(self.caddy(number));
         let site = |host: &str, container: &str, rules, log: &str| Site {
@@ -309,9 +314,13 @@ impl World {
                 site(HOST, DEPLOY, rules, "svc_1"),
                 site(OTHER_HOST, OTHER, Rules::default(), "svc_9"),
             ],
-            _ => Vec::new(),
+            _ => own
+                .iter()
+                .map(|_| site("good.test", OTHER, Rules::default(), "svc_9"))
+                .take(1)
+                .collect(),
         };
-        caddy.apply_shared(&sites, &Tls::Internal, &shares).await.unwrap();
+        caddy.with_shares(shares).apply_with(&sites, &Tls::Internal, own).await.unwrap()
     }
 
     fn address(&self, number: usize, port: &str) -> SocketAddr {
@@ -617,6 +626,43 @@ async fn an_error_never_looks_like_an_answer() {
         }
         docker(&["start", &world.app(0), &world.app(1), &world.app(2)]);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn certificates_that_people_brought_and_copies_do_not_disturb_each_other() {
+    let world = World::new().await;
+    let made = |names: &[&str]| {
+        let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+        rcgen::generate_simple_self_signed(names).unwrap()
+    };
+    let own = |id: &str, made: &rcgen::CertifiedKey<rcgen::KeyPair>, chain: String| Certificate {
+        id: id.into(),
+        facts: facts(&made.cert.pem()).unwrap(),
+        key: made.signing_key.serialize_pem().into(),
+        chain,
+    };
+    let (good, taken) = (made(&["good.test"]), made(&["good.test", NAME]));
+    let all = vec![
+        own("crt_taken", &taken, taken.cert.pem()),
+        own("crt_empty", &good, String::new()),
+        own("crt_good", &good, good.cert.pem()),
+    ];
+    let left_out = world.apply_all(1, Rules::default(), all).await;
+    assert_eq!(left_out, ["crt_taken", "crt_empty"]);
+    let client = Client::builder()
+        .no_proxy()
+        .resolve("good.test", world.address(1, "443/tcp"))
+        .danger_accept_invalid_certs(true)
+        .tls_info(true)
+        .build()
+        .unwrap();
+    let port = world.address(1, "443/tcp").port();
+    let answer = client.get(format!("https://good.test:{port}")).send().await.unwrap();
+    let seen = answer.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+    assert_eq!(seen.peer_certificate().unwrap(), &good.cert.der()[..]);
+    // Longer than the checks need to notice a wrong certificate.
+    sleep(Duration::from_secs(5)).await;
+    world.until_shared(&["0", "1", "2"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
