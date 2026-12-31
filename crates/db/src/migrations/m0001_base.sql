@@ -124,6 +124,41 @@ CREATE TABLE scim_tokens (
 );
 CREATE INDEX scim_tokens_team_id ON scim_tokens (team_id);
 
+CREATE TABLE scim_users (
+    id TEXT NOT NULL PRIMARY KEY,
+    team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- Written in lower case, so both databases compare it the same way.
+    user_name TEXT NOT NULL CHECK (user_name = LOWER(user_name)),
+    email TEXT NOT NULL,
+    external_id TEXT,
+    display_name TEXT,
+    given_name TEXT,
+    family_name TEXT,
+    created_account BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (team_id, user_id),
+    UNIQUE (team_id, user_name)
+);
+CREATE INDEX scim_users_user_id ON scim_users (user_id);
+
+CREATE TABLE scim_groups (
+    id TEXT NOT NULL PRIMARY KEY,
+    team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    external_id TEXT,
+    role_id TEXT REFERENCES roles (id) ON DELETE SET NULL,
+    UNIQUE (team_id, name)
+);
+CREATE INDEX scim_groups_role_id ON scim_groups (role_id);
+
+CREATE TABLE scim_group_members (
+    id TEXT NOT NULL PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES scim_groups (id) ON DELETE CASCADE,
+    scim_user_id TEXT NOT NULL REFERENCES scim_users (id) ON DELETE CASCADE,
+    UNIQUE (group_id, scim_user_id)
+);
+CREATE INDEX scim_group_members_scim_user_id ON scim_group_members (scim_user_id);
+
 CREATE TABLE api_keys (
     id TEXT NOT NULL PRIMARY KEY,
     team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
@@ -133,7 +168,8 @@ CREATE TABLE api_keys (
     permissions TEXT NOT NULL,
     project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
     expires_at BIGINT,
-    last_used_at BIGINT
+    last_used_at BIGINT,
+    for_ai BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX api_keys_team_id ON api_keys (team_id);
 CREATE INDEX api_keys_user_id ON api_keys (user_id);
@@ -388,6 +424,7 @@ CREATE TABLE deploys (
     image TEXT,
     url_id TEXT NOT NULL UNIQUE,
     env_sealed TEXT,
+    settings TEXT NOT NULL DEFAULT '{}',
     trigger TEXT NOT NULL,
     actor_id TEXT,
     tries BIGINT NOT NULL DEFAULT 0,
@@ -495,9 +532,22 @@ CREATE TABLE undo_steps (
 );
 CREATE INDEX undo_steps_undone_by_event_id ON undo_steps (undone_by_event_id);
 
+-- What a plan changes and where that is, as it was when the plan was made. `project_id` and
+-- `environment_id` also say who may see it. None of the IDs is a link, because a plan stays after
+-- its item is gone, and may be about one that does not exist yet.
 CREATE TABLE plans (
     id TEXT NOT NULL PRIMARY KEY,
     team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    project_id TEXT,
+    project_name TEXT,
+    environment_id TEXT,
+    environment_name TEXT,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
+    scope_name TEXT,
+    hidden_value BOOLEAN NOT NULL DEFAULT FALSE,
+    undo_of TEXT,
     actor_type TEXT NOT NULL,
     actor_id TEXT NOT NULL,
     action TEXT NOT NULL,

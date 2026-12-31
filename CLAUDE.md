@@ -8,19 +8,17 @@ feature is free. The server is Rust, the dashboard is React.
 1. [docs/areas.md](docs/areas.md): which folders your thread owns.
 2. [docs/design.md](docs/design.md): how it works, and the rules behind it.
 3. [docs/roadmap.md](docs/roadmap.md): what is in the beta, and the dates.
+4. [docs/status.md](docs/status.md): what is done, in review and left, and what to do next.
 
 They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 [docs/api.md](docs/api.md) are the shared base.
 
 ## Commands
 
-`make dev` and `make api` say "not built yet" until the later tasks of the
-[foundation plan](docs/plans/foundation.md) are merged.
-
 | Command | Does |
 |---|---|
 | `make setup` | Installs what the other commands need |
-| `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine |
+| `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine, at http://localhost:5173 |
 | `make check` | Format, lint and all tests on SQLite and PostgreSQL. Run it before every pull request |
 | `make quick` | Only format and shared-folder checks, in seconds |
 | `make format` | Formats all code. `cargo fmt` misses the areas' files |

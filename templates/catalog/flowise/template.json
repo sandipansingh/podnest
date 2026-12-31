@@ -63,5 +63,9 @@
   "also": {
     "collection": "coolify",
     "path": "templates/compose/flowise.yaml"
-  }
+  },
+  "test": {
+    "timeoutSeconds": 450
+  },
+  "fixed": true
 }

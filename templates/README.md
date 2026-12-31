@@ -11,7 +11,9 @@ About 950 services, converted from two open collections into files that plain Do
 | `converter/` | The converter and the start test | People |
 
 A template is **not** ready to list just because it is in `catalog/`. List it only when
-`checks/<slug>.json` says `"ok": true` for the same version.
+`checks/<slug>.json` says `"ok": true` for the same version. Do not show the others
+in the beta's list: that covers the ones that fail, the ones not tested yet, and the ones that need
+control over the server, which `check` never starts.
 
 ## Commands
 
@@ -30,20 +32,14 @@ npm run check -- n8n ghost
 npm run check -- --letters a-c --prune-images
 ```
 
-A test machine without IPv6 fails apps that listen on `::`. Give such a template the setting that
-makes it listen on `0.0.0.0` in its fix.
-
 `check` starts the template, asks each web port for a page, looks again 15 seconds later, and then
 removes the containers and their data. It does not run a template that asks for power over the
 server (see `needs`). `--timeout` changes the 300 seconds it waits. `--prune-images` deletes unused
 images after each template, **all of them on this machine**, to save disk.
 
-## For template testers
+## Testing and fixing
 
-1. Run `check` for your letters and commit the files in `checks/`.
-2. For each failure, write `fixes/<slug>.json`, then run `convert` and `check` again.
-3. Each template has its own files, so two testers never edit the same one. Commit your own
-   `catalog/<slug>/` folders only, and leave `report.json` to the thread that owns the converter.
+[TESTING.md](TESTING.md) says how to test a template and record the result.
 
 A fix can hold any of these:
 
@@ -62,6 +58,9 @@ A fix can hold any of these:
 `compose` is merged into the file: objects merge, `null` removes, anything else replaces. `use` picks
 the other collection's version. Change what is wrong in the converter instead, with a test, when many
 templates fail the same way.
+
+The converter replaces `minio/minio`, which is gone from Docker Hub, with the community fork
+`pgsty/minio`.
 
 ## The format
 

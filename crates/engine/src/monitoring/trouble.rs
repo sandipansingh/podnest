@@ -1,0 +1,136 @@
+//! What a team was already told, so that it hears about each trouble once.
+
+use podnest_actions::areas::notifications;
+use podnest_core::{Result, new_id};
+use podnest_db::{
+    entities::{alerts, servers, teams},
+    kinds::AlertState,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
+};
+use podnest_integrations::notifications::{Level, Notice};
+
+use super::Watch;
+
+pub enum Subject {
+    Service(String),
+    Server(String),
+}
+
+impl Subject {
+    fn is(&self, alert: &alerts::Model) -> bool {
+        match self {
+            Self::Service(id) => alert.service_id.as_ref() == Some(id),
+            Self::Server(id) => alert.server_id.as_ref() == Some(id),
+        }
+    }
+}
+
+/// The open alerts of one rule.
+pub struct Known {
+    rule: &'static str,
+    open: Vec<alerts::Model>,
+}
+
+impl Known {
+    pub async fn load(watch: &Watch<'_>, rule: &'static str) -> Result<Self> {
+        let open = alerts::Entity::find()
+            .filter(alerts::Column::Rule.eq(rule))
+            .filter(alerts::Column::State.eq(AlertState::Open))
+            .all(watch.db.read())
+            .await?;
+        Ok(Self { rule, open })
+    }
+
+    fn has(&self, subject: &Subject) -> bool {
+        self.open.iter().any(|alert| subject.is(alert))
+    }
+
+    /// Opens an alert and tells the team, unless it knows already.
+    pub async fn open(
+        &self,
+        watch: &Watch<'_>,
+        team_id: &str,
+        subject: Subject,
+        notice: Notice,
+    ) -> Result<()> {
+        if self.has(&subject) {
+            return Ok(());
+        }
+        let (service_id, server_id) = match subject {
+            Subject::Service(id) => (Some(id), None),
+            Subject::Server(id) => (None, Some(id)),
+        };
+        let tx = watch.db.begin_write().await?;
+        alerts::Entity::insert(alerts::ActiveModel {
+            id: Set(new_id("alr")),
+            team_id: Set(team_id.to_owned()),
+            service_id: Set(service_id),
+            server_id: Set(server_id),
+            rule: Set(self.rule.to_owned()),
+            state: Set(AlertState::Open),
+            opened_at: Set(watch.clock.now_ms()),
+            closed_at: Set(None),
+        })
+        .exec_without_returning(&*tx)
+        .await?;
+        notifications::send(&tx, watch.clock, team_id, &notice).await?;
+        tx.commit().await
+    }
+
+    /// Closes the alert if there is one, and tells the team that it is over.
+    pub async fn close(&self, watch: &Watch<'_>, subject: &Subject, notice: Notice) -> Result<()> {
+        for alert in self.open.iter().filter(|alert| subject.is(alert)) {
+            close(watch, alert, Some(&notice)).await?;
+        }
+        Ok(())
+    }
+
+    /// Closes alerts about things that nobody looks at any more. The team is not told.
+    pub async fn forget(
+        &self,
+        watch: &Watch<'_>,
+        over: impl Fn(&alerts::Model) -> bool,
+    ) -> Result<()> {
+        for alert in self.open.iter().filter(|alert| over(alert)) {
+            close(watch, alert, None).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn close(watch: &Watch<'_>, alert: &alerts::Model, notice: Option<&Notice>) -> Result<()> {
+    let tx = watch.db.begin_write().await?;
+    let mut row = alert.clone().into_active_model();
+    row.state = Set(AlertState::Closed);
+    row.closed_at = Set(Some(watch.clock.now_ms()));
+    row.update(&*tx).await?;
+    if let Some(notice) = notice {
+        notifications::send(&tx, watch.clock, &alert.team_id, notice).await?;
+    }
+    tx.commit().await
+}
+
+pub fn notice(watch: &Watch<'_>, event: &str, level: Level, title: String, text: String) -> Notice {
+    Notice {
+        event: event.to_owned(),
+        level,
+        title,
+        text,
+        facts: Vec::new(),
+        url: None,
+        at_ms: watch.clock.now_ms(),
+    }
+}
+
+/// Who hears about a server: its team. A server for everybody belongs to the first team, which
+/// looks after the install. `None` before the setup.
+pub async fn team_of(watch: &Watch<'_>, server: &servers::Model) -> Result<Option<String>> {
+    if server.team_id.is_some() {
+        return Ok(server.team_id.clone());
+    }
+    let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(watch.db.read()).await?;
+    Ok(first.map(|team| team.id))
+}

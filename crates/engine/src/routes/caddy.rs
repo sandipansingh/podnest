@@ -1,30 +1,57 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    Docker,
-    models::{EndpointSettings, NetworkConnectRequest},
+    API_DEFAULT_VERSION, Docker,
+    models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
-use tokio::{net::UnixStream, time::timeout};
+use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
-use super::{Site, Tls, config::config};
-use crate::network::network_name;
+use super::{
+    Site, Tls,
+    config::{self, Places, WEB, config},
+    targets,
+};
+use crate::{network::network_name, site_rules::asks_for_address};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
 pub struct Caddy {
     socket: PathBuf,
     container: String,
+    /// Held while the sites change, so that two changes at once do not mix.
+    changing: Arc<Mutex<()>>,
+    /// Empty means the Docker of this server.
+    docker: Option<PathBuf>,
+    /// What it answers to the check whether a name leads here.
+    here: String,
+    /// Where the login gate asks. Empty means `web` itself.
+    web: Option<String>,
 }
+
+/// In seconds.
+const DOCKER_TIMEOUT: u64 = 60;
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, container: "podnest-caddy".into() }
+        Self {
+            socket,
+            container: "podnest-caddy".into(),
+            changing: Arc::default(),
+            docker: None,
+            here: String::new(),
+            web: None,
+        }
     }
 
     /// For a Caddy whose container has another name.
@@ -32,12 +59,55 @@ impl Caddy {
         Self { container: name.into(), ..self }
     }
 
-    /// Makes these the only sites. If it fails, the sites from before stay as they were.
-    pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        self.load(&config(sites, tls)?).await
+    pub(crate) fn with_here(self, here: impl Into<String>) -> Self {
+        Self { here: here.into(), ..self }
     }
 
-    /// Replaces Caddy's whole config. Use `apply`; this is public for its tests.
+    pub(crate) fn here(&self) -> &str {
+        &self.here
+    }
+
+    pub(crate) fn container(&self) -> &str {
+        &self.container
+    }
+
+    /// For a Caddy that runs in another Docker, such as the one of a second server.
+    pub fn with_docker(self, socket: PathBuf) -> Self {
+        Self { docker: Some(socket), ..self }
+    }
+
+    /// For a Caddy that cannot reach `web` by its name. `dial` is what Caddy connects to.
+    pub fn with_web(self, dial: String) -> Self {
+        Self { web: Some(dial), ..self }
+    }
+
+    /// Makes these the only sites. If it fails, the sites from before stay as they were.
+    ///
+    /// Sending a site to another container touches no connection. Any other change, such as a new
+    /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
+    /// the same millisecond.
+    pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
+        let docker = self.docker()?;
+        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
+        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let places =
+            Places { web: self.web.as_deref().unwrap_or(WEB), here: &self.here, unknown: &unknown };
+        let config = config(sites, tls, &places)?;
+        let targets = config::targets(sites);
+        let _changing = self.changing.lock().await;
+        // The new config needs its files. The ones in use change last, when nothing can fail.
+        targets::add(&docker, &self.container, &targets).await?;
+        self.load(&config).await?;
+        targets::replace(&docker, &self.container, &targets).await
+    }
+
+    /// The names it has a certificate for.
+    pub async fn certificates(&self) -> Result<HashSet<String>> {
+        targets::certificates(&self.docker()?, &self.container).await
+    }
+
+    /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its
+    /// tests.
     #[doc(hidden)]
     pub async fn load(&self, config: &Value) -> Result<()> {
         let sent = timeout(Duration::from_secs(60), self.post_load(config.to_string())).await;
@@ -66,7 +136,7 @@ impl Caddy {
 
     /// Lets Caddy reach the apps of an environment. Doing it again changes nothing.
     pub async fn join(&self, environment_id: &str) -> Result<()> {
-        let docker = Docker::connect_with_local_defaults().internal()?;
+        let docker = self.docker()?;
         let network = network_name(environment_id);
         let request = NetworkConnectRequest {
             container: self.container.clone(),
@@ -89,13 +159,66 @@ impl Caddy {
         })
     }
 
+    /// Takes Caddy out of an environment that is gone, and removes its network. `false` if other
+    /// containers still run in it. Doing it again changes nothing.
+    pub async fn leave(&self, environment_id: &str) -> Result<bool> {
+        let docker = self.docker()?;
+        let network = network_name(environment_id);
+        let status = |error: &bollard::errors::Error| match error {
+            bollard::errors::Error::DockerResponseServerError { status_code, .. } => *status_code,
+            _ => 0,
+        };
+        let request =
+            NetworkDisconnectRequest { container: self.container.clone(), force: Some(true) };
+        // Being in no such network is what this is for, so only removing it has to work.
+        docker.disconnect_network(&network, request).await.ok();
+        match docker.remove_network(&network).await {
+            Ok(()) => Ok(true),
+            Err(error) if status(&error) == 404 => Ok(true),
+            Err(error) if status(&error) == 403 => Ok(false),
+            Err(error) => {
+                Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
+            }
+        }
+    }
+
+    pub(crate) fn docker(&self) -> Result<Docker> {
+        let Some(socket) = &self.docker else {
+            return Docker::connect_with_local_defaults().internal();
+        };
+        socket
+            .to_str()
+            .context("its path is not text")
+            .and_then(|path| {
+                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+            })
+            .with_context(|| format!("Docker at {}", socket.display()))
+            .internal()
+    }
+
     async fn is_in(&self, docker: &Docker, network: &str) -> Result<bool> {
+        Ok(self.networks(docker).await?.contains_key(network))
+    }
+
+    /// The gateway of the network that its published ports lead through.
+    async fn gateways(&self, docker: &Docker) -> Result<Vec<String>> {
+        let networks = self.networks(docker).await?;
+        let first = networks.values().map(|network| network.gw_priority.unwrap_or(0)).max();
+        let used = networks.into_values().filter(|net| Some(net.gw_priority.unwrap_or(0)) == first);
+        let mut gateways: Vec<_> =
+            used.filter_map(|net| net.gateway).filter(|gateway| !gateway.is_empty()).collect();
+        // Always in the same order, so that the config stays the same.
+        gateways.sort();
+        Ok(gateways)
+    }
+
+    async fn networks(&self, docker: &Docker) -> Result<HashMap<String, EndpointSettings>> {
         let caddy = docker
             .inspect_container(&self.container, None)
             .await
             .with_context(|| format!("looking at the container {}", self.container))
             .internal()?;
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
-        Ok(networks.is_some_and(|networks| networks.contains_key(network)))
+        Ok(networks.unwrap_or_default())
     }
 }

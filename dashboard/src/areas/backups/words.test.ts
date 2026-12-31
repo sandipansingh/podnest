@@ -1,0 +1,152 @@
+import { expect, test } from 'vitest'
+import type { Backup, Service } from '../../api/schema'
+import {
+  backupStatus,
+  canBeChecked,
+  checkStatus,
+  checkWarning,
+  hasOpenWork,
+  keepText,
+  restoreProblem,
+  restoreStatus,
+  restoreWarning,
+  sizeText,
+} from './words'
+
+const at = Date.UTC(2026, 11, 31, 3, 0)
+const place = { locale: 'en-GB', timeZone: 'UTC' }
+const backup: Backup = {
+  id: 'bkp_1',
+  created_at: at,
+  service_id: 'svc_1',
+  store_id: 'sto_1',
+  state: 'done',
+  reason: 'schedule',
+}
+const service = { id: 'svc_1', name: 'shop-db', kind: 'database' } as Service
+
+test('sizes are short', () => {
+  expect(sizeText(0)).toBe('0 B')
+  expect(sizeText(999)).toBe('999 B')
+  expect(sizeText(1_500_000)).toBe('1.5 MB')
+  expect(sizeText(12_345_678_901)).toBe('12 GB')
+})
+
+test('limits read as a sentence', () => {
+  expect(keepText({})).toBe('Keeps every backup')
+  expect(keepText({ keep_count: 1 })).toBe('Keeps the newest backup')
+  expect(keepText({ keep_count: 7 })).toBe('Keeps the newest 7')
+  expect(keepText({ keep_days: 30 })).toBe('Keeps 30 days')
+  expect(keepText({ keep_count: 7, keep_days: 1 })).toBe('Keeps the newest 7, for up to 1 day')
+})
+
+test('a failed backup says why', () => {
+  expect(backupStatus({ ...backup, state: 'failed', error: 'The disk is full.' })).toEqual({
+    word: 'Failed',
+    look: 'failed',
+    detail: 'The disk is full.',
+  })
+  expect(backupStatus(backup)).toEqual({ word: 'Done', look: 'live' })
+})
+
+test('the result of the automatic check is never better than it is', () => {
+  const task = (state: 'waiting' | 'running' | 'done' | 'failed' | 'canceled', error?: string) => ({
+    state,
+    error,
+  })
+  const good = { ...backup, verified_at: at }
+  const bad = { ...good, verify_result: 'A table is missing.' }
+  expect(checkStatus(backup)?.word).toBe('Not checked yet')
+  expect(checkStatus(good)?.word).toBe('Check passed')
+  expect(checkStatus(bad)).toEqual({
+    word: 'Check failed',
+    look: 'failed',
+    detail: 'A table is missing.',
+  })
+  expect(checkStatus({ ...good, check: task('running') })?.word).toBe('Checking')
+  expect(checkStatus({ ...good, check: task('failed', 'No space.') })).toEqual({
+    word: 'Could not be checked',
+    look: 'failed',
+    detail: 'No space.',
+  })
+  expect(checkStatus({ ...backup, state: 'running' })).toBeUndefined()
+  expect(checkStatus({ ...backup, state: 'failed' })).toBeUndefined()
+})
+
+test('only a finished backup with its database can be checked, once at a time', () => {
+  expect(canBeChecked(backup, service)).toBe(true)
+  expect(canBeChecked({ ...backup, verified_at: at, verify_result: 'Bad.' }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'failed' } }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'waiting' } }, service)).toBe(false)
+  expect(canBeChecked({ ...backup, state: 'running' }, service)).toBe(false)
+  expect(canBeChecked(backup, undefined)).toBe(false)
+})
+
+test('only a backup that failed its check gets a warning', () => {
+  expect(checkWarning({ ...backup, verified_at: at, verify_result: 'Bad.' })).toContain(
+    'Do not rely on this backup',
+  )
+  expect(checkWarning({ ...backup, verified_at: at })).toBeUndefined()
+  expect(
+    checkWarning({ ...backup, check: { state: 'failed', error: 'No space.' } }),
+  ).toBeUndefined()
+})
+
+test('a restore shows until it is known how it ended', () => {
+  expect(restoreStatus(backup)).toBeUndefined()
+  expect(restoreStatus({ ...backup, restore: { state: 'waiting' } })?.word).toBe('Restoring')
+  expect(restoreStatus({ ...backup, restore: { state: 'done' } })?.word).toBe('Restored')
+  expect(restoreStatus({ ...backup, restore: { state: 'failed', error: 'Stopped.' } })).toEqual({
+    word: 'Restore failed',
+    look: 'failed',
+    detail: 'Stopped.',
+  })
+})
+
+test('the list is asked again only while something is going on', () => {
+  expect(hasOpenWork([backup])).toBe(false)
+  expect(hasOpenWork([backup, { ...backup, state: 'queued' }])).toBe(true)
+  expect(hasOpenWork([{ ...backup, check: { state: 'running' } }])).toBe(true)
+  expect(hasOpenWork([{ ...backup, restore: { state: 'waiting' } }])).toBe(true)
+  expect(hasOpenWork([{ ...backup, restore: { state: 'failed' } }])).toBe(false)
+})
+
+test('only a finished backup of something that is still there can be restored', () => {
+  expect(restoreProblem(backup, service)).toBeUndefined()
+  expect(restoreProblem({ ...backup, state: 'running' }, service)).toBeDefined()
+  expect(restoreProblem({ ...backup, state: 'failed' }, service)).toBeDefined()
+  expect(restoreProblem({ ...backup, restore: { state: 'running' } }, service)).toBeDefined()
+  expect(restoreProblem(backup, undefined)).toBeDefined()
+  expect(restoreProblem({ ...backup, service_id: null }, undefined)).toBeDefined()
+  expect(restoreProblem({ ...backup, restore: { state: 'failed' } }, service)).toBeUndefined()
+})
+
+test('the question before a restore names the database, the time and what is lost', () => {
+  const now = at + 5 * 60 * 60 * 1000
+  const warning = restoreWarning({ ...backup, verified_at: at }, service, now, true, place)
+  expect(warning.title).toBe('Restore the database shop-db?')
+  expect(warning.lines).toEqual([
+    'All data in shop-db is replaced with the backup from 31 December 2026 at 03:00 UTC, 5 hours ago.',
+    'Everything that was added or changed since then is no longer in shop-db.',
+    'The data of now is saved first, as a backup that is kept for 7 days.',
+  ])
+  const without = restoreWarning(backup, service, now, false, place).lines
+  expect(without).toContain('Everything that was added or changed since then is lost for good.')
+  expect(without.join()).not.toContain('saved first')
+})
+
+test('the question warns about a backup that is not known to work', () => {
+  const lines = (changes: Partial<Backup>) =>
+    restoreWarning({ ...backup, ...changes }, service, at, true, place).lines
+  expect(lines({})).toContain('This backup was not checked yet, so it may not work.')
+  expect(lines({ verified_at: at, verify_result: 'A table is missing.' })).toContain(
+    'The automatic check of this backup failed: A table is missing.',
+  )
+})
+
+test('an app loses its files, not a database', () => {
+  const app = { ...service, name: 'blog', kind: 'app' } as Service
+  const warning = restoreWarning(backup, app, at, true, place)
+  expect(warning.title).toBe('Restore the files of blog?')
+  expect(warning.lines[0]).toMatch(/^All saved files of blog are replaced with the backup from/)
+})

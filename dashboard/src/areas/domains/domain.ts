@@ -1,0 +1,82 @@
+import type { components } from '../../api/schema'
+
+export type Domain = components['schemas']['Domain']
+export type EditDomain = components['schemas']['EditDomain']
+
+/** Where a new domain is on its way to being live. */
+export type Step = 'dns' | 'certificate' | 'done' | 'failed' | 'unknown'
+export type State = { word: string; step: Step; look: string }
+
+const waiting = 'bg-building-bg text-building'
+
+const states: Record<string, State> = {
+  waiting_for_dns: { word: 'Waiting for DNS', step: 'dns', look: waiting },
+  waiting_for_certificate: {
+    word: 'Getting a certificate',
+    step: 'certificate',
+    look: waiting,
+  },
+  live: { word: 'Live', step: 'done', look: 'bg-live-bg text-live' },
+  failed: { word: 'Failed', step: 'failed', look: 'bg-failed-bg text-failed' },
+}
+
+export const stateOf = (status: string): State =>
+  (Object.hasOwn(states, status) ? states[status] : undefined) ?? {
+    word: status.replaceAll('_', ' '),
+    step: 'unknown',
+    look: 'bg-asleep-bg text-asleep',
+  }
+
+export type DnsRecord = { type: string; name: string; value: string }
+
+/** The server writes a record as `A shop.com 203.0.113.7`. */
+export function readRecord(text: string | null | undefined): DnsRecord | undefined {
+  const [type, name, value, ...rest] = (text ?? '').trim().split(/\s+/)
+  if (!type || !name || !value || rest.length > 0) return undefined
+  return /^(A|AAAA|CNAME|TXT)$/.test(type) ? { type, name, value } : undefined
+}
+
+type Headers = Record<string, string>
+type ReadHeaders =
+  { headers: Headers; problem?: undefined } | { headers?: undefined; problem: string }
+
+export const writeHeaders = (headers: unknown): string =>
+  Object.entries((headers ?? {}) as Headers)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join('\n')
+
+/** One `Name: value` on each line. */
+export function readHeaders(text: string): ReadHeaders {
+  const headers: Headers = {}
+  const seen = new Set<string>()
+  for (const [index, line] of text.split('\n').entries()) {
+    if (line.trim() === '') continue
+    const at = line.indexOf(':')
+    const name = line.slice(0, at).trim()
+    const value = line.slice(at + 1).trim()
+    if (at < 1 || value === '' || !/^[\w!#$%&'*+.^`|~-]+$/.test(name)) {
+      return { problem: `Line ${index + 1} must look like this: X-Frame-Options: DENY` }
+    }
+    if (seen.has(name.toLowerCase())) {
+      return { problem: `Line ${index + 1} sets ${name} a second time.` }
+    }
+    seen.add(name.toLowerCase())
+    headers[name] = value
+  }
+  return { headers }
+}
+
+export type Wanted = { path: string; port: string; redirect_to: string; headers: Headers }
+
+/** Only what is different from now. `null` empties a field. */
+export function changesOf(now: Domain, wanted: Wanted): EditDomain {
+  const changes: EditDomain = {}
+  const path = wanted.path.trim() || '/'
+  const port = wanted.port.trim() === '' ? null : Number(wanted.port)
+  const redirect = wanted.redirect_to || null
+  if (path !== now.path) changes.path = path
+  if (port !== (now.port ?? null)) changes.port = port
+  if (redirect !== (now.redirect_to ?? null)) changes.redirect_to = redirect
+  if (writeHeaders(wanted.headers) !== writeHeaders(now.headers)) changes.headers = wanted.headers
+  return changes
+}

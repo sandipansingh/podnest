@@ -37,7 +37,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::host::Host;
+use crate::{databases::tunnel, host::Host, monitoring::Hosts};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -53,15 +53,19 @@ pub type Look = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
 struct Engine {
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     wake: Notify,
     database: AtomicBool,
     stop: CancellationToken,
 }
 
+/// `host` is the server Podnest runs on, and `servers` finds all of them by ID.
+///
 /// Runs until `stop` is canceled. Fails only if the socket cannot be opened.
 pub async fn run(
     config: &Config,
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     look: Look,
     stop: CancellationToken,
 ) -> Result<()> {
@@ -69,17 +73,20 @@ pub async fn run(
     let listener = listen(socket)
         .await
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
+    let tunnels = tunnel::routes(host.clone(), stop.clone());
     let engine = Arc::new(Engine {
         host,
+        servers,
         wake: Notify::new(),
         database: AtomicBool::new(false),
         stop: stop.clone(),
     });
     let app = Router::new()
         .route("/health", get(health))
-        .route("/containers/{id}/logs", get(logs))
+        .route("/servers/{server}/containers/{id}/logs", get(logs))
         .route("/wake", post(wake))
-        .with_state(engine.clone());
+        .with_state(engine.clone())
+        .merge(tunnels);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {
@@ -114,7 +121,7 @@ async fn listen(socket: &FilePath) -> anyhow::Result<UnixListener> {
 async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
     let mut said = String::new();
     let db = loop {
-        match Db::connect(database_url).await {
+        match open(database_url).await {
             Ok(db) => break db,
             Err(error) => {
                 // The same reason is logged once, not every two seconds.
@@ -141,6 +148,13 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         }
         timeout(LOOK_EVERY, engine.wake.notified()).await.ok();
     }
+}
+
+async fn open(database_url: &str) -> Result<Db> {
+    let db = Db::connect(database_url).await?;
+    // The server's own row. web adds it too, but engine may start first.
+    podnest_actions::seed(&db).await?;
+    Ok(db)
 }
 
 /// Jobs whose worker went away: engine was killed, or the server lost power.
@@ -189,15 +203,24 @@ struct LogQuery {
     since_ms: i64,
     #[serde(default)]
     follow: bool,
+    /// Only this many of the newest lines. The other two then do not count.
+    last: Option<u32>,
 }
 
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
 async fn logs(
     State(engine): State<Arc<Engine>>,
-    Path(id): Path<String>,
+    Path((server, id)): Path<(String, String)>,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    let lines = match engine.host.logs(&id, query.since_ms, query.follow).await {
+    let lines = async {
+        let host = engine.servers.host(&server).await?;
+        match query.last {
+            Some(last) => host.last_logs(&id, last).await,
+            None => host.logs(&id, query.since_ms, query.follow).await,
+        }
+    };
+    let lines = match lines.await {
         Ok(lines) => lines,
         Err(error) => return refusal(&error),
     };

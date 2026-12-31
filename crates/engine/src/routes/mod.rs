@@ -2,10 +2,13 @@
 
 mod caddy;
 mod config;
+mod targets;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
+pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
+use podnest_actions::areas::site_rules::Rules;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -13,9 +16,19 @@ pub struct Site {
     /// A name such as `shop.com`, or `*.apps.example.com` for every name one level below.
     /// An exact name wins over a `*`.
     pub host: String,
+    /// Only this part of the site, such as `/blog` with everything below it. The rest is empty.
+    pub path: Option<String>,
     pub to: SiteTarget,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
+    /// The service whose login gate is in front of this address, whatever the target is. `web`
+    /// decides who gets in, and nobody does while `web` does not answer.
+    pub gate: Option<String>,
+    /// The service whose request log is on, for a site that its visitors see.
+    pub log: Option<String>,
+    /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
+    /// service needs them. Their headers are already in `headers`.
+    pub rules: Rules,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +63,14 @@ pub enum Tls {
     Public { email: Option<String> },
     /// Caddy's own, which browsers do not trust. For tests and private networks.
     Internal,
+    /// None here, because a Cloudflare Tunnel brings the visitors and Cloudflare holds the
+    /// certificates. `from` is the tunnel's address in its network with Caddy. Only what comes
+    /// from there is believed about a visitor, and everybody else is led to HTTPS, which means
+    /// through the tunnel.
+    Tunnel { from: Ipv4Addr },
+    /// Like the one inside, while a Cloudflare Tunnel is switched on but brings no visitors. Apps
+    /// may still believe the address that Cloudflare writes, so a visitor's own is taken out.
+    TunnelAway(Box<Tls>),
     /// Plain HTTP only.
     Off,
 }

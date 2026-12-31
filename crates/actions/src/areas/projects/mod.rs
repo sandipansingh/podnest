@@ -6,6 +6,7 @@ use podnest_db::{
     WriteTx,
     entities::{environments, projects, services, volumes},
     kinds::EnvironmentKind,
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait,
         ActiveValue::Set,
@@ -17,12 +18,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
-
-#[derive(Debug, Serialize)]
-pub struct ProjectRef {
-    pub id: String,
-}
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, areas::teams::limits, register_action};
 
 /// Creates a project with one environment, "production".
 #[derive(Serialize, Deserialize)]
@@ -51,7 +47,7 @@ impl Action for CreateProject {
     const NAME: &'static str = "projects.create";
     const PERMISSION: &'static str = "projects.create";
     const RISK: Risk = Risk::Safe;
-    type Output = ProjectRef;
+    type Output = Ref;
 
     async fn target(&self, _tx: &WriteTx) -> Result<Target> {
         Ok(Target {
@@ -69,7 +65,7 @@ impl Action for CreateProject {
         Ok(Change { after: json!({ "name": name, "slug": slug }), ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(ProjectRef, Undo)> {
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let name = clean_name(&self.name)?;
         projects::Entity::insert(projects::ActiveModel {
             id: Set(self.id.clone()),
@@ -94,7 +90,7 @@ impl Action for CreateProject {
             args: json!({ "id": self.id }),
             expects: describe(tx, &find(tx, &self.id).await?).await?,
         };
-        Ok((ProjectRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -112,7 +108,7 @@ impl Action for RenameProject {
     const NAME: &'static str = "projects.rename";
     const PERMISSION: &'static str = "projects.update";
     const RISK: Risk = Risk::Safe;
-    type Output = ProjectRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         find_active(tx, &self.id).await.map(target)
@@ -127,7 +123,7 @@ impl Action for RenameProject {
         })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(ProjectRef, Undo)> {
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find_active(tx, &self.id).await?;
         let name = clean_name(&self.name)?;
         let undo = Undo::Run {
@@ -138,7 +134,7 @@ impl Action for RenameProject {
         let mut project = project.into_active_model();
         project.name = Set(name);
         project.update(&**tx).await?;
-        Ok((ProjectRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -155,7 +151,8 @@ impl Action for DeleteProject {
     const NAME: &'static str = "projects.delete";
     const PERMISSION: &'static str = "projects.delete";
     const RISK: Risk = Risk::Risky;
-    type Output = ProjectRef;
+    const AI_MAY_BE_ALLOWED: bool = true;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         find_active(tx, &self.id).await.map(target)
@@ -174,18 +171,20 @@ impl Action for DeleteProject {
         Ok(Change { before, after, warnings })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ProjectRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find_active(tx, &self.id).await?;
-        move_children(tx, &self.id, None, Some(cx.clock.now_ms())).await?;
+        // One time for all: whatever has the same one comes back with the project.
+        let now = Some(cx.clock.now_ms());
+        move_children(cx, tx, &self.id, None, now).await?;
         let mut row = project.into_active_model();
-        row.deleted_at = Set(Some(cx.clock.now_ms()));
+        row.deleted_at = Set(now);
         let project = row.update(&**tx).await?;
         let undo = Undo::Run {
             action: RestoreProject::NAME,
             args: json!({ "id": self.id }),
             expects: describe(tx, &project).await?,
         };
-        Ok((ProjectRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -201,8 +200,8 @@ register_action!(RestoreProject);
 impl Action for RestoreProject {
     const NAME: &'static str = "projects.restore";
     const PERMISSION: &'static str = "projects.delete";
-    const RISK: Risk = Risk::Safe;
-    type Output = ProjectRef;
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         find(tx, &self.id).await.map(target)
@@ -219,18 +218,24 @@ impl Action for RestoreProject {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(ProjectRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find(tx, &self.id).await?;
-        move_children(tx, &self.id, project.deleted_at, None).await?;
+        move_children(cx, tx, &self.id, project.deleted_at, None).await?;
         let mut row = project.into_active_model();
         row.deleted_at = Set(None);
         let project = row.update(&**tx).await?;
+        let environments = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(&*self.id))
+            .filter(environments::Column::DeletedAt.is_null());
+        for environment in environments.all(&**tx).await? {
+            limits::hold(tx, &environment.id, None).await?;
+        }
         let undo = Undo::Run {
             action: DeleteProject::NAME,
             args: json!({ "id": self.id }),
             expects: describe(tx, &project).await?,
         };
-        Ok((ProjectRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -240,12 +245,12 @@ async fn find(tx: &WriteTx, id: &str) -> Result<projects::Model> {
 }
 
 /// Like `find`, but not in the bin.
-async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
+pub(crate) async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
     let project = find(tx, id).await?;
     if project.deleted_at.is_some() { Err(Error::not_found("project")) } else { Ok(project) }
 }
 
-fn target(project: projects::Model) -> Target {
+pub(crate) fn target(project: projects::Model) -> Target {
     Target {
         team_id: project.team_id,
         project_id: Some(project.id.clone()),
@@ -257,7 +262,7 @@ fn target(project: projects::Model) -> Target {
 
 /// What a person should know before it is deleted or restored. `services` are the ones in the same
 /// state as the project, so undo notices when some were added or removed since.
-async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
+pub(crate) async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     let services = services::Entity::find()
         .filter(services::Column::EnvironmentId.in_subquery(environment_ids(&project.id)))
         .filter(same_time(services::Column::DeletedAt, project.deleted_at))
@@ -270,7 +275,7 @@ async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     }))
 }
 
-async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
+pub(crate) async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
     let taken: Vec<String> = projects::Entity::find()
         .select_only()
         .column(projects::Column::Slug)
@@ -289,13 +294,14 @@ fn environment_ids(project_id: &str) -> SelectStatement {
         .into_query()
 }
 
-fn same_time(column: impl ColumnTrait, at: Option<i64>) -> Expr {
+pub(crate) fn same_time(column: impl ColumnTrait, at: Option<i64>) -> Expr {
     at.map_or_else(|| column.is_null(), |at| column.eq(at))
 }
 
 /// Everything in a project carries the same time as the project itself. What went into the bin
 /// earlier has another time, so it stays there when the project comes back.
 async fn move_children(
+    cx: &Cx,
     tx: &WriteTx,
     project_id: &str,
     from: Option<i64>,
@@ -306,23 +312,68 @@ async fn move_children(
         .column(services::Column::Id)
         .filter(services::Column::EnvironmentId.in_subquery(environment_ids(project_id)))
         .into_query();
-    volumes::Entity::update_many()
-        .col_expr(volumes::Column::DeletedAt, Expr::value(to))
-        .filter(volumes::Column::ServiceId.in_subquery(services))
-        .filter(same_time(volumes::Column::DeletedAt, from))
-        .exec(&**tx)
-        .await?;
-    services::Entity::update_many()
-        .col_expr(services::Column::DeletedAt, Expr::value(to))
-        .filter(services::Column::EnvironmentId.in_subquery(environment_ids(project_id)))
-        .filter(same_time(services::Column::DeletedAt, from))
-        .exec(&**tx)
-        .await?;
+    move_services(cx, tx, services, from, to).await?;
     environments::Entity::update_many()
         .col_expr(environments::Column::DeletedAt, Expr::value(to))
         .filter(environments::Column::ProjectId.eq(project_id))
         .filter(same_time(environments::Column::DeletedAt, from))
         .exec(&**tx)
         .await?;
+    Ok(())
+}
+
+/// The IDs of all services in these environments.
+pub(crate) fn services_in<'a>(environments: impl IntoIterator<Item = &'a str>) -> SelectStatement {
+    services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .filter(services::Column::EnvironmentId.is_in(environments))
+        .into_query()
+}
+
+/// Moves services and their volumes into or out of the bin.
+pub(crate) async fn move_services(
+    cx: &Cx,
+    tx: &WriteTx,
+    ids: SelectStatement,
+    from: Option<i64>,
+    to: Option<i64>,
+) -> Result<()> {
+    let servers: Vec<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::ServerId)
+        .distinct()
+        .filter(services::Column::Id.in_subquery(ids.clone()))
+        .into_tuple()
+        .all(&**tx)
+        .await?;
+    volumes::Entity::update_many()
+        .col_expr(volumes::Column::DeletedAt, Expr::value(to))
+        .filter(volumes::Column::ServiceId.in_subquery(ids.clone()))
+        .filter(same_time(volumes::Column::DeletedAt, from))
+        .exec(&**tx)
+        .await?;
+    services::Entity::update_many()
+        .col_expr(services::Column::DeletedAt, Expr::value(to))
+        .filter(services::Column::Id.in_subquery(ids))
+        .filter(same_time(services::Column::DeletedAt, from))
+        .exec(&**tx)
+        .await?;
+    for server in servers {
+        repair(cx, tx, server).await?;
+    }
+    Ok(())
+}
+
+/// Lets `engine` start, stop and route what this change needs, now instead of within a minute.
+async fn repair(cx: &Cx, tx: &WriteTx, server_id: String) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": "repair" }),
+        group_key: Some(format!("repair:{server_id}")),
+        server_id,
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
     Ok(())
 }

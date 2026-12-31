@@ -1,0 +1,298 @@
+use podnest_core::Result;
+use podnest_db::{
+    entities::jobs,
+    sea_orm::{EntityTrait, PaginatorTrait},
+    testing::both,
+};
+use serde_json::json;
+
+use super::*;
+use crate::{Actor, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
+
+const SECOND: &str = "srv_second";
+
+async fn install(db: podnest_db::Db) -> (Cx, Team) {
+    let (cx, team) = Team::new(db).await;
+    let tx = cx.db.begin_write().await.unwrap();
+    servers::Entity::insert(servers::ActiveModel {
+        id: Set(SECOND.into()),
+        name: Set("Second".into()),
+        kind: Set(podnest_db::kinds::ServerKind::Ssh),
+        roles: Set(Json(json!(["run"]))),
+        builds_at_once: Set(1),
+        status: Set("online".into()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (cx, team)
+}
+
+#[tokio::test]
+async fn podnests_own_server_is_refused_for_now() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let look = LookAtServer { server_id: LOCAL_SERVER.into(), refresh: false };
+        assert!(refused(run(&cx, &team.owner, look).await).contains("only on other servers"));
+        let step = Step::Guard { on: true };
+        let change = ChangeServerSafety { server_id: LOCAL_SERVER.into(), step };
+        assert!(refused(run(&cx, &team.owner, change).await).contains("only on other servers"));
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 0);
+    })
+    .await;
+}
+
+fn port(protocol: Protocol, port: u16) -> NamedPort {
+    NamedPort { protocol, port }
+}
+
+fn open(port: u16, by: &str, docker: bool) -> OpenPort {
+    OpenPort { port, protocol: Protocol::Tcp, by: by.into(), docker, closed: false }
+}
+
+fn report() -> Report {
+    Report {
+        can_change: true,
+        can_update: true,
+        ssh: Ssh { ports: vec![2222], passwords: Some(true), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+async fn found(cx: &Cx, report: &Report) {
+    let tx = cx.db.begin_write().await.unwrap();
+    save(&tx, SECOND, report).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn change(step: Step) -> ChangeServerSafety {
+    ChangeServerSafety { server_id: SECOND.into(), step }
+}
+
+fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {
+    result.unwrap_err().public_message()
+}
+
+#[tokio::test]
+async fn only_the_first_teams_owner_may_look_or_change() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let other = Team::add(&cx, "other").await;
+        found(&cx, &report()).await;
+        let look = || LookAtServer { server_id: SECOND.into(), refresh: false };
+        for actor in [&team.admin, &team.member, &other.owner] {
+            assert!(run(&cx, actor, look()).await.is_err());
+            assert!(run(&cx, actor, change(Step::Guard { on: true })).await.is_err());
+        }
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 0);
+        run(&cx, &team.owner, look()).await.unwrap();
+        run(&cx, &team.owner, change(Step::Guard { on: true })).await.unwrap();
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_of_another_team_is_also_only_for_the_first_teams_owner() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let other = Team::add(&cx, "other").await;
+        let server = crate::areas::servers::AddServer::new(
+            Some(other.id.clone()),
+            "Theirs",
+            "203.0.113.9",
+            22,
+            "root",
+            None,
+        )
+        .unwrap();
+        let id = server.id().to_owned();
+        run(&cx, &other.owner, server).await.unwrap();
+        let look = || LookAtServer { server_id: id.clone(), refresh: false };
+        assert!(run(&cx, &other.owner, look()).await.is_err());
+        run(&cx, &team.owner, look()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_needs_approval() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let ai = Actor { kind: crate::ActorKind::Mcp, ..team.key.clone() };
+        let outcome = run(&cx, &ai, change(Step::InstallUpdates { docker: false })).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }), "{outcome:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nothing_is_changed_before_a_look() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let result = preview(&cx, &team.owner, change(Step::Guard { on: true })).await;
+        assert!(refused(result).contains("Look at the safety"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn passwords_stay_while_no_key_works() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let off = || change(Step::Passwords { on: false });
+        assert!(refused(run(&cx, &team.owner, off()).await).contains("locked out"));
+
+        let mut better = report();
+        let key = WorkingKey { user: "root".into(), fingerprint: "SHA256:abc".into() };
+        better.ssh.working_keys.push(key);
+        found(&cx, &better).await;
+        let shown = preview(&cx, &team.owner, off()).await.unwrap();
+        assert!(shown.warnings[0].contains("root with SHA256:abc"), "{:?}", shown.warnings);
+        assert!(shown.warnings[1].contains("10 minutes"), "{:?}", shown.warnings);
+        run(&cx, &team.owner, off()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_preview_says_what_the_firewall_closes_and_what_not() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let mut now = report();
+        now.open = vec![
+            open(80, "caddy", true),
+            open(2222, "sshd", false),
+            open(3306, "mysqld", false),
+            open(5432, "shop-db", true),
+            open(9100, "node_exporter", false),
+        ];
+        found(&cx, &now).await;
+        let on = Step::Firewall { on: true, ports: vec![port(Protocol::Tcp, 9100)] };
+        let shown = preview(&cx, &team.owner, change(on)).await.unwrap();
+        assert!(shown.warnings[0].ends_with("outside: 3306/tcp (mysqld)."), "{:?}", shown.warnings);
+        assert!(
+            shown.warnings[1].contains("firewall: 5432/tcp (shop-db)."),
+            "{:?}",
+            shown.warnings
+        );
+
+        now.firewall.other = Some("ufw".into());
+        found(&cx, &now).await;
+        let on = Step::Firewall { on: true, ports: vec![] };
+        assert!(refused(preview(&cx, &team.owner, change(on)).await).contains("ufw"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_ports_are_refused() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        for ports in [vec![port(Protocol::Tcp, 0)], vec![port(Protocol::Udp, 53); 101]] {
+            let on = change(Step::Firewall { on: true, ports });
+            assert_eq!(preview(&cx, &team.owner, on).await.unwrap_err().code(), "invalid");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_is_undone_to_how_the_server_was() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let ports = vec![port(Protocol::Udp, 51820), port(Protocol::Tcp, 9100)];
+        let on = Step::Firewall { on: true, ports: ports.clone() };
+        let done = run(&cx, &team.owner, change(on)).await.unwrap();
+        let Outcome::Done { audit_event_id, .. } = done else { panic!("it waits") };
+
+        // It took itself back, so there is nothing to undo.
+        assert!(undo(&cx, &team.owner, &audit_event_id).await.is_err());
+
+        let mut now = report();
+        now.firewall = Firewall { on: true, ports, other: None };
+        found(&cx, &now).await;
+        undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+        let steps: Vec<_> = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        let steps: Vec<_> = steps.iter().map(|job| &job.payload.0["step"]).collect();
+        assert!(
+            steps.contains(&&json!({ "what": "firewall", "on": false, "ports": [] })),
+            "{steps:?}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn updates_cannot_be_undone_and_docker_is_warned_about() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let all = || change(Step::InstallUpdates { docker: true });
+        let shown = preview(&cx, &team.owner, all()).await.unwrap();
+        assert!(shown.warnings[0].contains("every app is offline"));
+        let done = run(&cx, &team.owner, all()).await.unwrap();
+        let Outcome::Done { audit_event_id, .. } = done else { panic!("it waits") };
+        assert!(refused(undo(&cx, &team.owner, &audit_event_id).await).contains("Older versions"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn images_are_scanned_on_every_server_but_only_for_the_first_teams_owner() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        for server_id in [LOCAL_SERVER, SECOND] {
+            let scan = || ScanImages { server_id: server_id.into() };
+            assert!(run(&cx, &team.member, scan()).await.is_err());
+            run(&cx, &team.owner, scan()).await.unwrap();
+        }
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 2);
+
+        let tx = cx.db.begin_write().await.unwrap();
+        for at in [1, 2] {
+            let report = ImageReport { at, apps: Vec::new() };
+            save_images(&tx, SECOND, &report).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(read_images(cx.db.read(), SECOND).await.unwrap().unwrap().at, 2);
+        assert_eq!(read_images(cx.db.read(), LOCAL_SERVER).await.unwrap(), None);
+        assert_eq!(read(cx.db.read(), SECOND).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_that_waits_comes_first() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let pending = Some(Pending { kind: PendingKind::Firewall, since: 1, until: 2 });
+        found(&cx, &Report { pending, ..report() }).await;
+        for step in [Step::InstallUpdates { docker: false }, Step::Guard { on: true }] {
+            assert!(refused(preview(&cx, &team.owner, change(step)).await).contains("still waits"));
+        }
+        let unblock = Step::Unblock { address: [192, 0, 2, 1].into() };
+        for step in [Step::Keep, Step::TakeBack, unblock] {
+            preview(&cx, &team.owner, change(step)).await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn automatic_updates_leave_docker_out_and_say_so() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let on = change(Step::AutomaticUpdates { on: true });
+        let shown = preview(&cx, &team.owner, on).await.unwrap();
+        assert!(shown.warnings[0].contains("Docker is left out"), "{:?}", shown.warnings);
+    })
+    .await;
+}

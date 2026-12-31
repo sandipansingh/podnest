@@ -1,12 +1,15 @@
-//! The fixed choices of `docs/data-model.md`, kept as snake_case text.
+//! The fixed choices of `docs/data-model.md`, kept as snake_case text in the database and in the API.
 
 use sea_orm::{DeriveActiveEnum, EnumIter};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// Writes an enum whose value in the database is its name in snake_case.
 macro_rules! kind {
     ($(#[$doc:meta])* $name:ident: $($choice:ident)*) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum, Serialize, Deserialize, ToSchema)]
+        #[serde(rename_all = "snake_case")]
         #[sea_orm(rs_type = "String", db_type = "Text", rename_all = "snake_case")]
         pub enum $name {
             $($choice,)*
@@ -33,7 +36,12 @@ kind!(
     DeployState: Queued Building Starting Checking Ready Failed Canceled
 );
 kind!(DeployTrigger: Push Manual Rollback Api Schedule);
+kind!(
+    /// Why a scheduled job ran. `Missed` is a run that is made up for later.
+    CronReason: Schedule Missed Manual
+);
+kind!(CronState: Waiting Running Done Failed Skipped);
 kind!(AlertState: Open Closed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

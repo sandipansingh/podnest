@@ -8,30 +8,37 @@ use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, red
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::Settings;
+use crate::{
+    Settings,
+    network::{Reach, Unreachable},
+};
 
 /// Sends requests for one provider. Every error names the provider, and none holds a setting.
+///
+/// It connects only where the owner of the settings may, see `network`. For that, send each request
+/// with a method of this type and not with `RequestBuilder::send`.
 pub(crate) struct Http {
     provider: &'static str,
     client: Client,
     settings: Vec<Secret>,
+    reach: Reach,
 }
 
 impl Http {
     pub(crate) fn new(provider: &'static str, settings: &Settings) -> Result<Self> {
+        let reach = settings.reach;
         let client = Client::builder()
             .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             // For the whole answer. A large upload sets its own with `RequestBuilder::timeout`.
             .timeout(Duration::from_secs(30))
-            // Following one could hand a token to somebody else.
-            .redirect(Policy::none())
-            .build()
-            .map_err(|error| Error::Internal(error.into()))?;
+            // Following one could hand a token to somebody else, or lead into this network.
+            .redirect(Policy::none());
+        let client = reach.guard(client).build().map_err(|error| Error::Internal(error.into()))?;
         let mut settings: Vec<_> = settings.values().cloned().collect();
         // The longest first, in case one is a part of another.
         settings.sort_by_key(|value| std::cmp::Reverse(value.expose().len()));
-        Ok(Self { provider, client, settings })
+        Ok(Self { provider, client, settings, reach })
     }
 
     pub(crate) fn get(&self, url: impl IntoUrl) -> RequestBuilder {
@@ -52,8 +59,18 @@ impl Http {
         self.execute(request).await
     }
 
+    /// Any answer is fine, also one that is an error.
+    pub(crate) async fn ask(&self, request: reqwest::Request) -> Result<Response> {
+        if let Err(error) = self.reach.check_url(request.url())
+            && let Some(refusal) = error.refusal(self.provider)
+        {
+            return Err(refusal);
+        }
+        self.client.execute(request).await.map_err(|error| self.failed(error))
+    }
+
     pub(crate) async fn execute(&self, request: reqwest::Request) -> Result<Response> {
-        let answer = self.client.execute(request).await.map_err(|error| self.failed(error))?;
+        let answer = self.ask(request).await?;
         let status = answer.status();
         if status.is_success() {
             return Ok(answer);
@@ -71,10 +88,10 @@ impl Http {
             _ if status.is_redirection() => {
                 self.error("sent Podnest to another address. Enter the final address instead.")
             }
-            _ => match self.explanation(answer).await {
-                Some(text) => self.error(&format!("answered: {text}")),
-                None => self.error(&format!("answered with the error {}.", status.as_u16())),
-            },
+            _ => {
+                let text = self.explanation(answer).await.unwrap_or_default();
+                self.answered(status, &text)
+            }
         })
     }
 
@@ -86,6 +103,21 @@ impl Http {
             .map_err(|_| self.error("gave an answer that Podnest does not understand."))
     }
 
+    /// The provider's own words, but only for the first team. Any other could use them to read
+    /// what Podnest can reach and they cannot. Take secrets out of `text` first.
+    pub(crate) fn answered(&self, status: StatusCode, text: &str) -> Error {
+        if text.is_empty() || !self.reach.first_team {
+            self.error(&format!("answered with the error {}.", status.as_u16()))
+        } else {
+            self.error(&format!("answered: {text}"))
+        }
+    }
+
+    /// Whether errors may repeat what the provider said.
+    pub(crate) fn may_quote(&self) -> bool {
+        self.reach.first_team
+    }
+
     /// An error that a person can read: the provider's name, then `text`.
     pub(crate) fn error(&self, text: &str) -> Error {
         Error::conflict(format!("{} {text}", self.provider))
@@ -93,7 +125,11 @@ impl Http {
 
     /// The address is left out, because it can hold a token.
     pub(crate) fn failed(&self, error: reqwest::Error) -> Error {
-        if error.is_timeout() {
+        if let Some(refusal) =
+            Unreachable::within(&error).and_then(|error| error.refusal(self.provider))
+        {
+            refusal
+        } else if error.is_timeout() {
             self.error("did not answer in time.")
         } else if error.is_connect() {
             self.error("could not be reached. Check the address and the network.")
@@ -118,11 +154,15 @@ impl Http {
                 "/errors/0",
                 "/error_description",
                 "/message",
+                "/messages/0",
                 "/error",
             ]
             .iter()
             .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned))?,
-            Err(_) => String::from_utf8_lossy(&body).into_owned(),
+            Err(_) => {
+                let text = String::from_utf8_lossy(&body);
+                xml_message(&text).unwrap_or_else(|| text.into_owned())
+            }
         };
         let text = self.without_settings(text.trim());
         (!text.is_empty() && !text.starts_with('<')).then(|| text.chars().take(300).collect())
@@ -132,6 +172,14 @@ impl Http {
         let values = self.settings.iter().map(Secret::expose).filter(|value| !value.is_empty());
         values.fold(text.to_owned(), |text, value| text.replace(value, "***"))
     }
+}
+
+/// The error text of S3, Route 53 and others that answer in XML.
+fn xml_message(xml: &str) -> Option<String> {
+    let text = xml.split_once("<Message>")?.1.split_once("</Message>")?.0;
+    // `&amp;` comes last, so that nothing is decoded twice.
+    let marks = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
+    Some(marks.iter().fold(text.to_owned(), |text, (from, to)| text.replace(from, to)))
 }
 
 /// Adds parts to the path of an address. Each stays one part, whatever it holds.
@@ -199,7 +247,13 @@ mod tests {
             (r#"{"errors":["disk is full"]}"#, "disk is full"),
             (r#"{"message":"wrong size"}"#, "wrong size"),
             (r#"{"error":"invalid_grant","error_description":"code expired"}"#, "code expired"),
+            (r#"{"messages":["no such project"],"success":false}"#, "no such project"),
             ("entry too far behind", "entry too far behind"),
+            (
+                "<?xml version=\"1.0\"?><Error><Code>X</Code>\
+                 <Message>The key &quot;hunter2&quot; &amp;lt; is wrong</Message></Error>",
+                "The key \"***\" &lt; is wrong",
+            ),
         ] {
             let error = answer(400, body).await;
             assert!(error.public_message().contains(expected), "{error}");
@@ -236,6 +290,89 @@ mod tests {
         let error = http.send(http.get("http://127.0.0.1:1/bot-hunter2/send")).await.err().unwrap();
         assert!(error.public_message().contains("Acme DNS"));
         assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    }
+
+    /// `Http` as in the real program, and a stand-in on this machine that must hear nothing.
+    async fn real(first_team: bool) -> (Http, MockServer) {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(500).set_body_string("inside");
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let settings = Settings::from([("token".into(), Secret::from("hunter2"))]);
+        (Http::new("Acme DNS", &settings.real(first_team)).unwrap(), server)
+    }
+
+    #[tokio::test]
+    async fn this_server_is_never_asked_however_its_address_is_written() {
+        for first_team in [true, false] {
+            let (http, server) = real(first_team).await;
+            let port = server.address().port();
+            for host in [
+                "127.0.0.1",
+                "localhost",
+                "LOCALHOST",
+                "127.1",
+                "0x7f.1",
+                "2130706433",
+                "0.0.0.0",
+                "[::1]",
+                "[::]",
+                "[::ffff:127.0.0.1]",
+                "[::ffff:7f00:1]",
+            ] {
+                let url = format!("http://{host}:{port}/hunter2");
+                let error = http.send(http.get(&url)).await.err().unwrap();
+                let text = error.public_message();
+                assert!(text.contains("Acme DNS") && text.contains("itself"), "{host}: {error}");
+                assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+            }
+            assert!(server.received_requests().await.unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_network_is_only_for_the_first_team() {
+        let (http, _server) = real(false).await;
+        for url in ["http://10.0.0.5", "https://192.168.1.1:8443/x", "http://[fd12::1]"] {
+            let error = http.send(http.get(url)).await.err().unwrap();
+            assert!(error.public_message().contains("private network"), "{url}: {error}");
+        }
+        // Nobody answers there, but it was tried.
+        let (http, _server) = real(true).await;
+        let request = http.get("http://10.255.255.1").timeout(Duration::from_millis(200));
+        let error = http.send(request).await.err().unwrap();
+        assert!(!error.public_message().contains("private network"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_leads_nowhere() {
+        let inside = MockServer::start().await;
+        let outside = MockServer::start().await;
+        let answer = ResponseTemplate::new(302).insert_header("location", inside.uri());
+        Mock::given(any()).respond_with(answer).mount(&outside).await;
+        let http = http();
+        let error = http.send(http.get(outside.uri())).await.err().unwrap();
+        assert!(error.public_message().contains("another address"), "{error}");
+        assert!(inside.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn other_teams_do_not_see_what_was_answered() {
+        for (body, status) in [("inside", 500), (r#"{"message":"inside"}"#, 400)] {
+            let server = MockServer::start().await;
+            let answer = ResponseTemplate::new(status).set_body_string(body);
+            Mock::given(any()).respond_with(answer).mount(&server).await;
+            let error = |first_team| {
+                let mut settings = Settings::new();
+                settings.reach.first_team = first_team;
+                let http = Http::new("Acme DNS", &settings).unwrap();
+                let request = http.get(server.uri());
+                async move { http.send(request).await.err().unwrap() }
+            };
+            assert!(error(true).await.public_message().contains("inside"));
+            let error = error(false).await;
+            assert!(!format!("{error:?}").contains("inside"), "{error:?}");
+            assert!(error.public_message().contains(&status.to_string()), "{error}");
+        }
     }
 
     #[test]

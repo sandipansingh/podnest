@@ -1,0 +1,124 @@
+//! Makes a server ready for apps.
+
+use std::time::Duration;
+
+use podnest_core::{Error, Result};
+use serde_json::json;
+
+use super::{
+    gate,
+    link::{Link, quote},
+};
+
+/// The same version as in install/server/versions.env.
+const IMAGE: &str = "caddy:2.11.9-alpine";
+const SCRIPT: &str = include_str!("set_up.sh");
+/// Installing Docker on a slow server takes minutes.
+const LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Where Podnest's own parts are on the other server. Only tests need others.
+#[derive(Clone, Debug)]
+pub struct Places {
+    /// The name of Caddy's container.
+    pub caddy: String,
+    pub network: String,
+    /// Holds the socket of Caddy's admin API.
+    pub run: String,
+    pub data: String,
+    /// Holds the socket that leads back to `web`, see `gate.rs`.
+    pub gate: String,
+    /// Where `web` answers, as seen from here. In a network that only Podnest's own parts are in.
+    pub web: String,
+    /// How Docker opens Caddy's ports.
+    pub ports: String,
+    /// The ports that must be free before.
+    pub check_ports: String,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self {
+            caddy: "podnest-caddy".into(),
+            network: "podnest".into(),
+            run: "/run/caddy".into(),
+            data: "/var/lib/podnest/caddy".into(),
+            gate: "/run/podnest-gate".into(),
+            web: "podnest-web.podnest-system_database:3000".into(),
+            ports: "-p 80:80 -p 443:443 -p 443:443/udp".into(),
+            check_ports: "80 443".into(),
+        }
+    }
+}
+
+impl Places {
+    pub fn caddy_socket(&self) -> String {
+        format!("{}/admin.sock", self.run)
+    }
+}
+
+pub async fn set_up(link: &Link, places: &Places) -> Result<()> {
+    let start = start_config().to_string();
+    let settings = [
+        ("IMAGE", IMAGE),
+        ("START", &start),
+        ("CADDY", &places.caddy),
+        ("NETWORK", &places.network),
+        ("RUN", &places.run),
+        ("DATA", &places.data),
+        ("GATE", &places.gate),
+        ("GATE_INSIDE", gate::INSIDE),
+        ("PORTS", &places.ports),
+        ("CHECK_PORTS", &places.check_ports),
+    ];
+    let mut script: String =
+        settings.iter().map(|(name, value)| format!("{name}={}\n", quote(value))).collect();
+    script.push_str(SCRIPT);
+
+    let output = link.run("exec sh -s", script.as_bytes(), LIMIT).await?;
+    let said = String::from_utf8_lossy(&output.err);
+    match output.exit_code {
+        0 => Ok(()),
+        64 => Err(Error::conflict(said.trim().lines().last().unwrap_or_default())),
+        code => {
+            tracing::error!("setting up {} ended with {code}: {said}", link.login().host);
+            let last = said.trim().lines().last().unwrap_or("no reason was given");
+            // It comes from programs such as apt, and only the person can solve it there.
+            let last: String = last.chars().filter(|c| !c.is_control()).take(300).collect();
+            Err(Error::conflict(format!("The server could not be set up: {last}")))
+        }
+    }
+}
+
+/// Until the first routes arrive. Later starts use the routes that Caddy saved.
+fn start_config() -> serde_json::Value {
+    let page = json!({
+        "handler": "static_response",
+        "status_code": 503,
+        "headers": { "Retry-After": ["5"] },
+        "body": "Podnest is starting.",
+    });
+    let server = json!({
+        "listen": [":80"],
+        "automatic_https": { "disable": true },
+        "routes": [{ "handle": [page] }],
+    });
+    json!({
+        "admin": { "listen": "unix//run/caddy/admin.sock" },
+        "apps": { "http": { "grace_period": "30s", "servers": { "start": server } } },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_has_the_name_that_the_installer_gives_it() {
+        let file = include_str!("../../../../install/server/compose.yml");
+        let project = file.lines().find_map(|line| line.strip_prefix("name: ")).unwrap();
+        let project = project.split(' ').next().unwrap();
+        assert!(file.contains("container_name: podnest-web\n"));
+        assert!(file.contains("\n  database:\n    internal: true\n"));
+        assert_eq!(Places::default().web, format!("podnest-web.{project}_database:3000"));
+    }
+}

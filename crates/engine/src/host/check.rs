@@ -1,11 +1,16 @@
 //! What a container may not ask for, checked before Docker sees it.
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Component, Path, PathBuf},
+};
 
-use podnest_core::{ContainerSpec, Error, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Port, Result};
 
 /// Docker refuses less than this.
 const LEAST_MEMORY_MB: u64 = 6;
+/// 4 TB. Docker counts in bytes, and a number that is too large would become no limit at all.
+const MOST_MEMORY_MB: u64 = 4_194_304;
 
 /// Folders of the server that lead to control of it, or to the data of other apps.
 const PRIVATE: &[&str] = &[
@@ -28,7 +33,7 @@ const PRIVATE: &[&str] = &[
     "/var/spool/cron",
 ];
 
-/// Harmless files inside them that many ready-made services ask for.
+/// Harmless to read, and many ready-made services ask for them. They need no permission.
 const ALLOWED: &[&str] = &["/etc/localtime", "/etc/timezone"];
 
 /// `private` adds the folders of this install to the built-in ones.
@@ -39,6 +44,32 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     if spec.memory_mb < LEAST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "An app needs a memory limit of at least 6 MB."));
+    }
+    let known = !(spec.aliases.is_empty() && spec.ports.is_empty() && spec.extras.links.is_empty());
+    if spec.offline && known {
+        return Err(Error::invalid(
+            "offline",
+            "A container without a network cannot have names or ports in it.",
+        ));
+    }
+    if spec.memory_mb > MOST_MEMORY_MB {
+        return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
+    }
+    for (i, port) in spec.ports.iter().enumerate() {
+        if port.container == 0 || port.server == 0 {
+            return Err(Error::invalid("ports", "A port is a number from 1 to 65535."));
+        }
+        // Refused even while Caddy is stopped, because it could not start again.
+        if [80, 443].contains(&port.server) {
+            return Err(Error::invalid(
+                "ports",
+                format!("The server's port {} is needed for all websites.", port.server),
+            ));
+        }
+        let twice = |other: &Port| other.server == port.server || other.container == port.container;
+        if spec.ports[..i].iter().any(twice) {
+            return Err(Error::invalid("ports", "A port can be opened only once."));
+        }
     }
     for (name, value) in &spec.env {
         // Checked here because Docker's own message about these repeats the value.
@@ -54,12 +85,93 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     for mount in &spec.mounts {
         if mount.source.starts_with('/') {
+            if mount.read_only && ALLOWED.contains(&mount.source.as_str()) {
+                continue;
+            }
             check_folder(&mount.source, private)?;
+            // The list of private folders can never be complete: a person's home may hold the keys
+            // to the server. So only the Owner may choose a folder at all.
+            if !spec.server_folders {
+                return Err(Error::Forbidden { permission: "servers.mount".into() });
+            }
         } else {
             check_volume(&mount.source)?;
         }
     }
+    check_extras(&spec.extras)
+}
+
+/// Rights every container has by itself. A project may drop all rights and keep some of these.
+const USUAL_RIGHTS: &[&str] = &[
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+
+/// Others, such as `rtprio`, let an app take from the whole server.
+const ULIMITS: &[&str] = &["core", "memlock", "nofile", "nproc", "stack"];
+
+fn check_extras(extras: &Extras) -> Result<()> {
+    for (container, name) in &extras.links {
+        check_name("links", container)?;
+        check_name("links", name)?;
+    }
+    for part in &extras.parts {
+        check_volume(&part.volume)?;
+        let inside = Path::new(&part.path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+        if !inside {
+            return Err(Error::invalid("mounts", "A path in a volume must stay inside it."));
+        }
+    }
+    if let Some(right) = extras.keep_rights.iter().find(|r| !USUAL_RIGHTS.contains(&r.as_str())) {
+        return Err(Error::invalid("cap_add", format!("An app cannot have the right {right}.")));
+    }
+    let ulimit = extras.ulimits.iter().find(|(name, ..)| !ULIMITS.contains(&name.as_str()));
+    if let Some((name, ..)) = ulimit {
+        return Err(Error::invalid("ulimits", format!("An app cannot change the limit {name}.")));
+    }
+    if let Some(name) = extras.sysctls.keys().find(|name| !name.starts_with("net.")) {
+        return Err(Error::invalid("sysctls", format!("An app cannot change {name}.")));
+    }
     Ok(())
+}
+
+/// Marks Podnest's own helpers. The uninstaller removes everything that has it.
+const PART: &str = "dev.podnest.part";
+
+/// The labels a container gets from its specification and its image. Docker Compose and the
+/// uninstaller find Podnest's own parts by their labels, so an app must not look like one.
+pub fn check_labels(
+    asked: &BTreeMap<String, String>,
+    image: &HashMap<String, String>,
+) -> Result<HashMap<String, String>> {
+    if image.keys().any(|name| name.starts_with(PART)) {
+        return Err(Error::invalid(
+            "image",
+            format!("The image has the label {PART}, which is kept for Podnest. Please remove it."),
+        ));
+    }
+    // Docker always copies the image's labels. They can only be emptied, not left out.
+    let emptied = image
+        .keys()
+        .filter(|name| name.starts_with("com.docker.") || name.starts_with("dev.podnest."))
+        .map(|name| (name.clone(), String::new()));
+    let asked = asked
+        .iter()
+        .filter(|(name, _)| !name.starts_with("com.docker.") && !name.starts_with(PART))
+        .map(|(name, value)| (name.clone(), value.clone()));
+    Ok(emptied.chain(asked).collect())
 }
 
 fn is_plain(name: &str, also: &[char]) -> bool {
@@ -102,9 +214,6 @@ fn check_folder(source: &str, private: &[PathBuf]) -> Result<()> {
         ))
     };
     let Some(folder) = plain_path(source) else { return refuse() };
-    if ALLOWED.iter().any(|allowed| folder == Path::new(allowed)) {
-        return Ok(());
-    }
     let private = PRIVATE.iter().map(PathBuf::from).chain(private.iter().cloned());
     for private in private.filter_map(|path| plain_path(path.to_str()?)) {
         // A folder around a private one shows it too.
@@ -134,16 +243,35 @@ fn plain_path(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use podnest_core::Mount;
+    use podnest_core::{Mount, VolumePart};
 
     use super::*;
 
+    #[test]
+    fn an_offline_container_has_no_names_or_ports() {
+        let spec = || ContainerSpec {
+            name: "check".into(),
+            memory_mb: 64,
+            offline: true,
+            ..Default::default()
+        };
+        check(&spec(), &[]).unwrap();
+        check(&ContainerSpec { aliases: vec!["db".into()], ..spec() }, &[]).unwrap_err();
+        let ports = vec![Port { container: 5432, server: 5432 }];
+        check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
+    }
+
     fn mounting(source: &str) -> Result<()> {
-        let mount = Mount { source: source.into(), target: "/x".into(), read_only: true };
+        mounting_as(source, true, true)
+    }
+
+    fn mounting_as(source: &str, server_folders: bool, read_only: bool) -> Result<()> {
+        let mount = Mount { source: source.into(), target: "/x".into(), read_only };
         let spec = ContainerSpec {
             name: "app".into(),
             memory_mb: 64,
             mounts: vec![mount],
+            server_folders,
             ..Default::default()
         };
         check(&spec, &["/srv/podnest/data".into()])
@@ -171,12 +299,84 @@ mod tests {
 
     #[test]
     fn other_folders_and_volumes_can_be_mounted() {
-        for source in ["/mnt/films", "/srv/podnest-films", "/etc/localtime", "vol_01abc", "my.data"]
-        {
+        for source in ["/mnt/films", "/srv/podnest-films", "vol_01abc", "my.data"] {
             mounting(source).unwrap();
         }
         for source in ["", "../x", "a/b", "a:b", ".hidden"] {
             assert_eq!(mounting(source).unwrap_err().code(), "invalid", "{source}");
+        }
+    }
+
+    #[test]
+    fn a_folder_needs_permission_and_a_volume_does_not() {
+        for source in ["/mnt/films", "/home/me/.ssh"] {
+            assert_eq!(mounting_as(source, false, true).unwrap_err().code(), "forbidden");
+        }
+        mounting_as("vol_01abc", false, false).unwrap();
+        // Many ready-made services read the server's time zone. Changing it is another matter.
+        mounting_as("/etc/localtime", false, true).unwrap();
+        assert_eq!(mounting_as("/etc/localtime", true, false).unwrap_err().code(), "invalid");
+    }
+
+    #[test]
+    fn extras_give_no_power() {
+        let check_with = |change: &dyn Fn(&mut Extras)| {
+            let mut spec =
+                ContainerSpec { name: "app".into(), memory_mb: 64, ..Default::default() };
+            change(&mut spec.extras);
+            check(&spec, &[])
+        };
+        let part = |path: &str| VolumePart {
+            volume: "vol_1".into(),
+            path: path.into(),
+            target: "/x".into(),
+            read_only: false,
+        };
+        check_with(&|extras| {
+            extras.links = vec![("db-1".into(), "db".into())];
+            extras.parts = vec![part("files/a.conf")];
+            extras.drop_rights = vec!["ALL".into()];
+            extras.keep_rights = vec!["CHOWN".into()];
+            extras.sysctls = [("net.core.somaxconn".into(), "9".into())].into();
+        })
+        .unwrap();
+        let wrong: [&dyn Fn(&mut Extras); 8] = [
+            &|extras| extras.ulimits = vec![("rtprio".into(), 99, 99)],
+            &|extras| extras.links = vec![("db".into(), "web.podnest-env_1".into())],
+            &|extras| extras.links = vec![("podnest-web".into(), "web".into())],
+            &|extras| extras.parts = vec![part("../x")],
+            &|extras| extras.parts = vec![part("/etc")],
+            &|extras| extras.keep_rights = vec!["SYS_ADMIN".into()],
+            &|extras| extras.keep_rights = vec!["NET_RAW".into()],
+            &|extras| extras.sysctls = [("kernel.core_pattern".into(), "x".into())].into(),
+        ];
+        for (n, change) in wrong.into_iter().enumerate() {
+            assert_eq!(check_with(change).unwrap_err().code(), "invalid", "{n}");
+        }
+    }
+
+    #[test]
+    fn memory_always_has_a_limit() {
+        // The last one becomes 0 in bytes, which is no limit for Docker.
+        for memory_mb in [0, 5, MOST_MEMORY_MB + 1, 1 << 44] {
+            let spec = ContainerSpec { name: "app".into(), memory_mb, ..Default::default() };
+            assert_eq!(check(&spec, &[]).unwrap_err().code(), "invalid", "{memory_mb}");
+        }
+    }
+
+    #[test]
+    fn a_port_is_opened_once() {
+        let opening = |ports: &[(u16, u16)]| {
+            let port = |&(container, server): &(u16, u16)| Port { container, server };
+            let ports = ports.iter().map(port).collect();
+            check(
+                &ContainerSpec { name: "db".into(), memory_mb: 64, ports, ..Default::default() },
+                &[],
+            )
+        };
+        opening(&[(5432, 5432), (8080, 15432)]).unwrap();
+        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2001)]] {
+            assert_eq!(opening(&ports).unwrap_err().code(), "invalid");
         }
     }
 

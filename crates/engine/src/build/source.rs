@@ -1,54 +1,223 @@
 //! The app's source code: getting it from Git, and reading it without leaving its folder.
 
 use std::{
-    io::Write,
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{Read, Seek, Write},
+    net::IpAddr,
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
+    sync::LazyLock,
     time::Duration,
 };
 
 use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_core::{Error, OrInternal, Result, Secret};
+use podnest_integrations::network::{Reach, Unreachable};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use url::Url;
 
+use super::gate::{self, Gate};
+
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
+const LONGEST_LIST: Duration = Duration::from_secs(60);
+
+/// The dates of packed files are between 1990 and 2024: some programs refuse older or future ones.
+const OLDEST: u64 = 631_152_000;
+const YEARS: u64 = 34 * 365 * 24 * 60 * 60;
+
+/// One commit in a repository.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    /// The first line of its message. Only known after `fetch`.
+    pub message: String,
+    /// Or its tag. Only known after `newest` and `tags`.
+    pub branch: String,
+}
+
+/// The newest commit of a branch, or of the repository's main branch.
+///
+/// `reach` says what the team that gave the address may connect to.
+pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<Commit> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let wanted = match branch {
+        None => "HEAD".to_owned(),
+        // The commits of a pull request from a fork are not on a branch. See `areas::previews`.
+        Some(whole) if whole.starts_with("refs/") => whole.to_owned(),
+        Some(branch) => format!("refs/heads/{branch}"),
+    };
+    let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let mut found = Commit { branch: branch.unwrap_or_default().to_owned(), ..Default::default() };
+    for line in listed.lines() {
+        match line.split_once('\t') {
+            Some((id, name)) if name == wanted => match id.strip_prefix("ref: refs/heads/") {
+                Some(main) => found.branch = main.to_owned(),
+                None => found.id = id.to_owned(),
+            },
+            _ => {}
+        }
+    }
+    if !found.id.is_empty() {
+        return Ok(found);
+    }
+    Err(Error::invalid(
+        "branch",
+        match branch {
+            Some(branch) => format!("The repository has no branch \"{branch}\"."),
+            None => "The repository has no commit yet.".to_owned(),
+        },
+    ))
+}
+
+/// The commits of all tags, the highest version first. `v2-rc1` comes after `v2`.
+pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let args = ["-c", "versionsort.suffix=-", "ls-remote", "--tags", "--sort=-version:refname"];
+    let args = [&args[..], &["--", &remote.address]].concat();
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (mut tags, mut inner) = (Vec::new(), HashMap::new());
+    for line in listed.lines() {
+        let Some((id, name)) = line.split_once('\t') else { continue };
+        let Some(name) = name.strip_prefix("refs/tags/") else { continue };
+        // A tag with a message is an object of its own. This line names the commit inside.
+        match name.strip_suffix("^{}") {
+            Some(name) => drop(inner.insert(name, id)),
+            None => tags.push((name, id)),
+        }
+    }
+    let commit = |(name, id): (&str, &str)| Commit {
+        id: inner.get(name).copied().unwrap_or(id).to_owned(),
+        branch: name.to_owned(),
+        ..Default::default()
+    };
+    Ok(tags.into_iter().map(commit).collect())
+}
+
+/// Whether a branch, or the repository's main branch, holds a commit.
+///
+/// Git servers such as GitHub also give out the commits of forks under the address of the original
+/// repository, so a commit that can be fetched may come from a stranger.
+pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str, reach: Reach) -> Result<bool> {
+    let newest = newest(url, branch, reach).await?;
+    Ok(newest.id == commit || history(url, &newest.id, reach).await?.contains(commit))
+}
+
+/// All commits of a branch, or of the repository's main branch.
+pub async fn commits(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<HashSet<String>> {
+    history(url, &newest(url, branch, reach).await?.id, reach).await
+}
+
+/// This commit and all before it.
+async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git).await?;
+        // Only the commits and no files, where the Git server can do that.
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", newest];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let all = git.run(&["rev-list", "FETCH_HEAD"]).await?;
+        Ok::<_, Error>(all.lines().map(str::to_owned).collect())
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
+        Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
+    })?
+}
+
+/// Whether the files of two commits differ in one of these places. They are written as in Git, and
+/// a `!` in front leaves one out. A `/` in front changes nothing, because all start at the top.
+pub async fn differ(
+    url: &Secret,
+    old: &str,
+    new: &str,
+    places: &[String],
+    reach: Reach,
+) -> Result<bool> {
+    let places: Vec<_> = places
+        .iter()
+        .map(|place| match place.strip_prefix('!') {
+            Some(place) => format!(":(exclude,glob){}", place.trim_start_matches('/')),
+            None => format!(":(glob){}", place.trim_start_matches('/')),
+        })
+        .collect();
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git).await?;
+        // Only the lists of files, where the Git server can do that.
+        let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin"];
+        let args = [&args[..], &[old, new]].concat();
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let args = ["diff", "--name-only", "--no-renames", old, new, "--"];
+        let args = args.into_iter().chain(places.iter().map(String::as_str)).collect::<Vec<_>>();
+        Ok::<_, Error>(!git.run(&args).await?.is_empty())
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps)
+        .await
+        .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
+}
+
+/// An empty repository without files, which only knows where the other one is.
+async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
+    git.run(&["init", "-q", "--bare"]).await?;
+    git.run(&["remote", "add", "origin", &git.remote.address]).await.map(drop)
+}
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
-/// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.
+/// Submodules are fetched like a stranger would: without the token, without SSH keys, and never from
+/// a private network. Whoever can push to this repository, or open a pull request, chooses their
+/// addresses, and could otherwise read everything else that Podnest can.
+///
+/// `url` is `https://`, `http://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
-pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<()> {
+pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
     let remote = Remote::parse(url)?;
-    // A file instead of arguments, because every program on the server can read those. It is a
-    // global setting, so submodules on the same host use the token as well.
-    let mut config = tempfile::NamedTempFile::new()?;
-    config.write_all(remote.config.expose().as_bytes())?;
-    let git = Git { config: config.path(), folder: into, remote: &remote };
+    let git = Git::new(&remote, into, reach).await?;
 
     let steps = async {
         git.run(&["init", "-q"]).await?;
         git.run(&["remote", "add", "origin", &remote.address]).await?;
         git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit])
             .await
-            .map_err(|failure| failure.explain(commit))?;
+            .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
-            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"]).await?;
+            let public = remote.without_access();
+            let git = Git::new(&public, into, Reach::new(false)).await?;
+            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"])
+                .await
+                .map_err(|failure| failure.explain_submodule(reach.first_team))?;
         }
-        Ok::<_, Error>(())
+        Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
-    tokio::time::timeout(LONGEST_FETCH, steps)
+    let message = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
-    Ok(())
+    Ok(Commit { id: commit.to_owned(), message, ..Default::default() })
 }
 
 /// A Git address split into what may be seen and what may not.
@@ -56,6 +225,8 @@ struct Remote {
     address: String,
     config: Secret,
     hidden: Vec<String>,
+    /// Host and port, if it is reached with SSH.
+    ssh: Option<(String, u16)>,
 }
 
 impl Remote {
@@ -71,13 +242,31 @@ impl Remote {
             if !host_ok || path.starts_with(':') || path.is_empty() {
                 return Err(wrong());
             }
-            return Ok(Self { address: text.into(), config: Secret::default(), hidden: vec![] });
+            let name = host.rsplit('@').next().unwrap_or_default();
+            return Ok(Self {
+                address: text.into(),
+                config: Secret::default(),
+                hidden: vec![],
+                ssh: Some((name.into(), 22)),
+            });
         };
-        if !matches!(parsed.scheme(), "https" | "http" | "git" | "ssh") || !parsed.has_host() {
+        if !matches!(parsed.scheme(), "https" | "http" | "ssh") {
             return Err(wrong());
         }
-        let mut remote =
-            Self { address: String::new(), config: Secret::default(), hidden: vec![text.into()] };
+        let host = parsed.host_str().filter(|host| !host.is_empty()).ok_or_else(wrong)?;
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let ssh = (parsed.scheme() == "ssh").then(|| (host.into(), parsed.port().unwrap_or(22)));
+        // It becomes a part of the command that Git runs.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-:".contains(c);
+        if ssh.is_some() && !host.chars().all(plain) {
+            return Err(wrong());
+        }
+        let mut remote = Self {
+            address: String::new(),
+            config: Secret::default(),
+            hidden: vec![text.into()],
+            ssh,
+        };
         let has_login = !parsed.username().is_empty() || parsed.password().is_some();
         if matches!(parsed.scheme(), "https" | "http") && has_login {
             let decode = |text: &str| -> Vec<u8> {
@@ -100,7 +289,7 @@ impl Remote {
             }
             parsed.set_username("").map_err(|_| wrong())?;
             parsed.set_password(None).map_err(|_| wrong())?;
-            // Only for this host, so that a submodule elsewhere never gets it.
+            // Only for this host, so that another one never gets it.
             remote.config = Secret::from(format!(
                 "[http \"{}/\"]\n\textraHeader = Authorization: Basic {header}\n",
                 parsed.origin().ascii_serialization()
@@ -113,23 +302,59 @@ impl Remote {
         remote.hidden.retain(|secret| !secret.is_empty());
         Ok(remote)
     }
+
+    fn without_access(&self) -> Self {
+        Self {
+            address: self.address.clone(),
+            config: Secret::default(),
+            hidden: self.hidden.clone(),
+            ssh: None,
+        }
+    }
 }
 
 struct Git<'a> {
-    config: &'a Path,
+    config: tempfile::NamedTempFile,
     folder: &'a Path,
     remote: &'a Remote,
+    reach: Reach,
+    gate: Gate,
+    /// What Git uses for SSH. Without it, SSH is switched off.
+    ssh: Option<String>,
 }
 
-impl Git<'_> {
-    async fn run(&self, args: &[&str]) -> Result<(), GitFailure> {
+impl<'a> Git<'a> {
+    async fn new(remote: &'a Remote, folder: &'a Path, reach: Reach) -> Result<Self> {
+        let gate = Gate::open(reach).await?;
+        // A file instead of arguments, because every program on the server can read those. It is a
+        // global setting, so submodules use the gate as well.
+        let mut config = tempfile::NamedTempFile::new()?;
+        write!(config, "[http]\n\tproxy = {}\n{}", gate.url(), remote.config.expose())?;
+        let ssh = match &remote.ssh {
+            None => None,
+            Some((host, port)) => {
+                // The first one that answers, because SSH gets only one.
+                let found = gate::connect(reach, host, *port).await.map_err(unreachable)?;
+                Some(ssh_command(host, *port, found.peer_addr()?.ip()))
+            }
+        };
+        Ok(Self { config, folder, remote, reach, gate, ssh })
+    }
+
+    async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
         let mut command = Command::new("git");
         command.env_clear();
+        if let Some(ssh) = &self.ssh {
+            command.env("GIT_SSH_COMMAND", ssh).env("GIT_ALLOW_PROTOCOL", "https:http:ssh");
+        } else {
+            command.env("GIT_ALLOW_PROTOCOL", "https:http");
+        }
         for (name, value) in std::env::vars_os() {
             // Nothing else of Podnest's own settings is Git's business.
             let name_text = name.to_string_lossy().to_lowercase();
+            // A proxy is left out, because "no_proxy" would lead past the gate.
             let keep = ["path", "home", "ssl_cert_file", "ssl_cert_dir", "git_ssl_cainfo"];
-            if keep.contains(&name_text.as_str()) || name_text.ends_with("_proxy") {
+            if keep.contains(&name_text.as_str()) {
                 command.env(name, value);
             }
         }
@@ -137,36 +362,77 @@ impl Git<'_> {
             .args(args)
             .current_dir(self.folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.config)
-            .env("GIT_ALLOW_PROTOCOL", "https:http:git:ssh")
+            .env("GIT_CONFIG_GLOBAL", self.config.path())
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output()
             .await
-            .map_err(|error| GitFailure(format!("git did not start: {error}")))?;
+            .map_err(|error| self.failure(format!("git did not start: {error}")))?;
         if out.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         let mut text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         for secret in &self.remote.hidden {
             text = text.replace(secret, "***");
         }
-        Err(GitFailure(text))
+        Err(self.failure(text))
+    }
+
+    fn failure(&self, text: String) -> GitFailure {
+        GitFailure { text, problem: self.gate.problem(), may_quote: self.reach.first_team }
     }
 }
 
-/// What Git said, with nothing secret in it.
-struct GitFailure(String);
+/// Every connection goes to the one address that was checked, whatever host is asked for.
+fn ssh_command(host: &str, port: u16, ip: IpAddr) -> String {
+    // The name under which SSH keeps the server's key. With an alias it leaves out the port.
+    let name = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
+    format!("ssh -F none -o BatchMode=yes -o HostName={ip} -o 'HostKeyAlias={name}'")
+}
+
+fn unreachable(problem: Unreachable) -> Error {
+    let message = match problem.refusal("The Git server") {
+        Some(refusal) => refusal.public_message(),
+        None => "The Git server could not be reached. Check the address.".into(),
+    };
+    Error::invalid("source", message)
+}
+
+struct GitFailure {
+    /// What Git said, with nothing secret in it.
+    text: String,
+    problem: Option<Unreachable>,
+    /// Others could use Git's words to read what Podnest can reach and they cannot.
+    may_quote: bool,
+}
 
 impl GitFailure {
-    fn explain(self, commit: &str) -> Error {
-        let short = &commit[..7];
-        let text = self.0.to_lowercase();
+    fn explain_submodule(self, may_quote: bool) -> Error {
+        let mut text = "Could not get a submodule. Submodules must be public and use https, \
+                        because Podnest's access is only for the repository itself."
+            .to_owned();
+        if let Some(Unreachable::Refused(_)) = self.problem {
+            text += " This one is in a private network or on this server.";
+        } else if let (true, Some(last)) = (may_quote, self.text.lines().last()) {
+            text += &format!(" Git says: {last}");
+        }
+        Error::invalid("source", text)
+    }
+
+    fn explain(self, commit: Option<&str>) -> Error {
+        if self.problem.is_some() {
+            return self.into();
+        }
+        let text = self.text.to_lowercase();
         let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-        if any(&["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"]) {
+        let gone =
+            ["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"];
+        if let Some(commit) = commit
+            && any(&gone)
+        {
+            let short = &commit[..7];
             return Error::invalid(
                 "commit",
                 format!("The commit {short} is not in the repository any more."),
@@ -191,8 +457,17 @@ impl GitFailure {
 }
 
 impl From<GitFailure> for Error {
-    fn from(GitFailure(text): GitFailure) -> Self {
-        let last = text.lines().last().unwrap_or("Git gave no reason").to_owned();
+    fn from(failure: GitFailure) -> Self {
+        if let Some(problem) = failure.problem {
+            return unreachable(problem);
+        }
+        if !failure.may_quote {
+            return Error::invalid(
+                "source",
+                "Could not get the source code. Check the address and the submodules.",
+            );
+        }
+        let last = failure.text.lines().last().unwrap_or("Git gave no reason");
         Error::invalid("source", format!("Could not get the source code: {last}"))
     }
 }
@@ -236,26 +511,89 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf> {
 pub fn pack(
     to: impl Write,
     prefix: &str,
+    app: &str,
     context: &Path,
     extra: &[(&str, Vec<u8>)],
 ) -> std::io::Result<()> {
     let mut tar = tar::Builder::new(to);
-    tar.follow_symlinks(false);
-    // The same owner and time for every file, so that BuildKit finds its cache again.
-    tar.mode(tar::HeaderMode::Deterministic);
-    tar.append_dir_all(format!("{prefix}/app"), context)?;
-    let mut folder = tar::Header::new_gnu();
-    folder.set_entry_type(tar::EntryType::Directory);
-    folder.set_mode(0o755);
-    folder.set_size(0);
+    add_folder(&mut tar, app, context, Path::new(&format!("{prefix}/app")))?;
+    let mut folder = header(tar::EntryType::Directory, 0o755);
     tar.append_data(&mut folder, format!("{prefix}/extra/"), std::io::empty())?;
     for (name, bytes) in extra {
-        let mut file = tar::Header::new_gnu();
-        file.set_mode(0o644);
+        let mut file = header(tar::EntryType::Regular, 0o644);
         file.set_size(bytes.len() as u64);
+        file.set_mtime(date_of(app, &bytes[..])?);
         tar.append_data(&mut file, format!("{prefix}/extra/{name}"), &bytes[..])?;
     }
     tar.into_inner()?.flush()
+}
+
+fn add_folder<W: Write>(
+    tar: &mut tar::Builder<W>,
+    app: &str,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    let mut folder = header(tar::EntryType::Directory, 0o755);
+    tar.append_data(&mut folder, to.join(""), std::io::empty())?;
+    let mut entries = std::fs::read_dir(from)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let (path, kind) = (entry.path(), entry.file_type()?);
+        // Not as text, because a name can have any bytes.
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            add_folder(tar, app, &path, &target)?;
+        } else if kind.is_symlink() {
+            let mut link = header(tar::EntryType::Symlink, 0o777);
+            tar.append_link(&mut link, target, std::fs::read_link(&path)?)?;
+        } else if kind.is_file() {
+            let mut open = File::open(&path)?;
+            let meta = open.metadata()?;
+            let runs = meta.permissions().mode() & 0o100 != 0;
+            let mut file = header(tar::EntryType::Regular, if runs { 0o755 } else { 0o644 });
+            file.set_size(meta.len());
+            file.set_mtime(date_of(app, &open)?);
+            open.rewind()?;
+            tar.append_data(&mut file, target, open)?;
+        }
+    }
+    Ok(())
+}
+
+/// The same owner for every file, so that BuildKit finds its cache again.
+fn header(kind: tar::EntryType, mode: u32) -> tar::Header {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(kind);
+    header.set_mode(mode);
+    header.set_size(0);
+    header.set_mtime(OLDEST);
+    header
+}
+
+/// A date that stands for the content of a file.
+///
+/// BuildKit keeps the files of the last build, of any app, and takes a new one with the same path,
+/// size and date for the same file. With real dates or a fixed one, a build could get an old file,
+/// or one from another app. An app keeps the dates, so people can read those of their own files. The
+/// salt and the app keep them from learning the date of a file in another app.
+fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
+    static SALT: LazyLock<String> = LazyLock::new(|| podnest_core::new_id("salt"));
+    let mut hash = Sha256::new();
+    for part in [&SALT, app] {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
+    }
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        match content.read(&mut part)? {
+            0 => break,
+            size => hash.update(&part[..size]),
+        }
+    }
+    let hash = hash.finalize();
+    let number = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    Ok(OLDEST + u64::from(number) % YEARS)
 }
 
 /// The first file in a tar archive.
@@ -268,7 +606,7 @@ pub fn unpack_one(tar: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| Error::Internal(anyhow!("the archive is empty")))?
         .internal()?;
     let mut bytes = vec![];
-    std::io::Read::read_to_end(&mut file, &mut bytes)?;
+    file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -314,11 +652,56 @@ mod tests {
     }
 
     #[test]
+    fn ssh_goes_only_to_the_address_that_was_checked() {
+        let ssh = |url: &str| parse(url).ssh.unwrap();
+        assert_eq!(ssh("git@git.test:a/b.git"), ("git.test".into(), 22));
+        assert_eq!(ssh("ssh://git@git.test:2222/a.git"), ("git.test".into(), 2222));
+        assert_eq!(ssh("ssh://git@[2606:4700::1]/a.git"), ("2606:4700::1".into(), 22));
+        assert!(parse("https://git.test/a.git").ssh.is_none());
+        assert_eq!(
+            ssh_command("git.test", 22, "1.2.3.4".parse().unwrap()),
+            "ssh -F none -o BatchMode=yes -o HostName=1.2.3.4 -o 'HostKeyAlias=git.test'"
+        );
+        let other_port = ssh_command("git.test", 2222, "1.2.3.4".parse().unwrap());
+        assert!(other_port.ends_with(" -o 'HostKeyAlias=[git.test]:2222'"), "{other_port}");
+        // Git gives the command to a shell.
+        for url in ["ssh://git@a$(id)/b.git", "ssh://git@a;id/b.git", "git@a`id`:b.git"] {
+            assert!(Remote::parse(&url.into()).is_err(), "{url}");
+        }
+    }
+
+    /// BuildKit takes a file with the same path, size and date for the same file.
+    #[test]
+    fn a_date_changes_with_the_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let dates_of = |app: &str, own: &str, extra: &str| -> Vec<u64> {
+            std::fs::write(dir.path().join("page"), own).unwrap();
+            let mut bytes = vec![];
+            let extra = [("Dockerfile", extra.into())];
+            pack(&mut bytes, "work/1", app, dir.path(), &extra).unwrap();
+            let mut archive = tar::Archive::new(&bytes[..]);
+            let entries = archive.entries().unwrap().map(|entry| entry.unwrap());
+            let files = entries.filter(|e| e.header().entry_type().is_file());
+            files.map(|entry| entry.header().mtime().unwrap()).collect()
+        };
+        let dates = |own, extra| dates_of("shop", own, extra);
+        let [first, second] = [dates("one", "FROM x"), dates("two", "FROM y")];
+        assert_eq!(first.len(), 2);
+        assert!(first[0] != second[0] && first[1] != second[1], "{first:?} {second:?}");
+        assert_eq!(first, dates("one", "FROM x"));
+        // Otherwise a person could put a file in an own app to learn the date of the same file in
+        // another one.
+        let other = dates_of("blog", "one", "FROM x");
+        assert!(first[0] != other[0] && first[1] != other[1], "{first:?} {other:?}");
+    }
+
+    #[test]
     fn packed_links_stay_links() {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.path().join("link")).unwrap();
         let mut bytes = vec![];
-        pack(&mut bytes, "work/1", dir.path(), &[("Dockerfile", b"FROM x".to_vec())]).unwrap();
+        pack(&mut bytes, "work/1", "shop", dir.path(), &[("Dockerfile", b"FROM x".to_vec())])
+            .unwrap();
         let mut archive = tar::Archive::new(&bytes[..]);
         let entries: Vec<(String, tar::EntryType)> = archive
             .entries()

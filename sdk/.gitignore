@@ -1,0 +1,2 @@
+# Made from the API description by `npm run generate`. Not in git, so that route changes never conflict here.
+src/schema.ts

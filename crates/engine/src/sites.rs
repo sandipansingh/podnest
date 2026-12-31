@@ -1,0 +1,184 @@
+//! The addresses of a server, from the database.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::stopped_apps,
+        gate, request_logs,
+        site_rules::{self, Rules},
+    },
+};
+use podnest_core::Result;
+use podnest_db::{
+    entities::{deploys, domains, environments, projects, services},
+    kinds::ServiceKind,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
+
+use crate::{
+    Engine, compose, deploy,
+    routes::{Site, SiteTarget, StaticPage},
+};
+
+/// Every address that leads somewhere now.
+pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+    // By host, because each may be there only once.
+    let mut sites = BTreeMap::new();
+    let mut add = |site: Site| sites.insert(site.host.clone(), site);
+    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let app = |service: &services::Model, deploy, port| {
+        if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
+    };
+    let guards = Guards::read(engine).await?;
+    let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
+    let of_apps = domains::Entity::find()
+        .filter(domains::Column::ServiceId.is_in(ids))
+        // The other states wait for the person to prove that the domain is theirs.
+        .filter(domains::Column::Status.eq("active"))
+        .all(engine.cx.db.read())
+        .await?;
+    let by_id: HashMap<&str, _> = live.iter().map(|(s, d)| (&*s.id, (s, d))).collect();
+    for domain in of_apps {
+        let Some((service, deploy)) = by_id.get(&*domain.service_id) else { continue };
+        let to = match domain.redirect_to {
+            Some(to) => SiteTarget::Redirect(to),
+            None => app(service, deploy, domain.port),
+        };
+        let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
+        let path = Some(domain.path).filter(|path| path != "/");
+        add(Site { path, ..guards.site(&service.id, domain.host, to, headers) });
+    }
+    for site in compose::own_domains(engine, server_id, &guards).await? {
+        add(site);
+    }
+    // These come later, so they win. With a wildcard for all apps, another app's address and the
+    // dashboard's pass the check of an own domain too.
+    if let Some(domain) = &engine.config.apps_domain {
+        for (service, deploy) in &live {
+            let host = format!("{}.{domain}", service.slug);
+            let to = app(service, deploy, None);
+            add(guards.site(&service.id, host, to, BTreeMap::new()));
+        }
+    }
+    for site in compose::addresses(engine, server_id, &guards).await? {
+        add(site);
+    }
+    if server_id == LOCAL_SERVER
+        && let Some(host) = engine.config.dashboard_domain.clone()
+    {
+        let (headers, rules) = Default::default();
+        let to = SiteTarget::Dashboard;
+        add(Site { host, path: None, to, headers, gate: None, log: None, rules });
+    }
+    Ok(sites.into_values().collect())
+}
+
+/// What stands in front of every address of a service: its login gate and its rules. An address
+/// without them is a way around them, so all are made here. The request log is here for the same
+/// reason: it would miss the visits to that address.
+pub(crate) struct Guards {
+    gates: HashSet<String>,
+    logs: HashSet<String>,
+    rules: HashMap<String, Rules>,
+}
+
+impl Guards {
+    async fn read(engine: &Engine) -> Result<Self> {
+        let gates = gate::all_on(engine.cx.db.read()).await?;
+        let logs = request_logs::all_on(engine.cx.db.read()).await?;
+        Ok(Self { gates, logs, rules: site_rules::all(&engine.cx).await? })
+    }
+
+    /// `headers` are those of a domain. They win over the same ones of its service.
+    pub(crate) fn site(
+        &self,
+        service_id: &str,
+        host: String,
+        to: SiteTarget,
+        mut headers: BTreeMap<String, String>,
+    ) -> Site {
+        let rules = self.rules.get(service_id).cloned().unwrap_or_default();
+        for (name, value) in &rules.headers {
+            if !headers.keys().any(|own| own.eq_ignore_ascii_case(name)) {
+                headers.insert(name.clone(), value.clone());
+            }
+        }
+        let gate = self.gates.get(service_id).cloned();
+        let log = self.logs.get(service_id).cloned();
+        Site { host, path: None, to, headers, gate, log, rules }
+    }
+}
+
+/// The apps that are not in the bin, each with its live deploy.
+pub async fn live(
+    engine: &Engine,
+    server_id: &str,
+) -> Result<Vec<(services::Model, deploys::Model)>> {
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    live.retain(|(service, _)| !stopped.contains(&service.id));
+    Ok(live)
+}
+
+fn stopped_page() -> SiteTarget {
+    SiteTarget::Page(StaticPage {
+        status: 503,
+        title: "This site is stopped".into(),
+        message: "Its owner can start it again.".into(),
+        refresh_seconds: None,
+    })
+}
+
+/// The same for other kinds of services.
+pub(crate) async fn live_of(
+    engine: &Engine,
+    server_id: &str,
+    kinds: &[ServiceKind],
+) -> Result<Vec<(services::Model, deploys::Model)>> {
+    let db = engine.cx.db.read();
+    let services = services::Entity::find()
+        .filter(services::Column::ServerId.eq(server_id))
+        .filter(services::Column::Kind.is_in(kinds.iter().copied()))
+        .filter(services::Column::DeletedAt.is_null())
+        .filter(services::Column::LiveDeployId.is_not_null())
+        .all(db)
+        .await?;
+    let projects: HashSet<String> = projects::Entity::find()
+        .filter(projects::Column::DeletedAt.is_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|project| project.id)
+        .collect();
+    let environments: HashSet<String> = environments::Entity::find()
+        .filter(environments::Column::DeletedAt.is_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|environment| projects.contains(&environment.project_id))
+        .map(|environment| environment.id)
+        .collect();
+    let ids = services.iter().filter_map(|service| service.live_deploy_id.clone());
+    let deploys = deploys::Entity::find().filter(deploys::Column::Id.is_in(ids)).all(db).await?;
+    let mut deploys: HashMap<String, deploys::Model> =
+        deploys.into_iter().map(|deploy| (deploy.id.clone(), deploy)).collect();
+    Ok(services
+        .into_iter()
+        .filter(|service| environments.contains(&service.environment_id))
+        .filter_map(|service| {
+            let deploy = deploys.remove(service.live_deploy_id.as_deref()?)?;
+            Some((service, deploy))
+        })
+        .collect())
+}
+
+fn app(service: &services::Model, deploy: &deploys::Model, port: Option<i64>) -> SiteTarget {
+    SiteTarget::App {
+        environment_id: service.environment_id.clone(),
+        container: deploy.id.clone(),
+        port: port.and_then(|port| port.try_into().ok()).unwrap_or_else(|| deploy::port(deploy)),
+    }
+}

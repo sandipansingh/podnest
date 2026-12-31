@@ -7,12 +7,15 @@
 //! 1. Copy the example of that kind, such as `dns/cloudflare.rs`, and register the provider with
 //!    `inventory::submit!`. Label it `Experimental` until it was tried with a real account.
 //! 2. Do what the trait's comments in `mod.rs` ask. They are what the callers rely on.
-//! 3. Send requests with `Http`. It names the provider in errors and keeps secrets out of them.
+//! 3. Send requests with `Http`. It names the provider in errors, keeps secrets out of them, and
+//!    does not connect to this server itself. Whoever connects without it must use
+//!    `Reach::connect`, and may repeat the other side's words only if `Reach::first_team` is set.
 //! 4. Test it in the same file against a stand-in: one test that it works, one that it explains a
 //!    refusal. For that, keep the provider's address in a value the test can set.
 //!
 //! `tests/providers.rs` checks the rest.
 
+mod aws;
 pub mod backup_stores;
 pub mod clouds;
 pub mod databases;
@@ -20,19 +23,17 @@ pub mod dns;
 pub mod git;
 mod http;
 pub mod log_sinks;
+pub mod network;
 pub mod notifications;
 pub mod secret_stores;
 mod settings;
 pub mod sign_in;
 mod signature;
 
-use std::collections::BTreeMap;
-
-use podnest_core::{Error, Result, Secret};
+use podnest_core::{Error, Result};
 use serde::Serialize;
 
-/// What a person filled in, by the field's id.
-pub type Settings = BTreeMap<String, Secret>;
+pub use settings::Settings;
 
 /// The kinds of integration. In JSON they have the names of their folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -123,6 +124,9 @@ where
 ///
 /// An empty value counts as not filled in. A setting the provider does not know is ignored, so
 /// that settings saved by an older version still open.
+///
+/// It treats the settings as those of any team. For what may belong to the first team, use
+/// `open_with`.
 pub fn open<T>(id: &str, mut settings: Settings) -> Result<Box<T>>
 where
     T: ?Sized + Integration,
@@ -138,6 +142,18 @@ where
         }
     }
     (provider.open)(settings)
+}
+
+/// Like `open`, and says whether the settings belong to the first team, the one that owns the
+/// install (`podnest_actions::instance_team`). Only for that team does Podnest connect to private
+/// networks, and only that team sees in errors what the other side answered.
+pub fn open_with<T>(id: &str, mut settings: Settings, first_team: bool) -> Result<Box<T>>
+where
+    T: ?Sized + Integration,
+    Provider<T>: inventory::Collect,
+{
+    settings.reach = network::Reach::new(first_team);
+    open(id, settings)
 }
 
 /// Describes every provider, sorted by kind and name.

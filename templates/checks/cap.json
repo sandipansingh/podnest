@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-30T23:11:45.434Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for CAP_AWS_ACCESS_KEY, CAP_AWS_SECRET_KEY, CAP_AWS_BUCKET, CAP_AWS_REGION, S3_PUBLIC_ENDPOINT, S3_INTERNAL_ENDPOINT, CAP_AWS_ENDPOINT"
+}
