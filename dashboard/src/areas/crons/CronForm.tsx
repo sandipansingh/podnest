@@ -4,6 +4,7 @@ import { Button, Field, Load, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
+import { hasParts } from '../projects/noun'
 import { type At, changesOf, type Cron, isServer, placeOf, readForm } from './cron'
 
 const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
@@ -12,7 +13,7 @@ type Props = { at: At; cron?: Cron; close: () => void }
 
 /** Makes a scheduled job, or changes the given one. */
 export function CronForm({ at, cron, close }: Props) {
-  const isProject = at.kind === 'compose'
+  const several = hasParts(at)
   const refresh = useRefresh()
   // What the form began with. The list is read again while a person types.
   const [old] = useState(cron)
@@ -56,7 +57,7 @@ export function CronForm({ at, cron, close }: Props) {
         placeholder={isServer(at) ? 'Clean up' : 'Send mails'}
         error={error}
       />
-      {isProject && <Part projectId={at.id} chosen={old?.part} />}
+      {several && <Part projectId={at.id} chosen={old?.part} />}
       <TextArea
         label="Command"
         name="command"
@@ -67,7 +68,7 @@ export function CronForm({ at, cron, close }: Props) {
         hint={
           isServer(at)
             ? 'Runs as root on the server itself, in /bin/sh. It can change or delete everything there, also Podnest. Do not write a secret here.'
-            : `Runs in the ${isProject ? 'service' : 'app'}, in /bin/sh. Everyone who may see the ${placeOf(at)} can read it, so use an env var for a secret.`
+            : `Runs in the ${several ? 'container' : 'app'}, in /bin/sh. Everyone who may see the ${placeOf(at)} can read it, so use an env var for a secret.`
         }
         error={error}
       />
@@ -128,7 +129,7 @@ export function CronForm({ at, cron, close }: Props) {
   )
 }
 
-/** The service of a Compose project that runs the command. */
+/** The service in the Compose file that runs the command. */
 function Part({ projectId, chosen }: { projectId: string; chosen?: string | null }) {
   const parts = api.useQuery('get', '/compose/{id}/services', {
     params: { path: { id: projectId } },

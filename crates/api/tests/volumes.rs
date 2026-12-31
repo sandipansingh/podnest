@@ -39,6 +39,7 @@ async fn an_app_gets_changes_and_loses_a_volume() {
         let volume = made["id"].as_str().unwrap();
         let seen = json!({
             "id": volume, "name": "Uploads", "mount_path": "/app/uploads", "kind": "volume",
+            "server_path": null, "read_only": false,
         });
         assert_eq!(web.call(&member, &list, Value::Null).await.is(200)["items"], json!([seen]));
         web.call(&owner, &post, uploads.clone()).await.fails(409, "conflict");

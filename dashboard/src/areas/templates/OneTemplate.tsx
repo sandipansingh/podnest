@@ -21,6 +21,7 @@ import { Trail } from '../../ui/Trail'
 import { Registries } from '../compose/StackFields'
 import { ago } from '../deploys/words'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
+import { ServerChoice } from '../projects/ServerChoice'
 import { useTemplate } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
@@ -233,11 +234,13 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
         if (sent.current) return
         sent.current = true
         const form = new FormData(event.currentTarget)
+        const server = form.get('server_id')
         install.mutate({
           params: { path: { slug: template.slug } },
           body: {
             name: String(form.get('name')),
             environment_id: String(form.get('environment_id')),
+            ...(server && { server_id: String(server) }),
             variables: valuesOf(template.variables, form),
             registries,
           },
@@ -259,11 +262,12 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
         hint="Its address is made from it."
         error={install.error}
       />
+      <ServerChoice teamId={teamId} error={install.error} />
       {template.variables.map((variable) => (
         <Asked key={variable.name} variable={variable} />
       ))}
       <Registries teamId={teamId} chosen={registries} change={setRegistries} who={WHO_USES_THEM} />
-      <Problem error={install.error} fields={['name']} />
+      <Problem error={install.error} fields={['name', 'server_id']} />
       <Button look="go" type="submit" className="mt-1 h-10" disabled={install.isPending}>
         Install
       </Button>

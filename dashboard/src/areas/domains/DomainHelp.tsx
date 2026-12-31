@@ -1,19 +1,30 @@
 import { ExternalLink } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { Service } from '../../api/schema'
 import { Button, buttonLook } from '../../ui'
 import { Copy } from '../../ui/Copy'
 import { Status } from '../../ui/Status'
 import { Steps, Window } from '../../ui/Window'
-import { type DnsRecord, type Domain, problemOf, readRecord, stateOf, type Step } from './domain'
+import { DnsAccount, RemoveRecords } from './DnsAccount'
+import {
+  type DnsRecord,
+  type Domain,
+  madeAt,
+  problemOf,
+  readRecord,
+  stateOf,
+  type Step,
+} from './domain'
 import { recordNames } from './host'
 import { ORIGIN, type Tunnel, useTunnel } from './tunnel'
 
-type Props = { app: Service; domain: Domain; close: () => void }
+type Props = { app: Service; domain: Domain; mayChange: boolean; close: () => void }
 
 /** What a person can do until a domain works. It stays open and shows when it does. */
-export function SetUpDomain({ app, domain, close }: Props) {
+export function SetUpDomain({ app, domain, mayChange, close }: Props) {
   const tunnel = useTunnel(app.server_id)
+  const [removing, setRemoving] = useState(false)
+  const dns = domain.dns_account
   const { step, word, look } = stateOf(domain.status)
   const done = step === 'done'
   const steps = [
@@ -22,6 +33,9 @@ export function SetUpDomain({ app, domain, close }: Props) {
       : []),
     ...(done ? [] : tunnel ? tunnelSteps(domain, tunnel) : dnsSteps(domain, step)),
   ]
+  if (removing && dns) {
+    return <RemoveRecords app={app} domain={domain} dns={dns} close={() => setRemoving(false)} />
+  }
   return (
     <Window title={domain.host} wide close={close}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -36,6 +50,15 @@ export function SetUpDomain({ app, domain, close }: Props) {
         <p className="rounded-sm bg-failed-bg px-3 py-2 wrap-anywhere text-failed">
           {problemOf(domain)}
         </p>
+      )}
+      {dns && (
+        <DnsAccount
+          app={app}
+          domain={domain}
+          dns={dns}
+          mayChange={mayChange}
+          remove={() => setRemoving(true)}
+        />
       )}
       {steps.length > 0 && <Steps steps={steps} />}
       {!done && !tunnel && <StillNot domain={domain} step={step} />}
@@ -125,13 +148,20 @@ function StillNot({ domain, step }: { domain: Domain; step: Step }) {
   )
 }
 
+/** Whether Podnest could create this record, so that adding it by hand is only the other way. */
+const isOffered = ({ dns_account }: Domain, record: string | null | undefined) =>
+  Boolean(record && dns_account?.missing.includes(record))
+
 function SetRecord({ domain }: { domain: Domain }) {
   const record = readRecord(domain.dns_record)
+  const account = madeAt(domain, domain.dns_record)
+  if (account) return <ByPodnest account={account} />
   if (record) {
     return (
       <>
         <p className="text-muted">
-          Add this record where you manage the DNS of {domain.host}, often where you bought it.
+          {isOffered(domain, domain.dns_record) ? 'Or add this record yourself' : 'Add this record'}{' '}
+          where you manage the DNS of {domain.host}, often where you bought it.
         </p>
         <RecordParts record={record} />
       </>
@@ -154,16 +184,26 @@ function SetRecord({ domain }: { domain: Domain }) {
 function Proof({ domain }: { domain: Domain }) {
   const text = domain.proof_record ?? ''
   const record = readRecord(text)
+  const account = madeAt(domain, text)
+  if (account) return <ByPodnest account={account} />
   return (
     <>
       <p className="text-muted">
-        Add this record where you manage its DNS, besides any other record it needs. Without it,
-        Podnest removes the domain after 7 days.
+        {isOffered(domain, text) ? 'Or add this record yourself' : 'Add this record'} where you
+        manage its DNS, besides any other record it needs. Without it, Podnest removes the domain
+        after 7 days.
       </p>
       {record ? <RecordParts record={record} /> : <Copy text={text} label="the record" />}
     </>
   )
 }
+
+const ByPodnest = ({ account }: { account: string }) => (
+  <p className="text-muted">
+    You do nothing here. Podnest created the record at {account}. It often works after a few
+    minutes.
+  </p>
+)
 
 function RecordParts({ record }: { record: DnsRecord }) {
   const [short, full] = recordNames(record.name)

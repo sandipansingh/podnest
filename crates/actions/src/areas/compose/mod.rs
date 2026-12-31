@@ -38,6 +38,7 @@ use crate::{
         environments::Place,
         services::{BaseImage, Found, SourceSpec, free_slug, move_to},
         teams::limits,
+        volumes,
     },
     instance_team, register_action,
 };
@@ -47,8 +48,8 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
-    for_sealing_map,
+    Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
+    folders_warning, for_sealing_map,
 };
 pub use state::{PartNow, PartState};
 
@@ -59,7 +60,7 @@ const MOUNT: &str = "servers.mount";
 const MOST_REGISTRIES: usize = 20;
 
 /// Folders of the server give control over it, so the owner of the install must agree.
-async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
+pub(super) async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
     let team_id = instance_team(db).await?;
     let target =
         Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
@@ -72,6 +73,9 @@ pub async fn needs_inside(
     db: &impl ConnectionTrait,
     service: &services::Model,
 ) -> Result<Option<(String, Target)>> {
+    if service.kind == ServiceKind::App && volumes::has_folders(db, &service.id).await? {
+        return mount_needed(db).await.map(|all| all.into_iter().next());
+    }
     if !is_stack(service.kind) {
         return Ok(None);
     }
@@ -288,7 +292,7 @@ async fn check_origin(
     Stack { compose: usual.compose, web: Vec::new(), ..stack.clone() }.check()?;
     let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
     settings.check()?;
-    let warnings = folders_warning(&stack.server_folders).into_iter().collect();
+    let warnings = folders_warning("project", &stack.server_folders).into_iter().collect();
     Ok(Checked { images: Default::default(), warnings })
 }
 
@@ -364,8 +368,13 @@ impl ChangeCompose {
         if let Some(back) = &self.back_to {
             // Whether it runs is not part of the change that is taken back.
             let now = StackSettings::read(&service.settings.0)?;
-            let (stopped, restarted_at) = (now.stopped, now.restarted_at);
-            return Ok(StackSettings { stopped, restarted_at, ..StackSettings::read(back)? });
+            let StackSettings { swarm, stopped, restarted_at, .. } = now;
+            return Ok(StackSettings {
+                swarm,
+                stopped,
+                restarted_at,
+                ..StackSettings::read(back)?
+            });
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {
@@ -452,6 +461,12 @@ impl Action for ChangeCompose {
         let found = compose(tx, &self.id, false).await?;
         let settings = self.settings(&found.service)?;
         settings.check()?;
+        if settings.swarm && (settings.open_ports || !settings.server_folders.is_empty()) {
+            return Err(Error::conflict(
+                "This project is on a Docker Swarm, where it cannot open ports or use folders of a \
+                 server. Switch Docker Swarm off first.",
+            ));
+        }
         if !self.only_name() {
             let team_id = &found.place.project.team_id;
             check_registries(tx, team_id, &settings.registries).await?;
@@ -484,7 +499,7 @@ impl Action for ChangeCompose {
             // Its env vars are sealed, so it is not known here which are missing.
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
         } else if self.server_folders.is_some() {
-            warnings.extend(folders_warning(&settings.server_folders));
+            warnings.extend(folders_warning("project", &settings.server_folders));
         }
         if self.adds_folders(&found.service)? {
             let on = crons::on(tx, &self.id).await?;

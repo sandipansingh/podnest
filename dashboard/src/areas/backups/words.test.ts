@@ -13,6 +13,7 @@ import {
   nextText,
   restoreProblem,
   restoreStatus,
+  restoredText,
   restoreWarning,
   sizeText,
 } from './words'
@@ -180,6 +181,15 @@ test('a row shows what goes on now, and otherwise the worst that is known', () =
   const both = { ...bad, restore: { state: 'failed' as const, error: 'No answer.' } }
   expect(mainStatus(both).word).toBe('Restore failed')
   expect(failures(both).map(({ detail }) => detail)).toEqual(['A table is missing.', 'No answer.'])
+})
+
+test('a restore that worked says when, and one that did not says nothing here', () => {
+  expect(restoredText({ ...backup, restore: { state: 'done', finished_at: at } })).toMatch(
+    /^Restored on .*2026/,
+  )
+  expect(restoredText({ ...backup, restore: { state: 'done' } })).toBe('Restored')
+  expect(restoredText({ ...backup, restore: { state: 'failed' } })).toBeUndefined()
+  expect(restoredText(backup)).toBeUndefined()
 })
 
 test('the next backup is the first of the plans that are on', () => {

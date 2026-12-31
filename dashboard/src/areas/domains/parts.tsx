@@ -39,11 +39,12 @@ export function Address({ href, name, problem, children }: AddressProps) {
 /** The state, and while something is left to do, the way to it. */
 export function State({ domain, open }: { domain: Domain; open: () => void }) {
   const { look, word, step } = stateOf(domain.status)
-  const link = step === 'certificate' && !domain.proof_record ? 'Details' : 'What to do'
+  const done = step === 'done' || step === 'certificate'
+  const link = done && !domain.proof_record ? 'Details' : 'What to do'
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:flex-nowrap">
       <Status look={look}>{word}</Status>
-      {(step !== 'done' || domain.proof_record) && (
+      {(step !== 'done' || domain.proof_record || domain.dns_account) && (
         <button
           type="button"
           aria-label={`${link} for ${domain.host}`}

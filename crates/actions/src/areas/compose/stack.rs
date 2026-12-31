@@ -171,7 +171,7 @@ pub fn check_file(
         );
         return Err(Error::invalid("server_folders", message));
     }
-    warnings.extend(folders_warning(server_folders));
+    warnings.extend(folders_warning("project", server_folders));
     if let Some(web) = web.iter().find(|web| !project.services.contains_key(&web.service)) {
         let message = format!("The file has no service {}.", web.service);
         return Err(Error::invalid("web", message));
@@ -195,13 +195,34 @@ pub fn check_file(
     Ok(Checked { images, warnings })
 }
 
+/// Fails if a folder has a wrong path, or lies in another one that the app can write.
+pub fn check_server_folders(all: &[String]) -> Result<()> {
+    if let Some(wrong) = all.iter().find(|text| server_folder(text).is_none()) {
+        let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
+        return Err(Error::invalid("server_folders", message));
+    }
+    // An app that can write in the outer one could make the inner one a link to anywhere.
+    let folders = || all.iter().filter_map(|text| server_folder(text));
+    for (outer, _) in folders().filter(|(_, read_only)| !read_only) {
+        let within = |path: &str| path.strip_prefix(&*outer).is_some_and(|p| p.starts_with('/'));
+        if let Some((inner, _)) = folders().find(|(path, _)| within(path)) {
+            let message = format!(
+                "{inner} is inside {outer}, which may be written. Allow only one of them, or \
+                 let {outer} only be read, with :ro at its end."
+            );
+            return Err(Error::invalid("server_folders", message));
+        }
+    }
+    Ok(())
+}
+
 /// What the owner agrees to with these folders.
-pub fn folders_warning(server_folders: &[String]) -> Option<String> {
+pub fn folders_warning(what: &str, server_folders: &[String]) -> Option<String> {
     (!server_folders.is_empty()).then(|| {
         format!(
-            "Everyone who can deploy this project, push to its repository or change its env vars \
-             can use these folders of the server: {}. Do not give another project a folder inside \
-             one of them, because this project could replace it.",
+            "Everyone who can deploy this {what}, go back to another version of it, push to its \
+             repository or change its env vars can use these folders of the server: {}. Do not give \
+             another {what} a folder inside one of them, because this {what} could replace it.",
             server_folders.join(", ")
         )
     })
@@ -262,6 +283,9 @@ pub struct StackSettings {
     /// Also empty if one of the services has no processor limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_cpu_milli: Option<u64>,
+    /// Runs on all servers of the Docker Swarm that its server is in. Only `swarm.set` changes it,
+    /// for the next deploy.
+    pub swarm: bool,
     /// Only in a service: a person stopped it.
     pub stopped: bool,
     /// Only in a service. A newer time makes all containers again.
@@ -295,6 +319,7 @@ impl Default for StackSettings {
             timeout_seconds: 300,
             total_memory_mb: None,
             total_cpu_milli: None,
+            swarm: false,
             stopped: false,
             restarted_at: None,
             images: BTreeMap::new(),
@@ -327,7 +352,7 @@ impl StackSettings {
 
     /// Saves what the services of a file may use together, or that this is not known.
     pub fn count(&mut self, project: Option<&Project>) {
-        let totals = project.map(|project| project.totals(self.memory_mb));
+        let totals = project.map(|project| project.totals(self.memory_mb, self.swarm));
         self.total_memory_mb = totals.map(|(memory, _)| memory);
         self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
     }
@@ -362,23 +387,7 @@ impl StackSettings {
         {
             return Err(Error::invalid("path", "The file must be inside the repo."));
         }
-        if let Some(wrong) = self.server_folders.iter().find(|text| server_folder(text).is_none()) {
-            let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
-            return Err(Error::invalid("server_folders", message));
-        }
-        // An app that can write in the outer one could make the inner one a link to anywhere.
-        let folders = || self.server_folders.iter().filter_map(|text| server_folder(text));
-        for (outer, _) in folders().filter(|(_, read_only)| !read_only) {
-            let within =
-                |path: &str| path.strip_prefix(&*outer).is_some_and(|p| p.starts_with('/'));
-            if let Some((inner, _)) = folders().find(|(path, _)| within(path)) {
-                let message = format!(
-                    "{inner} is inside {outer}, which may be written. Allow only one of them, or \
-                     let {outer} only be read, with :ro at its end."
-                );
-                return Err(Error::invalid("server_folders", message));
-            }
-        }
+        check_server_folders(&self.server_folders)?;
         BaseImage::check(&self.base_images)?;
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {

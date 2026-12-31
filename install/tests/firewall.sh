@@ -9,7 +9,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 firewall=$(dirname "$here")/server/podnest-firewall
 image=busybox:1.37 passed=0 failed=0 work=$(mktemp -d)
-export PODNEST_FIREWALL_OLD=$work/old-bridges PODNEST_FIREWALL_UNITS=$work/units
+export PODNEST_FIREWALL_OLD=$work/old-bridges PODNEST_FIREWALL_UNITS=$work/units PODNEST_FIREWALL_SWARM=$work/swarm-bridge
 
 check() {
   local what=$1; shift
@@ -135,6 +135,27 @@ check "apps get through" from pn-app-other 10.50.0.2:9000
 check "the timer puts them back" "$firewall"
 check "also for networks from before" no from pn-app-old 10.50.0.2:9000
 check "the same as before" is "$(iptables -t mangle -S | sort)" "$(echo "$before" | sort)"
+
+echo "== Docker Swarm"
+# A network with the name of the one through which every container of a Swarm goes out.
+network pn-swarm docker_gwbridge 10.211.125.192/26
+web pn-app-swarm pn-swarm
+check "its containers are left alone at first" from pn-app-swarm 10.50.0.2:9000
+check "covers them too" "$firewall" swarm
+swarm_holds() {
+  check "swarm: not the cloud's keys" no from pn-app-swarm 169.254.169.254:9000
+  check "swarm: not the private network" no from pn-app-swarm 10.50.0.2:9000
+  check "swarm: not the server's programs" no from pn-app-swarm 10.50.0.1:9022
+  check "swarm: a site on this server" from pn-app-swarm 192.0.2.2:80
+}
+swarm_holds
+check "the timer knows it" "$firewall"
+check "and an update of Podnest" "$firewall" find-old
+swarm_holds
+check "leaves them alone again" "$firewall" no-swarm
+check "really" from pn-app-swarm 10.50.0.2:9000
+check "the others are still covered" no from pn-app-other 10.50.0.2:9000
+check "the same rules as before" is "$(iptables -t mangle -S | sort)" "$(echo "$before" | sort)"
 
 echo "== DNS"
 cp /etc/resolv.conf "$work/resolv"

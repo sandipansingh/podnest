@@ -36,7 +36,7 @@ pub use report::tell;
 
 /// The waits before looking again, if the host does not show the pushed commit yet or does not
 /// answer.
-const AGAIN_MS: [i64; 4] = [3_000, 10_000, 60_000, 300_000];
+pub(crate) const AGAIN_MS: [i64; 4] = [3_000, 10_000, 60_000, 300_000];
 
 inventory::submit! {
     Handler {

@@ -28,7 +28,7 @@ use tokio::time::sleep;
 use super::Copies;
 use crate::{
     Engine, compose,
-    deploy::{SERVICE, source},
+    deploy::{SERVICE, alert, source},
     host::Host,
     work::{Every, Handler},
 };
@@ -380,10 +380,11 @@ impl<'a> Start<'a> {
     async fn fail(&self, error: &Error) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         let now = deploys::Entity::find_by_id(&self.deploy.id).one(&*tx).await?;
-        if now.is_none_or(|now| now.state == DeployState::Canceled) {
+        let Some(now) = now.filter(|now| now.state != DeployState::Canceled) else {
             // A person stopped it, and that is what they should read.
             return Ok(());
-        }
+        };
+        alert::failed(self.engine, &tx, &now).await?;
         let mut row = self.deploy.clone().into_active_model();
         row.state = Set(DeployState::Failed);
         row.reason = Set(Some(error.public_message()));

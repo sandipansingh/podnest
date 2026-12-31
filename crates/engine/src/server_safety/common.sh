@@ -6,6 +6,10 @@ export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 STATE=/var/lib/podnest-safety  # what is being changed, and how to take it back
 SETTINGS=/etc/podnest-safety   # what the owner keeps
 TABLE="inet podnest_safety"
+# Which servers of the same Docker Swarm come through the firewall. The rules read it, so a new one,
+# an older one that comes back and a start of the server all use the same. "*": it need not be there.
+SWARM_RULES=$SETTINGS/swarm.rules
+READ_SWARM="include \"$SWARM_RULES*\""
 SSH_FILE=/etc/ssh/sshd_config.d/00-podnest-safety.conf
 
 has() { command -v "$1" >/dev/null 2>&1; }

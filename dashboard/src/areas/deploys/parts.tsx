@@ -9,7 +9,7 @@ import { StateLine } from '../../ui/State'
 import { Status } from '../../ui/Status'
 import { useRefresh } from '../projects/data'
 import { useDeploys } from './data'
-import { ago, failedWhere, isRunning, lasted, statusOf, stepNow, summaryOf } from './words'
+import { ago, isRunning, lasted, statusOf, stepNow, summaryOf, troubleOf } from './words'
 
 /** Boxes for what is on its way or went wrong, in the color of its status. */
 export const grounds = {
@@ -167,7 +167,7 @@ function Past({ deploy }: { deploy: Deploy }) {
 
 function Line({ deploy, children }: { deploy: Deploy; children: ReactNode }) {
   const { word, look } = statusOf(deploy)
-  const failed = failedWhere(deploy)
+  const trouble = troubleOf(deploy)
   return (
     <div className="flex items-center gap-4 px-5 py-4 max-md:flex-wrap max-md:gap-y-3">
       <span className="w-24 shrink-0 max-md:w-full">
@@ -176,7 +176,7 @@ function Line({ deploy, children }: { deploy: Deploy; children: ReactNode }) {
       <div className="min-w-0 flex-1 leading-snug">
         <p className="truncate font-medium">{summaryOf(deploy)}</p>
         <p className="truncate text-[13px] text-muted">
-          {failed && <span className="text-failed">{failed} · </span>}
+          {trouble && <span className="text-failed">{trouble} · </span>}
           Deploy {deploy.number} · <When at={deploy.created_at} />
           {(deploy.commit_sha || deploy.branch) && ' · '}
           <Commit deploy={deploy} />

@@ -6,19 +6,19 @@ mod world;
 
 use std::fs;
 
-use git_host::{HOOK_SECRET, Pull, Shop, TOKEN, pull_message};
+use git_host::{HOOK_SECRET, Pull, Shop, TOKEN, deleted_message, pull_message};
 use podnest_actions::{
     Outcome,
     areas::{
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
-        previews::{ApprovePreview, Details, SetPreviews, all_details},
+        previews::{ApprovePreview, BRANCHES, Branches, Details, SetPreviews, all_details},
     },
     run as act,
 };
 use podnest_core::Secret;
 use podnest_db::{
-    entities::{deploys, environments, previews},
+    entities::{deploys, environments, jobs, previews},
     kinds::{DeployState, ScopeType},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
@@ -42,7 +42,7 @@ async fn shop<'a>(world: &'a World, provider: &'static str) -> Shop<'a> {
     let commit = shop.app.push(&[("Dockerfile", SPY), ("www/index.html", "main")]);
     shop.pushed(&commit).await;
     shop.shows("/", "main").await;
-    world.act(SetPreviews { service_id: shop.app.id.clone(), on: true }).await;
+    world.act(SetPreviews::of_pulls(shop.app.id.clone(), true)).await;
     shop
 }
 
@@ -201,6 +201,75 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
     assert_eq!(left(&shop).await, ["", "", ""]);
 }
 
+const OF_BRANCH: &str = "shop-git-blue.apps.test";
+
+/// The host tells about a push to a branch, and all work that is due gets done.
+async fn push(shop: &Shop<'_>, branch: &str, commit: &str) {
+    assert_eq!(shop.send(shop.message(branch, commit)).await.0, 200);
+    shop.world.finish().await;
+}
+
+async fn all(shop: &Shop<'_>) -> Vec<previews::Model> {
+    let rows = previews::Entity::find().order_by_asc(previews::Column::Id);
+    rows.all(shop.world.cx.db.read()).await.unwrap()
+}
+
+/// So that everything is removed with the world, also if the test fails.
+async fn remember(shop: &Shop<'_>) {
+    let copy = preview(shop).await.1.copy_id;
+    let environment = preview(shop).await.0.environment_id;
+    shop.world.more.lock().unwrap().push(environment);
+    let images = shop.app.folder.parent().unwrap().join("images").join(copy);
+    fs::create_dir_all(images).unwrap();
+}
+
+async fn want_branches(shop: &Shop<'_>, names: &[&str]) {
+    let names = names.iter().map(|name| (*name).to_owned()).collect();
+    let branches = Branches { on: true, names, most: 1 };
+    shop.world.act(SetPreviews::of_branches(&shop.app.id, branches)).await;
+}
+
+async fn follows_a_branch(provider: &'static str) {
+    let world = World::new().await;
+    let shop = shop(&world, provider).await;
+    want_branches(&shop, &["blue"]).await;
+    let one = change(&shop, "blue one");
+    push(&shop, "blue", &one).await;
+    remember(&shop).await;
+    shop.shows_at(OF_BRANCH, "/", "blue one").await;
+    shop.shows("/", "main").await;
+    let copy = preview(&shop).await.1.copy_id;
+
+    // The new env var of the app comes with the push.
+    shop.app.env("LATER", "from-the-app").await;
+    let two = change(&shop, "blue two");
+    push(&shop, "blue", &two).await;
+    push(&shop, "blue", &two).await;
+    shop.shows_at(OF_BRANCH, "/", "blue two").await;
+    assert_eq!(deploys_of(&shop, &copy).await.len(), 2);
+    let env = world.visit(OF_BRANCH, "/run.txt").await.unwrap().1;
+    assert!(env.contains("OF_APP=app-hunter2") && env.contains("LATER=from-the-app"), "{env}");
+
+    // Neither the app's own branch nor one that does not fit gets one.
+    git(&shop.app.folder, &["branch", "-q", "red"]);
+    push(&shop, "red", &two).await;
+    let main = git(&shop.app.folder, &["rev-parse", "main"]);
+    push(&shop, "main", &main).await;
+    assert_eq!(all(&shop).await.len(), 1);
+
+    git(&shop.app.folder, &["checkout", "-q", "-f", "main"]);
+    git(&shop.app.folder, &["branch", "-q", "-D", "blue"]);
+    let message = deleted_message(provider, HOOK_SECRET, &shop.repo, "blue");
+    assert_eq!(shop.send(message).await, (200, json!({ "accepted": true })));
+    world.finish().await;
+    // One look is not enough to throw something away.
+    assert!(preview(&shop).await.0.closed_at.is_none());
+    shop.wait().await;
+    assert!(preview(&shop).await.0.closed_at.is_some());
+    assert_eq!(left(&shop).await, ["", "", ""]);
+    shop.shows("/", "main").await;
+}
+
 /// These hosts have no place in the repository itself from where a fork can be read.
 async fn never_runs_a_fork(provider: &'static str) {
     let world = World::new().await;
@@ -231,6 +300,16 @@ hosts!(follows_its_pull_request:
     forgejo_gets_previews "forgejo",
     azure_devops_gets_previews "azure_devops",
     bitbucket_gets_previews "bitbucket"
+);
+
+hosts!(follows_a_branch:
+    github_gets_previews_of_branches "github",
+    gitlab_gets_previews_of_branches "gitlab",
+    gitea_gets_previews_of_branches "gitea",
+    forgejo_gets_previews_of_branches "forgejo",
+    azure_devops_gets_previews_of_branches "azure_devops",
+    bitbucket_gets_previews_of_branches "bitbucket",
+    plain_git_gets_previews_of_branches "plain"
 );
 
 hosts!(asks_before_it_runs_a_fork:
@@ -274,12 +353,19 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         from_fork(&shop, &thief);
         tell(&shop, &thief, "stranger/shop", true).await;
         approve(&shop, &thief).await;
+        world.wants_messages().await;
         world.finish().await;
         let copy = preview(&shop).await.1.copy_id;
         let last = async || deploys_of(&shop, &copy).await.pop().unwrap();
         let deploy = last().await;
         assert_eq!(deploy.state, DeployState::Failed);
         assert!(deploy.reason.as_ref().unwrap().contains("submodule"), "{deploy:?}");
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        let of_preview = |fact: &serde_json::Value| {
+            fact["name"] == "Environment" && fact["value"] != "Production"
+        };
+        assert!(told[0]["facts"].as_array().unwrap().iter().any(of_preview), "{told:?}");
 
         // A person looks at one commit, and the stranger replaces it before it is built.
         let seen = change(&shop, "looks good");
@@ -377,4 +463,119 @@ fn a_late_message_does_not_bring_back_a_closed_preview() {
         assert!(!send(&pull).await);
         assert_eq!(left(&shop).await, ["", "", ""]);
     });
+}
+
+#[test]
+fn a_message_about_a_branch_is_only_a_hint() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = shop(&world, "github").await;
+        // The main branch of the repository is the app's own, also if the app does not name it.
+        shop.follow(|source| source.branch = None).await;
+        want_branches(&shop, &[]).await;
+        let main = git(&shop.app.folder, &["rev-parse", "main"]);
+        push(&shop, "main", &main).await;
+        push(&shop, "never-was", &main).await;
+        shop.wait().await;
+        assert!(all(&shop).await.is_empty());
+
+        // The host does not answer for a while.
+        let one = change(&shop, "blue one");
+        // What is checked out in the folder is the main branch of the host.
+        git(&shop.app.folder, &["checkout", "-q", "main"]);
+        shop.host.down.store(true, std::sync::atomic::Ordering::Relaxed);
+        push(&shop, "blue", &one).await;
+        assert!(all(&shop).await.is_empty());
+        shop.host.down.store(false, std::sync::atomic::Ordering::Relaxed);
+        // What the host lists now counts, not the older commit in the message.
+        let two = change(&shop, "blue two");
+        git(&shop.app.folder, &["checkout", "-q", "main"]);
+        shop.wait().await;
+        remember(&shop).await;
+        assert_eq!(preview(&shop).await.1.commit, two);
+
+        // An unreachable host says nothing about which branches are gone.
+        shop.host.down.store(true, std::sync::atomic::Ordering::Relaxed);
+        let gone = deleted_message("github", HOOK_SECRET, &shop.repo, "blue");
+        assert_eq!(shop.send(gone).await.0, 200);
+        shop.wait().await;
+        assert!(preview(&shop).await.0.closed_at.is_none());
+    }));
+}
+
+/// Everything in a repository, as its host lists it.
+fn list_branches(shop: &Shop<'_>, names: impl Iterator<Item = String>, commit: &str) {
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    let lines: String = names.iter().map(|name| format!("{commit} refs/heads/{name}\n")).collect();
+    let header = "# pack-refs with: peeled fully-peeled sorted \n";
+    let folder = shop.app.folder.join(".git");
+    fs::remove_dir_all(folder.join("refs/heads")).unwrap();
+    fs::create_dir(folder.join("refs/heads")).unwrap();
+    fs::write(folder.join("packed-refs"), format!("{header}{lines}")).unwrap();
+}
+
+#[test]
+fn a_strange_list_of_branches_removes_nothing() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = shop(&world, "github").await;
+        want_branches(&shop, &["blue", "main"]).await;
+        let one = change(&shop, "blue one");
+        git(&shop.app.folder, &["checkout", "-q", "main"]);
+        push(&shop, "blue", &one).await;
+        remember(&shop).await;
+        let gone = async || {
+            let gone = deleted_message("github", HOOK_SECRET, &shop.repo, "blue");
+            assert_eq!(shop.send(gone).await.0, 200);
+            world.finish().await;
+            shop.wait().await;
+            preview(&shop).await.0.closed_at.is_some()
+        };
+        // None at all, and more than Podnest reads.
+        list_branches(&shop, [].into_iter(), &one);
+        assert!(!gone().await);
+        let many = |last: &str| {
+            let filler = "a".repeat(200);
+            (0..20_000).map(move |n| format!("{filler}{n:05}")).chain([last.to_owned()])
+        };
+        list_branches(&shop, many("main"), &one);
+        assert!(!gone().await);
+
+        // The app follows it itself now, so a copy is of no use.
+        list_branches(&shop, ["main".to_owned(), "blue".to_owned()].into_iter(), &one);
+        shop.follow(|source| source.branch = Some("blue".into())).await;
+        assert!(gone().await);
+
+        // An old Git server does not say which one is the main branch.
+        shop.follow(|source| source.branch = None).await;
+        git(&shop.app.folder, &["symbolic-ref", "HEAD", "refs/heads/nowhere"]);
+        push(&shop, "main", &one).await;
+        assert_eq!(all(&shop).await.len(), 1);
+        assert!(preview(&shop).await.0.closed_at.is_some());
+    }));
+}
+
+#[test]
+fn many_made_up_branches_take_one_place() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = shop(&world, "github").await;
+        want_branches(&shop, &[]).await;
+        let main = git(&shop.app.folder, &["rev-parse", "main"]);
+        for number in 0..100 {
+            let message = shop.message(&format!("made-up-{number}"), &main);
+            assert_eq!(shop.send(message).await.0, 200);
+        }
+        let looks = async || {
+            let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+            jobs.iter().filter(|job| job.payload.0["handler"] == BRANCHES).count()
+        };
+        assert_eq!(looks().await, 1);
+        world.finish().await;
+        shop.wait().await;
+        // One look for all of them, and four more for the case that the host is late.
+        assert_eq!(looks().await, 5);
+        assert!(all(&shop).await.is_empty());
+    }));
 }

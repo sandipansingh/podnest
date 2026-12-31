@@ -15,7 +15,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::{
-    StartWorkflow, Workflow,
+    StartWorkflow, Workflow, WorkflowEnd,
     github::{GitHub, split},
 };
 use crate::http::join;
@@ -41,6 +41,23 @@ struct Claims {
     runner_environment: String,
     #[serde(flatten)]
     workflow: Workflow,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    status: String,
+    conclusion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Jobs {
+    jobs: Vec<Job>,
+}
+
+#[derive(Deserialize)]
+struct Job {
+    #[serde(default)]
+    steps: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -79,10 +96,18 @@ impl GitHub {
             error => error,
         })?;
         let path = ["repos", owner, name, "actions", "workflows", &start.file, "dispatches"];
-        let body = json!({ "ref": start.branch, "inputs": start.inputs });
-        let request = self.request(Method::POST, &path, &token)?.json(&body);
-        let answer = self.http.ask(request.build().map_err(|error| self.http.failed(error))?);
-        let answer = answer.await?;
+        let mut body =
+            json!({ "ref": start.branch, "inputs": start.inputs, "return_run_details": true });
+        let ask = async |body: &Value| {
+            let request = self.request(Method::POST, &path, &token)?.json(body);
+            self.http.ask(request.build().map_err(|error| self.http.failed(error))?).await
+        };
+        let mut answer = ask(&body).await?;
+        // An older Enterprise Server may refuse a field that it does not know. Nothing was started.
+        if answer.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            body.as_object_mut().expect("an object").remove("return_run_details");
+            answer = ask(&body).await?;
+        }
         let status = answer.status();
         let file = format!(".github/workflows/{}", start.file);
         match status {
@@ -103,7 +128,8 @@ impl GitHub {
             status if !status.is_success() => return Err(self.http.answered(status, "")),
             _ => {}
         }
-        // Newer versions of GitHub name the run. The list of all runs is right for the others.
+        // GitHub names the run, but an older Enterprise Server does not. Then the list of all runs is
+        // right.
         let run = answer.json::<Value>().await.ok();
         let run = run.and_then(|run| Some(run["workflow_run_id"].as_u64()?.to_string()));
         let path = ["actions", "workflows", &start.file];
@@ -112,6 +138,28 @@ impl GitHub {
             None => join(&self.place.web, [owner, name].into_iter().chain(path))?,
         };
         Ok(url.into())
+    }
+
+    pub(super) async fn ended(&self, repo: &str, url: &str) -> Result<Option<WorkflowEnd>> {
+        // Without a number it is the list of all runs, which says nothing about this one.
+        let Some(run) = url.rsplit_once("/runs/").and_then(|(_, run)| run.parse::<u64>().ok())
+        else {
+            return Ok(None);
+        };
+        let (owner, name) = split(repo)?;
+        let token = self.token_for(owner, name, json!({ "actions": "read" })).await?;
+        let run = run.to_string();
+        let path = ["repos", owner, name, "actions", "runs", &run, "jobs"];
+        let answer: Run = self.http.json(self.request(Method::GET, &path[..6], &token)?).await?;
+        if answer.status != "completed" {
+            return Ok(None);
+        }
+        if answer.conclusion.as_deref() == Some("cancelled") {
+            return Ok(Some(WorkflowEnd::Canceled));
+        }
+        let jobs: Jobs = self.http.json(self.request(Method::GET, &path, &token)?).await?;
+        let ran = jobs.jobs.iter().any(|job| !job.steps.is_empty());
+        Ok(Some(if ran { WorkflowEnd::Ran } else { WorkflowEnd::NotStarted }))
     }
 
     pub(super) async fn check(&self, token: &Secret, audience: &str) -> Result<Workflow> {
@@ -240,9 +288,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(path("/api/v3/app/installations/7/access_tokens"))
-            .and(body_json(
-                json!({ "repositories": ["shop"], "permissions": { "actions": "write" } }),
-            ))
+            .and(body_partial_json(json!({ "repositories": ["shop"] })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "token": "ghs_x" })))
             .mount(&server)
             .await;
@@ -316,7 +362,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/repos/acme/shop/actions/workflows/podnest.yml/dispatches"))
             .and(header("authorization", "Bearer ghs_x"))
-            .and(body_json(json!({ "ref": "main", "inputs": { "deploy": "dep_1" } })))
+            .and(body_partial_json(json!({ "ref": "main", "inputs": { "deploy": "dep_1" } })))
             .respond_with(ResponseTemplate::new(status).set_body_json(body))
             .mount(&server)
             .await;
@@ -328,10 +374,51 @@ mod tests {
     async fn a_workflow_is_started_and_can_be_watched() {
         let (server, url) = answers(200, json!({ "workflow_run_id": 99 })).await;
         assert_eq!(url.unwrap(), format!("{}/acme/shop/actions/runs/99", server.uri()));
-        // GitHub Enterprise Server says nothing about the run.
-        let (server, url) = answers(204, Value::Null).await;
+    }
+
+    #[tokio::test]
+    async fn an_older_github_does_not_name_the_run() {
+        let server = stand_in().await;
+        let start = "/api/v3/repos/acme/shop/actions/workflows/podnest.yml/dispatches";
+        Mock::given(path(start))
+            .and(body_json(json!({ "ref": "main", "inputs": { "deploy": "dep_1" } })))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path(start)).respond_with(ResponseTemplate::new(422)).mount(&server).await;
+        let git = github(&server);
+        let url = git.start_workflow(&build()).await.unwrap();
         let all = format!("{}/acme/shop/actions/workflows/podnest.yml", server.uri());
-        assert_eq!(url.unwrap(), all);
+        assert_eq!(url, all);
+        assert_eq!(git.ended_workflow("acme/shop", &url).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_workflow_is_seen() {
+        use WorkflowEnd::*;
+        for (status, conclusion, steps, end) in [
+            ("queued", None, json!([]), None),
+            ("in_progress", None, json!([{ "name": "Build" }]), None),
+            ("completed", Some("failure"), json!([]), Some(NotStarted)),
+            ("completed", Some("cancelled"), json!([]), Some(Canceled)),
+            ("completed", Some("failure"), json!([{ "name": "Build" }]), Some(Ran)),
+            ("completed", Some("success"), json!([{ "name": "Build" }]), Some(Ran)),
+        ] {
+            let server = stand_in().await;
+            let run = json!({ "status": status, "conclusion": conclusion });
+            let jobs = json!({ "jobs": [{ "id": 1, "steps": steps }] });
+            for (place, body) in [("99", run), ("99/jobs", jobs)] {
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/v3/repos/acme/shop/actions/runs/{place}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let url = format!("{}/acme/shop/actions/runs/99", server.uri());
+            let found = github(&server).ended_workflow("acme/shop", &url).await.unwrap();
+            assert_eq!(found, end, "{status} {conclusion:?}");
+        }
     }
 
     #[tokio::test]

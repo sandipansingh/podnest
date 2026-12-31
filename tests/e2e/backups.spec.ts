@@ -185,6 +185,26 @@ test('a restore asks first, and names the database, the time and what is lost', 
   expect(changes).toEqual([{ request: 'POST /backups/bkp_1/restore', body: null }])
 })
 
+test('a backup that a plan makes appears by itself', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const backups: Item[] = []
+  await standIn(page, { backups })
+  await page.clock.install()
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText('There are no backups yet.')).toBeVisible()
+  backups.push(backup)
+  await page.clock.fastForward(31_000)
+  await expect(page.getByText('Check passed')).toBeVisible()
+})
+
+test('a restore that worked says so', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const restored = { ...backup, restore: { state: 'done', finished_at: at } }
+  await standIn(page, { backups: [restored] })
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText(/^Restored on /)).toBeVisible()
+})
+
 test('a broken backup warns, and can be checked again', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const broken = { ...backup, verify_result: 'A table is missing.' }
@@ -472,8 +492,13 @@ test('the steps for a lost server are shown while the recovery file is missing',
   await page.goto(`${podnest.url}/backups`)
   await page.getByRole('button', { name: 'Make the recovery file' }).click()
   await expect(page.getByRole('textbox', { name: 'Run this on the server, as root' })).toHaveValue(
-    'podnest-admin recovery-file',
+    'podnest-admin recovery-file recovery-file.txt',
   )
+  // The same file, or the second command does not work.
+  await expect(page.getByRole('textbox', { name: 'Run this there, with your file' })).toHaveValue(
+    'podnest-admin restore-server recovery-file.txt',
+  )
+  await expect(page.getByText('Do not create an account on it first')).toBeVisible()
 })
 
 test('the volumes of an app are backed up, with a warning that it is offline', async ({

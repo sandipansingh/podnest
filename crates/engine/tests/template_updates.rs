@@ -3,7 +3,10 @@
 
 mod world;
 
-use std::time::Duration;
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use podnest_actions::{
     LOCAL_SERVER,
@@ -82,9 +85,14 @@ async fn list(world: &World, template: &Definition) {
 
 impl<'a> Blog<'a> {
     async fn install(world: &'a World, template: &Definition) -> Self {
-        // The first start of `engine` fills the list, so that is done before.
+        // The first start of `engine` fills the list in one step. Before that, it would replace this
+        // one.
         world.finish().await;
-        sleep(Duration::from_secs(1)).await;
+        let start = Instant::now();
+        while templates::Entity::find().one(world.cx.db.read()).await.unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the list stays empty");
+            sleep(Duration::from_millis(100)).await;
+        }
         list(world, template).await;
         let mut action = InstallTemplate::new(&world.cx, "blog", &world.environment, "Blog");
         action.apps_domain = Some("apps.test".into());
@@ -195,7 +203,9 @@ fn a_broken_update_goes_back_with_its_data() {
         // It changes the data, adds a volume, answers, and only then falls over.
         let script = format!("{WORKS}; echo x > /more/x; {FALLS_OVER}");
         blog.update(&self::blog("2", &script, "'data:/data', 'more:/more'")).await;
+        world.wants_messages().await;
         world.finish().await;
+        assert_eq!(world.told_of_failures().await.len(), 1);
         let failed = blog.last().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.is_some());
@@ -535,7 +545,9 @@ fn a_copy_without_enough_memory_says_so() {
         let world = World::new().await;
         let blog = with_much_data(&world).await;
         let end = "until killall -9 cp 2>/dev/null; do :; done";
-        docker(&["exec", &format!("copy-{}", blog.id), "sh", "-c", end]);
+        // The container ends with it and can take this command along, so its result says nothing.
+        let copy = format!("copy-{}", blog.id);
+        Command::new("docker").args(["exec", &copy, "sh", "-c", end]).output().unwrap();
         world.finish().await;
         let last = blog.last().await;
         assert_eq!(last.state, DeployState::Failed);

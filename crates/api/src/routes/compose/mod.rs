@@ -14,6 +14,7 @@ use podnest_actions::{
             StackSettings, Web, address, databases_in,
         },
         services::{BaseImage, Found, SourceSpec},
+        swarm,
     },
 };
 use podnest_core::{Error, Secret};
@@ -152,7 +153,10 @@ async fn services(
     let settings = StackSettings::read(&settings)?;
     let mut names = settings.names(&state.cx, &id)?;
     // Without an answer, the page still shows what there is.
-    let now = state.engine.compose(&service.server_id, &id).await;
+    let now = match swarm::placed(db, &id).await? {
+        Some(on) => state.engine.swarm(&on.servers, &id).await.map(|all| swarm::together(&all)),
+        None => state.engine.compose(&service.server_id, &id).await,
+    };
     if let Err(error) = &now {
         tracing::warn!("the state of {id} is not known: {error}");
     }

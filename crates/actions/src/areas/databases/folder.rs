@@ -9,7 +9,11 @@ use std::path::Path;
 use podnest_db::sea_orm::QueryOrder;
 
 use super::*;
-use crate::areas::{moves::is_moving, services::Found as FoundService, volumes as volumes_area};
+use crate::areas::{
+    moves::is_moving,
+    services::Found as FoundService,
+    volumes::{self as volumes_area, beside_folders},
+};
 
 /// Fails for a database that is a file. `what` is what cannot be done, such as "opened to the
 /// internet".
@@ -134,10 +138,29 @@ pub(in crate::areas) async fn needs_for(
         _ => return Ok(Vec::new()),
     };
     match find_active(&**tx, database_id).await {
-        Ok(found) => Ok(vec![("databases.update".to_owned(), found.target())]),
+        Ok(found) => {
+            let mut needs = vec![("databases.update".to_owned(), found.target())];
+            needs.extend(beside_folders_of_others(tx, database_id).await?);
+            Ok(needs)
+        }
         Err(Error::NotFound { .. }) => Ok(Vec::new()),
         Err(error) => Err(error),
     }
+}
+
+/// What somebody needs to give one more app the folder of a database, if an app that has it also has
+/// folders of the server. What the new one writes there is beside these folders.
+async fn beside_folders_of_others(
+    tx: &WriteTx,
+    database_id: &str,
+) -> Result<Vec<(String, Target)>> {
+    for folder in folders(&**tx, database_id, "").await? {
+        let needs = beside_folders(tx, &folder.service_id).await?;
+        if !needs.is_empty() {
+            return Ok(needs);
+        }
+    }
+    Ok(Vec::new())
 }
 
 async fn check_place(
@@ -232,7 +255,10 @@ impl Action for ConnectApp {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let app = FoundService::find_active(&**tx, &self.service_id).await?;
-        Ok(vec![("volumes.create".to_owned(), app.target())])
+        let mut needs = vec![("volumes.create".to_owned(), app.target())];
+        needs.extend(beside_folders(tx, &self.service_id).await?);
+        needs.extend(beside_folders_of_others(tx, &self.database_id).await?);
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
