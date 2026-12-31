@@ -777,3 +777,35 @@ async fn no_part_of_an_env_var_reaches_the_history() {
     })
     .await;
 }
+
+#[test]
+fn labels_that_may_keep_strangers_out_are_noticed() {
+    let router = "traefik.http.routers.a.middlewares";
+    for labels in [
+        format!("- {router}=login@file"),
+        // Defined in another stack, or in a variable.
+        format!("- \"{router}=login\""),
+        format!("{router}: 'gzip, login'\ntraefik.http.middlewares.gzip.compress: true"),
+        format!("- {router}=${{RULES}}"),
+        "- traefik.http.middlewares.login.basicauth.users=a:b".to_owned(),
+        // A chain that is defined here, of one that is not.
+        format!("- {router}=all\n- traefik.http.middlewares.all.chain.middlewares=login"),
+        format!("{{ {router}: login, traefik.http.middlewares.gzip.compress: true }}"),
+        "traefik.http.routers.a.tls.options: certificates@file".to_owned(),
+        "caddy.import: login".to_owned(),
+        "caddy.authorize: with rules".to_owned(),
+        "label_file: ./labels".to_owned(),
+    ] {
+        assert!(asks_for_login(&labels), "{labels}");
+    }
+    let gzip = "- traefik.http.middlewares.gzip.compress=true";
+    for labels in [
+        format!("- \"{router}=gzip\"\n{gzip}"),
+        format!("{gzip}\n{router}: gzip"),
+        "- traefik.http.routers.a.rule=Host(`a.example.com`)".to_owned(),
+        "caddy.reverse_proxy: \"{{upstreams 80}}\"".to_owned(),
+        "environment: { LOGIN: basicauth }".to_owned(),
+    ] {
+        assert!(!asks_for_login(&labels), "{labels}");
+    }
+}

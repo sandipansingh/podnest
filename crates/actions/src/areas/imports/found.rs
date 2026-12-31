@@ -174,15 +174,32 @@ pub enum MountKind {
     },
 }
 
-/// Whether labels for Traefik or Caddy keep strangers out. Podnest does not use such labels, so
-/// without this everyone could open the site.
+/// Whether labels for Traefik or Caddy keep strangers out, or may do so in a way that only the old
+/// server knows. Podnest does not use such labels, so without this everyone could open the site.
 pub fn asks_for_login(labels: &str) -> bool {
     let rules = ["basicauth", "basic_auth", "digestauth", "forwardauth", "forward_auth"];
     let networks = ["ipallowlist", "ipwhitelist", "remote_ip", "client_ip"];
-    labels.lines().map(str::to_ascii_lowercase).any(|line| {
-        let for_proxy = line.contains("traefik.") || line.contains("caddy");
-        // Such as `routers.shop.middlewares=login@file`, where only the old server knows the rest.
-        let unknown = line.contains(".middlewares") && line.contains('@');
-        for_proxy && (unknown || rules.iter().chain(&networks).any(|rule| line.contains(rule)))
-    })
+    // Client certificates, and parts of a Caddyfile or labels that are somewhere else.
+    let others = ["tls.options", "client_auth", "caddy.import", "authorize", "authenticate"];
+    let all = labels.to_ascii_lowercase();
+    let unknown = |name: &str| !all.contains(&format!("middlewares.{name}."));
+    all.contains("label_file")
+        || all.lines().any(|line| {
+            let for_proxy = line.contains("traefik.") || line.contains("caddy");
+            let mut words = rules.iter().chain(&networks).chain(&others);
+            for_proxy && (words.any(|word| line.contains(word)) || used(line).any(unknown))
+        })
+}
+
+/// The middlewares that a label such as `traefik.http.routers.shop.middlewares=login,gzip` uses.
+/// Traefik also finds those of other stacks by such a name.
+fn used(line: &str) -> impl Iterator<Item = &str> {
+    // More than once in one line: a middleware can be a chain of others, and YAML can put all
+    // labels in one line.
+    let names = line.split(".middlewares").skip(1).filter_map(|rest| {
+        // Without this it is the definition of one, such as `traefik.http.middlewares.gzip.compress`.
+        rest.trim_start_matches(['"', '\'', ' ']).strip_prefix(['=', ':'])
+    });
+    let names = names.flat_map(|names| names.split(','));
+    names.map(|name| name.trim_matches(['"', '\'', ' ', ']', '}'])).filter(|name| !name.is_empty())
 }
