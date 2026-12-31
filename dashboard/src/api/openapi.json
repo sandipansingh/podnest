@@ -7631,7 +7631,7 @@
         "x-podnest-permission": "connections.delete"
       },
       "get": {
-        "operationId": "read_connection",
+        "operationId": "read_saved_connection",
         "parameters": [
           {
             "in": "path",
