@@ -6,7 +6,7 @@
   "tags": [
     "analytics"
   ],
-  "docs": "https://github.com/OpenLabs-so/openanalytics/blob/main/infra/selfhost/DOKPLOY.md",
+  "docs": "https://github.com/OpenLabs-so/openanalytics",
   "version": "v0.5.0",
   "source": {
     "collection": "dokploy",
@@ -191,5 +191,6 @@
       "path": "Caddyfile",
       "content": "{\n\tauto_https off\n}\n\n(client_identity_hygiene) {\n\theader_up -Fly-Client-IP\n\theader_up -CF-Connecting-IP\n\theader_up -True-Client-IP\n\theader_up -X-Vercel-IP-Country\n\theader_up -X-Vercel-IP-City\n\theader_up -Fly-Client-Country\n\theader_up -CF-IPCountry\n\theader_up -CF-IPCity\n}\n\n:80 {\n\t@web host {$OA_APP_HOST}\n\thandle @web {\n\t\treverse_proxy web:3000\n\t}\n\n\t@api host {$OA_API_HOST}\n\thandle @api {\n\t\treverse_proxy api:8082 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\t@collector host {$OA_COLLECTOR_HOST}\n\thandle @collector {\n\t\treverse_proxy collector:8083 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\t@realtime host {$OA_REALTIME_HOST}\n\thandle @realtime {\n\t\treverse_proxy realtime:8084 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\trespond 404\n}\n"
     }
-  ]
+  ],
+  "fixed": true
 }

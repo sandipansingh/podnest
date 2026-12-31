@@ -1,7 +1,7 @@
 {
   "slug": "adminer",
   "name": "Adminer",
-  "description": "Adminer is a lightweight, web-based database management tool. Self-host it on your own server with Dokploy, which deploys Adminer as a Docker Compose service in a few clicks.",
+  "description": "Adminer is a lightweight, web-based database management tool.",
   "category": "databases",
   "tags": [
     "databases",

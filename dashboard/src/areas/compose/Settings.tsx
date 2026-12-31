@@ -6,11 +6,12 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
+import { List, Row } from '../../ui/Table'
 import { GitFields } from '../projects/AppFields'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import { editOf, type FileRow, filesOf, type Pasted, pageRows, settingsOf, textOf } from './form'
-import { Files, Pages, PathField, StackFields, useShownSettings } from './StackFields'
+import { Card, Files, Pages, PathField, StackFields, useShownSettings } from './StackFields'
 
 type Props = { service: Service; project: Project }
 
@@ -83,60 +84,67 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
   const own = git ? ['repo', 'branch', 'root_dir', 'path'] : pasted ? ['compose'] : []
   return (
     <form onSubmit={send}>
-      <fieldset disabled={!mayEdit} className="flex max-w-2xl flex-col gap-4">
-        <Field label="Name" name="name" required defaultValue={service.name} error={error} />
-        {git && (
-          <>
-            <Field
-              label="Repository"
-              name="repo"
-              required
-              autoCapitalize="none"
-              defaultValue={source.repo ?? ''}
-              error={error}
-            />
-            <GitFields source={source} error={error} />
-            <PathField path={settings.path} error={error} />
-          </>
-        )}
-        {!git && mayEdit && !pasted && (
-          <div className="flex flex-col items-start gap-2">
-            <p>Compose file</p>
-            <p className="text-muted">
-              It can hold passwords, so it is written to the history who opens it.
-            </p>
-            <Button
-              look="plain"
-              disabled={show.isPending}
-              onClick={() => show.mutate({ params: { path: { id: service.id } } })}
-            >
-              Open the Compose file
+      <fieldset
+        disabled={!mayEdit}
+        className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]"
+      >
+        <Card>
+          <Field label="Name" name="name" required defaultValue={service.name} error={error} />
+          {git && (
+            <>
+              <Field
+                label="Repository"
+                name="repo"
+                required
+                autoCapitalize="none"
+                defaultValue={source.repo ?? ''}
+                error={error}
+              />
+              <GitFields source={source} error={error} />
+              <PathField path={settings.path} error={error} />
+            </>
+          )}
+          {!git && mayEdit && !pasted && (
+            <div className="flex flex-col items-start gap-2">
+              <p>Compose file</p>
+              <p className="text-muted">
+                It can hold passwords, so it is written to the history who opens it.
+              </p>
+              <Button
+                look="plain"
+                disabled={show.isPending}
+                onClick={() => show.mutate({ params: { path: { id: service.id } } })}
+              >
+                Open the Compose file
+              </Button>
+              <Problem error={show.error} />
+            </div>
+          )}
+          {pasted && (
+            <>
+              <TextArea
+                label="Compose file"
+                name="compose"
+                required
+                rows={16}
+                defaultValue={pasted.compose}
+                error={error}
+              />
+              <Files rows={files} change={setFiles} />
+            </>
+          )}
+          <Pages rows={pages} change={setPages} />
+        </Card>
+        <Card>
+          <StackFields settings={settings} error={error} />
+          <Problem error={problem ? new Error(problem) : undefined} />
+          <Problem error={error} fields={['name', ...own, ...shownSettings]} />
+          {mayEdit && (
+            <Button type="submit" disabled={save.isPending} className="self-start">
+              Save settings
             </Button>
-            <Problem error={show.error} />
-          </div>
-        )}
-        {pasted && (
-          <>
-            <TextArea
-              label="Compose file"
-              name="compose"
-              required
-              rows={16}
-              defaultValue={pasted.compose}
-              error={error}
-            />
-            <Files rows={files} change={setFiles} />
-          </>
-        )}
-        <Pages rows={pages} change={setPages} />
-        <StackFields settings={settings} error={error} />
-        <Problem error={problem ? new Error(problem) : undefined} />
-        <Problem error={error} fields={['name', ...own, ...shownSettings]} />
-        {mayEdit && (
-          <Button type="submit" disabled={save.isPending} className="self-start">
-            Save settings
-          </Button>
-        )}
+          )}
+        </Card>
       </fieldset>
     </form>
   )
@@ -155,14 +163,15 @@ function Delete({ service }: { service: Service }) {
     },
   })
   return (
-    <section aria-labelledby="delete" className="flex flex-col items-start gap-3">
-      <h2 id="delete" className="font-medium">
-        Delete this Compose project
-      </h2>
-      <p className="text-muted">All its services stop, and its addresses no longer answer.</p>
-      <Button look="plain" onClick={() => setAsking(true)}>
-        Delete Compose project
-      </Button>
+    <List>
+      <Row
+        title="Delete this Compose project"
+        about="All its services stop, and its addresses no longer answer."
+      >
+        <Button look="plain" onClick={() => setAsking(true)}>
+          Delete Compose project
+        </Button>
+      </Row>
       {asking && (
         <Confirm
           title={`Delete the Compose project ${service.name}?`}
@@ -181,6 +190,6 @@ function Delete({ service }: { service: Service }) {
           </p>
         </Confirm>
       )}
-    </section>
+    </List>
   )
 }

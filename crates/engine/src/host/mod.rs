@@ -4,10 +4,11 @@
 mod apart;
 mod beside;
 mod check;
-mod exec;
+pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
+mod one_image;
 pub mod registry;
 mod usage;
 
@@ -15,13 +16,18 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
+
+use crate::inspect::Inside;
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub use on_server::Task;
+pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -141,8 +147,13 @@ pub trait Host: Send + Sync {
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
+    /// The opposite of `load_image`, for another server. Read it to the end: only then is it whole.
+    /// It holds no other name than this one, whatever the server says.
+    async fn save_image(&self, _image: &str) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
-    /// missing one is written for the person who chose it. Only public images for now.
+    /// missing one is written for the person who chose it. Only public images.
     ///
     /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
     /// that is already on the server, and that can be private to another team.
@@ -151,7 +162,15 @@ pub trait Host: Send + Sync {
     /// download can move, and returns the port it says it listens on.
     ///
     /// It never uses a copy that is only on the server, because that can be another team's app.
-    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+    ///
+    /// The login goes to whatever registry the image names, so take it from
+    /// `podnest_integrations::registries::login_for`, which checks that.
+    async fn take_image(
+        &self,
+        _image: &str,
+        _login: Option<&Login>,
+        _name: &str,
+    ) -> Result<Option<u16>> {
         Err(Error::NotBuiltYet)
     }
     /// Changes when the image behind this name does. `None` if the server has none.
@@ -185,12 +204,22 @@ pub trait Host: Send + Sync {
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
     }
+
+    /// The server's NVIDIA cards, and what is missing before an app can use them. `looked_at` stays
+    /// empty.
+    async fn gpus(&self) -> Result<ServerGpus> {
+        Err(Error::NotBuiltYet)
+    }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
     /// What each running container Podnest made uses now.
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.
     async fn server_usage(&self) -> Result<ServerUsage>;
+    /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
+    async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;

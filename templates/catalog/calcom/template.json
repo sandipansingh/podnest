@@ -1,7 +1,7 @@
 {
   "slug": "calcom",
   "name": "Calcom",
-  "description": "Cal.com is a scheduling and booking tool and an alternative to Calendly. Self-host it on your own server with Dokploy, which deploys Cal.com as a Docker Compose service in a few clicks.",
+  "description": "Cal.com is a scheduling and booking tool and an alternative to Calendly.",
   "category": "scheduling",
   "tags": [
     "scheduling",

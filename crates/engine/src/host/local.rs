@@ -8,6 +8,7 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use bollard::{
     API_DEFAULT_VERSION, Docker,
+    auth::DockerCredentials,
     container::LogOutput,
     errors::Error as DockerError,
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
@@ -18,20 +19,22 @@ use bollard::{
         ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
-        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
-        ListImagesOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ExportImageOptions,
+        ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
+        ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
         StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result,
     Stream, VolumePart,
 };
+use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
-use tokio_util::io::ReaderStream;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
@@ -43,7 +46,9 @@ use super::{
     usage::{of_container, of_server},
 };
 use crate::{
-    build::port_of,
+    build::{hidden, port_of},
+    gpu::look,
+    inspect::Inside,
     network::{self, network_name},
 };
 
@@ -315,9 +320,12 @@ impl Host for LocalHost {
             self.ensure_volume(volume, &spec.environment_id, spec.labels.get(CHECK)).await?;
         }
 
+        let info = docker.info().await.map_err(|error| explain(error, "server"))?;
+        let runtime = runtime(info.default_runtime.as_deref());
+
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
         let created = docker
-            .create_container(Some(options), body(spec, network, all_labels))
+            .create_container(Some(options), body(spec, network, all_labels, runtime))
             .await
             .map_err(|error| explain(error, "image"))?;
         if let Err(error) = docker.start_container(&created.id, None).await {
@@ -326,12 +334,7 @@ impl Host for LocalHost {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
             let reason = message(&error);
-            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
-            let named = |port: &&Port| {
-                let port = format!(":{}", port.server);
-                reason.split([' ', '/']).any(|word| word.ends_with(&port))
-            };
-            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+            if let Some(port) = taken_port(&reason, &spec.ports) {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
@@ -457,6 +460,19 @@ impl Host for LocalHost {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
     }
 
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let docker = self.docker().await?;
+        // Otherwise a missing one would only show while it is read.
+        docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let docker = docker.clone().with_timeout(LOAD_TIMEOUT);
+        let tar =
+            docker.export_image(image, None::<ExportImageOptions>).map_err(std::io::Error::other);
+        Ok(Box::pin(StreamReader::new(Box::pin(tar))))
+    }
+
     async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
         self.pull_image(on_server::IMAGE).await?;
         on_server::run(self.docker().await?, self.first_process, task, command).await
@@ -495,16 +511,21 @@ impl Host for LocalHost {
     async fn pull_image(&self, image: &str) -> Result<()> {
         not_ours(image)?;
         let docker = self.docker().await?;
-        if has_image(docker, image).await? { Ok(()) } else { download(docker, image).await }
+        if has_image(docker, image).await? { Ok(()) } else { download(docker, image, None).await }
     }
 
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
         not_ours(image)?;
         let docker = self.docker().await?;
         let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
         for last in [false, true] {
             let there = has_image(docker, image).await?;
-            download(docker, image).await?;
+            download(docker, image, login).await?;
             let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
             match docker.tag_image(image, Some(options)).await {
                 Ok(()) if there => break,
@@ -637,6 +658,11 @@ impl Host for LocalHost {
         Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
     }
 
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.pull_image(look::IMAGE).await?;
+        look::look(self.docker().await?).await
+    }
+
     async fn disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
         // Inside a container, only the data folder is a folder of the server itself.
@@ -687,6 +713,11 @@ impl Host for LocalHost {
         let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
         Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
     }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.docker().await?.clone();
+        Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
+    }
 }
 
 fn labels(environment_id: &str) -> HashMap<String, String> {
@@ -704,12 +735,25 @@ fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
     labels.and_then(|labels| labels.get(MANAGED)).is_some_and(|value| value == "true")
 }
 
+/// With NVIDIA's runtime as Docker's default, any container could take every card with an env var.
+/// Another default stays, because the owner may have chosen a stricter one.
+fn runtime(usual: Option<&str>) -> Option<String> {
+    usual.is_some_and(|name| name.starts_with("nvidia")).then(|| "runc".to_owned())
+}
+
 fn body(
     spec: &ContainerSpec,
     network: String,
     labels: HashMap<String, String>,
+    runtime: Option<String>,
 ) -> ContainerCreateBody {
-    let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+    // Docker sets this itself for an app with cards.
+    let others = |name: &&String| spec.extras.gpus.is_empty() || *name != "NVIDIA_VISIBLE_DEVICES";
+    let env = spec
+        .env
+        .iter()
+        .filter(|(name, _)| others(name))
+        .map(|(name, value)| format!("{name}={}", value.expose()));
     let ports = spec.ports.iter().map(|port| {
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
         (format!("{}/tcp", port.container), Some(vec![binding]))
@@ -767,6 +811,8 @@ fn body(
             sysctls: Some(extras.sysctls.clone().into_iter().collect()),
             extra_hosts: Some(extras.hosts.clone()),
             init: Some(extras.init),
+            runtime,
+            device_requests: (!extras.gpus.is_empty()).then(|| vec![look::request(&extras.gpus)]),
             readonly_rootfs: Some(extras.read_only),
             restart_policy: spec
                 .restart
@@ -866,6 +912,22 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The port that Docker could not open because something else has it.
+fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
+    if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
+        return None;
+    }
+    // Newer versions write the container's own address behind it, which can hold another's port.
+    let start = |rest: &str| {
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let every_address = ["0.0.0.0:", "[::]:", ":::"].into_iter();
+    let named: Vec<u16> =
+        every_address.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    ports.iter().find(|port| named.contains(&port.server))
+}
+
 pub(super) fn container_error(error: DockerError) -> Error {
     explain(error, "container")
 }
@@ -911,7 +973,7 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
 }
 
 /// Downloads an image, even if there is one with this name already.
-async fn download(docker: &Docker, image: &str) -> Result<()> {
+async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     if image.is_empty() {
         return Err(refused(image, "has no name."));
     }
@@ -919,21 +981,81 @@ async fn download(docker: &Docker, image: &str) -> Result<()> {
     let last_part = image.rsplit('/').next().unwrap_or(image);
     let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
     let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
-    let progress = docker.create_image(Some(options), None, None).try_for_each(async |_| Ok(()));
+    let hidden = login.map(hidden).unwrap_or_default();
+    let login = login.map(|login| DockerCredentials {
+        username: Some(login.username.clone()),
+        password: Some(login.password.expose().to_owned()),
+        serveraddress: Some(login.registry.clone()),
+        ..Default::default()
+    });
+    let progress = docker.create_image(Some(options), None, login).try_for_each(async |_| Ok(()));
     let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };
-    let reason = message(&error);
+    let reason = hidden.hide(&message(&error));
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }
-    if status(&error) == Some(404) || reason.contains("not found") {
+    let unknown = ["not found", "pull access denied"].iter().any(|text| reason.contains(text));
+    if status(&error) == Some(404) || unknown {
         return Err(refused(
             image,
-            "was not found. Check its name and version. Private images are not supported yet.",
+            "was not found. Check its name and version. A private image needs a connection to its \
+             registry.",
         ));
     }
     tracing::warn!("{image} could not be downloaded: {reason}");
     Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_port_is_found_in_what_docker_says() {
+        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server });
+        for reason in [
+            "Bind for 0.0.0.0:5432 failed: port is already allocated",
+            "Bind for :::5432 failed: port is already allocated",
+            "Bind for [::]:5432 failed: port is already allocated",
+            "failed to listen on TCP socket: listen tcp4 0.0.0.0:5432: bind: address already in use",
+            "failed to bind host port 0.0.0.0:5432/tcp: address already in use",
+            "failed to bind host port for 0.0.0.0:5432:10.211.0.3:8080/tcp: address already in use",
+            "failed to bind host port for [::]:5432:[fd00::3]:8080/tcp: address already in use",
+        ] {
+            let found = taken_port(reason, &ports).map(|port| port.server);
+            assert_eq!(found, Some(5432), "{reason}");
+        }
+        for reason in [
+            "Bind for 0.0.0.0:15432 failed: port is already allocated",
+            "failed to bind host port for 0.0.0.0:1:10.211.0.3:8080/tcp: address already in use",
+            "0.0.0.0:5432 is not allowed",
+        ] {
+            assert!(taken_port(reason, &ports).is_none(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn nvidias_runtime_is_never_used_by_default() {
+        for name in ["nvidia", "nvidia-cdi", "nvidia-legacy"] {
+            assert_eq!(runtime(Some(name)).as_deref(), Some("runc"));
+        }
+        for other in [None, Some("runc"), Some("runsc")] {
+            assert_eq!(runtime(other), None);
+        }
+    }
+
+    #[test]
+    fn an_app_cannot_name_other_cards_than_its_own() {
+        let mut spec = ContainerSpec::default();
+        spec.env.insert("NVIDIA_VISIBLE_DEVICES".into(), "all".into());
+        spec.env.insert("MODEL".into(), "small".into());
+        spec.extras.gpus = vec!["GPU-18a3e86f-4c0e-cd9f-59c3-55488c4b0c24".into()];
+        let body = body(&spec, "net".into(), HashMap::new(), None);
+        assert_eq!(body.env.unwrap(), ["MODEL=small"]);
+        let asked = body.host_config.unwrap().device_requests.unwrap();
+        assert_eq!(asked[0].device_ids, Some(spec.extras.gpus));
+    }
 }

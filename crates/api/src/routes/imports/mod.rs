@@ -3,6 +3,8 @@
 mod coolify;
 mod dokploy;
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -51,7 +53,30 @@ pub struct ImportItem {
     pub address: Option<String>,
     /// Only the names
     pub env_vars: Vec<String>,
+    /// All of them, with the whole command. They are switched off.
+    #[serde(default)]
+    pub scheduled_jobs: Vec<ImportedJob>,
+    /// Who gets into its site, and what is different there
+    #[serde(default)]
+    pub site_rules: Option<ImportedRules>,
     pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ImportedJob {
+    pub name: String,
+    pub schedule: String,
+    pub time_zone: String,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ImportedRules {
+    pub allow_ips: Vec<String>,
+    pub block_ips: Vec<String>,
+    pub headers: BTreeMap<String, String>,
+    /// How many bytes each page has
+    pub pages: BTreeMap<String, u64>,
 }
 
 pub fn routes() -> Routes {

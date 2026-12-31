@@ -11,6 +11,8 @@ pub struct Model {
     pub name: String,
     pub mount_path: String,
     pub kind: VolumeKind,
+    /// For the kind `Database`, the ID of the database's service. Otherwise the content of a small file
+    /// next to the data, which shows that the data is still there.
     pub marker_id: Option<String>,
     pub deleted_at: Option<i64>,
 }

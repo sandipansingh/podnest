@@ -11,7 +11,9 @@ use std::{
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -23,8 +25,9 @@ use super::{
 use crate::{
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, Task, of_server,
+        ServerUsage, Task, of_server, only,
     },
+    inspect::Inside,
     routes::Caddy,
 };
 
@@ -258,12 +261,21 @@ impl Host for SshHost {
         self.there(self.streams.pull_image(image)).await
     }
 
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
-        self.there(self.streams.take_image(image, name)).await
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&registries::Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, login, name)).await
     }
 
     async fn image_id(&self, name: &str) -> Result<Option<String>> {
         self.there(self.calls.image_id(name)).await
+    }
+
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.there(self.streams.gpus()).await
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
@@ -296,6 +308,17 @@ impl Host for SshHost {
         let output = String::from_utf8_lossy(&output.out);
         let read = output.split_once(BETWEEN).and_then(|(stat, memory)| of_server(stat, memory));
         Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
+    }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.there(self.calls.inside()).await?.docker;
+        Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.save_image(image)).await?;
+        Ok(only(Box::pin(Whole { output, door }), image))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

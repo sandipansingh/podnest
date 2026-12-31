@@ -1,4 +1,5 @@
 import type { ConnectionKind, Provider, ProviderField } from '../../api/schema'
+import type { Look } from '../../ui/Status'
 
 /**
  * The kinds that can be saved here, in the order people see them. `providers` is what
@@ -6,10 +7,12 @@ import type { ConnectionKind, Provider, ProviderField } from '../../api/schema'
  */
 export const KINDS: { kind: ConnectionKind; providers: string; title: string }[] = [
   { kind: 'git', providers: 'git', title: 'Git hosts' },
+  { kind: 'registry', providers: 'registries', title: 'Image registries' },
   { kind: 'dns', providers: 'dns', title: 'DNS' },
   { kind: 'cloud', providers: 'clouds', title: 'Servers to rent' },
   { kind: 'secrets', providers: 'secret_stores', title: 'Secret stores' },
   { kind: 'logs', providers: 'log_sinks', title: 'Log services' },
+  { kind: 'ai', providers: 'ai', title: 'AI providers' },
 ]
 
 export type Group = { kind: ConnectionKind; title: string; providers: Provider[] }
@@ -85,8 +88,8 @@ const clean = (field: ProviderField, value: string | null | undefined) =>
   field.secret ? (value ?? '') : (value ?? '').trim()
 
 /** What to say about a connection's status. */
-export function statusOf(status: string): { text: string; look: string } {
-  if (status === 'ok') return { text: 'Works', look: 'text-live' }
-  if (status === 'unchecked') return { text: 'Not used yet', look: 'text-muted' }
-  return { text: 'Does not work', look: 'text-failed' }
+export function statusOf(status: string): { text: string; look: Look } {
+  if (status === 'ok') return { text: 'Works', look: 'live' }
+  if (status === 'unchecked') return { text: 'Not used yet', look: 'asleep' }
+  return { text: 'Does not work', look: 'failed' }
 }

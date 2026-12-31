@@ -17,6 +17,13 @@ pub trait DatabaseEngine: Send + Sync {
 
     fn port(&self) -> u16;
 
+    /// Whether the database is a file that apps open themselves, and not a server. It then has no
+    /// port, no password and no connections: apps get its volume as a folder. The container only
+    /// looks after the file.
+    fn is_file(&self) -> bool {
+        false
+    }
+
     /// Where it answers with TLS when `DbSpec::tls` is set. Only this port is ever opened to the
     /// internet for a database with TLS.
     fn tls_port(&self) -> u16 {
@@ -56,6 +63,13 @@ pub trait DatabaseEngine: Send + Sync {
 
     /// Works only if all data can be read. Run on a restored copy to prove that a backup is good.
     fn check(&self, db: &DbSpec) -> ContainerCommand;
+
+    /// Prints the structure of the database, such as its tables and their columns, without any data.
+    /// The text must be the same every time, as long as the structure is. Empty if this kind of
+    /// database has no structure.
+    fn structure(&self, _db: &DbSpec) -> Option<ContainerCommand> {
+        None
+    }
 
     /// Changes the password from `db.password` to `new`.
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand;

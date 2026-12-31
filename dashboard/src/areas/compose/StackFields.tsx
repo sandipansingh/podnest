@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useCan } from '../../api/access'
 import { Button, Field } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
@@ -11,6 +12,13 @@ export function useShownSettings() {
   const mayMount = useCan()('servers.mount')
   return SETTINGS.filter((name) => mayMount || name !== 'server_folders')
 }
+
+/** The fields that belong together. */
+export const Card = ({ children }: { children: ReactNode }) => (
+  <div className="flex min-w-0 flex-col gap-5 rounded-lg border border-line bg-panel p-5 shadow-card">
+    {children}
+  </div>
+)
 
 type RowsProps<T> = { rows: T[]; change: (rows: T[]) => void }
 

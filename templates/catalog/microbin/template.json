@@ -33,7 +33,7 @@
     },
     {
       "name": "MICROBIN_AUTH_PASSWORD",
-      "value": "<redacted>"
+      "value": "${admin_password}"
     }
   ],
   "web": [
@@ -44,5 +44,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

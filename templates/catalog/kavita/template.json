@@ -1,7 +1,7 @@
 {
   "slug": "kavita",
   "name": "Kavita",
-  "description": "Kavita is a digital library server for comics, manga, and ebooks. Self-host it on your own server with Dokploy, which deploys Kavita as a Docker Compose service in a few clicks.",
+  "description": "Kavita is a digital library server for comics, manga, and ebooks.",
   "category": "media",
   "tags": [
     "media",
