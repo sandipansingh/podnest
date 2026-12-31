@@ -13,6 +13,7 @@ pub mod monitoring;
 pub mod moves;
 pub mod network;
 pub mod previews;
+pub mod purge;
 pub mod repair;
 pub mod routes;
 pub mod saml;

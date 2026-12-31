@@ -37,6 +37,6 @@ kind!(
 );
 kind!(DeployTrigger: Push Manual Rollback Api Schedule);
 kind!(AlertState: Open Closed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

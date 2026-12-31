@@ -245,6 +245,18 @@ impl Host for SshHost {
         self.there(self.calls.remove_volume(name)).await
     }
 
+    async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
+        self.there(self.calls.volumes(environment_id)).await
+    }
+
+    async fn images(&self, name: &str) -> Result<Vec<String>> {
+        self.there(self.calls.images(name)).await
+    }
+
+    async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
+        self.there(self.calls.remove_network(environment_id, caddy)).await
+    }
+
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
         self.there(self.calls.usage()).await
     }
