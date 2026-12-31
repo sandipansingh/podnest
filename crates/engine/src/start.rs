@@ -78,6 +78,7 @@ pub async fn run(
         .await
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
+    let addresses = crate::tunnel::addresses::routes(servers.clone());
     let compose = compose::routes(servers.clone());
     let swarm = swarm::routes(servers.clone(), stop.clone());
     let downloads = download::routes(servers.clone(), stop.clone());
@@ -93,6 +94,7 @@ pub async fn run(
         .route("/wake", post(wake))
         .with_state(engine.clone())
         .merge(tunnels)
+        .merge(addresses)
         .merge(compose)
         .merge(swarm)
         .merge(inspect)

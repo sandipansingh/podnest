@@ -128,7 +128,11 @@ function Page({ app, project }: { app: Service; project: Project }) {
         }
       >
         <Problem error={start.error} />
-        <TabLinks base={base} first="Overview" tabs={appTabs} />
+        <TabLinks
+          base={base}
+          first="Overview"
+          tabs={appTabs.filter(({ fits }) => fits?.(app) ?? true)}
+        />
         <PendingChanges app={app} project={project} base={base} />
         {path === undefined ? (
           <Overview app={app} project={project} base={base} />

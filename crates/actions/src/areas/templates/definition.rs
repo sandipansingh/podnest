@@ -4,6 +4,8 @@
 use podnest_core::{OrInternal, Result};
 use serde::{Deserialize, Serialize};
 
+use super::own::TEAM;
+
 /// What the column `templates.definition` holds, as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
@@ -30,11 +32,21 @@ pub struct Definition {
     pub files: Vec<File>,
     /// The text of its Compose file.
     pub compose: String,
+    /// Only a team's own templates set these two. `None` means the usual ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u32>,
 }
 
 impl Definition {
     pub fn read(definition: &str) -> Result<Self> {
         serde_json::from_str(definition).internal()
+    }
+
+    /// Whether a team wrote it. Nobody else tested it.
+    pub fn is_own(&self) -> bool {
+        self.source.collection == TEAM
     }
 }
 

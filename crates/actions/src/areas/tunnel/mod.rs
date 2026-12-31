@@ -269,7 +269,8 @@ impl Action for SwitchTunnelOn {
         check_server(&self.server_id)?;
         let after = described(Some(&self.login.checked()?), self.mark.as_deref());
         let warning = "Visitors then reach every site and this dashboard only through Cloudflare. \
-                       Addresses that do not lead there stop working.";
+                       An address whose DNS record leads elsewhere stops working when the tunnel \
+                       connects, until that record is removed. Podnest does not change it.";
         let until = "If this token does not connect within 2 minutes, visitors can reach the \
                      server directly until it does, so that a wrong token does not lock you out.";
         let warnings = vec![warning.to_owned(), until.to_owned()];

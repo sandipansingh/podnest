@@ -1,6 +1,7 @@
 //! Docker, builds, deploy steps, routing and repair.
 
 mod app_sleep;
+pub mod autoscale;
 pub mod backups;
 pub mod build;
 mod build_servers;
@@ -21,11 +22,13 @@ pub mod gpu;
 pub mod hide;
 pub mod hole_watch;
 pub mod host;
+pub mod image_updates;
 pub mod inspect;
 pub mod log_export;
 pub mod monitoring;
 pub mod moves;
 pub mod network;
+pub mod old_logs;
 mod patches;
 pub mod previews;
 pub mod purge;
@@ -35,6 +38,7 @@ mod request_logs;
 pub mod routes;
 pub mod saml;
 pub mod sandboxes;
+pub mod self_heal;
 pub mod server_moves;
 pub mod server_safety;
 pub mod servers;

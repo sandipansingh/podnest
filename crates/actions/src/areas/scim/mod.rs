@@ -28,7 +28,9 @@ pub use groups::{
 pub use people::{CreateScimUser, DeleteScimUser, PersonEdit, UpdateScimUser};
 pub use tokens::{CreateScimToken, DeleteScimToken, MadeToken};
 
-use crate::{ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Target, Undo};
+use crate::{
+    ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Target, Undo, areas::two_factor::team::before_joining,
+};
 
 #[derive(Debug, Serialize)]
 pub struct ScimRef {
@@ -104,6 +106,7 @@ async fn join_team(
             row.update(&**tx).await?;
         }
         None => {
+            before_joining(tx, team_id, user_id).await?;
             members::Entity::insert(members::ActiveModel {
                 id: Set(podnest_core::new_id("mbr")),
                 team_id: Set(team_id.to_owned()),
@@ -245,4 +248,60 @@ async fn refresh_role(tx: &WriteTx, team_id: &str, scim_user_id: &str) -> Result
     }
     let role = role.as_deref().unwrap_or(ROLE_MEMBER);
     join_team(tx, team_id, &person.user_id, Some(role)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_db::{
+        entities::{linked_accounts, sessions, users},
+        sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+        testing::both,
+    };
+
+    use super::join_team;
+    use crate::{areas::two_factor::team::RequireTwoFactor, run, testing::Team};
+
+    /// The company login of their other team asked for no two-factor code.
+    #[tokio::test]
+    async fn joining_a_team_that_requires_codes_ends_the_sessions_of_company_accounts() {
+        both(|db| async move {
+            let (cx, team) = Team::new(db.clone()).await;
+            let bob = Team::add(&cx, "other").await.member;
+            let tx = db.begin_write().await.unwrap();
+            users::Entity::update_many()
+                .col_expr(users::Column::TotpSealed, Expr::value("sealed"))
+                .filter(users::Column::Id.is_in([&bob.id, &team.owner.id]))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            linked_accounts::Entity::insert(linked_accounts::ActiveModel {
+                id: Set("lnk_1".to_owned()),
+                user_id: Set(bob.id.clone()),
+                provider: Set("sso:sso_1".to_owned()),
+                subject: Set("bob".to_owned()),
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            sessions::Entity::insert(sessions::ActiveModel {
+                id: Set("ses_1".to_owned()),
+                user_id: Set(bob.id.clone()),
+                token_hash: Set("x".to_owned()),
+                last_seen_at: Set(1),
+                expires_at: Set(2),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let on = RequireTwoFactor { team_id: team.id.clone(), required: true };
+            run(&cx, &team.owner, on).await.unwrap();
+
+            let tx = db.begin_write().await.unwrap();
+            join_team(&tx, &team.id, &bob.id, None).await.unwrap();
+            assert!(sessions::Entity::find().one(&*tx).await.unwrap().is_none());
+        })
+        .await;
+    }
 }

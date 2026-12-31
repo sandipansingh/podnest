@@ -18,10 +18,18 @@ import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
 import { appTabs, TabLinks, Trail } from '../projects/tabs'
 import { MoveServer } from '../servers/MoveServer'
-import { useInstalled, useTemplate } from './data'
+import { useInstalled, useTemplate, useUpdatePlan } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
-import { isStopped, registriesOf, stateOf, templateOf, titleOf, WHO_USES_THEM } from './words'
+import {
+  isOwn,
+  isStopped,
+  registriesOf,
+  stateOf,
+  templateOf,
+  titleOf,
+  WHO_USES_THEM,
+} from './words'
 
 export default function Installed() {
   const { serviceId = '' } = useParams({ strict: false }) as { serviceId?: string }
@@ -51,7 +59,16 @@ export default function Installed() {
 type Props = { service: Service; project: Project; newest: Deploy | undefined }
 
 /** Tabs of apps that work for these services too. The others below are made for them. */
-const SHARED = ['domains', 'usage', 'scheduled-jobs', 'rules', 'files', 'terminal', 'backups']
+const SHARED = [
+  'domains',
+  'usage',
+  'updates',
+  'scheduled-jobs',
+  'rules',
+  'files',
+  'terminal',
+  'backups',
+]
 
 const shared = appTabs.filter(({ path }) => SHARED.includes(path))
 const TABS = [
@@ -231,7 +248,10 @@ function Overview(props: Props) {
         facts={[
           { title: 'Service', value: template?.name ?? templateOf(service) },
           { title: 'Version', value: service.version ?? 'Not installed yet' },
-          { title: 'Newest tested version', value: next ?? '–' },
+          {
+            title: template?.team_id ? 'Newest version' : 'Newest tested version',
+            value: next ?? '–',
+          },
           {
             title: 'Added',
             value: (
@@ -328,6 +348,26 @@ const Restart = (props: Props) =>
     </div>
   ) : null
 
+/** Podnest tested what is in its list, but not what a team wrote. So this says what will run. */
+function WhatItBrings({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
+  if (!plan.data)
+    return plan.error ? <Problem error={plan.error} /> : <p>Reading what it brings.</p>
+  const { images, open_ports } = plan.data
+  return (
+    <>
+      <p>Your team wrote this version, and Podnest has not tested it. It runs:</p>
+      <ul aria-label="Images" className="flex flex-col gap-1 font-mono text-text">
+        {Object.entries(images).map(([name, image]) => (
+          <li key={name} className="wrap-anywhere">
+            {name}: {image}
+          </li>
+        ))}
+      </ul>
+      {open_ports && <p>It opens ports on the server that anyone can reach.</p>}
+    </>
+  )
+}
+
 /** An update, a second try, or a start with changed env vars. The API has one route for all. */
 function Start(own: Props & { action: string; look?: Look }) {
   const { action, look = 'main', ...props } = own
@@ -341,6 +381,8 @@ function Start(own: Props & { action: string; look?: Look }) {
       await refresh()
     },
   })
+  const ours = isOwn(templateOf(service))
+  const plan = useUpdatePlan(service.id)
   if (!can('services.update', placeOf(props))) return null
   const go = () => start.mutate({ params: { path: { id: service.id } } })
   const runs = Boolean(service.live_deploy_id)
@@ -349,7 +391,11 @@ function Start(own: Props & { action: string; look?: Look }) {
       <Button
         look={look}
         disabled={start.isPending}
-        onClick={() => (runs ? setAsking(true) : go())}
+        onClick={() => {
+          if (ours) plan.mutate()
+          if (runs || ours) setAsking(true)
+          else go()
+        }}
       >
         {action}
       </Button>
@@ -359,7 +405,7 @@ function Start(own: Props & { action: string; look?: Look }) {
           look="warn"
           title={`${action}: ${service.name}?`}
           action={action}
-          pending={start.isPending}
+          pending={start.isPending || (ours && !plan.isSuccess)}
           error={start.error}
           onConfirm={go}
           close={() => {
@@ -367,10 +413,13 @@ function Start(own: Props & { action: string; look?: Look }) {
             start.reset()
           }}
         >
-          <p>
-            It is offline while its data is copied and it starts again. If that does not work, the
-            version you have now comes back with its data.
-          </p>
+          {runs && (
+            <p>
+              It is offline while its data is copied and it starts again. If that does not work, the
+              version you have now comes back with its data.
+            </p>
+          )}
+          {ours && <WhatItBrings plan={plan} />}
         </Confirm>
       )}
     </>

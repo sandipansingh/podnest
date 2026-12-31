@@ -46,7 +46,7 @@ pub struct Position {
 }
 
 impl Position {
-    fn pass(&mut self, line: &LogLine) {
+    pub(crate) fn pass(&mut self, line: &LogLine) {
         if line.at_ms > self.at_ms {
             *self = Self { at_ms: line.at_ms, lines: 1 };
         } else if line.at_ms == self.at_ms {
@@ -207,7 +207,7 @@ impl Follow {
 }
 
 /// Adds the lines that come within `time`, up to the limits. Also says if the log broke off.
-async fn gather(
+pub(crate) async fn gather(
     first: LogLine,
     log: &mut (impl Stream<Item = Result<LogLine>> + Unpin),
     time: Duration,

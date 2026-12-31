@@ -17,7 +17,10 @@ use axum::{
 };
 use podnest_actions::{
     Actor, ActorKind, Change, ROLE_OWNER, Target,
-    areas::password::{AccountRef, ChangePassword, account, needs_company_login},
+    areas::{
+        password::{AccountRef, ChangePassword, account, strict_teams},
+        two_factor::team::required_of,
+    },
     record, set_instance_team,
 };
 use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id, slug};
@@ -94,7 +97,12 @@ pub struct MyTeam {
     pub id: String,
     pub name: String,
     pub role: String,
+    /// None while `needs_two_factor` is true.
     pub permissions: Vec<String>,
+    /// The team requires two-factor codes, and you have none. You reach nothing of the team until
+    /// you set them up.
+    #[schema(required = false)]
+    pub needs_two_factor: bool,
     /// Empty means the whole team.
     pub project_id: Option<String>,
     /// Empty means every environment.
@@ -327,14 +335,23 @@ async fn me(State(state): State<AppState>, caller: Caller) -> Answer<Me> {
     let teams = teams::Entity::find().filter(teams::Column::Id.is_in(ids)).all(db).await?;
     let ids = joined.iter().map(|member| member.role_id.as_str());
     let roles = roles::Entity::find().filter(roles::Column::Id.is_in(ids)).all(db).await?;
+    let closed = match user.totp_sealed {
+        Some(_) => Vec::new(),
+        None => required_of(db, &user.id).await?,
+    };
     let teams = joined.into_iter().filter_map(|member| {
+        let needs_two_factor = closed.contains(&member.team_id);
         let team = teams.iter().find(|team| team.id == member.team_id)?;
         let role = roles.iter().find(|role| role.id == member.role_id)?;
         Some(MyTeam {
             id: team.id.clone(),
             name: team.name.clone(),
             role: role.name.clone(),
-            permissions: serde_json::from_value(role.permissions.0.clone()).unwrap_or_default(),
+            permissions: match needs_two_factor {
+                true => Vec::new(),
+                false => serde_json::from_value(role.permissions.0.clone()).unwrap_or_default(),
+            },
+            needs_two_factor,
             project_id: member.project_id,
             environment_id: member.environment_id,
         })
@@ -397,11 +414,17 @@ pub async fn sign_in_done(
     with: &str,
     now_ms: i64,
 ) -> Result<Response> {
-    let Some(cookie) = let_in(tx, user_id, visitor, with, now_ms).await? else {
+    let session = let_in(tx, user_id, visitor, with, now_ms).await?;
+    Ok(signed_in(session, user_id))
+}
+
+/// Also for the code after a company login, which counts for the teams of that company.
+pub(super) fn signed_in(session: Option<String>, user_id: &str) -> Response {
+    let Some(cookie) = session else {
         let message = "Your team allows only company login. Sign in with your company account.";
-        return Ok(crate::answer::error(403, "company_login_needed", message, None));
+        return crate::answer::error(403, "company_login_needed", message, None);
     };
-    Ok(session_answer(cookie, user_id.to_owned()).into_response())
+    session_answer(cookie, user_id.to_owned()).into_response()
 }
 
 /// Like [`sign_in_done`], for a page that answers in its own way. Gives the `Set-Cookie` header, or
@@ -413,10 +436,23 @@ pub(super) async fn let_in(
     with: &str,
     now_ms: i64,
 ) -> Result<Option<String>> {
+    let_in_from(tx, user_id, visitor, with, None, now_ms).await
+}
+
+/// `company` is the team whose company login was the first step.
+pub(super) async fn let_in_from(
+    tx: &WriteTx,
+    user_id: &str,
+    visitor: &Visitor,
+    with: &str,
+    company: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<String>> {
     let actor = Actor::person(user_id, known(visitor));
     let change = Change { after: json!({ "with": with }), ..Default::default() };
     let target = account(tx, user_id).await?;
-    if needs_company_login(&**tx, user_id).await? {
+    let strict = strict_teams(&**tx, user_id).await?;
+    if !strict.is_empty() && !strict.iter().any(|team| Some(team.as_str()) == company) {
         record(tx, &actor, "sign_in.refused", &target, &change).await?;
         return Ok(None);
     }

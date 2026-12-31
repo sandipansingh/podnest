@@ -88,6 +88,17 @@ test('a person closes a site, opens it again, and gives it own pages', async ({
   await page.getByRole('button', { name: 'Save redirects' }).click()
   await expect.poll(async () => (await rules()).redirects).toEqual([blog])
 
+  await page.getByLabel('Block bots that collect pages for AI').check()
+  await page.getByLabel('Other bots to block').fill('Mozilla')
+  await page.getByRole('button', { name: 'Save bots' }).click()
+  await expect(page.getByText('would keep out people with a browser')).toBeVisible()
+  await page.getByLabel('Other bots to block').fill('AhrefsBot')
+  await page.getByLabel('Closed paths').fill('/admin/*')
+  await page.getByRole('button', { name: 'Save bots' }).click()
+  const bots = { ai: true, probes: false, names: ['AhrefsBot'], paths: ['/admin'] }
+  await expect.poll(async () => (await rules()).bots).toEqual(bots)
+  await expect(page.getByLabel('Closed paths')).toHaveValue('/admin')
+
   await page.getByRole('button', { name: 'Turn on compression' }).click()
   await expect(page.getByText('HTML, CSS, JSON and other texts are sent compressed.')).toBeVisible()
   expect((await rules()).compress).toBe(true)
