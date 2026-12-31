@@ -32,5 +32,8 @@ jobs:
         with:
           shared-key: full
           save-if: false
-      - run: for n in 1 2 3 4; do scripts/test.sh -p podnest-engine --test backups_inside -- --nocapture a_restore_that_waits || true; done
-      - run: for n in 1 2; do scripts/test.sh -p podnest-engine --test backups_inside -- --nocapture || true; done
+      - if: matrix.name == 'b'
+        run: sed -i 's/START TRANSACTION; SELECT \* FROM t; /LOCK TABLES t READ; /' crates/engine/tests/backups_inside.rs && git diff --stat && grep -n 'LOCK TABLES t READ' crates/engine/tests/backups_inside.rs
+      - run: |
+          (while sleep 15; do ps -eLo pcpu,pid,comm --sort=-pcpu | sed -n 2,4p | paste -sd'|'; done) &
+          for n in 1 2 3 4 5 6; do scripts/test.sh -p podnest-engine --test backups_inside -- --nocapture a_restore_that_waits 2>&1 | grep -E "test result|looks|error" || true; done
