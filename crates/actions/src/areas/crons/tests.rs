@@ -3,8 +3,8 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
-    entities::{cron_runs, crons, environments, jobs, members, roles, services},
-    kinds::{CronReason, CronState, JobKind, JobState, ServiceKind},
+    entities::{cron_runs, crons, deploys, environments, jobs, members, roles, services},
+    kinds::{CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         sea_query::Expr,
@@ -347,6 +347,69 @@ async fn an_ai_needs_approval_for_everything_here() {
         let asked = run(&cx, &ai, CreateCron::new(&service, hourly())).await.unwrap();
         let Outcome::Waiting { change, .. } = asked else { panic!("it ran") };
         assert_eq!(change.after["command"], "npm run mails");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_command_beside_folders_of_the_server_needs_the_owner_of_the_install() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let with = async |folders: &[&str], live: &[&str]| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let row = services::Entity::find_by_id(&service).one(&*tx).await.unwrap().unwrap();
+            let number = 1 + deploys::Entity::find().all(&*tx).await.unwrap().len() as i64;
+            let id = podnest_core::new_id("dep");
+            deploys::Entity::insert(deploys::ActiveModel {
+                id: Set(id.clone()),
+                service_id: Set(service.clone()),
+                number: Set(number),
+                state: Set(DeployState::Ready),
+                url_id: Set(id.clone()),
+                settings: Set(Json(json!({ "server_folders": live }))),
+                trigger: Set(DeployTrigger::Manual),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            let mut row = row.into_active_model();
+            row.kind = Set(ServiceKind::Compose);
+            row.live_deploy_id = Set(Some(id));
+            row.settings = Set(Json(json!({ "server_folders": folders })));
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let spec = || CronSpec { part: Some("web".into()), ..hourly() };
+        with(&[], &[]).await;
+        let (made, _) = done(run(&cx, &team.admin, CreateCron::new(&service, spec())).await);
+        // Also while the version with the folders still runs.
+        for (folders, live) in [(&["/"][..], &[][..]), (&[], &["/"])] {
+            with(folders, live).await;
+            let refused = |result: Result<()>| {
+                let error = result.expect_err("it was allowed");
+                assert!(
+                    matches!(&error, Error::Forbidden { permission } if permission == "servers.mount"),
+                    "{error}"
+                );
+            };
+            let create = CreateCron::new(&service, spec());
+            refused(run(&cx, &team.admin, create).await.map(drop));
+            let mut change = ChangeCron::new(&made.id);
+            change.command = Some("cat /server/etc/shadow".into());
+            refused(run(&cx, &team.admin, change).await.map(drop));
+            refused(run(&cx, &team.admin, RunCron::new(&made.id)).await.map(drop));
+            // Stopping it is fine, but undo starts it again.
+            let mut stop = ChangeCron::new(&made.id);
+            stop.enabled = Some(false);
+            let (_, event) = done(run(&cx, &team.admin, stop).await);
+            refused(undo(&cx, &team.admin, &event).await.map(drop));
+            undo(&cx, &team.owner, &event).await.unwrap();
+            done(run(&cx, &team.owner, CreateCron::new(&service, spec())).await);
+        }
+        let (_, event) = done(run(&cx, &team.admin, DeleteCron::new(&made.id)).await);
+        let error = undo(&cx, &team.admin, &event).await.map(drop).unwrap_err();
+        assert_eq!(error.code(), "forbidden");
     })
     .await;
 }

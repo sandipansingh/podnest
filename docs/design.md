@@ -411,7 +411,9 @@ their data, and keeps them unless told otherwise.
 
 **Full-disk protection.** App logs have a size limit and rotate. Unused images and build
 cache are removed after each deploy. The dashboard warns at 80% full and shows what is using
-the space. Builds stop before the last 2 GB, so Podnest can always save its own data.
+the space. Builds stop before the last 2 GB, so Podnest can always save its own data. If something
+else fills the disk, Podnest says so, and gives up 256 MB that it kept back, so that containers can
+still start. Sites go on, and what could not run comes back once there is room.
 
 ## HTTPS
 

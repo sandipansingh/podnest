@@ -1,0 +1,15 @@
+[Unit]
+Description=Make some room for Docker if the disk is full
+Documentation=https://github.com/sandipansingh/podnest
+# On a full disk Docker forgets containers when it starts. Docker starts containerd, which saves things too.
+Before=containerd.service docker.service
+RequiresMountsFor=/var/lib/podnest
+# Going back to an older version takes the script away, but not this unit.
+ConditionPathExists=/opt/podnest/files/podnest-room
+
+[Service]
+Type=oneshot
+ExecStart=/opt/podnest/files/podnest-room boot
+
+[Install]
+WantedBy=multi-user.target

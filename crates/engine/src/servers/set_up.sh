@@ -84,7 +84,13 @@ if ! docker inspect "$CADDY" >/dev/null 2>&1; then
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     -e "START=$START" "$IMAGE" \
-    sh -c 'printf %s "$START" >/tmp/start.json; exec caddy run --config /tmp/start.json --resume' >/dev/null
+    sh -c 'printf %s "$START" >/tmp/start.json
+      saved=/config/caddy/autosave.json
+      if [ -e $saved ] && ! caddy validate --config $saved >/dev/null 2>&1; then
+        echo "The saved config is damaged. It is put aside as $saved.damaged"
+        mv $saved $saved.damaged
+      fi
+      exec caddy run --config /tmp/start.json --resume' >/dev/null
 fi
 said=$(docker start "$CADDY" 2>&1 >/dev/null) || {
   docker rm -f "$CADDY" >/dev/null 2>&1 || true
