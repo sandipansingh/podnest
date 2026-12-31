@@ -794,6 +794,18 @@ async fn an_image_is_downloaded_once() {
     }
 }
 
+/// Whoever owns these names at Docker Hub could otherwise replace the image of an app.
+#[tokio::test]
+async fn names_of_our_own_images_are_never_downloaded() {
+    let host = local();
+    for name in
+        ["podnest-app/svc_1:dep_1", "docker.io/podnest-app/a", "index.docker.io/podnest-app/a"]
+    {
+        let error = host.pull_image(name).await.unwrap_err();
+        assert!(error.public_message().contains("used by Podnest"), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn a_port_can_be_opened_to_the_outside() {
     let host = local();
@@ -1025,6 +1037,12 @@ impl Host for FullDisk {
     }
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.0.remove_image(image).await
+    }
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        self.0.take_image(image, name).await
+    }
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.0.image_id(name).await
     }
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.0.remove_volume(name).await

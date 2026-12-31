@@ -26,7 +26,7 @@ use podnest_db::{
 };
 use podnest_engine::{compose, repair::repair, sites};
 use serde_json::json;
-use world::{World, docker, run, runs};
+use world::{World, docker, registry::Registry, run, runs};
 
 /// A database, a task that uses it, and a website that shows the result.
 const SHOP: &str = r#"
@@ -302,13 +302,18 @@ fn a_file_from_git_cannot_take_folders_of_the_server() {
     run(async {
         let world = World::new().await;
         let repo = world.app("code").await;
-        let mut new = CreateCompose::new(&world.environment, "shop", Stack::new(""));
+        let mut stack = Stack::new("");
+        stack.server_folders = vec!["/mnt/films:ro".into()];
+        let mut new = CreateCompose::new(&world.environment, "shop", stack);
         let mut source = SourceSpec::of(SourceKind::Git);
         source.repo = Some(repo.repo());
         new.source = Some(source);
         let shop = Shop::from(&world, new).await;
         for (more, word) in [
-            ("volumes: [ '/srv:/srv' ]", "/srv"),
+            // Only what the owner agreed to, and only to read.
+            ("volumes: [ '/mnt/other:/x' ]", "/mnt/other"),
+            ("volumes: [ '/mnt/films:/x' ]", "/mnt/films"),
+            ("volumes: [ '/mnt:/x:ro' ]", "/mnt"),
             ("volumes: [ '/var/run/docker.sock:/s' ]", "Docker"),
             ("privileged: true", "privileged"),
             ("network_mode: host", "network_mode"),
@@ -508,4 +513,72 @@ async fn domain(world: &World, service_id: &str, host: &str) {
     };
     domains::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
     tx.commit().await.unwrap();
+}
+
+/// Whoever knows or guesses its name or ID must not get the code of another team.
+#[test]
+fn an_image_that_is_only_on_the_server_is_refused() {
+    run(async {
+        let name = format!("podnest-app/{}:dep_1", new_id("svc"));
+        let folder = tempfile::tempdir().unwrap();
+        let text = format!("FROM busybox:1.37\nRUN mkdir /www && echo {name} > /www/index.html\n");
+        std::fs::write(folder.path().join("Dockerfile"), text).unwrap();
+        docker(&["build", "-q", "-t", &name, folder.path().to_str().unwrap()]);
+        let id = docker(&["image", "inspect", "-f", "{{.Id}}", &name]);
+        let plain = id.trim_start_matches("sha256:");
+        // As if somebody had loaded it, or its private registry asked for a sign-in.
+        let local = format!("localhost/{}:1", new_id("private").to_lowercase());
+        docker(&["tag", &name, &local]);
+        let own = format!("docker.io/{name}");
+        let world = World::new().await;
+        let mut read = Vec::new();
+        for (n, image) in [&*name, &own, &plain[..6], plain, &id, &local].into_iter().enumerate() {
+            let file = format!(
+                "services:\n  web:\n    image: '{image}'\n    init: true\n    expose: [80]\n    \
+                 command: httpd -f -h /www\n"
+            );
+            let shop = Shop::new(&world, &format!("spy{n}"), Stack::new(file)).await;
+            let deploy = shop.deploy().await;
+            if deploy.state != DeployState::Failed || runs(&shop.container("web")).is_some() {
+                read.push(image);
+            }
+        }
+        docker(&["rmi", "-f", &name, &local]);
+        assert!(read.is_empty(), "{read:?}");
+    });
+}
+
+/// `latest` moves on, and what did not change keeps running.
+#[test]
+fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let image = registry.publish("site:latest", "one");
+        let still = registry.publish("still:1", "still");
+        let shop = Shop::new(
+            &world,
+            "shop",
+            Stack::new(format!(
+                "services:\n  web: {{ image: '{image}', init: true, ports: ['80:3000'] }}\n  \
+                 still: {{ image: '{still}', init: true }}\n"
+            )),
+        )
+        .await;
+        let first = shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("one"));
+        let before = shop.docker_id("still");
+        registry.publish("site:latest", "two");
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("two"));
+        assert_eq!(shop.docker_id("still"), before);
+
+        // Going back does not ask the registry.
+        drop(registry);
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("one"));
+        assert_eq!(shop.docker_id("still"), before);
+    });
 }

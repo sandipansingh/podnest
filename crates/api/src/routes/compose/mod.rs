@@ -49,9 +49,10 @@ pub struct NewCompose {
     /// Opens the ports in the file on the server. Websites do not need it
     #[serde(default)]
     pub open_ports: bool,
-    /// Lets it use folders of the server. Only the owner of the install may do that
+    /// The folders of the server that the file may use, such as `/mnt/films`, or `/mnt/films:ro` to
+    /// only read it. Only the owner of the install may allow them
     #[serde(default)]
-    pub server_folders: bool,
+    pub server_folders: Vec<String>,
     /// For each container without a limit of its own
     pub memory_mb: Option<u64>,
     /// How long a new version may take until it works
@@ -71,7 +72,8 @@ pub struct EditCompose {
     pub files: Option<BTreeMap<String, Secret>>,
     pub web: Option<Vec<Web>>,
     pub open_ports: Option<bool>,
-    pub server_folders: Option<bool>,
+    /// Replaces all of them. A folder that is new in the file must be added here
+    pub server_folders: Option<Vec<String>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
 }

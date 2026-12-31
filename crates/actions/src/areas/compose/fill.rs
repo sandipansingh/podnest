@@ -2,8 +2,19 @@
 
 use podnest_core::{Error, Result};
 
+/// How deep `${A:-${B:-…}}` may go. Each level is a call, so without an end a small file could fill
+/// the stack and stop the whole program.
+const DEEPEST: usize = 20;
+
 /// Fills in the variables of a text. A `$` that starts none stays as it is.
 pub fn fill(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
+    fill_at(text, env, 0)
+}
+
+fn fill_at(text: &str, env: &dyn Fn(&str) -> Option<String>, depth: usize) -> Result<String> {
+    if depth > DEEPEST {
+        return Err(wrong("Too many variables are inside each other."));
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('$') {
@@ -14,7 +25,7 @@ pub fn fill(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> 
             rest = after;
         } else if let Some(after) = rest.strip_prefix('{') {
             let end = closing(after).ok_or_else(|| wrong("A \"${\" has no \"}\"."))?;
-            out.push_str(&braces(&after[..end], env)?);
+            out.push_str(&braces(&after[..end], env, depth)?);
             rest = &after[end + 1..];
         } else {
             let (name, after) = split_name(rest);
@@ -53,7 +64,7 @@ fn split_name(text: &str) -> (&str, &str) {
     text.split_at(end.unwrap_or(text.len()))
 }
 
-fn braces(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
+fn braces(text: &str, env: &dyn Fn(&str) -> Option<String>, depth: usize) -> Result<String> {
     let (name, rest) = split_name(text);
     if name.is_empty() {
         return Err(wrong("A \"${\" is not followed by the name of a variable."));
@@ -72,10 +83,10 @@ fn braces(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
     let word = chars.as_str();
     match (sign, value) {
         (Some('-' | '?'), Some(value)) => Ok(value),
-        (Some('-'), None) | (Some('+'), Some(_)) => fill(word, env),
+        (Some('-'), None) | (Some('+'), Some(_)) => fill_at(word, env, depth + 1),
         (Some('+'), None) => Ok(String::new()),
         (Some('?'), None) => {
-            let why = fill(word, env)?;
+            let why = fill_at(word, env, depth + 1)?;
             let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
             Err(wrong(&format!("The variable {name} needs a value{why}. Add it to the env vars.")))
         }

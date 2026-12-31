@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use super::{
     COMPOSE,
     files::{FOLDER, LIVE, content},
+    prepare::own_image,
     version::Version,
 };
 use crate::deploy::SERVICE;
@@ -63,7 +64,8 @@ fn planned(
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
     let image = match (&service.build, &service.image) {
         (Some(_), _) => settings.images.get(name).cloned().ok_or_else(gone)?,
-        (None, image) => image.clone().unwrap_or_default(),
+        // `run::apply` downloads it again if it was removed.
+        (None, _) => own_image(&found.service.id, &version.id, name),
     };
     let volume = |name: &str| volumes.get(name).map(|row| row.id.clone()).unwrap_or_default();
     let mut mounts = Vec::new();
@@ -98,7 +100,7 @@ fn planned(
         // Others in the environment reach it by this name, so two projects can both have a `db`.
         aliases: vec![format!("{}--{name}", found.service.slug)],
         mounts,
-        server_folders: settings.server_folders,
+        server_folders: version.project.folders_not_in(&settings.server_folders).is_empty(),
         ports,
         memory_mb: service.memory_mb.unwrap_or(settings.memory_mb),
         cpu_milli: service.cpu_milli,
@@ -112,7 +114,9 @@ fn planned(
     if settings.web.first().is_some_and(|web| web.service == name) {
         spec.aliases.push(found.service.slug.clone());
     }
-    let made_from = fingerprint(&spec, service, version);
+    // The same image has another name in each version.
+    let image = settings.image_ids.get(name).unwrap_or(&spec.image);
+    let made_from = fingerprint(&spec, image, service, version);
     spec.labels.insert(MADE_FROM.to_owned(), made_from);
     Ok(Planned {
         name: name.to_owned(),
@@ -171,11 +175,11 @@ fn extras(service: &Service) -> Extras {
 }
 
 /// Changes when the container must be made again.
-fn fingerprint(spec: &ContainerSpec, service: &Service, version: &Version) -> String {
+fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &Version) -> String {
     let mut hash = Fingerprint::default();
     let ContainerSpec {
         name,
-        image,
+        image: _,
         env,
         entrypoint,
         command,
