@@ -339,14 +339,14 @@ impl Inner {
         };
         self.docker.update_container(&self.name, limits).await.internal()?;
         if !found.as_ref().is_some_and(is_running) {
-            let started = self.docker.start_container(&self.name, None).await;
+            let started = self.begin(settings).await;
             // Its network was made again while it slept, such as after `docker network prune`.
             if started.is_err() && alone {
                 self.remove(&self.name).await?;
                 self.create(memory, settings).await?;
-                self.docker.start_container(&self.name, None).await.internal()?;
+                self.begin(settings).await?;
             } else {
-                started.internal()?;
+                started?;
             }
         }
         let ready = ["timeout", "60", "buildctl", "--wait", "debug", "workers"];
@@ -400,8 +400,16 @@ impl Inner {
         self.docker.create_volume(volume).await.internal()?;
         let options = CreateContainerOptionsBuilder::default().name(&self.name).build();
         self.docker.create_container(Some(options), body).await.internal()?;
+        Ok(())
+    }
+
+    /// Starts the container. BuildKit without its settings would let every reader in, so they are
+    /// written each time: `engine` may have stopped right after making the container.
+    async fn begin(&self, settings: &str) -> Result<()> {
         self.put(&self.name, "etc/buildkit/buildkitd.toml", settings.as_bytes()).await?;
-        self.trust_our_certificates(&self.name).await
+        self.trust_our_certificates(&self.name).await?;
+        self.docker.start_container(&self.name, None).await.internal()?;
+        Ok(())
     }
 
     /// Companies with their own certificates set `SSL_CERT_FILE` for `engine`. Builds pull images
@@ -537,8 +545,7 @@ impl Inner {
                  \"# syntax=docker/dockerfile:1\".",
             );
         }
-        last.push_back(error.clone());
-        if let Some(address) = private::unreachable(last.make_contiguous()).await {
+        if let Some(address) = private::unreachable(last.make_contiguous(), &error).await {
             return failed(format!(
                 "The build could not reach {}, because it is in a private network or on this \
                  server. Builds never reach those, because the builder is shared by all teams. \

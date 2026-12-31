@@ -28,20 +28,18 @@ const NO_CONNECTION: [&str; 12] = [
 ];
 
 /// The first private address, or name of one, in the lines that speak of a failed connection.
-pub async fn unreachable(lines: &[String]) -> Option<String> {
-    let failed = lines.iter().filter(|line| {
+///
+/// Some programs, such as busybox's `wget`, do not say where they wanted to go. Then `error` is
+/// searched, because BuildKit repeats the failed command there.
+pub async fn unreachable(lines: &[String], error: &str) -> Option<String> {
+    let no_connection = |line: &&str| {
         let line = line.to_lowercase();
         NO_CONNECTION.iter().any(|words| line.contains(words))
-    });
-    let (mut addresses, mut names) = (vec![], vec![]);
-    for line in failed {
-        for word in line.split(|c: char| c.is_whitespace() || "\"'`(),;<>=".contains(c)) {
-            match host(word) {
-                Some(host) if host.parse::<IpAddr>().is_ok() => addresses.push(host),
-                Some(host) if word.contains("://") && !names.contains(&host) => names.push(host),
-                _ => {}
-            }
-        }
+    };
+    let failed: Vec<&str> = lines.iter().map(String::as_str).filter(no_connection).collect();
+    let (mut addresses, mut names) = hosts(&failed);
+    if addresses.is_empty() && names.is_empty() && (!failed.is_empty() || no_connection(&error)) {
+        (addresses, names) = hosts(&[error]);
     }
     let is_private = |ip: IpAddr| !ip.is_loopback() && place(ip) != Place::Public;
     if let Some(found) = addresses.iter().find(|ip| ip.parse().is_ok_and(is_private)) {
@@ -59,6 +57,21 @@ pub async fn unreachable(lines: &[String]) -> Option<String> {
         None
     };
     tokio::time::timeout(LONGEST_LOOKUP, look).await.ok().flatten()
+}
+
+/// The addresses and the names in these lines.
+fn hosts<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let (mut addresses, mut names) = (vec![], vec![]);
+    for line in lines {
+        for word in line.split(|c: char| c.is_whitespace() || "\"'`(),;<>=".contains(c)) {
+            match host(word) {
+                Some(host) if host.parse::<IpAddr>().is_ok() => addresses.push(host),
+                Some(host) if word.contains("://") && !names.contains(&host) => names.push(host),
+                _ => {}
+            }
+        }
+    }
+    (addresses, names)
 }
 
 /// The host in `10.0.0.5:4873`, `[fd00::1]:80` or `http://name:4873/path`.
@@ -80,7 +93,19 @@ mod tests {
     use super::*;
 
     async fn found(line: &str) -> Option<String> {
-        unreachable(&["Installing".into(), line.into(), "exit code: 1".into()]).await
+        unreachable(&["Installing".into(), line.into(), "exit code: 1".into()], "").await
+    }
+
+    #[tokio::test]
+    async fn the_failed_command_names_the_address() {
+        let error = "process \"/bin/sh -c wget http://10.0.0.5/x\" did not complete: exit code: 1";
+        let with = async |line: &str| unreachable(&[line.into()], error).await;
+        assert_eq!(with("wget: download timed out").await.as_deref(), Some("10.0.0.5"));
+        // Another reason, or another address.
+        assert_eq!(with("wget: server returned error: HTTP/1.1 404").await, None);
+        assert_eq!(with("dial tcp 1.1.1.1:443: i/o timeout").await, None);
+        let error = "failed to do request: dial tcp 10.0.0.5:443: i/o timeout";
+        assert_eq!(unreachable(&[], error).await.as_deref(), Some("10.0.0.5"));
     }
 
     #[tokio::test]

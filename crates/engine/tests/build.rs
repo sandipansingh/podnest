@@ -802,12 +802,53 @@ fn the_builder_moves_to_its_own_network() {
 #[test]
 fn a_build_that_tries_a_private_address_is_explained() {
     run(async {
-        let line = "RUN echo 'connect ETIMEDOUT 10.0.0.5:4873' >&2; exit 1";
-        let source = with_dockerfile(&format!("FROM busybox:1.37\n{line}\n"));
         let bench = Bench::shared();
-        let (built, _) = bench.build(&bench.request(source.path(), Method::Auto)).await;
+        for line in [
+            "echo 'connect ETIMEDOUT 10.0.0.5:4873' >&2; exit 1",
+            "echo 'wget: download timed out' >&2; false http://10.0.0.5/",
+        ] {
+            let source = with_dockerfile(&format!("FROM busybox:1.37\nRUN {line}\n"));
+            let (built, _) = bench.build(&bench.request(source.path(), Method::Auto)).await;
+            let message = message(built);
+            assert!(message.contains("10.0.0.5") && message.contains("private"), "{message}");
+        }
+    });
+}
+
+/// As if `engine` stopped between making the container and writing its settings.
+#[test]
+fn a_builder_without_its_settings_gets_them() {
+    run(async {
+        let bench = Bench::new(IDLE);
+        bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+        let get = |what: &str| docker_text(&["inspect", "-f", what, &bench.name]);
+        let image = get("{{.Config.Image}}");
+        let settings = get(r#"{{index .Config.Labels "dev.podnest.settings"}}"#);
+        docker_ok(&["rm", "-f", &bench.name]);
+        // The text that Docker prints has lost the last line break of the label.
+        let label = format!("dev.podnest.settings={settings}\n");
+        let network = "--network=podnest-builds";
+        docker_ok(&[
+            "create",
+            "--name",
+            &bench.name,
+            "--privileged",
+            network,
+            "--label",
+            &label,
+            &image,
+        ]);
+        let made = get("{{.Id}}");
+
+        let next = Builder::new(&bench.name, IDLE).unwrap();
+        let source = with_dockerfile("# syntax=busybox:1.37\nFROM busybox:1.37\n");
+        let (log, _lines) = mpsc::channel(1000);
+        let host = TestHost { free_bytes: 50 * GB };
+        let request = bench.request(source.path(), Method::Auto);
+        let built = next.build(&host, &request, log, CancellationToken::new()).await;
         let message = message(built);
-        assert!(message.contains("10.0.0.5") && message.contains("private"), "{message}");
+        assert!(message.contains("# syntax"), "{message}");
+        assert_eq!(get("{{.Id}}"), made, "this test needs the container it made");
     });
 }
 
