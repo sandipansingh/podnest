@@ -16,7 +16,9 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
 use crate::inspect::Inside;
@@ -24,6 +26,7 @@ use crate::inspect::Inside;
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
@@ -133,7 +136,12 @@ pub trait Host: Send + Sync {
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
     /// for it.
-    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, _task: Task, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Like `run_on_server`, but only makes the container and returns its name. Attach to it and
+    /// start it through `inside`. For a terminal.
+    async fn make_on_server(&self, _task: Task, _command: &[String]) -> Result<String> {
         Err(Error::NotBuiltYet)
     }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
@@ -145,7 +153,7 @@ pub trait Host: Send + Sync {
         Err(Error::NotBuiltYet)
     }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
-    /// missing one is written for the person who chose it. Only public images for now.
+    /// missing one is written for the person who chose it. Only public images.
     ///
     /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
     /// that is already on the server, and that can be private to another team.
@@ -154,7 +162,15 @@ pub trait Host: Send + Sync {
     /// download can move, and returns the port it says it listens on.
     ///
     /// It never uses a copy that is only on the server, because that can be another team's app.
-    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+    ///
+    /// The login goes to whatever registry the image names, so take it from
+    /// `podnest_integrations::registries::login_for`, which checks that.
+    async fn take_image(
+        &self,
+        _image: &str,
+        _login: Option<&Login>,
+        _name: &str,
+    ) -> Result<Option<u16>> {
         Err(Error::NotBuiltYet)
     }
     /// Changes when the image behind this name does. `None` if the server has none.
@@ -188,6 +204,12 @@ pub trait Host: Send + Sync {
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
     }
+
+    /// The server's NVIDIA cards, and what is missing before an app can use them. `looked_at` stays
+    /// empty.
+    async fn gpus(&self) -> Result<ServerGpus> {
+        Err(Error::NotBuiltYet)
+    }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
     /// What each running container Podnest made uses now.
@@ -212,11 +234,24 @@ pub struct ContainerState {
     /// Empty while it runs, and when it never ran.
     pub exit_code: Option<i64>,
     pub restarts: u32,
+    /// If this is true, it ran out of memory. Docker 28 often forgets to say so, see
+    /// `perhaps_out_of_memory`.
     pub out_of_memory: bool,
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
 }
+
+impl ContainerState {
+    /// Linux killed it, or a person did, or it did not stop in time. Only good for explaining a
+    /// crash that nobody asked for: then it was nearly always the memory.
+    pub fn perhaps_out_of_memory(&self) -> bool {
+        self.out_of_memory || self.exit_code == Some(KILLED)
+    }
+}
+
+/// The exit code of a program that was ended with SIGKILL.
+pub(crate) const KILLED: i64 = 128 + 9;
 
 /// What the test of a container says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

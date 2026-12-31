@@ -1,13 +1,16 @@
 import { useNavigate } from '@tanstack/react-router'
+import { Copy as CopyIcon, FolderInput } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { client } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
-import { Button, Problem } from '../../ui'
+import { Button } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { focus, Select } from '../../ui/fields'
+import { List, Row } from '../../ui/Table'
 import { useRefresh } from '../projects/data'
-import { Section } from '../teams/parts'
+import { FormWindow } from '../teams/parts'
 import { CopyForm } from './CopyForm'
 import { useLookFirst, usePlaces } from './data'
 import { Warnings } from './Warnings'
@@ -27,13 +30,15 @@ export function AppCopies({ app, project }: Props) {
     environment_id: app.environment_id,
   }
   const others = places.filter((place) => place.id !== app.environment_id)
+  const mayMove = others.length > 0 && TO_MOVE.every((permission) => can(permission, here))
+  if (places.length === 0 && !mayMove) return null
   return (
-    <>
-      {places.length > 0 && <Copy app={app} places={places} />}
-      {others.length > 0 && TO_MOVE.every((permission) => can(permission, here)) && (
-        <Move app={app} places={others} />
-      )}
-    </>
+    <Section title={mayMove ? 'Copy and move' : 'Copy'}>
+      <List>
+        {places.length > 0 && <Copy app={app} places={places} />}
+        {mayMove && <Move app={app} places={others} />}
+      </List>
+    </Section>
   )
 }
 
@@ -53,11 +58,15 @@ function Copy({ app, places }: { app: Service; places: Places }) {
   const [open, setOpen] = useState(false)
   const openApp = useOpenApp(places)
   return (
-    <Section title="Copy this app">
-      <p className="text-muted">
-        A new app with the same settings and env vars. It gets its own address.
-      </p>
-      {open ? (
+    <Row
+      title="Copy this app"
+      about="A new app with the same settings and env vars. It gets its own address."
+    >
+      <Button look="plain" onClick={() => setOpen(true)}>
+        <CopyIcon size={16} />
+        Copy app
+      </Button>
+      {open && (
         <CopyForm
           kind="app"
           name={app.name}
@@ -75,12 +84,8 @@ function Copy({ app, places }: { app: Service; places: Places }) {
           }}
           close={() => setOpen(false)}
         />
-      ) : (
-        <Button look="plain" className="self-start" onClick={() => setOpen(true)}>
-          Copy app
-        </Button>
       )}
-    </Section>
+    </Row>
   )
 }
 
@@ -101,18 +106,23 @@ function Move({ app, places }: { app: Service; places: Places }) {
   })
   const nameOf = (id: string) => places.find((place) => place.id === id)?.label ?? id
   return (
-    <Section title="Move this app">
-      <p className="text-muted">
-        To another environment or project, with its domains, env vars and deploys.
-      </p>
-      {open ? (
-        <form
-          aria-label={`Move ${app.name}`}
-          className="flex max-w-sm flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            move.look(String(new FormData(event.currentTarget).get('environment_id')))
-          }}
+    <Row
+      title="Move this app"
+      about="To another environment or project, with its domains, env vars and deploys."
+    >
+      <Button look="plain" onClick={() => setOpen(true)}>
+        <FolderInput size={16} />
+        Move app
+      </Button>
+      {open && (
+        <FormWindow
+          title={`Move ${app.name}`}
+          action="Move app"
+          pending={move.looking}
+          error={move.problem}
+          fields={['environment_id']}
+          send={(form) => move.look(String(form.get('environment_id')))}
+          close={() => setOpen(false)}
         >
           <Select ref={focus} label="Move to" name="environment_id" error={move.problem}>
             {places.map(({ id, label }) => (
@@ -121,20 +131,7 @@ function Move({ app, places }: { app: Service; places: Places }) {
               </option>
             ))}
           </Select>
-          <Problem error={move.problem} fields={['environment_id']} />
-          <div className="flex gap-2">
-            <Button type="submit" disabled={move.looking}>
-              Move app
-            </Button>
-            <Button look="plain" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <Button look="plain" className="self-start" onClick={() => setOpen(true)}>
-          Move app
-        </Button>
+        </FormWindow>
       )}
       {move.seen && (
         <Confirm
@@ -148,6 +145,6 @@ function Move({ app, places }: { app: Service; places: Places }) {
           <Warnings answer={move.seen.answer} />
         </Confirm>
       )}
-    </Section>
+    </Row>
   )
 }

@@ -1,0 +1,10 @@
+---
+import Mark from './Mark.astro';
+const { service, level = 2 } = Astro.props;
+const H = `h${level}`;
+---
+<a class="service" href={`/templates/${service.slug}/`}>
+  <span class="service-top"><span class="tile">{service.mark ? <Mark of={service.mark} size={18} /> : <b>{service.name[0].toUpperCase()}</b>}</span><span><H>{service.name}</H><code>{service.version}</code></span></span>
+  <span class="service-about">{service.about}</span>
+  <span class="service-kind">{service.kind}</span>
+</a>

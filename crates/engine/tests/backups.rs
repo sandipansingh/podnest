@@ -125,6 +125,20 @@ const LIBSQL: Sample = Sample {
         ' "${5#*authToken=}""#,
 };
 
+const SQLITE: Sample = Sample {
+    engine: "sqlite",
+    write: r#"python3 -c '
+import sqlite3, sys
+db = sqlite3.connect("/data/app.db")
+db.execute("CREATE TABLE IF NOT EXISTS t (v)")
+db.execute("DELETE FROM t")
+db.execute("INSERT INTO t VALUES (?)", sys.argv[1:])
+db.commit()' "$4""#,
+    read: r#"python3 -c '
+import sqlite3
+print(sqlite3.connect("/data/app.db").execute("SELECT v FROM t").fetchone()[0])'"#,
+};
+
 /// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`. If
 /// it finds `/tmp/slow`, it stands still for a while.
 const FRAGILE: Sample = Sample { engine: "fragile", ..POSTGRES };
@@ -327,14 +341,14 @@ impl Shop {
                 }
             }
             let Some(job) = claimed else { return last };
-            let id = job.id.clone();
+            let (id, tries) = (job.id.clone(), job.tries);
             let handler = inventory::iter::<Handler>
                 .into_iter()
                 .find(|one| one.kind == job.kind && job.payload["handler"] == one.name)
                 .expect("a handler");
             let done = (handler.run)(self.engine.clone(), job, CancellationToken::new()).await;
             last = done.err().map(|error| error.public_message());
-            queue::finish(&cx.db, &*cx.clock, &id, &self.engine.worker, last.clone())
+            queue::finish(&cx.db, &*cx.clock, &id, &self.engine.worker, tries, last.clone())
                 .await
                 .unwrap();
         }
@@ -416,6 +430,7 @@ engines! {
     valkey_gets_its_data_back: Sample { engine: "valkey", ..REDIS },
     keydb_gets_its_data_back: Sample { engine: "keydb", ..REDIS },
     mongodb_gets_its_data_back: MONGODB,
+    sqlite_gets_its_data_back: SQLITE,
     #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
     libsql_gets_its_data_back: LIBSQL,
     #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
