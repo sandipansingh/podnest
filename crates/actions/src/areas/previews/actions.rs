@@ -801,10 +801,22 @@ pub(super) async fn copy_vars(
     let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
     // The original's databases stay in its environment, where a preview cannot reach them. Only the
     // one that the preview has a copy of has another place to lead to.
+    let mut hidden = Vec::new();
+    for (scope, id) in [
+        (ScopeType::Project, &original.place.project.id),
+        (ScopeType::Team, &original.place.project.team_id),
+    ] {
+        hidden.extend(vars_of(tx, scope, id).await?.into_iter().map(|var| var.name));
+    }
     all.retain_mut(|var| {
         let Some(id) = &var.database_id else { return true };
         var.database_id = swap.as_ref().and_then(|swap| swap.own_instead_of(id));
-        var.database_id.is_some()
+        if var.database_id.is_none() {
+            var.database_part = None;
+        }
+        // Without this one, the preview would see one of the project or team that the app never
+        // sees. So it stays, with no value.
+        var.database_id.is_some() || hidden.contains(&var.name)
     });
     if let Some(swap) = &swap {
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;

@@ -43,7 +43,7 @@ use crate::{
     register_action,
 };
 
-pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
+pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
 pub(super) use power::restart_later;
