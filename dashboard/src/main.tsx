@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { codeOf } from './api/client'
 import { areas } from './areas'
 import { Problem, Screen } from './ui'
+import { OwnColors } from './ui/branding'
 import { Frame } from './ui/Frame'
 import './style.css'
 
@@ -86,6 +87,7 @@ if (!element) throw new Error('index.html has no #root')
 createRoot(element).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
+      <OwnColors />
       <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,
