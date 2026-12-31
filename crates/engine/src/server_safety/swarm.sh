@@ -11,7 +11,10 @@ rules_for() { # family, addresses
   from="$1 saddr { $(printf '%s\n' "$2" | paste -sd, -) }"
   echo "$from meta l4proto 50 accept" # ESP
   echo "$from tcp dport { 2377, 7946 } accept"
-  echo "$from udp dport { 7946, 4789 } accept"
+  echo "$from udp dport 7946 accept"
+  # Anybody can fake the sender of a UDP packet, so the network of containers gets in only after it
+  # came out of ESP. An overlay without encryption, which Podnest never makes, stops working here.
+  echo "$from meta secpath exists udp dport 4789 accept"
 }
 { rules_for ip "$SWARM4"; rules_for ip6 "$SWARM6"; } >"$SETTINGS/swarm.new"
 sync "$SETTINGS/swarm.new"

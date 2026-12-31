@@ -336,20 +336,22 @@ async fn the_firewall_lets_in_only_servers_of_the_same_swarm() {
     assert_eq!(server.hears(&stranger), all, "so this test can find a hole");
     let swarm = [friend.address().parse().unwrap(), "2001:db8::7".parse().unwrap()];
     let nobody: [String; 0] = [];
+    // Without encryption, nothing for containers gets in, because its sender can be faked.
+    let safe = ["esp", "tcp2377", "tcp7946", "udp7946"];
 
     // It counts for a firewall that is switched on later, also while that waits to be kept.
     let shell = shell_of(&server);
     let_swarm_in(&shell, &swarm).await.unwrap();
     let safety = server.over_ssh().await;
     change(&safety, firewall(&[])).await.unwrap();
-    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&friend), safe);
     assert_eq!(server.hears(&stranger), nobody);
     assert!(!server.answers(WEB).await && server.answers(22).await);
 
     // Somebody else's turn, while it waits.
     let_swarm_in(&shell, &[stranger.address().parse().unwrap()]).await.unwrap();
     assert_eq!(server.hears(&friend), nobody);
-    assert_eq!(server.hears(&stranger), all);
+    assert_eq!(server.hears(&stranger), safe);
     let there = Shell::There(server.host("/podnest").await.into());
     let_swarm_in(&there, &swarm).await.unwrap();
     server.owner_signs_in().await;
@@ -357,7 +359,7 @@ async fn the_firewall_lets_in_only_servers_of_the_same_swarm() {
     assert_eq!(server.hears(&stranger), nobody);
 
     server_restarts_without_web(&server).await;
-    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&friend), safe);
     assert_eq!(server.hears(&stranger), nobody);
 
     // Without the Swarm, the firewall is as it was.
@@ -371,7 +373,7 @@ async fn the_firewall_lets_in_only_servers_of_the_same_swarm() {
                echo 'delete table inet podnest_safety' >/var/lib/podnest-safety/firewall.new";
     docker(&["exec", &server.0, "sh", "-c", old]);
     let_swarm_in(&shell_of(&server), &swarm).await.unwrap();
-    assert_eq!(server.hears(&friend), all);
+    assert_eq!(server.hears(&friend), safe);
     assert_eq!(server.hears(&stranger), nobody);
     assert!(!server.answers(WEB).await && server.answers(22).await);
     // After a restart it can have another address.

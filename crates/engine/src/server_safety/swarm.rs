@@ -9,8 +9,9 @@ use super::{script, shell::Shell};
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// Says which other servers are in the same Swarm as this one. Only from their addresses, the
-/// firewall lets in what a Swarm needs: ESP, 2377 and 7946 (TCP), 7946 and 4789 (UDP). It replaces
-/// what was said before, so nobody in the list means that the server is in no Swarm any more.
+/// firewall lets in what a Swarm needs: ESP, 2377 and 7946 (TCP), 7946 (UDP), and 4789 (UDP) if it
+/// was encrypted. It replaces what was said before, so nobody in the list means that the server is
+/// in no Swarm any more.
 ///
 /// It may be called again at any time, with or without a firewall: one that is switched on later
 /// knows it too. The addresses must be the ones that Docker uses between the servers.
