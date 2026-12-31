@@ -60,4 +60,4 @@ Podnest can build a [preview of each pull request](/docs/apps/previews/).
 - **Git submodules must be public.** They never get your token or SSH keys.
 - Builds never reach a private network.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.
-- Private images from a container registry cannot be used yet.
+- For a ready image that needs a login, see [private images](/docs/integrations/private-images/).
