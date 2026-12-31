@@ -186,7 +186,7 @@ test('the settings of an app are checked, saved and put back', async ({ page, po
   await page.getByLabel('How to build').selectOption('Dockerfile')
   await page.getByLabel('Path of the Dockerfile').fill('docker/Dockerfile')
   await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByRole('status')).toContainText('next deploy')
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
 
   await page.reload()
   await expect(page.getByLabel('Health check path')).toHaveValue('/healthz')
@@ -224,20 +224,20 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await expect(page.getByText('This app has no env vars yet.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Add env vars' }).click()
-  await page.getByLabel('Env vars', { exact: true }).fill('PLAIN=hello')
+  await page.getByRole('textbox', { name: 'Env vars' }).fill('PLAIN=hello')
   await page.getByLabel('Secret').uncheck()
   await page.getByLabel('The build sees it too').uncheck()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('row', { name: /PLAIN.*hello.*Only the app/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Add env vars' }).click()
-  await page.getByLabel('Env vars', { exact: true }).fill('KEY=first')
+  await page.getByRole('textbox', { name: 'Env vars' }).fill('KEY=first')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('row', { name: /KEY.*Saved, hidden.*Build and app/ })).toBeVisible()
 
   // The same name again is refused, and the message says which one.
   await page.getByRole('button', { name: 'Add env vars' }).click()
-  await page.getByLabel('Env vars', { exact: true }).fill('KEY=again')
+  await page.getByRole('textbox', { name: 'Env vars' }).fill('KEY=again')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('KEY is already set here.')
   await page.getByRole('button', { name: 'Cancel' }).click()

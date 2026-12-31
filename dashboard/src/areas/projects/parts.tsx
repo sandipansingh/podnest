@@ -28,14 +28,14 @@ export function Pick(props: {
   choose: () => void
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-raised p-5 shadow-card transition-colors hover:border-line-strong hover:bg-selected has-checked:border-text has-checked:bg-selected has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-text max-md:p-4">
+    <label className="relative flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-raised p-5 shadow-card transition-colors hover:border-line-strong hover:bg-selected has-checked:border-text has-checked:bg-selected has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-text max-md:p-4">
       <input
         type="radio"
         name={props.name}
         aria-label={props.title}
         checked={props.checked}
         onChange={props.choose}
-        className="sr-only"
+        className="absolute inset-0 cursor-pointer appearance-none rounded-lg outline-none"
       />
       <Tile of={[props.mark]} />
       <span className="min-w-0">
