@@ -177,11 +177,9 @@ async fn in_a_quiet_time_the_newest_deploy_waits_with_the_env_vars_of_its_start(
         let mut change = ChangeEnvVar::new(&color);
         change.value = Some("new".into());
         shop.act(change).await;
-        shop.act(ChangeService {
-            settings: [("memory_mb".to_owned(), json!(256))].into(),
-            ..ChangeService::new(&shop.app)
-        })
-        .await;
+        let mut change = ChangeService::new(&shop.app);
+        change.settings.insert("memory_mb".to_owned(), json!(256));
+        shop.act(change).await;
 
         shop.pass(wait);
         assert_eq!(shop.due().await, [START]);
