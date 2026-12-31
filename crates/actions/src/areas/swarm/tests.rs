@@ -123,3 +123,20 @@ fn a_service_works_as_soon_as_one_copy_works() {
     assert_eq!(together(&all), [job, web]);
     assert_eq!(together(&[on(None)]), []);
 }
+
+/// It changes the firewall of whole servers, also of the one Podnest runs on.
+#[tokio::test]
+async fn only_who_may_do_everything_switches_it_on() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let first_team = crate::instance_team(&*tx).await.unwrap();
+        let set = |on| SetSwarm { service_id: shop.id.clone(), on };
+        let needs = set(true).needs(&tx).await.unwrap();
+        let [(permission, target)] = &needs[..] else { panic!("one more permission") };
+        assert_eq!((permission.as_str(), &target.team_id), ("*", &first_team));
+        assert_eq!(target.project_id, None);
+        assert!(set(false).needs(&tx).await.unwrap().is_empty());
+    })
+    .await;
+}

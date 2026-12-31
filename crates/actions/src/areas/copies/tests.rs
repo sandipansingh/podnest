@@ -518,6 +518,15 @@ async fn a_compose_project_is_copied_without_what_only_one_can_have() {
             ..Stack::new(WIKI)
         };
         let old = shop.go(CreateCompose::new(&shop.production, "wiki", stack)).await.0.id;
+        // It runs on a Docker Swarm.
+        let row = services::Entity::find_by_id(&old).one(db.read()).await.unwrap().unwrap();
+        let mut settings = row.settings.0.clone();
+        settings["swarm"] = json!(true);
+        let mut row = row.into_active_model();
+        row.settings = Set(podnest_db::values::Json(settings));
+        let tx = db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         let part = "postgres://a:b@wiki--db:5432/x";
         shop.var(ScopeType::Service, &shop.app, "WIKI", part).await;
 
@@ -532,6 +541,7 @@ async fn a_compose_project_is_copied_without_what_only_one_can_have() {
         assert_eq!((&*wiki.name, &*wiki.slug), ("wiki", "wiki-2"));
         let settings = StackSettings::read(&wiki.settings.0).unwrap();
         assert_eq!((settings.open_ports, &*settings.server_folders), (false, &[] as &[String]));
+        assert!(!settings.swarm);
         assert_eq!(settings.web, [page(None)]);
         settings.check().unwrap();
         // It is sealed for the copy, and only for that.

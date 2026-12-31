@@ -328,6 +328,7 @@ async fn copy_stack(
     }
     settings.open_ports = false;
     settings.server_folders = Vec::new();
+    settings.swarm = false;
     settings.stopped = false;
     settings.restarted_at = None;
     // Its pages get addresses of their own, each once.

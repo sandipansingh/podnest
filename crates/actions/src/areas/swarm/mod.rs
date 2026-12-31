@@ -30,7 +30,7 @@ use crate::{
         compose::{PartNow, PartState, StackSettings},
         services::Found,
     },
-    register_action,
+    instance_team, register_action,
 };
 
 /// Everything is written, but stays off until it was tried on several servers and reviewed. See
@@ -173,8 +173,8 @@ impl SetSwarm {
             warnings.push(
                 "Podnest's firewall then covers every stack on this Docker Swarm, also those that \
                  Podnest did not make. They keep the internet, but no longer reach the private \
-                 network or the servers' own ports. On the server Podnest runs on, a small container with \
-                 full rights sets this up."
+                 network or the servers' own ports. On the server Podnest runs on, a small \
+                 container with full rights sets this up."
                     .into(),
             );
         }
@@ -207,6 +207,21 @@ impl Action for SetSwarm {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
+    }
+
+    /// It changes the firewall of every server of that Swarm, which can be the one Podnest runs on.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        if !self.on {
+            return Ok(Vec::new());
+        }
+        let install = Target {
+            team_id: instance_team(&**tx).await?,
+            project_id: None,
+            environment_id: None,
+            kind: "service",
+            id: Some(self.service_id.clone()),
+        };
+        Ok(vec![("*".to_owned(), install)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
