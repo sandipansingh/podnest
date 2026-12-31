@@ -1,0 +1,174 @@
+//! What people see of previews, and what they may do. Whole pull requests are tested in
+//! `crates/engine/tests/previews.rs`.
+
+mod common;
+
+use common::Web;
+use podnest_actions::{
+    Actor,
+    areas::previews::{self, Pull},
+    testing::Team,
+};
+use podnest_db::{
+    Db,
+    entities::{connections, deploys, environments},
+    kinds::ConnectionKind,
+    sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter},
+    testing::both,
+};
+use serde_json::{Value, json};
+
+const ONE: &str = "1111111111111111111111111111111111111111";
+const TWO: &str = "2222222222222222222222222222222222222222";
+
+struct Shop {
+    web: Web,
+    team: Team,
+    owner: String,
+    member: String,
+    app: String,
+    connection: connections::Model,
+}
+
+impl Shop {
+    async fn new(db: Db) -> Self {
+        let (web, team) = Web::with_team(db).await;
+        let (owner, member) = (web.session(&team.owner).await, web.session(&team.member).await);
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let connection = connections::Model {
+            id: "con_1".into(),
+            team_id: team.id.clone(),
+            kind: ConnectionKind::Git,
+            provider: "gitea".into(),
+            name: "Git".into(),
+            settings_sealed: "x".to_owned().into(),
+            status: "ok".into(),
+        };
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let row = connection.clone().into_active_model();
+        connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let new = json!({
+            "environment_id": environment, "kind": "app", "name": "Shop",
+            "source": { "kind": "git", "connection_id": "con_1", "repo": "acme/shop",
+                        "branch": "main" },
+        });
+        let done = web.call(&owner, "POST /services", new).await.is(200);
+        let app = done["id"].as_str().unwrap().to_owned();
+        Self { web, team, owner, member, app, connection }
+    }
+
+    async fn hear(&self, number: u64, commit: &str, from_fork: bool) -> usize {
+        let pull = Pull {
+            repo: "acme/shop".into(),
+            number,
+            title: "Make it blue".into(),
+            branch: "blue".into(),
+            commit: commit.into(),
+            into: "main".into(),
+            from_fork,
+            open: true,
+            author: None,
+            from_repo: None,
+            changed_at: None,
+        };
+        previews::received(&self.web.cx, &Actor::system("git"), &self.connection, &pull)
+            .await
+            .unwrap()
+    }
+
+    async fn list(&self) -> Vec<Value> {
+        let line = format!("GET /services/{}/previews", self.app);
+        let page = self.web.call(&self.member, &line, Value::Null).await.is(200);
+        page["items"].as_array().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn previews_are_switched_on_listed_and_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, settings) = (&shop.web, format!("/services/{}/previews/settings", shop.app));
+        let read = format!("GET {settings}");
+        assert_eq!(
+            web.call(&shop.member, &read, Value::Null).await.is(200),
+            json!({ "on": false })
+        );
+        assert_eq!(shop.hear(7, ONE, false).await, 0);
+
+        let change = format!("PATCH {settings}");
+        web.call(&shop.member, &change, json!({ "on": true })).await.fails(403, "forbidden");
+        web.call(&shop.owner, &change, json!({ "on": true })).await.is(200);
+        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200), json!({ "on": true }));
+        assert_eq!(shop.hear(7, ONE, false).await, 1);
+        assert_eq!(shop.hear(8, ONE, false).await, 1);
+
+        let [new, old] = shop.list().await.try_into().unwrap();
+        assert_eq!((&new["pull_request"], &old["pull_request"]), (&json!(8), &json!(7)));
+        let expected = json!({
+            "service_id": shop.app, "branch": "blue", "title": "Make it blue", "commit_sha": ONE,
+            "from_fork": false, "needs_approval": false, "url": null, "closed_at": null,
+        });
+        for (name, value) in expected.as_object().unwrap() {
+            assert_eq!(&old[name], value, "{name}");
+        }
+
+        let close = format!("POST /previews/{}/close", old["id"].as_str().unwrap());
+        web.call(&shop.member, &close, Value::Null).await.fails(403, "forbidden");
+        web.call(&shop.owner, &close, Value::Null).await.is(200);
+        web.call(&shop.owner, &close, Value::Null).await.fails(409, "conflict");
+        assert!(shop.list().await[1]["closed_at"].is_i64());
+        web.call(&shop.owner, "POST /previews/prv_none/close", Value::Null)
+            .await
+            .fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_approves_the_commit_they_looked_at() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let web = &shop.web;
+        let line = format!("PATCH /services/{}/previews/settings", shop.app);
+        web.call(&shop.owner, &line, json!({ "on": true })).await.is(200);
+        shop.hear(7, TWO, true).await;
+        let [row] = shop.list().await.try_into().unwrap();
+        assert_eq!((&row["from_fork"], &row["needs_approval"]), (&json!(true), &json!(true)));
+
+        let line = format!("POST /previews/{}/approve", row["id"].as_str().unwrap());
+        let yes = |commit: &str| json!({ "commit_sha": commit });
+        web.call(&shop.member, &line, yes(TWO)).await.fails(403, "forbidden");
+        web.call(&shop.owner, &line, yes(ONE)).await.fails(409, "conflict");
+        let left = deploys::Entity::find().all(web.cx.db.read()).await.unwrap();
+        assert!(left.is_empty());
+        web.call(&shop.owner, &line, yes(TWO)).await.is(200);
+        let [deploy] =
+            deploys::Entity::find().all(web.cx.db.read()).await.unwrap().try_into().unwrap();
+        assert_eq!(deploy.commit_sha.as_deref(), Some(TWO));
+        assert_eq!(deploy.actor_id.as_deref(), Some(&*shop.team.owner.id));
+        assert_eq!(shop.list().await[0]["needs_approval"], json!(false));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_team_sees_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let stranger = Team::add(&shop.web.cx, "other").await;
+        let cookie = shop.web.session(&stranger.owner).await;
+        for line in ["previews", "previews/settings"] {
+            let line = format!("GET /services/{}/{line}", shop.app);
+            shop.web.call(&cookie, &line, Value::Null).await.fails(404, "not_found");
+        }
+    })
+    .await;
+}
