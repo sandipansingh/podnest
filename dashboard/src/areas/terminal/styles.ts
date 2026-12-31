@@ -1,46 +1,33 @@
 /**
- * Podnest forbids styles in the page itself, so that a trick with a text can never change how it
- * looks. xterm.js writes some there. These two take them another way that the browser allows.
+ * Podnest forbids styles that are written into the page as text, so that a trick with a text can
+ * never change how it looks. xterm.js writes some there. This applies those below one element in
+ * another way, which the browser allows. Returns how to stop.
  */
-
-/** A `document` whose elements accept `setAttribute('style', …)`, which xterm.js uses for colors. */
-export function documentForStyles(): Document {
-  return new Proxy(document, {
-    get(real, name) {
-      if (name === 'createElement') {
-        return (tag: string) => {
-          const element = real.createElement(tag)
-          if (tag === 'span') {
-            element.setAttribute = (attribute: string, value: string) => {
-              if (attribute === 'style') element.style.cssText = value
-              else Element.prototype.setAttribute.call(element, attribute, value)
-            }
-          }
-          return element
-        }
-      }
-      const value: unknown = Reflect.get(real, name, real)
-      return typeof value === 'function' ? value.bind(real) : value
-    },
-  })
-}
-
-/** Applies every `<style>` below this element. Returns how to stop. */
 export function applyStyles(within: HTMLElement): () => void {
   const sheet = new CSSStyleSheet()
-  const update = () => {
+  const readSheets = () => {
     const texts = [...within.querySelectorAll('style')].map((style) => style.textContent)
     sheet.replaceSync(texts.join('\n'))
   }
-  document.adoptedStyleSheets.push(sheet)
+  // It runs before the browser draws, so nobody sees the wrong colors.
   const observer = new MutationObserver((changes) => {
-    const about = ({ target, addedNodes }: MutationRecord) =>
-      target instanceof HTMLStyleElement ||
-      [...addedNodes].some((node) => node instanceof HTMLStyleElement)
-    if (changes.some(about)) update()
+    let sheets = false
+    for (const { target, addedNodes } of changes) {
+      sheets ||= target instanceof HTMLStyleElement
+      for (const node of addedNodes) {
+        if (node instanceof HTMLStyleElement) sheets = true
+        else if (node instanceof HTMLElement) {
+          for (const element of [node, ...node.querySelectorAll<HTMLElement>('[style]')]) {
+            element.style.cssText = element.getAttribute('style') ?? ''
+          }
+        }
+      }
+    }
+    if (sheets) readSheets()
   })
   observer.observe(within, { childList: true, subtree: true })
-  update()
+  document.adoptedStyleSheets.push(sheet)
+  readSheets()
   return () => {
     observer.disconnect()
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet)

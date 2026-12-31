@@ -4,7 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { ApiError } from '../../api/client'
 import { Button } from '../../ui'
-import { applyStyles, documentForStyles } from './styles'
+import { applyStyles } from './styles'
 
 type Props = { serviceId: string; container: string; end: (reason?: Error) => void }
 
@@ -17,7 +17,6 @@ export function Shell({ serviceId, container, end }: Props) {
     const element = place.current!
     const color = (name: string) => getComputedStyle(element).getPropertyValue(name).trim()
     const terminal = new Terminal({
-      documentOverride: documentForStyles(),
       cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
       fontFamily: getComputedStyle(element).fontFamily,
       fontSize: 13,
