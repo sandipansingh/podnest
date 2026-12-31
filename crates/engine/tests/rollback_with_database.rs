@@ -223,7 +223,7 @@ impl<'a> Shop<'a> {
         .insert(&*tx)
         .await
         .unwrap();
-        only::save(&tx, &id, &[self.app.id.clone()]).await.unwrap();
+        only::save(&tx, &id, std::slice::from_ref(&self.app.id)).await.unwrap();
         tx.commit().await.unwrap();
     }
 }
