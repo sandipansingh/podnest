@@ -1,4 +1,5 @@
 import type { Plan } from '../../api/schema'
+import type { Look } from '../../ui/Status'
 
 export type Preview = { before: unknown; after: unknown; warnings: string[] }
 
@@ -16,12 +17,12 @@ export function bringsBackAValue(plan: Plan): boolean {
   return plan.action === 'env_vars.change' && version === 'new'
 }
 
-export const STATES: Record<Plan['state'], { title: string; color: string }> = {
-  waiting: { title: 'Waits for approval', color: 'text-building' },
-  approved: { title: 'Approved', color: 'text-live' },
-  rejected: { title: 'Turned down', color: 'text-muted' },
-  expired: { title: 'Too old', color: 'text-muted' },
-  failed: { title: 'Not done, something was in the way', color: 'text-failed' },
+export const STATES: Record<Plan['state'], { title: string; look: Look }> = {
+  waiting: { title: 'Waits for approval', look: 'building' },
+  approved: { title: 'Approved', look: 'live' },
+  rejected: { title: 'Turned down', look: 'asleep' },
+  expired: { title: 'Too old', look: 'asleep' },
+  failed: { title: 'Not done', look: 'failed' },
 }
 
 const ASKERS: Record<string, string> = {

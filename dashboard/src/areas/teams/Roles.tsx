@@ -1,19 +1,22 @@
+import { Eye, Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Role, Team } from '../../api/schema'
-import { Button, Field, Load, Problem } from '../../ui'
+import { Button, Field, Load } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus } from '../../ui/fields'
+import { Table } from '../../ui/Table'
+import { BarActions } from '../../ui/Trail'
 import { useRefresh } from '../projects/data'
 import { useMembers, useRoles } from './data'
-import { Rights } from './Grant'
 import { PermissionPicker } from './PermissionPicker'
-import { List, Section } from './parts'
+import { fewRights, FormWindow, IconButton, Named, Rights, Section } from './parts'
 import { mayGive } from './permissions'
 
 export default function Roles({ team }: { team: Team }) {
   const roles = useRoles(team.id)
+  const members = useMembers(team.id)
   const refresh = useRefresh()
   const can = useCan()
   const [adding, setAdding] = useState(false)
@@ -24,20 +27,21 @@ export default function Roles({ team }: { team: Team }) {
       setAdding(false)
     },
   })
+  const peopleWith = (role: Role) =>
+    new Set(members.data?.filter((one) => one.role_id === role.id).map((one) => one.user_id)).size
   return (
     <Section
       title="Roles"
-      actions={
-        can('roles.create', { team_id: team.id }) &&
-        !adding && (
-          <Button look="plain" onClick={() => setAdding(true)}>
-            New role
-          </Button>
-        )
-      }
+      about="A role says what somebody may do. Give it for the whole team, or for one project."
     >
+      {can('roles.create', { team_id: team.id }) && (
+        <BarActions>
+          <Button onClick={() => setAdding(true)}>New role</Button>
+        </BarActions>
+      )}
       {adding && (
         <RoleForm
+          title="New role"
           team_id={team.id}
           action="Create role"
           pending={create.isPending}
@@ -51,13 +55,29 @@ export default function Roles({ team }: { team: Team }) {
       )}
       <Load query={roles}>
         {(items) => (
-          <List>
-            {items.map((role) => (
-              <li key={role.id} className="px-4 py-3">
-                <Row role={role} team={team} />
-              </li>
-            ))}
-          </List>
+          <Table
+            label="Roles"
+            rows={items}
+            id={(role) => role.id}
+            empty="There are no roles."
+            columns={[
+              { title: 'Role', cell: (role) => <Named>{role.name}</Named> },
+              {
+                title: 'What it may do',
+                wideOnly: true,
+                cell: (role) => <span className="text-muted">{fewRights(role.permissions)}</span>,
+              },
+              {
+                title: 'Kind',
+                wideOnly: true,
+                cell: (role) => (
+                  <span className="text-muted">{role.built_in ? 'Built in' : 'Your own'}</span>
+                ),
+              },
+              { title: 'People', right: true, cell: peopleWith },
+            ]}
+            actions={(role) => <Actions role={role} team={team} people={peopleWith(role)} />}
+          />
         )}
       </Load>
     </Section>
@@ -65,8 +85,11 @@ export default function Roles({ team }: { team: Team }) {
 }
 
 type RoleFormProps = {
+  title: string
   team_id: string
   role?: Role
+  /** How many have it already. */
+  people?: number
   action: string
   pending: boolean
   error: unknown
@@ -74,50 +97,41 @@ type RoleFormProps = {
   close: () => void
 }
 
-function RoleForm(props: RoleFormProps) {
-  const [permissions, setPermissions] = useState(props.role?.permissions ?? [])
+function RoleForm({ team_id, role, people = 0, send, ...props }: RoleFormProps) {
+  const [permissions, setPermissions] = useState(role?.permissions ?? [])
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const name = String(new FormData(event.currentTarget).get('name'))
-        props.send({ name, permissions })
-      }}
+    <FormWindow
+      wide
+      fields={['name', 'permissions']}
+      send={(form) => send({ name: String(form.get('name')), permissions })}
+      {...props}
     >
-      <div className="max-w-sm">
-        <Field
-          ref={focus}
-          label="Name"
-          name="name"
-          required
-          defaultValue={props.role?.name}
-          error={props.error}
-        />
-      </div>
+      {people > 0 && (
+        <p className="text-muted">
+          It changes at once for {people} {people === 1 ? 'person' : 'people'}.
+        </p>
+      )}
+      <Field
+        ref={focus}
+        label="Name"
+        name="name"
+        required
+        defaultValue={role?.name}
+        error={props.error}
+      />
       <PermissionPicker
         value={permissions}
         onChange={setPermissions}
-        place={{ team_id: props.team_id }}
+        place={{ team_id }}
         error={props.error}
       />
-      <Problem error={props.error} fields={['name', 'permissions']} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={props.pending}>
-          {props.action}
-        </Button>
-        <Button look="plain" onClick={props.close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </FormWindow>
   )
 }
 
-function Row({ role, team }: { role: Role; team: Team }) {
-  const [open, setOpen] = useState<'change' | 'delete'>()
+function Actions({ role, team, people }: { role: Role; team: Team; people: number }) {
+  const [open, setOpen] = useState<'see' | 'change' | 'delete'>()
   const refresh = useRefresh()
-  const members = useMembers(team.id)
   const can = useCan()
   const mine = api.useQuery('get', '/me').data?.teams ?? []
   const place = { team_id: team.id }
@@ -138,50 +152,34 @@ function Row({ role, team }: { role: Role; team: Team }) {
     remove.reset()
     setOpen(undefined)
   }
-  const people = new Set(
-    members.data?.filter((one) => one.role_id === role.id).map((one) => one.user_id),
-  ).size
-
-  if (open === 'change') {
-    return (
-      <>
-        {people > 0 && (
-          <p className="mb-3 text-muted">
-            It changes at once for {people} {people === 1 ? 'person' : 'people'}.
-          </p>
-        )}
+  return (
+    <>
+      <IconButton
+        icon={Eye}
+        label={`Show what ${role.name} may do`}
+        onClick={() => setOpen('see')}
+      />
+      {!role.built_in && can('roles.update', place) && mayGive(mine, role.permissions, place) && (
+        <IconButton icon={Pencil} label={`Change ${role.name}`} onClick={() => setOpen('change')} />
+      )}
+      {!role.built_in && can('roles.delete', place) && (
+        <IconButton icon={Trash2} label={`Delete ${role.name}`} onClick={() => setOpen('delete')} />
+      )}
+      {open === 'see' && (
+        <Rights title={`What ${role.name} may do`} permissions={role.permissions} close={close} />
+      )}
+      {open === 'change' && (
         <RoleForm
+          title={`Change the role ${role.name}`}
           team_id={team.id}
           role={role}
+          people={people}
           action="Save role"
           pending={change.isPending}
           error={change.error}
           send={(body) => change.mutate({ params, body })}
           close={close}
         />
-      </>
-    )
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-0 flex-1 basis-60">
-        <h3 className="font-medium break-words">
-          {role.name}
-          {role.built_in && <span className="font-normal text-muted"> (built in)</span>}
-        </h3>
-        <p className="break-words text-muted">
-          <Rights role={role} />
-        </p>
-      </div>
-      {!role.built_in && can('roles.update', place) && mayGive(mine, role.permissions, place) && (
-        <Button look="plain" aria-label={`Change ${role.name}`} onClick={() => setOpen('change')}>
-          Change
-        </Button>
-      )}
-      {!role.built_in && can('roles.delete', place) && (
-        <Button look="plain" aria-label={`Delete ${role.name}`} onClick={() => setOpen('delete')}>
-          Delete
-        </Button>
       )}
       {open === 'delete' && (
         <Confirm
@@ -195,6 +193,6 @@ function Row({ role, team }: { role: Role; team: Team }) {
           <p>This only works while nobody has it.</p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
