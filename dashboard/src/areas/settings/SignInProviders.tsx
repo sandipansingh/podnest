@@ -9,7 +9,7 @@ import { Row } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
-import { Copy, FormWindow, List } from '../teams/parts'
+import { Copy, FormWindow, List, Named } from '../teams/parts'
 import { type Entered, returnAddress, signInKinds, startsAt, toSend } from './sign-in-providers'
 
 /** Which accounts, such as Google and GitHub, people of this install can sign in with. */
@@ -64,13 +64,16 @@ function One({ provider, saved, domain }: RowProps) {
   return (
     <Row
       title={
-        <span className="flex flex-wrap items-center gap-3">
-          <Tile of={[id]} name={name} size="small" />
-          {name}
-          <Status look={saved ? 'live' : 'asleep'}>{saved ? 'On' : 'Off'}</Status>
-        </span>
+        <Named
+          icon={<Tile of={[id]} name={name} size="small" />}
+          about={provider.experimental && 'Experimental: not tried with a real account yet'}
+        >
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {name}
+            <Status look={saved ? 'live' : 'asleep'}>{saved ? 'On' : 'Off'}</Status>
+          </span>
+        </Named>
       }
-      about={provider.experimental && 'Experimental: not tried with a real account yet'}
     >
       {mayEdit && (
         <Button

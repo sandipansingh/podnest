@@ -180,7 +180,7 @@ function Groups({ team }: { team: Team }) {
             columns={[
               { title: 'Group', cell: (group) => group.name },
               { title: 'Role', cell: (group) => <GroupRole group={group} team={team} /> },
-              { title: 'People', right: true, cell: (group) => group.people },
+              { title: 'People', right: true, wideOnly: true, cell: (group) => group.people },
             ]}
           />
         )}

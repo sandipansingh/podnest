@@ -140,7 +140,14 @@ export default function Limits({ team }: { team: Team }) {
               id={({ limit }) => limit.id}
               empty="There are no limits. Everything may use what its server has."
               columns={[
-                { title: 'For', cell: ({ scope }) => <Named>{scope.name}</Named> },
+                {
+                  title: 'For',
+                  cell: ({ limit, scope }) => (
+                    <Named about={<span className="md:hidden">{inOneLine(limit)}</span>}>
+                      {scope.name}
+                    </Named>
+                  ),
+                },
                 {
                   title: 'Kind',
                   wideOnly: true,
@@ -148,11 +155,13 @@ export default function Limits({ team }: { team: Team }) {
                 },
                 {
                   title: 'Processor',
+                  wideOnly: true,
                   right: true,
                   cell: ({ limit }) => <Amount text={amountsInWords(limit).cpu} />,
                 },
                 {
                   title: 'Memory',
+                  wideOnly: true,
                   right: true,
                   cell: ({ limit }) => <Amount text={amountsInWords(limit).memory} />,
                 },
@@ -170,6 +179,12 @@ export default function Limits({ team }: { team: Team }) {
       </Load>
     </Section>
   )
+}
+
+/** For a phone, which has no room for the columns. */
+function inOneLine(limit: Limit) {
+  const { cpu, memory, services } = amountsInWords(limit)
+  return [cpu, memory, services && `${services} apps and services`].filter(Boolean).join(', ')
 }
 
 const Amount = ({ text }: { text?: string }) =>
