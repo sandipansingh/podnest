@@ -14,7 +14,12 @@ use podnest_actions::{
         services::Found,
     },
 };
-use podnest_core::Error;
+use podnest_core::{Error, OrInternal};
+use podnest_db::{
+    entities::{backup_stores, backups},
+    kinds::{BackupReason, BackupState},
+    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, QueryTrait},
+};
 use serde::Deserialize;
 use tokio::{fs, sync::Semaphore};
 use utoipa::IntoParams;
@@ -28,6 +33,8 @@ use crate::{
 
 /// Files that are received at the same time.
 static ROOM: Semaphore = Semaphore::const_new(4);
+/// Files of a team that `engine` did not read yet. Each one is on the disk until then.
+const UNREAD_OF_A_TEAM: u64 = 3;
 const FILE: Expected =
     Expected { field: "file", most: LARGEST_FILE, longest: Duration::from_secs(3 * 60 * 60) };
 
@@ -83,6 +90,19 @@ async fn import(
     let db = state.cx.db.read();
     let team_id = Found::find_active(db, &service_id).await?.place.project.team_id;
     let _place = TeamPlace::take(&format!("dumps of {team_id}")).ok_or_else(busy)?;
+    // A backup has no team of its own, but it can only be in a store of the team.
+    let stores_of_team = backup_stores::Entity::find()
+        .select_only()
+        .column(backup_stores::Column::Id)
+        .filter(backup_stores::Column::TeamId.eq(&team_id));
+    let unread = backups::Entity::find()
+        .filter(backups::Column::StoreId.in_subquery(stores_of_team.into_query()))
+        .filter(backups::Column::Reason.eq(BackupReason::Upload))
+        .filter(backups::Column::State.is_in([BackupState::Queued, BackupState::Running]));
+    if unread.count(db).await.internal()? >= UNREAD_OF_A_TEAM {
+        let message = "Your team has sent 3 files that are not read yet. Wait until one is done.";
+        return Err(Error::conflict(message).into());
+    }
 
     let file = dump_file(&state.config.data_dir, &service_id, action.id());
     let received = receive(body, size.unwrap_or(0), &file, &FILE).await?;

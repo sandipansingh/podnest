@@ -53,16 +53,7 @@ impl Shop {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
         web.new_project(&owner, &team, "Shop").await;
-        let environment = environments::Entity::find().one(web.cx.db.read()).await.unwrap();
-        let database = CreateDatabase::new(NewDatabase {
-            environment_id: environment.unwrap().id,
-            server_id: podnest_actions::LOCAL_SERVER.into(),
-            name: "Shop DB".into(),
-            engine: "postgres".into(),
-            ..Default::default()
-        });
-        let made = run(&web.cx, &team.owner, database.unwrap()).await.unwrap();
-        let service = value(made).id;
+        let service = new_database(&web, &team, "Shop DB").await;
         let store = json!({
             "team_id": team.id, "kind": "webdav", "name": "NAS",
             "settings": { "url": "https://nas.example.com/", "username": "me", "password": "x" },
@@ -79,6 +70,11 @@ impl Shop {
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         Self { web, team, owner, service, store, backup }
+    }
+
+    /// Where a file for this database goes to.
+    fn load(&self, service: &str) -> String {
+        format!("POST /databases/{service}/backup-from-file?store_id={}", self.store)
     }
 
     /// A key of the owner for an AI.
@@ -152,6 +148,18 @@ impl Shop {
     }
 }
 
+async fn new_database(web: &Web, team: &Team, name: &str) -> String {
+    let environment = environments::Entity::find().one(web.cx.db.read()).await.unwrap();
+    let database = CreateDatabase::new(NewDatabase {
+        environment_id: environment.unwrap().id,
+        server_id: podnest_actions::LOCAL_SERVER.into(),
+        name: name.into(),
+        engine: "postgres".into(),
+        ..Default::default()
+    });
+    value(run(&web.cx, &team.owner, database.unwrap()).await.unwrap()).id
+}
+
 fn value<T>(outcome: podnest_actions::Outcome<T>) -> T {
     match outcome {
         podnest_actions::Outcome::Done { value, .. } => value,
@@ -210,8 +218,7 @@ async fn a_backup_is_downloaded_only_with_the_rights_to_its_data() {
 async fn a_file_is_saved_for_engine_and_becomes_a_backup() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let line =
-            format!("POST /databases/{}/backup-from-file?store_id={}", shop.service, shop.store);
+        let line = shop.load(&shop.service);
         let member = shop.web.session(&shop.team.member).await;
         let stranger = shop.web.session(&Team::add(&shop.web.cx, "other").await.owner).await;
         shop.send("", &line, "x").await.fails(401, "signed_out");
@@ -244,6 +251,32 @@ async fn a_file_is_saved_for_engine_and_becomes_a_backup() {
         // One at a time. What was sent for nothing does not stay.
         shop.send(&shop.owner, &line, "x").await.fails(409, "conflict");
         assert_eq!(shop.saved().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_team_cannot_fill_the_disk_with_files_that_wait() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut sent = Vec::new();
+        for name in ["one", "two", "three"] {
+            let service = new_database(&shop.web, &shop.team, name).await;
+            let made = shop.send(&shop.owner, &shop.load(&service), "x").await.is(200);
+            sent.push(made["id"].as_str().unwrap().to_owned());
+        }
+        let line = shop.load(&shop.service);
+        let said = shop.send(&shop.owner, &line, "x").await.fails(409, "conflict");
+        assert!(said.contains("3 files"), "{said}");
+        assert_eq!(shop.saved().len(), 3);
+
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        let row = backups::Entity::find_by_id(&sent[0]).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(BackupState::Failed);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.send(&shop.owner, &line, "x").await.is(200);
     })
     .await;
 }
