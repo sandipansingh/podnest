@@ -144,15 +144,6 @@ const CHECK: &str = r#"
 check(connect(path))
 "#;
 
-/// Without what SQLite makes by itself, such as the numbers of ANALYZE.
-const STRUCTURE: &str = r#"
-for row in connect(path).execute(
-    "SELECT type, name, sql FROM sqlite_schema"
-    " WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY type, name"
-):
-    print(ascii(row))
-"#;
-
 const DUMP: &str = r#"
 with place() as folder:
     name = folder + "/copy"
@@ -294,10 +285,6 @@ impl DatabaseEngine for Sqlite {
         python(CHECK, db)
     }
 
-    fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
-        Some(python(STRUCTURE, db))
-    }
-
     /// It has none. The action refuses this before.
     fn set_password(&self, _db: &DbSpec, _new: &Secret) -> ContainerCommand {
         ContainerCommand::new(["false"])
@@ -363,15 +350,7 @@ mod tests {
         assert!(copy.starts_with(b"SQLite format 3\0"));
         container.ok(&Sqlite.check(&db), b"");
 
-        let structure = || text(container.run(&Sqlite.structure(&db).unwrap(), b""));
-        let before = structure();
-        assert!(before.contains("CREATE TABLE t"), "{before}");
-        run(&container, "db.execute('INSERT INTO t VALUES (7)'); db.execute('ANALYZE')");
-        assert_eq!(structure(), before, "only the data changed");
-        run(&container, "db.execute('DROP TABLE sqlite_stat1')");
-
         run(&container, "db.execute('CREATE TABLE newer (v)'); db.execute('DELETE FROM t')");
-        assert_ne!(structure(), before);
         for bad in [damaged(&copy), b"", b"no database at all"] {
             assert!(!container.run(&Sqlite.restore(&db), bad).status.success());
         }
@@ -381,7 +360,6 @@ mod tests {
         container.ok(&Sqlite.restore(&db), &copy);
         container.ok(&Sqlite.check(&db), b"");
         assert_eq!(run(&container, tables), "t");
-        assert_eq!(structure(), before);
         let read = "print(db.execute('SELECT v FROM t').fetchone()[0])";
         assert_eq!(run(&container, read), filler);
 

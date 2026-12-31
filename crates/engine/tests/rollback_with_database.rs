@@ -11,7 +11,7 @@ use std::{
 use podnest_actions::{
     areas::{
         backups::{CreatePlan, CreateStore, Fields, GoBackWithDatabase, VERIFY},
-        databases::{ConnectApp, CreateDatabase, NewDatabase},
+        databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, is_stopped},
     },
     preview, undo,
@@ -48,37 +48,6 @@ fn version(prepare: &str, column: &str) -> String {
          CMD psql -X \"$DATABASE_URL\" -c '{prepare}'; \
          psql -X \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -c 'SELECT {column} FROM items' || exit 4; \
          while :; do {answer} | nc -l -p $PORT; done\n"
-    )
-}
-
-/// The same with SQLite: the app gets no address, but the folder with the file.
-fn version_with_a_file(prepare: &str, column: &str) -> String {
-    format!(
-        r#"
-import http.server, os, signal, sqlite3
-signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-
-def ask(sql):
-    db = sqlite3.connect("/srv/db/app.db", timeout=30, autocommit=True)
-    try:
-        return db.execute(sql).fetchone()
-    finally:
-        db.close()
-
-try:
-    ask("{prepare}")
-except sqlite3.OperationalError as error:
-    print(error, flush=True)
-ask("SELECT {column} FROM items")
-
-class Answer(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write((ask("SELECT group_concat({column}, ',') FROM items")[0] or "").encode())
-
-http.server.ThreadingHTTPServer(("", int(os.environ["PORT"])), Answer).serve_forever()
-"#
     )
 }
 
@@ -276,59 +245,6 @@ fn the_code_and_the_data_go_back_together_and_forth_again() {
         assert_eq!(shop.app.live().await.as_ref(), Some(&two.id));
         shop.shows("old,new").await;
     }));
-}
-
-#[test]
-fn a_database_that_is_a_file_goes_back_too() {
-    run(async {
-        let world = World::new().await;
-        let name = new_id("file").replace('_', "-");
-        let new = NewDatabase {
-            environment_id: world.environment.clone(),
-            server_id: podnest_actions::LOCAL_SERVER.into(),
-            name: name.clone(),
-            engine: "sqlite".into(),
-            ..Default::default()
-        };
-        let database = world.act(CreateDatabase::new(new).unwrap()).await.id;
-        world.finish().await;
-        let app = world.app("site").await;
-        world.act(ConnectApp::new(&database, &app.id, Some("/srv/db".into()))).await;
-        let shop = Shop { world: &world, app, database, name };
-        shop.keep_backups().await;
-        let push = async |prepare: &str, column: &str| {
-            let file = format!(
-                "FROM python:3.14-alpine\nCOPY app.py /\nCMD python3 /app.py\nLABEL shop={}\n",
-                shop.name
-            );
-            let app = version_with_a_file(prepare, column);
-            shop.app.push(&[("Dockerfile", &file), ("app.py", &app)]);
-            let deploy = shop.app.deploy().await;
-            assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
-            deploy
-        };
-        let add = |item: &str| {
-            let script = format!(
-                "import sqlite3; db = sqlite3.connect('/data/app.db', autocommit=True)\n\
-                 db.execute(\"INSERT INTO items VALUES ('{item}')\")"
-            );
-            docker(&["exec", &shop.name, "python3", "-c", &script]);
-        };
-        let one = push(ONE, "name").await;
-        add("old");
-        shop.shows("old").await;
-        let two = push(TWO, "title").await;
-        assert_eq!(two.schema_before, one.schema_after);
-        assert_ne!(two.schema_before, two.schema_after);
-        add("new");
-        shop.shows("old,new").await;
-
-        world.act(GoBackWithDatabase::new(&one.id)).await;
-        world.finish().await;
-        assert_eq!(shop.error().await, None);
-        assert_eq!(shop.app.live().await.as_ref(), Some(&one.id));
-        shop.shows("old").await;
-    });
 }
 
 #[test]
