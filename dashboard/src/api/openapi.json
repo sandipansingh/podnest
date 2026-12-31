@@ -6951,12 +6951,13 @@
         },
         "summary": "Restore a backup",
         "x-podnest-action": "backups.restore_data",
-        "x-podnest-permission": "backups.update"
+        "x-podnest-permission": "backups.restore"
       }
     },
     "/backups/{id}/verify": {
       "post": {
-        "operationId": "post_backups_id_verify",
+        "description": "The copy goes into a container of its own, so the real database is not touched. Podnest also does\nthis by itself after every backup. The backup's `check` says how far it is.",
+        "operationId": "verify_backup",
         "parameters": [
           {
             "in": "path",
@@ -6981,26 +6982,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7048,7 +7033,8 @@
           }
         },
         "summary": "Check a backup by restoring a copy",
-        "x-podnest-planned": true
+        "x-podnest-action": "backups.verify",
+        "x-podnest-permission": "backups.verify"
       }
     },
     "/bin": {

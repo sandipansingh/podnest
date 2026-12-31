@@ -41,7 +41,6 @@ impl Shop {
             name: Set("Team chat".into()),
             settings_sealed: Set(sealed.into()),
             events: Set(Json(json!(["backup.*"]))),
-            ..Default::default()
         }
         .insert(&*tx)
         .await
@@ -226,17 +225,18 @@ async fn a_check_that_was_cut_off_leaves_nothing_behind() {
         let made = shop.backup().await;
         shop.run(VerifyBackup { id: made.id.clone() }).await;
         let name = format!("check-{}", made.id);
+        let runs = async || {
+            let ask = ["inspect", "--format", "{{.State.Running}}", &name];
+            while docker(&ask).as_deref() != Ok("true") {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
         {
             // engine dies while the copy runs.
             let (backups, stop) = (shop.backups(), CancellationToken::new());
-            let half = async {
-                while docker(&["inspect", &name]).is_err() {
-                    sleep(Duration::from_millis(20)).await;
-                }
-            };
             tokio::select! {
                 done = backups.verify(&made.id, &stop) => panic!("it was too fast: {done:?}"),
-                () = half => {}
+                () = runs() => {}
             }
         }
         // The job is still there, so it is left alone.
@@ -256,9 +256,7 @@ async fn a_check_that_was_cut_off_leaves_nothing_behind() {
         let stop = CancellationToken::new();
         let backups = shop.backups();
         let stopped = async {
-            while docker(&["inspect", &name]).is_err() {
-                sleep(Duration::from_millis(20)).await;
-            }
+            runs().await;
             stop.cancel();
         };
         let (done, ()) = tokio::join!(backups.verify(&made.id, &stop), stopped);

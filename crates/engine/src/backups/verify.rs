@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashSet,
-    io::{Error as IoError, ErrorKind},
+    io::ErrorKind,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -57,6 +57,7 @@ const TRY_AGAIN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a new, empty database may take until it answers.
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
+const LET_GO: Duration = Duration::from_secs(10);
 /// After this many crashes it will not start by itself.
 const MOST_CRASHES: u32 = 3;
 /// Databases compress their copies, so the data needs more room than the copy.
@@ -173,15 +174,13 @@ impl Backups<'_> {
         if row.state != BackupState::Done {
             return Err(Error::conflict("This backup is not complete, so it cannot be checked."));
         }
-        let service = services::Entity::find_by_id(service_id).one(self.engine.cx.db.read()).await?;
+        let service =
+            services::Entity::find_by_id(service_id).one(self.engine.cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
         let host = self.engine.host(&service.server_id)?;
         // What an interrupted try may have left behind.
         remove(&*host, backup_id).await?;
-        let verdict = tokio::select! {
-            verdict = self.examine(&row, &service, &host) => verdict,
-            () = stop.cancelled() => Err(Error::conflict("The check was stopped.")),
-        };
+        let verdict = self.examine(&row, &service, &host, stop).await;
         if let Err(error) = remove(&*host, backup_id).await {
             // `clear` does it later.
             tracing::warn!("the check of {backup_id} could not be removed: {error}");
@@ -219,18 +218,24 @@ impl Backups<'_> {
         row: &backups::Model,
         service: &services::Model,
         host: &Arc<dyn Host>,
+        stop: &CancellationToken,
     ) -> Result<Verdict> {
         // All of it, before anything is started for it.
         let data = match self.whole(row).await? {
             Ok(data) => data,
             Err(reason) => return Ok(Verdict::Broken(reason)),
         };
-        let size = match copy(&mut { data }, &mut sink()).await {
+        let read = async { Ok(copy(&mut { data }, &mut sink()).await) };
+        let size = match until(stop, read).await? {
             Ok(size) => size,
             Err(error) if error.kind() == ErrorKind::InvalidData => {
                 return Ok(Verdict::Broken(error.to_string()));
             }
-            Err(error) => return Err(unread(&error)),
+            Err(error) => {
+                return Err(Error::conflict(format!(
+                    "The backup could not be read to its end: {error}"
+                )));
+            }
         };
         check_disk(&**host, size).await?;
 
@@ -244,11 +249,12 @@ impl Backups<'_> {
         spec.tls = None;
         network::ensure(&self.engine.cx.db, &**host, &spec.environment_id).await?;
         let source = Source { host: host.clone(), database: OpenDatabase { engine, spec } };
-        source.start_empty(&row.id, Settings::read(service)?.limits.image).await?;
+        source.start_empty(&row.id, Settings::read(service)?.limits.image, stop).await?;
 
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
-        let Err(error) = source.load(data).await else { return Ok(Verdict::Good) };
+        let loaded = until(stop, async { Ok(source.load(data).await) }).await?;
+        let Err(error) = loaded else { return Ok(Verdict::Good) };
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict(
                 "The place that keeps the backup stopped answering during the check.",
@@ -296,14 +302,20 @@ impl Backups<'_> {
 
 impl Source {
     /// Starts this database for the first time, and waits until it answers.
-    async fn start_empty(&self, backup_id: &str, image: Option<String>) -> Result<()> {
+    async fn start_empty(
+        &self,
+        backup_id: &str,
+        image: Option<String>,
+        stop: &CancellationToken,
+    ) -> Result<()> {
         let (host, db) = (&self.host, &self.database);
         let mut spec = db.engine.container(&db.spec)?;
         if let Some(image) = image {
             spec.image = image;
         }
         spec.labels.insert(CHECK.to_owned(), backup_id.to_owned());
-        host.pull_image(&spec.image).await?;
+        until(stop, host.pull_image(&spec.image)).await?;
+        // Not stopped halfway, because Docker would go on, and nobody would remove the container.
         host.start(&spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));
         loop {
@@ -316,14 +328,23 @@ impl Source {
             {
                 return Ok(());
             }
-            if state.out_of_memory
-                || state.restarts >= MOST_CRASHES
-                || start.elapsed() >= PATIENCE
+            if state.out_of_memory || state.restarts >= MOST_CRASHES || start.elapsed() >= PATIENCE
             {
                 return Err(Error::conflict("An empty database for the check did not start."));
             }
-            sleep(ASK_EVERY).await;
+            let pause = async {
+                sleep(ASK_EVERY).await;
+                Ok(())
+            };
+            until(stop, pause).await?;
         }
+    }
+}
+
+async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::select! {
+        result = work => result,
+        () = stop.cancelled() => Err(Error::conflict("The check was stopped.")),
     }
 }
 
@@ -334,7 +355,14 @@ fn name(backup_id: &str) -> String {
 
 async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
     host.remove(&name(backup_id)).await?;
-    host.remove_volume(&name(backup_id)).await
+    // If the check was cut off while the container started, Docker can need a moment to let go.
+    let start = Instant::now();
+    loop {
+        match host.remove_volume(&name(backup_id)).await {
+            Err(Error::Conflict { .. }) if start.elapsed() < LET_GO => sleep(ASK_EVERY).await,
+            result => return result,
+        }
+    }
 }
 
 /// Lets the data pass, and notes whether reading it failed.
@@ -342,10 +370,6 @@ fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024)
         .inspect_err(move |_| failed.store(true, Ordering::Relaxed));
     Box::pin(StreamReader::new(data))
-}
-
-fn unread(error: &IoError) -> Error {
-    Error::conflict(format!("The backup could not be read to its end: {error}"))
 }
 
 /// The live databases and sites must not run out of space because of a check.

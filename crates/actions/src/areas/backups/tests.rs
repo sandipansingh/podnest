@@ -233,7 +233,7 @@ async fn a_restore_warns_of_a_backup_that_failed_its_check() {
         shop.state(&id, BackupState::Done).await;
         let warnings = async || {
             let restore = RestoreData::new(&id, false);
-            let change = crate::preview(&shop.cx, &shop.team.admin, &restore).await.unwrap();
+            let change = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
             change.warnings.join(" ")
         };
         assert!(!warnings().await.contains("check"));
@@ -480,6 +480,28 @@ async fn backups_of_a_removed_service_get_an_end() {
         shop.state(&by_hand, BackupState::Done).await;
         assert_eq!(shop.fails(RestoreData::new(&by_hand, false)).await.code(), "conflict");
         shop.run(DeleteBackup { id: by_hand }).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_check_waits_once_and_keeps_its_backup() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        let check = || VerifyBackup { id: id.clone() };
+        assert_eq!(shop.fails(check()).await.code(), "conflict");
+        shop.state(&id, BackupState::Done).await;
+        shop.finish_jobs().await;
+        shop.run(check()).await;
+        let job = shop.job().await;
+        assert_eq!((job.kind, &job.payload.0["backup_id"]), (JobKind::Verify, &json!(id)));
+        // Nobody has to wait for it to restore the same service.
+        assert_ne!(job.group_key.as_ref(), Some(&shop.service));
+        assert_eq!(shop.fails(check()).await.code(), "conflict");
+        assert_eq!(shop.fails(DeleteBackup { id: id.clone() }).await.code(), "conflict");
+        let member = run(&shop.cx, &shop.team.member, check()).await;
+        assert_eq!(member.expect_err("an error").code(), "forbidden");
     })
     .await;
 }
