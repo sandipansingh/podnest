@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use podnest_actions::Cx;
 use podnest_core::{Config, Result, new_id};
@@ -8,7 +11,7 @@ use crate::{
     build::Builder,
     domains::{self, Outside},
     host::Host,
-    routes::{Caddy, Tls},
+    routes::{Caddy, Site, Tls},
     servers::{Places, Servers},
     sites,
 };
@@ -68,7 +71,22 @@ impl Engine {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
-        self.caddy(server_id).await?.apply(&sites, &self.tls()).await
+        let certificates = domains::certificate(self).await?.filter(|_| self.uses_wildcard(&sites));
+        let caddy = self.caddy(server_id).await?;
+        caddy.with_certificates(certificates.into_iter().collect()).apply(&sites, &self.tls()).await
+    }
+
+    /// The private key goes to no server that does not need it.
+    fn uses_wildcard(&self, sites: &[Site]) -> bool {
+        let Some(domain) = &self.config.apps_domain else { return false };
+        let names = HashSet::from([format!("*.{domain}")]);
+        sites.iter().any(|site| domains::covers(&names, &site.host))
+    }
+
+    /// Whether new names below the apps domain work with HTTPS at once, without a certificate for
+    /// each. The address of a single deploy is only given out then.
+    pub async fn has_wildcard(&self, _server_id: &str) -> Result<bool> {
+        Ok(self.config.tls_internal || domains::certificate(self).await?.is_some())
     }
 
     pub(crate) fn tls(&self) -> Tls {

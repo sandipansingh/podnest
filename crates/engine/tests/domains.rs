@@ -3,95 +3,19 @@
 
 mod world;
 
-use std::{
-    collections::HashMap,
-    net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{net::IpAddr, time::Duration};
 
-use hickory_resolver::proto::{
-    op::{Message, ResponseCode},
-    rr::{Name, RData, Record, RecordType, rdata},
-};
+use hickory_resolver::proto::rr::{Name, RData, RecordType, rdata};
 use podnest_actions::areas::domains::{
     ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks,
 };
 use podnest_db::{entities::domains, sea_orm::EntityTrait};
 use podnest_engine::domains::{Dns, Outside, Silent, look};
-use tokio::{net::UdpSocket, time::sleep};
-use world::{World, run};
+use tokio::time::sleep;
+use world::{Names, World, run};
 
 /// The public address of the server in these tests. Nobody can reach it.
 const SERVER: &str = "203.0.113.7";
-
-/// A DNS server that knows what a test tells it, for the usual server and the ones of a domain.
-#[derive(Clone, Default)]
-struct Names(Arc<Mutex<Known>>);
-
-type Known = HashMap<(String, RecordType), Vec<RData>>;
-
-impl Names {
-    async fn start() -> (Self, SocketAddr) {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let address = socket.local_addr().unwrap();
-        let names = Self::default();
-        let known = names.clone();
-        tokio::spawn(async move {
-            let mut buffer = [0; 4096];
-            while let Ok((size, from)) = socket.recv_from(&mut buffer).await {
-                if let Some(answer) = known.answer(&buffer[..size]) {
-                    socket.send_to(&answer, from).await.ok();
-                }
-            }
-        });
-        (names, address)
-    }
-
-    fn set(&self, name: &str, kind: RecordType, data: Vec<RData>) {
-        self.0.lock().unwrap().insert((name.to_owned(), kind), data);
-    }
-
-    /// Its A and AAAA records.
-    fn leads(&self, name: &str, to: &[&str]) {
-        let all: Vec<IpAddr> = to.iter().map(|ip| ip.parse().unwrap()).collect();
-        let four =
-            |ip: &IpAddr| if let IpAddr::V4(ip) = ip { Some(RData::A((*ip).into())) } else { None };
-        let six = |ip: &IpAddr| {
-            if let IpAddr::V6(ip) = ip { Some(RData::AAAA((*ip).into())) } else { None }
-        };
-        self.set(name, RecordType::A, all.iter().filter_map(four).collect());
-        self.set(name, RecordType::AAAA, all.iter().filter_map(six).collect());
-    }
-
-    fn answer(&self, question: &[u8]) -> Option<Vec<u8>> {
-        let question = Message::from_vec(question).ok()?;
-        let query = question.queries.first()?.clone();
-        let name = query.name().to_ascii().trim_end_matches('.').to_lowercase();
-        let known = self.0.lock().unwrap();
-        // A name that a test calls broken.
-        if name.starts_with("silent") {
-            return None;
-        }
-        let mut answer = question.into_response();
-        let mut add = |name: &Name, data: &[RData]| {
-            for data in data {
-                answer.add_answer(Record::from_rdata(name.clone(), 60, data.clone()));
-            }
-        };
-        match known.get(&(name.clone(), query.query_type())) {
-            Some(data) => add(query.name(), data),
-            None => {
-                if let Some(alias) = known.get(&(name.clone(), RecordType::CNAME)) {
-                    add(query.name(), alias);
-                } else if !known.keys().any(|(there, _)| *there == name) {
-                    answer.metadata.response_code = ResponseCode::NXDomain;
-                }
-            }
-        }
-        answer.to_vec().ok()
-    }
-}
 
 /// A small install at `SERVER`, whose Caddy answers on this computer.
 async fn world() -> (World, Names) {
@@ -100,7 +24,7 @@ async fn world() -> (World, Names) {
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
     let port = world.caddy(80).port();
-    world.see(Outside { dns: Dns::only(address), port, anywhere: true });
+    world.see(Outside { dns: Dns::only(address), port, anywhere: true, ..Outside::default() });
     world.engine.apply_routes("srv_local").await.unwrap();
     (world, names)
 }

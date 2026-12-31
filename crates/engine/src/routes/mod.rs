@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
 pub(crate) use config::HERE;
+use podnest_core::Secret;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -48,6 +49,13 @@ pub struct StaticPage {
     pub message: String,
     /// Loads the page again after this many seconds.
     pub refresh_seconds: Option<u32>,
+}
+
+/// One that Podnest or a person got, with everything between it and a known authority.
+#[derive(Clone, Debug)]
+pub struct Certificate {
+    pub chain: String,
+    pub key: Secret,
 }
 
 /// Where certificates come from.

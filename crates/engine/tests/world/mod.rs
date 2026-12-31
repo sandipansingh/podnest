@@ -2,6 +2,7 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+mod names;
 mod repository;
 
 use std::{
@@ -49,6 +50,7 @@ use podnest_engine::{
 use serde_json::{Value, json};
 use tokio::{runtime::Runtime, time::sleep};
 
+pub use names::Names;
 pub use repository::{SITE, commit, git, serve_git};
 
 /// The shared builder's connections and timers live in one runtime, so all tests use it.

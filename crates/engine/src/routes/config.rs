@@ -10,7 +10,7 @@ use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
 use super::{
-    Site, SiteTarget, StaticPage, Tls,
+    Certificate, Site, SiteTarget, StaticPage, Tls,
     targets::{Targets, file_name, placeholder},
 };
 use crate::network::network_name;
@@ -26,7 +26,12 @@ const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 /// leads here, also through a proxy.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
-pub(super) fn config(sites: &[Site], tls: &Tls, here: &str) -> Result<Value> {
+pub(super) fn config(
+    sites: &[Site],
+    tls: &Tls,
+    here: &str,
+    certificates: &[Certificate],
+) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
@@ -81,6 +86,11 @@ pub(super) fn config(sites: &[Site], tls: &Tls, here: &str) -> Result<Value> {
             config["apps"]["pki"] =
                 json!({ "certificate_authorities": { "local": { "install_trust": false } } });
         }
+    }
+    if matches!(tls, Tls::Public { .. } | Tls::Internal) && !certificates.is_empty() {
+        let pair = |one: &Certificate| json!({ "certificate": one.chain, "key": one.key.expose() });
+        let pairs: Vec<Value> = certificates.iter().map(pair).collect();
+        config["apps"]["tls"]["certificates"] = json!({ "load_pem": pairs });
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     Ok(config)
@@ -379,7 +389,7 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(sites, tls, HERE_WORD)
+        super::config(sites, tls, HERE_WORD, &[])
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {

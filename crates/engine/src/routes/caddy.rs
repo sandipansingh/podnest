@@ -13,7 +13,7 @@ use serde_json::Value;
 use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
-    Site, Tls,
+    Certificate, Site, Tls,
     config::{self, config},
     targets,
 };
@@ -30,6 +30,7 @@ pub struct Caddy {
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
     here: String,
+    certificates: Vec<Certificate>,
 }
 
 /// In seconds.
@@ -43,6 +44,7 @@ impl Caddy {
             changing: Arc::default(),
             docker: None,
             here: String::new(),
+            certificates: Vec::new(),
         }
     }
 
@@ -53,6 +55,11 @@ impl Caddy {
 
     pub(crate) fn with_here(self, here: impl Into<String>) -> Self {
         Self { here: here.into(), ..self }
+    }
+
+    /// It uses these instead of getting its own for the same names.
+    pub(crate) fn with_certificates(self, certificates: Vec<Certificate>) -> Self {
+        Self { certificates, ..self }
     }
 
     pub(crate) fn here(&self) -> &str {
@@ -74,7 +81,8 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) = (config(sites, tls, &self.here)?, config::targets(sites));
+        let (config, targets) =
+            (config(sites, tls, &self.here, &self.certificates)?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.

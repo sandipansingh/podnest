@@ -5,6 +5,7 @@
 
 mod dns;
 mod place;
+mod wildcard;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -33,6 +34,8 @@ use tokio::{
 };
 
 pub use dns::{Dns, Silent};
+pub(crate) use wildcard::certificate;
+pub use wildcard::{Acme, look_after_wildcard};
 
 use crate::{
     Engine,
@@ -68,11 +71,12 @@ pub struct Outside {
     pub port: u16,
     /// Also asks addresses that are not on the internet. For tests.
     pub anywhere: bool,
+    pub acme: Acme,
 }
 
 impl Default for Outside {
     fn default() -> Self {
-        Self { dns: Dns::default(), port: 80, anywhere: false }
+        Self { dns: Dns::default(), port: 80, anywhere: false, acme: Acme::default() }
     }
 }
 
@@ -291,7 +295,7 @@ async fn ask(address: SocketAddr, host: &str, here: &str) -> std::io::Result<boo
 }
 
 /// Whether a certificate for these names is good for the host.
-fn covers(names: &HashSet<String>, host: &str) -> bool {
+pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
     let wildcard = host.split_once('.').map(|(_, above)| format!("*.{above}"));
     names.contains(host) || wildcard.is_some_and(|name| names.contains(&name))
 }
