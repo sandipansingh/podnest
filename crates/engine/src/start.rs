@@ -36,7 +36,8 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
-    backups::download, compose, databases::tunnel, deploy::SERVICE, host::Host, inspect, monitoring::Hosts, swarm,
+    backups::download, compose, databases::tunnel, deploy::SERVICE, host::Host, inspect,
+    monitoring::Hosts, swarm,
 };
 
 /// A lost wake-up delays a job by this much at most.
