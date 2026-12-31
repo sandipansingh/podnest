@@ -153,11 +153,7 @@ type PartsProps = {
 
 function partsOf({ tunnel, projectOf, may, open }: PartsProps) {
   const state = ({ app, domain }: Entry) =>
-    domain ? (
-      <State domain={domain} open={() => open('set-up', domain)} />
-    ) : (
-      <AppState app={app} />
-    )
+    domain ? <State domain={domain} open={() => open('set-up', domain)} /> : <AppState app={app} />
   const columns: Column<Entry>[] = [
     {
       title: 'Domain',
@@ -185,7 +181,9 @@ function partsOf({ tunnel, projectOf, may, open }: PartsProps) {
       wideOnly: true,
       cell: ({ app, domain }) => (
         <Certificate>
-          {domain ? certificateOf(domain, app.server_id === LOCAL_SERVER && tunnel) : 'From Podnest'}
+          {domain
+            ? certificateOf(domain, app.server_id === LOCAL_SERVER && tunnel)
+            : 'From Podnest'}
         </Certificate>
       ),
     },

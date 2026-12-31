@@ -108,18 +108,18 @@ function StillNot({ domain, step }: { domain: Domain; step: Step }) {
             )}
           </>
         )}
-          <li>
-            Ports 80 and 443 of the server must be open to everyone. Check the firewall at your
-            server&apos;s provider too.
-          </li>
-          <li>
-            If the DNS is at Cloudflare, set the record to &quot;DNS only&quot; until the domain is
-            live.
-          </li>
-          <li>
-            If the domain has CAA records, one of them must allow letsencrypt.org, or there is no
-            certificate.
-          </li>
+        <li>
+          Ports 80 and 443 of the server must be open to everyone. Check the firewall at your
+          server&apos;s provider too.
+        </li>
+        <li>
+          If the DNS is at Cloudflare, set the record to &quot;DNS only&quot; until the domain is
+          live.
+        </li>
+        <li>
+          If the domain has CAA records, one of them must allow letsencrypt.org, or there is no
+          certificate.
+        </li>
       </ul>
     </details>
   )

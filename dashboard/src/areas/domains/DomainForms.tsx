@@ -125,39 +125,40 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
 
   return (
     <Window title={`Change ${domain.host}`} close={close}>
-<Form send={send}>
-      <Target now={domain.redirect_to ?? undefined} error={error} />
-      <Field
-        label="Path"
-        name="path"
-        defaultValue={domain.path}
-        pattern="/.*"
-        title="It starts with a /."
-        hint="/ means the whole domain."
-        error={error}
-      />
-      <Field
-        label="Port of the app"
-        name="port"
-        type="number"
-        min={1}
-        max={65535}
-        defaultValue={domain.port ?? ''}
-        hint="Leave it empty to use the port from the app's settings."
-        error={error}
-      />
-      <TextArea
-        label="Headers"
-        name="headers"
-        defaultValue={writeHeaders(domain.headers)}
-        hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
-        error={error}
-      />
-      <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
-      <Buttons pending={change.isPending} close={close}>
-        Save
-      </Buttons>
-    </Form></Window>
+      <Form send={send}>
+        <Target now={domain.redirect_to ?? undefined} error={error} />
+        <Field
+          label="Path"
+          name="path"
+          defaultValue={domain.path}
+          pattern="/.*"
+          title="It starts with a /."
+          hint="/ means the whole domain."
+          error={error}
+        />
+        <Field
+          label="Port of the app"
+          name="port"
+          type="number"
+          min={1}
+          max={65535}
+          defaultValue={domain.port ?? ''}
+          hint="Leave it empty to use the port from the app's settings."
+          error={error}
+        />
+        <TextArea
+          label="Headers"
+          name="headers"
+          defaultValue={writeHeaders(domain.headers)}
+          hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
+          error={error}
+        />
+        <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
+        <Buttons pending={change.isPending} close={close}>
+          Save
+        </Buttons>
+      </Form>
+    </Window>
   )
 }
 
