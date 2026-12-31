@@ -411,7 +411,9 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         timeout(Duration::from_secs(30), world.finish()).await.expect("it waits for the copy");
         assert_eq!(runs(&one), Some(false));
         drop(copying);
+        // The visit that waits tries again a few seconds later, without a second job.
         assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Soon);
+        world.team.clock.advance(Duration::from_secs(5));
         world.finish().await;
         assert_eq!(runs(&one), Some(true));
         docker(&["stop", "-t", "0", &one]);
