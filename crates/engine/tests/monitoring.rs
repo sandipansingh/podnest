@@ -7,7 +7,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::notifications;
 use podnest_db::{
-    entities::{alerts, domains, jobs, services, uptime_checks},
+    entities::{alerts, domains, environments, jobs, projects, services, uptime_checks},
     kinds::AlertState,
     sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
@@ -235,6 +235,33 @@ async fn a_deleted_site_closes_its_alert_without_a_message() {
         install.minute().await;
         assert_eq!(install.work().await, 0);
         assert_eq!(alert(&install).await.state, AlertState::Closed);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_site_whose_project_or_environment_is_in_the_bin_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 502).await;
+        for project in [true, false] {
+            let tx = install.db.begin_write().await.unwrap();
+            let (inside, outside) = if project { (None, Some(1_i64)) } else { (Some(1_i64), None) };
+            projects::Entity::update_many()
+                .col_expr(projects::Column::DeletedAt, Expr::value(outside))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            environments::Entity::update_many()
+                .col_expr(environments::Column::DeletedAt, Expr::value(inside))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            install.minute().await;
+            install.minute().await;
+            assert_eq!(install.work().await, 0, "the project: {project}");
+        }
     })
     .await;
 }

@@ -103,7 +103,8 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
     save(watch, &answers, now).await
 }
 
-/// Every service that visitors can reach.
+/// Every service that visitors can reach. One in a project or environment in the bin has no team
+/// here, so it is left out.
 async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let db = watch.db.read();
     let services = services::Entity::find()
@@ -122,6 +123,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         }
     }
     let environments: HashMap<String, String> = environments::Entity::find()
+        .filter(environments::Column::DeletedAt.is_null())
         .select_only()
         .columns([environments::Column::Id, environments::Column::ProjectId])
         .into_tuple::<(String, String)>()
@@ -130,6 +132,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .into_iter()
         .collect();
     let teams: HashMap<String, String> = projects::Entity::find()
+        .filter(projects::Column::DeletedAt.is_null())
         .select_only()
         .columns([projects::Column::Id, projects::Column::TeamId])
         .into_tuple::<(String, String)>()
