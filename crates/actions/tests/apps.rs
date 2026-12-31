@@ -231,6 +231,8 @@ async fn wrong_settings_and_sources_are_refused() {
             git("ext::sh -c id"),
             git("--upload-pack=x"),
             git("https://user:token@git.example/shop.git"),
+            git("ssh://git:token@git.example/shop.git"),
+            git("ssh://git:p@ss@git.example:22/shop.git"),
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),

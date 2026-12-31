@@ -229,6 +229,12 @@ impl Host for SshHost {
         Ok(Box::pin(Whole { output, door }))
     }
 
+    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_on_server(command)).await?;
+        Ok(Box::pin(Whole { output, door }))
+    }
+
     async fn pull_image(&self, image: &str) -> Result<()> {
         self.there(self.streams.pull_image(image)).await
     }
@@ -243,6 +249,18 @@ impl Host for SshHost {
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
+    }
+
+    async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
+        self.there(self.calls.volumes(environment_id)).await
+    }
+
+    async fn images(&self, name: &str) -> Result<Vec<String>> {
+        self.there(self.calls.images(name)).await
+    }
+
+    async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
+        self.there(self.calls.remove_network(environment_id, caddy)).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
