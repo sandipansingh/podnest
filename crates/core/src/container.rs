@@ -16,6 +16,9 @@ pub struct ContainerSpec {
     pub command: Option<Vec<String>>,
     /// Decides the network. Containers of different environments cannot reach each other.
     pub environment_id: String,
+    /// Gives it no network at all, so that it reaches nothing and nothing reaches it, not even in
+    /// its own environment. It must have no `aliases` and no `ports`.
+    pub offline: bool,
     /// Extra names it answers to inside its environment's network.
     pub aliases: Vec<String>,
     pub mounts: Vec<Mount>,

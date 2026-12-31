@@ -49,10 +49,15 @@ function Page({ project, data }: { project: Project; data: Data }) {
         about={countOf(data)}
         actions={
           mayAdd && (
-            <Link to={`${base}/new-app`} className={buttonLook()}>
-              <Plus size={16} />
-              New app
-            </Link>
+            <>
+              <Link to="/templates" className={buttonLook('plain')}>
+                One-click service
+              </Link>
+              <Link to={`${base}/new-app`} className={buttonLook()}>
+                <Plus size={16} />
+                New app
+              </Link>
+            </>
           )
         }
       >

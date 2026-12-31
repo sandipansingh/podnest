@@ -26,8 +26,8 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
-        LocalHost, MANAGED, ServerUsage,
+        BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
+        Host, LocalHost, MANAGED, ServerUsage,
     },
     monitoring::Hosts,
     network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
@@ -498,6 +498,45 @@ async fn volumes_keep_their_data_and_are_labelled() {
     let second = host.start(&spec).await.unwrap();
     assert_eq!(sh(&host, &second, "cat /data/file").await.out, b"kept\n");
     assert_ne!(sh(&host, &second, "echo x > /data/file").await.exit_code, 0);
+}
+
+#[tokio::test]
+async fn only_volumes_of_checks_are_listed_as_such() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let (plain, checked) = (new_id("vol"), new_id("vol"));
+    for (name, volume, label) in [("db", &plain, None), ("check", &checked, Some(CHECK))] {
+        let mut spec = env.spec(name, "sleep 300");
+        spec.mounts =
+            vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+        spec.labels.extend(label.map(|label| (label.to_owned(), "bak_1".to_owned())));
+        host.start(&spec).await.unwrap();
+    }
+    let all = host.check_volumes().await.unwrap();
+    assert_eq!(all[&checked].get(ENVIRONMENT), Some(&env.id));
+    assert_eq!(all[&checked].get(CHECK).map(String::as_str), Some("bak_1"));
+    assert!(!all.contains_key(&plain));
+}
+
+#[tokio::test]
+async fn an_offline_container_reaches_nothing() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let web = host.start(&env.web("web")).await.unwrap();
+    let id = host.start(&env.spec("near", "sleep 300")).await.unwrap();
+    let ask = "wget -q -T 2 -O - http://web:8080";
+    eventually("its neighbour answers", 10, async || sh(&host, &id, ask).await.exit_code == 0)
+        .await;
+    let address = inspect(&web, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}");
+
+    let spec = ContainerSpec { offline: true, aliases: vec![], ..env.spec("alone", "sleep 300") };
+    let id = host.start(&spec).await.unwrap();
+    for ask in [ask, &format!("wget -q -T 2 -O - http://{address}:8080")] {
+        assert_ne!(sh(&host, &id, ask).await.exit_code, 0, "{ask}");
+    }
+    assert_eq!(sh(&host, &id, "ls /sys/class/net").await.out, b"lo\n");
+    // Its network is not needed, and it is still found and removed like any other.
+    assert!(host.list().await.unwrap().iter().any(|state| state.id == id));
 }
 
 #[tokio::test]

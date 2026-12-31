@@ -94,3 +94,8 @@ test('a search keeps what matches and what is connected to it', () => {
   expect(ids('nothing like it')).toEqual([])
   expect(filter(items, '  ')).toBe(items)
 })
+
+test('a one-click service leads to its own page', () => {
+  const [place] = places('prj', map({ services: [service('n8n', { kind: 'template' })] }))
+  expect(place!.items[0]!.to).toBe('/templates/installed/n8n')
+})

@@ -1,5 +1,4 @@
 import { useMutation } from '@tanstack/react-query'
-import { Building2, ChevronRight, Fingerprint } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, codeOf } from '../../api/client'
 import { Button, Field, Load, Problem } from '../../ui'
@@ -12,13 +11,15 @@ type Props = {
   email?: string
   /** Where to go after the company login, such as `?next=/projects`. */
   search: string
+  /** For the second step, from an account that was right but needs a code too. */
+  ticket?: string
   /** Gets the ID of the person. */
   done: (userId: string) => void
 }
 
 /** Every way to sign in: a password and maybe a code, a passkey, or the company login. */
-export function SignInForm({ email, search, done }: Props) {
-  const [ticket, setTicket] = useState<string>()
+export function SignInForm({ email, search, ticket: given, done }: Props) {
+  const [ticket, setTicket] = useState(given)
   if (ticket) return <Code ticket={ticket} done={done} again={() => setTicket(undefined)} />
   return <FirstStep email={email} search={search} done={done} needsCode={setTicket} />
 }
@@ -61,7 +62,6 @@ function FirstStep({
         name="email"
         type="email"
         autoComplete="username"
-        placeholder="you@example.com"
         required
         defaultValue={email}
         readOnly={email !== undefined}
@@ -74,45 +74,46 @@ function FirstStep({
         required
       />
       <Problem error={signIn.error ?? passkey.error} />
-      <Button type="submit" disabled={pending} className="h-10">
+      <Button type="submit" disabled={pending}>
         Sign in
-        <ChevronRight size={16} />
       </Button>
-      <div className="flex items-center gap-4 text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-        or
-      </div>
+      {hasPasskeys() && (
+        <Button look="plain" disabled={pending} onClick={() => passkey.mutate()}>
+          Use a passkey
+        </Button>
+      )}
       {company === undefined ? (
-        <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
-          {hasPasskeys() && (
-            <Button
-              look="plain"
-              className="h-10"
-              disabled={pending}
-              onClick={() => passkey.mutate()}
-            >
-              <Fingerprint size={16} />
-              Use a passkey
-            </Button>
-          )}
-          <Button
-            look="plain"
-            className="h-10 whitespace-nowrap"
-            disabled={pending}
-            onClick={(event) => {
-              const field = event.currentTarget.form?.elements.namedItem('email')
-              if (field instanceof HTMLInputElement && field.reportValidity())
-                setCompany(field.value)
-            }}
-          >
-            <Building2 size={16} />
-            Use company login
-          </Button>
-        </div>
+        <Button
+          look="plain"
+          disabled={pending}
+          onClick={(event) => {
+            const field = event.currentTarget.form?.elements.namedItem('email')
+            if (field instanceof HTMLInputElement && field.reportValidity()) setCompany(field.value)
+          }}
+        >
+          Use company login
+        </Button>
       ) : (
         <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}
+      <Providers search={search} />
     </form>
   )
+}
+
+/** Google, GitHub and others. Without them, or if they cannot be read, there is nothing to show. */
+function Providers({ search }: { search: string }) {
+  const providers = api.useQuery('get', '/sign-in/providers')
+  return providers.data?.items.map(({ id, name }) => (
+    <a
+      key={id}
+      href={`/api/v1/sign-in/with/${encodeURIComponent(id)}/start`}
+      onClick={() => keepNext(search)}
+      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+    >
+      Continue with {name}
+    </a>
+  ))
 }
 
 function Companies(props: { email: string; search: string; close: () => void }) {

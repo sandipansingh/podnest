@@ -1,0 +1,52 @@
+import { expect, test } from 'vitest'
+import type { Deploy, Preview } from '../../api/schema'
+import { canHear, originOf, stateOf } from './preview'
+
+const preview = (change: Partial<Preview> = {}): Preview => ({
+  id: 'prv_1',
+  service_id: 'svc_1',
+  environment_id: 'env_1',
+  copy_id: 'svc_2',
+  pull_request: 7,
+  branch: 'blue',
+  title: 'Make it blue',
+  from_fork: false,
+  commit_sha: 'a'.repeat(40),
+  needs_approval: false,
+  created_at: 1_000,
+  ...change,
+})
+
+const live: Deploy = {
+  id: 'dep_1',
+  service_id: 'svc_2',
+  number: 1,
+  state: 'ready',
+  live: true,
+  trigger: 'push',
+  created_at: 1_000,
+}
+
+test('a preview that waits for a person says so, also while an earlier commit is live', () => {
+  expect(stateOf(preview({ needs_approval: true }), live).word).toBe('Needs approval')
+  expect(stateOf(preview(), live).word).toBe('Live')
+  expect(stateOf(preview(), { ...live, live: false, state: 'failed' }).word).toBe('Failed')
+  expect(stateOf(preview()).word).toBe('Waiting')
+})
+
+test('it is told who made a change, as far as the Git host says it', () => {
+  expect(originOf(preview())).toBe('')
+  expect(originOf(preview({ author: 'ada', from_repo: 'acme/shop' }))).toBe('By ada')
+  expect(originOf(preview({ author: 'eve', from_fork: true, from_repo: 'eve/shop' }))).toBe(
+    'By eve, from eve/shop',
+  )
+  expect(originOf(preview({ from_fork: true }))).toBe('From another repository')
+})
+
+test('only code at a Git host that can send messages gets previews', () => {
+  expect(canHear({ kind: 'github', repo: 'acme/shop' })).toBe(true)
+  expect(canHear({ kind: 'git', repo: 'acme/shop', connection_id: 'con_1' })).toBe(true)
+  expect(canHear({ kind: 'git', repo: 'https://example.com/shop.git' })).toBe(false)
+  expect(canHear({ kind: 'image', repo: 'nginx' })).toBe(false)
+  expect(canHear(null)).toBe(false)
+})

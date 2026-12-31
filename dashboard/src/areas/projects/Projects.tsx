@@ -1,6 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { allows } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
@@ -8,7 +7,7 @@ import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
-import { useProjects, useRefresh, useServices } from './data'
+import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
 
 export default function Projects() {
   const projects = useProjects()
@@ -23,6 +22,11 @@ export default function Projects() {
           <Link to="/projects/bin" className="text-muted hover:text-text">
             Bin
           </Link>
+          {teams.length > 0 && (
+            <Link to="/import" className="text-muted hover:text-text">
+              Import
+            </Link>
+          )}
           {!adding && teams.length > 0 && (
             <Button onClick={() => setAdding(true)}>New project</Button>
           )}
@@ -69,15 +73,6 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
       )}
     </Card>
   )
-}
-
-/** The teams in which this person may create projects, each once. */
-function useTeamsForNew() {
-  const roles = api.useQuery('get', '/me').data?.teams ?? []
-  const names = new Map(roles.map(({ id, name }) => [id, name]))
-  return [...names]
-    .filter(([team_id]) => allows(roles, 'projects.create', { team_id }))
-    .map(([id, name]) => ({ id, name }))
 }
 
 type NewProjectProps = { teams: { id: string; name: string }[]; close: () => void }

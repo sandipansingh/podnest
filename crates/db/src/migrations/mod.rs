@@ -30,8 +30,10 @@ pub const MAIN: &[Step] = &[
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.
-pub const USAGE: &[Step] =
-    &[Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() }];
+pub const USAGE: &[Step] = &[
+    Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() },
+    Step { name: "u0002_visitors", sql: |_| include_str!("u0002_visitors.sql").to_owned() },
+];
 
 pub async fn run(tx: WriteTx, stores: &[&'static [Step]]) -> Result<WriteTx> {
     let backend = tx.get_database_backend();

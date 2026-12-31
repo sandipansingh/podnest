@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import type { AppSettings as Settings, Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { DeployHooks } from '../deploys/DeployHooks'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
 import { useRefresh } from './data'
 import { editOf, formOf } from './settings'
@@ -23,6 +24,7 @@ export default function AppSettings({ app, project }: Props) {
   return (
     <>
       <SettingsForm key={saved} app={app} mayEdit={can('services.update', place)} />
+      <DeployHooks app={app} project={project} />
       {can('services.delete', place) && <Delete app={app} />}
     </>
   )

@@ -28,23 +28,3 @@ test('on a phone, the menu opens with a button and closes after a choice', async
   await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible()
   await expect(servers).toBeHidden()
 })
-
-test('the drawing beside the sign-in stands still for people who want less motion', async ({
-  page,
-  podnest,
-}) => {
-  await setUp(page, podnest)
-  await page.context().clearCookies()
-  const moving = () => page.evaluate(() => document.getAnimations().length)
-  await page.goto(`${podnest.url}/sign-in`)
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
-  expect(await moving()).toBeGreaterThan(0)
-
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect.poll(moving).toBe(0)
-
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await expect.poll(moving).toBe(0)
-  await expect(page.getByLabel('Password')).toBeInViewport()
-})

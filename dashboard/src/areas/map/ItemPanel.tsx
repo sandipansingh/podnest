@@ -44,7 +44,7 @@ export function ItemPanel(props: { item: Item; project: Project; close: () => vo
             <Facts
               facts={[
                 { title: 'Kind', value: item.what },
-                { title: 'Version', value: found.database?.version ?? 'Not known' },
+                ...(found.database ? [{ title: 'Version', value: found.database.version }] : []),
                 { title: 'Used by', value: item.usedBy.map(({ name }) => name).join(', ') || '–' },
               ]}
             />
