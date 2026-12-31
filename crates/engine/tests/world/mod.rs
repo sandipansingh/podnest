@@ -319,11 +319,6 @@ impl World {
         info.peer_certificate().map(<[u8]>::to_vec)
     }
 
-    /// The name of Caddy's container.
-    pub fn caddy(&self) -> String {
-        format!("{}-caddy", self.id)
-    }
-
     async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
         let port = docker(&["port", &self.caddy(), "443/tcp"]);
         let address = port.lines().next().unwrap().parse().unwrap();
