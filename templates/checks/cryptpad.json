@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2026.10.2",
+  "checked_at": "2026-12-30T23:33:01.679Z",
+  "seconds": 308,
+  "reason": "did not start:  Container pn-cryptpad-cryptpad-init-1 Waiting"
+}

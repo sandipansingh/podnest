@@ -1,24 +1,17 @@
 //! The mode `web`: the dashboard and the API. It faces the internet and never gets Docker.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::net::SocketAddr;
 
-use podnest_actions::{Cx, Registry};
 use podnest_api::EngineClient;
-use podnest_core::{Config, Result, SecretBox, SystemClock};
+use podnest_core::{Config, Result};
 use podnest_db::Db;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub async fn run(config: &Config, stop: CancellationToken) -> Result<()> {
-    let secrets = SecretBox::load_or_create(&config.key_file())?;
     let db = Db::connect(&config.database_url).await?;
     podnest_actions::seed(&db).await?;
-    let cx = Cx {
-        db,
-        secrets: Arc::new(secrets),
-        clock: Arc::new(SystemClock),
-        registry: Arc::new(Registry::collect()),
-    };
+    let cx = crate::cx(config, db)?;
     let (router, _) = podnest_api::app(cx, EngineClient::new(&config.engine_socket), config);
     let router = router.merge(crate::dashboard::router::<crate::dashboard::Files>());
     let listener = TcpListener::bind(config.web_addr).await?;

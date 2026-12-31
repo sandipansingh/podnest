@@ -2275,6 +2275,21 @@
         ],
         "type": "object"
       },
+      "LastDeploy": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeployState"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
       "Limit": {
         "description": "Empty means no limit.",
         "properties": {
@@ -2481,6 +2496,110 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "MapDomain": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "redirect_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "service_id",
+          "host",
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MapLink": {
+        "description": "One service uses another, because its env vars name the other one's address.",
+        "properties": {
+          "env_vars": {
+            "description": "The names of the env vars, never their values",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The service that has the env vars",
+            "type": "string"
+          },
+          "to": {
+            "description": "The service they point to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "env_vars"
+        ],
+        "type": "object"
+      },
+      "MapService": {
+        "properties": {
+          "engine": {
+            "description": "Only for a database, such as `postgres`",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "last_deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDeploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "description": "Whether visitors see one of its deploys",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment_id",
+          "kind",
+          "name",
+          "live"
         ],
         "type": "object"
       },
@@ -3707,6 +3826,55 @@
                 "action",
                 "target_type",
                 "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_BinItem": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "deleted_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "`project`, `environment`, `service` or `volume`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "purged_at": {
+                  "description": "When it is gone for good.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "deleted_at",
+                "purged_at"
               ],
               "type": "object"
             },
@@ -5297,6 +5465,41 @@
         ],
         "type": "object"
       },
+      "ProjectMap": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/MapDomain"
+            },
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/Environment"
+            },
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/MapLink"
+            },
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/MapService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environments",
+          "services",
+          "domains",
+          "links"
+        ],
+        "type": "object"
+      },
       "Provider": {
         "properties": {
           "experimental": {
@@ -6440,6 +6643,32 @@
         ],
         "type": "object"
       },
+      "UpdateStatus": {
+        "description": "How an update is going. `web` restarts in the middle of it, so keep asking.",
+        "properties": {
+          "at": {
+            "description": "When this was last written.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "For people.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`waiting`, `running`, `done` or `failed`. After `failed`, the version from before runs.",
+            "type": "string"
+          },
+          "tried": {
+            "description": "The version it wanted to install. Empty while that is not known.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "Usage": {
         "properties": {
           "at": {
@@ -6481,6 +6710,17 @@
         "properties": {
           "engine": {
             "$ref": "#/components/schemas/EngineHealth"
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateStatus",
+                "description": "The last update. Empty if there was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "string"
@@ -7190,6 +7430,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7201,6 +7450,50 @@
                 }
               }
             }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
         "summary": "Take a change back"
@@ -8325,17 +8618,22 @@
     },
     "/bin": {
       "get": {
-        "operationId": "get_bin",
+        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it.",
+        "operationId": "list_bin",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -8349,41 +8647,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/BinItem"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_BinItem"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "What was deleted in the last 7 days",
-        "x-podnest-planned": true
+        "summary": "What was deleted in the last 7 days, newest first"
       }
     },
     "/bin/{id}/restore": {
       "post": {
-        "operationId": "post_bin_id_restore",
+        "description": "This is the undo of its deletion, so it needs the same permission and is recorded in the same\nway.",
+        "operationId": "restore_from_bin",
         "parameters": [
           {
             "in": "path",
@@ -8408,26 +8684,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8474,8 +8734,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Take something out of the bin",
-        "x-podnest-planned": true
+        "summary": "Take something out of the bin"
       }
     },
     "/branding": {
@@ -13267,6 +13526,33 @@
         },
         "summary": "Export for Podnest or Docker Compose",
         "x-podnest-planned": true
+      }
+    },
+    "/projects/{id}/map": {
+      "get": {
+        "operationId": "read_project_map",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMap"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The services and domains of a project, and which service uses which"
       }
     },
     "/providers": {
@@ -20236,7 +20522,7 @@
     },
     "/system/update": {
       "post": {
-        "operationId": "post_system_update",
+        "operationId": "update_podnest",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -20253,26 +20539,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20319,8 +20589,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Update Podnest",
-        "x-podnest-planned": true
+        "summary": "Update Podnest to the newest version. Hosted sites keep running",
+        "x-podnest-action": "system.update",
+        "x-podnest-permission": "system.update"
       }
     },
     "/system/version": {
