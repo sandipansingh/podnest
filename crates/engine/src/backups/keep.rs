@@ -33,13 +33,26 @@ impl Backups<'_> {
         for row in too_old(&rows, &plans, cx.clock.now_ms()) {
             area::remove_later(cx, &tx, &row.id).await?;
         }
+        let mut half = Vec::new();
         for (_, row) in rows.into_iter().filter(|(named, row)| !named && is_open(row.state)) {
             tracing::warn!("the backup {} was interrupted too often, or canceled", row.id);
             let mut row = row.into_active_model();
             row.state = Set(BackupState::Failed);
-            row.update(&*tx).await?;
+            half.push(row.update(&*tx).await?);
         }
-        tx.commit().await
+        tx.commit().await?;
+        // If a store does not answer now, the file goes together with the row later.
+        for row in half {
+            if let Err(error) = self.remove_file(&row).await {
+                tracing::warn!("what is left of the backup {} stays for now: {error}", row.id);
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_file(&self, row: &backups::Model) -> Result<()> {
+        let Some(name) = &row.location else { return Ok(()) };
+        self.store(&row.store_id).await?.remove(name).await
     }
 
     /// Deletes a backup and its file.
@@ -48,9 +61,7 @@ impl Backups<'_> {
         let Some(row) = backups::Entity::find_by_id(id).one(cx.db.read()).await? else {
             return Ok(());
         };
-        if let Some(name) = &row.location {
-            self.store(&row.store_id).await?.remove(name).await?;
-        }
+        self.remove_file(&row).await?;
         let tx = cx.db.begin_write().await?;
         backups::Entity::delete_by_id(id).exec(&*tx).await?;
         tx.commit().await
@@ -64,7 +75,8 @@ fn is_open(state: BackupState) -> bool {
 /// Which backups can go. `rows` has the newest first, each with whether a job needs it.
 ///
 /// The newest good backup of a service always stays, even if it is too old: when backups have
-/// stopped working, it is the only one left.
+/// stopped working, it is the only one left. One that failed its check does not count for anything,
+/// so it never takes the place of a good one.
 fn too_old<'a>(
     rows: &'a [(bool, backups::Model)],
     plans: &HashMap<String, backup_plans::Model>,
@@ -79,6 +91,11 @@ fn too_old<'a>(
             BackupState::Failed => {
                 let made_at = created_at_ms(&row.id).unwrap_or_default();
                 if !named && made_at + KEEP_FAILED_MS <= now {
+                    old.push(row);
+                }
+            }
+            BackupState::Done if row.verify_result.is_some() => {
+                if !named && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
             }
@@ -179,6 +196,18 @@ mod tests {
             backup(Done, None, Some(NOW + 1)),
         ];
         assert_eq!(gone(rows, None, &[]), [2]);
+    }
+
+    #[test]
+    fn one_that_failed_its_check_protects_nothing_and_replaces_nothing() {
+        let plan = Some("bpl_1");
+        let broken = |expires_at| backups::Model {
+            verify_result: Some("It cannot be read.".into()),
+            ..backup(BackupState::Done, plan, expires_at)
+        };
+        let good = || backup(BackupState::Done, plan, Some(NOW - 1));
+        assert_eq!(gone(vec![broken(None), good(), good()], Some(1), &[]), [2]);
+        assert_eq!(gone(vec![broken(Some(NOW - 1)), good()], Some(1), &[]), [0]);
     }
 
     #[test]

@@ -15,10 +15,12 @@ mod verify;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_stores, backups, jobs, services},
+    entities::{backup_plans, backup_stores, backups, jobs, services},
     kinds::{BackupReason, BackupState, JobState, ServiceKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
+    },
 };
 use serde_json::{Value, json};
 
@@ -37,6 +39,8 @@ pub const REMOVE: &str = "backups.remove";
 /// first. It is empty if the person did not want one.
 pub const RESTORE: &str = "backups.restore";
 
+/// How long the backups of a plan stay after their service is gone, if the plan has no limit in days.
+const KEEP_AFTER_SERVICE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the copy from right before a restore is kept.
 const KEEP_BEFORE_RESTORE_MS: i64 = 7 * DAY_MS;
@@ -196,5 +200,25 @@ pub async fn remove_later(cx: &Cx, tx: &WriteTx, backup_id: &str) -> Result<()> 
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+/// Call this right before services are removed for good. Their plans go with them, so nothing counts
+/// how many of their backups to keep any more: those get an end now. What a person made stays.
+pub async fn service_removed(cx: &Cx, tx: &WriteTx, service_ids: &[String]) -> Result<()> {
+    let plans = backup_plans::Entity::find()
+        .filter(backup_plans::Column::ServiceId.is_in(service_ids))
+        .all(&**tx)
+        .await?;
+    for plan in plans {
+        let made_now = expiry(&plan, cx.clock.now_ms());
+        let end = made_now.unwrap_or(cx.clock.now_ms() + KEEP_AFTER_SERVICE_MS);
+        backups::Entity::update_many()
+            .col_expr(backups::Column::ExpiresAt, Expr::value(end))
+            .filter(backups::Column::PlanId.eq(&plan.id))
+            .filter(backups::Column::ExpiresAt.is_null())
+            .exec(&**tx)
+            .await?;
+    }
     Ok(())
 }
