@@ -1,16 +1,13 @@
 //! Connects monitoring to engine's loop.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
-use async_trait::async_trait;
-use podnest_core::Result;
 use podnest_db::queue::JobKind;
 use tokio::sync::Mutex;
 
-use super::{Hosts, Meter, Watch, check, notify};
+use super::{Meter, Watch, check, notify};
 use crate::{
     Engine,
-    host::Host,
     routes::Tls,
     work::{Every, Handler},
 };
@@ -51,15 +48,8 @@ fn watch(engine: &Engine) -> Watch<'_> {
     Watch {
         db: &engine.cx.db,
         clock: &*engine.cx.clock,
-        hosts: engine,
+        hosts: &engine.servers,
         tls: if config.tls_internal { Tls::Internal } else { Tls::Public { email: None } },
         apps_domain: config.apps_domain.clone(),
-    }
-}
-
-#[async_trait]
-impl Hosts for Engine {
-    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
-        Self::host(self, server_id)
     }
 }
