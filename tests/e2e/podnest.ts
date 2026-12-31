@@ -18,7 +18,7 @@ export type Podnest = { url: string; token: string }
 
 /** Gives each test its own fresh install: only `web`, with SQLite and no owner yet. */
 export const test = base.extend<{ podnest: Podnest }>({
-  podnest: async ({}, use) => {
+  podnest: async ({ page }, use) => {
     const folder = await mkdtemp(join(tmpdir(), 'podnest-e2e-'))
     const token = 'a-setup-token-for-tests'
     await writeFile(join(folder, 'setup-token'), token)
@@ -44,6 +44,8 @@ export const test = base.extend<{ podnest: Podnest }>({
         })
       })
       await use({ url: `http://localhost:${port}`, token })
+      // The page may still ask through a test's own route, which would fail once `web` is gone.
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     } finally {
       web.kill()
       await stopped
