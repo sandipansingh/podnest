@@ -770,6 +770,62 @@
         ],
         "type": "object"
       },
+      "DatabaseConnection": {
+        "properties": {
+          "database_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "type": "string"
+          },
+          "host": {
+            "description": "For apps in the same environment",
+            "type": "string"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "public_host": {
+            "description": "Empty while it is closed to the internet",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_port": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url_without_password": {
+            "description": "Holds the word PASSWORD in place of the password",
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "version",
+          "host",
+          "port",
+          "url_without_password"
+        ],
+        "type": "object"
+      },
       "Deploy": {
         "properties": {
           "actor_id": {
@@ -6910,7 +6966,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Connection"
+                  "$ref": "#/components/schemas/DatabaseConnection"
                 }
               }
             }
@@ -7120,7 +7176,7 @@
     },
     "/databases/{id}/tunnel": {
       "get": {
-        "description": "One WebSocket is one connection to the database, and carries its bytes in binary messages. The\ndatabase still asks for its password. An AI cannot use this.",
+        "description": "One WebSocket is one connection to the database, and carries its bytes in binary messages. The\ndatabase still asks for its password. An AI cannot use this. It closes within a minute after you lose\naccess to the database.",
         "operationId": "open_database_tunnel",
         "parameters": [
           {

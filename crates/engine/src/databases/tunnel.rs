@@ -4,7 +4,10 @@
 //! engine shares no network with the databases, so a small program inside the database's own
 //! container makes the connection. That also works for servers that are only reached over SSH.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use axum::{
     Json, Router,
@@ -20,7 +23,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::{
     io::{AsyncWriteExt, copy, split},
-    sync::Semaphore,
+    sync::{OwnedSemaphorePermit, Semaphore},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,6 +32,8 @@ use crate::host::{ENVIRONMENT, Host};
 
 /// Each one is a process in a database's container.
 const MOST_AT_ONCE: usize = 100;
+/// So that one database cannot use up all of them.
+const MOST_PER_DATABASE: usize = 30;
 
 /// `$1` is the database's address and `$2` its port. It uses the address that apps use, because
 /// some databases trust everyone who comes over 127.0.0.1, even without a password.
@@ -51,7 +56,20 @@ exec bash -c ': <>"/dev/tcp/$1/$2"' /dev/tcp "$1" "$2""#;
 struct Tunnels {
     host: Arc<dyn Host>,
     free: Arc<Semaphore>,
+    /// By the service's ID. Only those with an open tunnel.
+    per_database: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     stop: CancellationToken,
+}
+
+impl Tunnels {
+    /// Room for one more tunnel, for as long as the permits are kept.
+    fn permits(&self, service_id: &str) -> Option<[OwnedSemaphorePermit; 2]> {
+        let mut all = self.per_database.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, free| free.available_permits() < MOST_PER_DATABASE);
+        let new = || Arc::new(Semaphore::new(MOST_PER_DATABASE));
+        let own = all.entry(service_id.to_owned()).or_insert_with(new).clone();
+        Some([own.try_acquire_owned().ok()?, self.free.clone().try_acquire_owned().ok()?])
+    }
 }
 
 #[derive(Deserialize)]
@@ -69,6 +87,7 @@ pub fn routes(host: Arc<dyn Host>, stop: CancellationToken) -> Router {
     Router::new().route("/databases/{service_id}/tunnel", get(open)).with_state(Tunnels {
         host,
         free,
+        per_database: Arc::default(),
         stop,
     })
 }
@@ -82,7 +101,7 @@ async fn open(
     let Some(upgrade) = request.extensions_mut().remove::<OnUpgrade>() else {
         return refusal(&Error::invalid("", "This address needs the header Upgrade: tcp."));
     };
-    let Ok(permit) = tunnels.free.clone().try_acquire_owned() else {
+    let Some(permits) = tunnels.permits(&service_id) else {
         return refusal(&Error::TooMany);
     };
     let container = match find(&*tunnels.host, &service_id, &wanted).await {
@@ -90,7 +109,7 @@ async fn open(
         Err(error) => return refusal(&error),
     };
     tokio::spawn(async move {
-        let _permit = permit;
+        let _permits = permits;
         let carry = async {
             let stream = upgrade.await.map_err(anyhow::Error::from)?;
             carry(&*tunnels.host, &container, &wanted, stream).await
@@ -145,4 +164,28 @@ fn refusal(error: &Error) -> Response {
     let message = error.public_message();
     (code, Json(json!({ "error": { "code": error.code(), "message": message, "field": null } })))
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_database_cannot_use_up_all_tunnels() {
+        let tunnels = Tunnels {
+            host: Arc::new(crate::host::LocalHost::new("/nowhere".into(), &Default::default())),
+            free: Arc::new(Semaphore::new(MOST_AT_ONCE)),
+            per_database: Arc::default(),
+            stop: CancellationToken::new(),
+        };
+        let mut first: Vec<_> = (0..30).map(|_| tunnels.permits("svc_1").unwrap()).collect();
+        assert!(tunnels.permits("svc_1").is_none());
+        let _second = tunnels.permits("svc_2").unwrap();
+        first.pop();
+        first.push(tunnels.permits("svc_1").unwrap());
+        assert!(tunnels.permits("svc_1").is_none());
+        drop(first);
+        assert!(tunnels.permits("svc_2").is_some());
+        assert_eq!(tunnels.per_database.lock().unwrap().len(), 1);
+    }
 }

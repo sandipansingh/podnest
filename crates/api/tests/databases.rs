@@ -1,6 +1,9 @@
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::http::HeaderName;
 use common::Web;
@@ -24,6 +27,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UnixListener},
+    time::timeout,
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
@@ -373,6 +377,69 @@ async fn a_tunnel_is_refused_before_it_opens() {
 
         let line = format!("GET /databases/{id}/tunnel");
         web.call(&owner, &line, Value::Null).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+/// Waits as long as it takes until the rights are checked again.
+async fn after_the_next_check() {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_tunnel_closes_when_its_owner_loses_access() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        stand_in_engine(&web, CONNECTED);
+        let owner = web.session(&team.owner).await;
+        let admin = web.session(&team.admin).await;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let key = api_keys::Entity::find_by_id(&team.key.id).one(&*tx).await.unwrap();
+        let mut key = key.unwrap().into_active_model();
+        key.token_hash = Set(guard::hash_token("pod_secret"));
+        key.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut stays = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap();
+        let mut by_key =
+            tunnel(&web, &id, &[("authorization", "Bearer pod_secret")]).await.unwrap();
+        let mut by_session = tunnel(&web, &id, &[("cookie", &admin)]).await.unwrap();
+        let tx = web.cx.db.begin_write().await.unwrap();
+        api_keys::Entity::delete_by_id(&team.key.id).exec(&*tx).await.unwrap();
+        sessions::Entity::delete_many()
+            .filter(sessions::Column::UserId.eq(&team.admin.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        after_the_next_check().await;
+        for socket in [&mut by_key, &mut by_session] {
+            let closed = async {
+                while let Some(Ok(message)) = socket.next().await {
+                    assert!(!message.is_binary());
+                }
+            };
+            timeout(Duration::from_secs(10), closed).await.expect("it is still open");
+        }
+
+        stays.send(Message::binary("hello")).await.unwrap();
+        let answer = async {
+            loop {
+                match stays.next().await.unwrap().unwrap() {
+                    Message::Binary(bytes) => break bytes,
+                    other => assert!(other.is_ping(), "{other:?}"),
+                }
+            }
+        };
+        assert_eq!(timeout(Duration::from_secs(10), answer).await.unwrap(), "hello");
+
+        // Also when the database goes to the bin.
+        web.call(&owner, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
+        after_the_next_check().await;
+        let closed = async { while let Some(Ok(_)) = stays.next().await {} };
+        timeout(Duration::from_secs(10), closed).await.expect("it is still open");
     })
     .await;
 }

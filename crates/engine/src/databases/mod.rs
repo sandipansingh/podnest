@@ -4,7 +4,7 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
-mod network;
+mod jobs;
 pub mod tunnel;
 mod volume;
 
@@ -30,7 +30,10 @@ use podnest_integrations::{
     databases::{DatabaseEngine, DbSpec},
 };
 use sha2::{Digest, Sha256};
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, sleep},
+};
 
 use crate::host::{ContainerState, Host};
 
@@ -146,8 +149,7 @@ impl Databases {
     ///
     /// Returns when the database answers. The error is written for the person who owns it.
     pub async fn apply(&self, service_id: &str) -> Result<()> {
-        let lock = lock_of(service_id);
-        let _only_one = lock.lock().await;
+        let _only_one = hold(service_id).await;
         let mut rows = self.rows(service_id).await?;
         let state = self.host.state(&rows.service.slug).await?;
         if let Some(state) = &state
@@ -282,7 +284,7 @@ impl Databases {
         if !current {
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
-            network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
+            crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }
@@ -414,6 +416,13 @@ fn without(text: &str, secrets: &[&Secret]) -> String {
                 .replace(&secret.expose().replace('\'', "''"), "***")
         },
     )
+}
+
+/// Waits until nobody else works on this database, and keeps `apply` and `repair` away from it until
+/// the guard is dropped. For work that may restart the container, such as a restore. Do not call
+/// `apply` for the same database meanwhile: it would wait forever.
+pub async fn hold(service_id: &str) -> OwnedMutexGuard<()> {
+    lock_of(service_id).lock_owned().await
 }
 
 /// Two changes to one database never overlap, no matter who asks for them.
