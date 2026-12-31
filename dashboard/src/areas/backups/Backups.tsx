@@ -18,7 +18,9 @@ import {
 import { Form, Item, List, StatusWord, Tabs } from './parts'
 import {
   backupStatus,
+  canBeChecked,
   checkStatus,
+  checkWarning,
   reasons,
   restoreProblem,
   restoreStatus,
@@ -95,6 +97,10 @@ function Row(props: {
   const [restoring, setRestoring] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const can = useCan()
+  const refresh = useRefresh()
+  const check = api.useMutation('post', '/backups/{id}/verify', {
+    onSettled: () => refresh('/backups'),
+  })
   const source = backup.service_id ? sources.get(backup.service_id) : undefined
   const place = source ?? { team_id: store?.team_id ?? '' }
   const time = timeText(backup.created_at)
@@ -104,13 +110,25 @@ function Row(props: {
     reasons[backup.reason],
     backup.size_bytes != null && sizeText(backup.size_bytes),
     store && `Kept in ${store.name}`,
+    backup.verified_at && `Checked on ${timeText(backup.verified_at)}`,
     backup.expires_at && `Deleted after ${timeText(backup.expires_at)}`,
   ]
   const problem = restoreProblem(backup, source)
+  const warning = checkWarning(backup)
   return (
     <Item
       actions={
         <>
+          {can('backups.verify', place) && canBeChecked(backup, source) && (
+            <Button
+              look="plain"
+              aria-label={`Check the backup of ${name} from ${time} now`}
+              disabled={check.isPending}
+              onClick={() => check.mutate({ params: { path: { id: backup.id } } })}
+            >
+              Check now
+            </Button>
+          )}
           {can('backups.restore', place) && !problem && (
             <Button
               look="plain"
@@ -150,6 +168,12 @@ function Row(props: {
             ),
         )}
       </div>
+      {warning && (
+        <p role="alert" className="rounded-sm bg-failed-bg px-3 py-2 text-failed">
+          {warning}
+        </p>
+      )}
+      <Problem error={check.error} />
       <p className="text-muted">{facts.filter(Boolean).join(' · ')}</p>
       {backup.state === 'done' && problem && <p className="text-muted">{problem}</p>}
       {restoring && source && (

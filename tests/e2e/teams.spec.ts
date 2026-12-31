@@ -1,22 +1,20 @@
 import type { Browser, Locator, Page } from '@playwright/test'
-import { expect, setUp, test, type Podnest } from './podnest.ts'
+import { expect, openSettings, setUp, test, type Podnest } from './podnest.ts'
 
 const part = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name })
-const area = (page: Page, name: string) =>
-  page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name })
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const choose = (box: Locator, label: string, option: string) =>
   box.getByLabel(label, { exact: true }).selectOption({ label: option })
 
 async function openTeam(page: Page, name = 'My team') {
-  await area(page, 'Teams').click()
+  await openSettings(page, 'Teams')
   await page.getByRole('main').getByRole('link', { name }).click()
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
 }
 
 async function newProject(page: Page, name: string) {
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name', { exact: true }).fill(name)
   await page.getByRole('button', { name: 'Create project' }).click()
@@ -50,7 +48,7 @@ async function join(browser: Browser, link: string, name: string) {
 }
 
 async function teamName(page: Page) {
-  await area(page, 'Teams').click()
+  await openSettings(page, 'Teams')
   return await page.getByRole('main').getByRole('listitem').getByRole('link').first().innerText()
 }
 
@@ -159,7 +157,7 @@ test('an invite for another email asks to sign in with that one', async ({ page,
 test('someone with an account joins a second team', async ({ page, podnest, browser }) => {
   const first = await start(page, podnest)
   const bob = await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob')
-  await area(page, 'Teams').click()
+  await openSettings(page, 'Teams')
   await page.getByRole('button', { name: 'New team' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Second team')
   await page.getByRole('button', { name: 'Create team' }).click()
@@ -236,7 +234,7 @@ test('a limit is set, changed and removed', async ({ page, podnest }) => {
 
 test('a team is renamed, gets a logo and is deleted', async ({ page, podnest }) => {
   const first = await start(page, podnest)
-  await area(page, 'Teams').click()
+  await openSettings(page, 'Teams')
   await page.getByRole('button', { name: 'New team' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Second')
   await page.getByRole('button', { name: 'Create team' }).click()

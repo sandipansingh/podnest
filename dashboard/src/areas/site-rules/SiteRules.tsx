@@ -46,7 +46,9 @@ type Part = { app: Service; rules: Rules; mayEdit: boolean }
 
 function useSave(app: Service, done?: () => void) {
   const refresh = useRefresh()
+  // `gcTime` forgets the password as soon as the page is closed.
   const save = api.useMutation('patch', '/services/{id}/site-rules', {
+    gcTime: 0,
     onSuccess: async (answer) => {
       done?.()
       offerUndo('Saved. It takes a few seconds until visitors notice.', answer)

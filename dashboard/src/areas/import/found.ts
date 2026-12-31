@@ -1,0 +1,109 @@
+import type { CoolifyInstall, DokployExport, ImportItem } from '../../api/schema'
+
+export type Source = 'coolify' | 'dokploy'
+
+/** What was typed in. It holds a token or passphrase, so it only lives while the page is open. */
+export type Wish =
+  { source: 'coolify'; body: CoolifyInstall } | { source: 'dokploy'; body: DokployExport }
+
+export type Preview = { items: ImportItem[]; warnings: string[] }
+
+/** Reads the answer of an import that was only shown. */
+export function previewOf(answer: unknown): Preview | undefined {
+  const { change } = (answer ?? {}) as { change?: { after?: unknown; warnings?: unknown } }
+  const { items } = (change?.after ?? {}) as { items?: unknown }
+  if (!Array.isArray(items)) return undefined
+  const warnings = Array.isArray(change?.warnings) ? change.warnings.map(String) : []
+  return { items, warnings }
+}
+
+/** What came back when it was started: it is done, or waits for a person who may approve it. */
+export function startedOf(answer: unknown): { id?: string; planId?: string } {
+  const { id, plan_id } = (answer ?? {}) as { id?: unknown; plan_id?: unknown }
+  return {
+    id: typeof id === 'string' ? id : undefined,
+    planId: typeof plan_id === 'string' ? plan_id : undefined,
+  }
+}
+
+/** Both importers use these words in a note if a person has to type something in. */
+const byHand = (note: string) => /\bby hand\b/.test(note)
+
+export type Sorted = {
+  /** What is created, by place. */
+  places: { project: string; environment: string | undefined; items: ImportItem[] }[]
+  leftOut: ImportItem[]
+  toType: { item: ImportItem; note: string }[]
+  /** Notes about projects and environments themselves. */
+  notes: string[]
+}
+
+/** Sorts it by what a person has to know. A note that asks for something is not shown twice. */
+export function sort(items: ImportItem[]): Sorted {
+  const sorted: Sorted = { places: [], leftOut: [], toType: [], notes: [] }
+  for (const item of items) {
+    const asks = item.notes.filter(byHand)
+    sorted.toType.push(...asks.map((note) => ({ item, note })))
+    const rest = { ...item, notes: item.notes.filter((note) => !byHand(note)) }
+    if (item.state === 'left_out') {
+      // Here the note is the reason, so all of them stay.
+      sorted.leftOut.push(item)
+    } else if (item.kind === 'project' || item.kind === 'environment') {
+      sorted.notes.push(...rest.notes.map((note) => `${item.name}: ${note}`))
+    } else {
+      const environment = item.environment ?? undefined
+      const place = sorted.places.find(
+        (one) => one.project === item.project && one.environment === environment,
+      )
+      if (place) place.items.push(rest)
+      else sorted.places.push({ project: item.project, environment, items: [rest] })
+    }
+  }
+  return sorted
+}
+
+const KINDS: Record<string, [one: string, many: string]> = {
+  project: ['project', 'projects'],
+  environment: ['environment', 'environments'],
+  app: ['app', 'apps'],
+  database: ['database', 'databases'],
+  compose: ['Compose project', 'Compose projects'],
+}
+
+/** The server may know more kinds than this page. */
+export const kindInWords = (kind: string) => KINDS[kind]?.[0] ?? kind
+
+/** Such as `1 project, 2 environments, 8 apps`. */
+export function countInWords(items: ImportItem[]): string {
+  const counts = new Map<string, number>()
+  for (const { kind, state } of items) {
+    if (state !== 'left_out') counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  return [...counts]
+    .map(([kind, count]) => `${count} ${(KINDS[kind] ?? [kind, kind])[count === 1 ? 0 : 1]}`)
+    .join(', ')
+}
+
+const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
+
+/** Turns the form into a request. */
+export async function readForm(source: Source, form: FormData, team: string): Promise<Wish> {
+  const place = {
+    team_id: text(form, 'team_id') || team,
+    ...(text(form, 'server_id') && { server_id: text(form, 'server_id') }),
+  }
+  if (source === 'dokploy') {
+    const file = form.get('export')
+    const passphrase = String(form.get('passphrase') ?? '')
+    const content = file instanceof Blob ? await file.text() : ''
+    return { source, body: { ...place, export: content, passphrase } }
+  }
+  const projects = text(form, 'projects')
+    .split('\n')
+    .map((name) => name.trim())
+    .filter(Boolean)
+  return {
+    source,
+    body: { ...place, url: text(form, 'url'), token: text(form, 'token'), projects },
+  }
+}

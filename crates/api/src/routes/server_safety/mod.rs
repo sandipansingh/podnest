@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::areas::server_safety::{
-    self, ChangeServerSafety, LookAtServer, PERMISSION, Report, Step,
+    self, ChangeServerSafety, ImageReport, LookAtServer, PERMISSION, Report, ScanImages, Step,
 };
 use podnest_db::{
     entities::jobs,
@@ -24,6 +24,8 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .change::<LookAtServer>(routes!(look))
         .change::<ChangeServerSafety>(routes!(change))
+        .read(routes!(read_images))
+        .change::<ScanImages>(routes!(scan_images))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -38,17 +40,10 @@ pub struct ServerSafety {
     pub problem: Option<String>,
 }
 
-/// How safe a server is
-#[utoipa::path(get, path = "/servers/{id}/safety", operation_id = "read_server_safety",
-    params(("id" = String, Path)), responses((status = 200, body = ServerSafety)))]
-async fn read(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(id): Path<String>,
-) -> Answer<ServerSafety> {
+/// Whether a job of a group is due or runs, and if not, why the last one failed.
+async fn jobs_of(state: &AppState, group: String) -> Result<(bool, Option<String>), ApiError> {
     let db = state.cx.db.read();
-    caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
-    let mine = || jobs::Entity::find().filter(jobs::Column::GroupKey.eq(server_safety::group(&id)));
+    let mine = || jobs::Entity::find().filter(jobs::Column::GroupKey.eq(&group));
     let now = state.cx.clock.now_ms();
     // One for later only looks whether a change took itself back.
     let working = mine()
@@ -64,11 +59,25 @@ async fn read(
         .one(db)
         .await?;
     let failed = last.filter(|job| !working && job.state == JobState::Failed);
+    Ok((working, failed.and_then(|job| job.error)))
+}
+
+/// How safe a server is
+#[utoipa::path(get, path = "/servers/{id}/safety", operation_id = "read_server_safety",
+    params(("id" = String, Path)), responses((status = 200, body = ServerSafety)))]
+async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<ServerSafety> {
+    let db = state.cx.db.read();
+    caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
+    let (working, problem) = jobs_of(&state, server_safety::group(&id)).await?;
     Ok(Json(ServerSafety {
         available: server_safety::check_server(&id).is_ok(),
         report: server_safety::read(db, &id).await?,
         working,
-        problem: failed.and_then(|job| job.error),
+        problem,
     }))
 }
 
@@ -106,4 +115,41 @@ async fn change(
     Body(step): Body<Step>,
 ) -> Result<ChangeAnswer<()>, ApiError> {
     caller.change(&state, plan, ChangeServerSafety { server_id, step }).await
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImageScan {
+    /// What the last scan found. Empty if there was none.
+    pub report: Option<ImageReport>,
+    /// A scan was ordered and has not ended.
+    pub working: bool,
+    /// Why the last scan failed, for people.
+    pub problem: Option<String>,
+}
+
+/// Known holes in the images of the apps on a server
+#[utoipa::path(get, path = "/servers/{id}/safety/images", operation_id = "read_image_scan",
+    params(("id" = String, Path)), responses((status = 200, body = ImageScan)))]
+async fn read_images(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<ImageScan> {
+    let db = state.cx.db.read();
+    caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
+    let (working, problem) = jobs_of(&state, server_safety::image_group(&id)).await?;
+    let report = server_safety::read_images(db, &id).await?;
+    Ok(Json(ImageScan { report, working, problem }))
+}
+
+/// Look for known holes in the images of the apps on a server
+#[utoipa::path(post, path = "/servers/{id}/safety/images/scan", operation_id = "scan_images",
+    params(("id" = String, Path)), responses((status = 200, body = SettingsChanged)))]
+async fn scan_images(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(server_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    caller.change(&state, plan, ScanImages { server_id }).await
 }

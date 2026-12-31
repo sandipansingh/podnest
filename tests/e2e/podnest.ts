@@ -73,4 +73,16 @@ export async function signIn(page: Page, password = owner.password) {
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
+/** Opens a page of the settings, which have their own menu. */
+export async function openSettings(page: Page, name: string) {
+  const menu = page.getByRole('navigation', { name: 'Settings' })
+  if (!(await menu.isVisible())) {
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Settings' })
+      .click()
+  }
+  await menu.getByRole('link', { name, exact: true }).click()
+}
+
 export { expect }

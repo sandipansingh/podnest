@@ -1,12 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
-import { expect, setUp, test, type Podnest } from './podnest.ts'
-
-const area = (page: Page, name: string) =>
-  page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name })
+import { expect, openSettings, setUp, test, type Podnest } from './podnest.ts'
 
 async function newProject(page: Page, name = 'My Shop') {
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name', { exact: true }).fill(name)
   await page.getByRole('button', { name: 'Create project' }).click()
@@ -16,7 +13,7 @@ async function newProject(page: Page, name = 'My Shop') {
 
 /** Makes a key that may do everything, and gives its token. */
 async function newKey(page: Page, name: string, forAi = false) {
-  await area(page, 'API keys').click()
+  await openSettings(page, 'API keys')
   await page.getByRole('button', { name: 'New key' }).click()
   await page.getByLabel('Name', { exact: true }).fill(name)
   if (forAi) await page.getByLabel('An AI uses this key').check()
@@ -64,7 +61,7 @@ test('an AI asks to delete a project, and a person approves it', async ({ page, 
   await setUp(page, podnest)
   const id = await newProject(page)
   const token = await newKey(page, 'Helper', true)
-  await area(page, 'Approvals').click()
+  await openSettings(page, 'Approvals')
   await expect(page.getByText('Nothing waits for you.')).toBeVisible()
 
   const asked = await call(podnest, token, 'DELETE', `/projects/${id}`)
@@ -83,7 +80,7 @@ test('an AI asks to delete a project, and a person approves it', async ({ page, 
   await expect(main.getByText('Approved')).toBeVisible()
   await expect(main.getByRole('button', { name: 'Approve' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
 })
 
@@ -129,7 +126,7 @@ test('a new env var value is shown only on purpose, with its hidden characters',
   await main.getByRole('button', { name: 'Turn down' }).click()
   await expect(main.getByText('Turned down')).toBeVisible()
 
-  await area(page, 'History').click()
+  await openSettings(page, 'History')
   await expect(page.getByText('Plan value shown')).toBeVisible()
   await expect(page.getByText('evil.example')).toHaveCount(0)
 })
@@ -156,7 +153,7 @@ test('the history is searched, saved, checked and taken back', async ({ page, po
   await setUp(page, podnest)
   await newProject(page, 'First')
   await newProject(page, 'Second')
-  await area(page, 'History').click()
+  await openSettings(page, 'History')
   const main = page.getByRole('main')
   await expect(main.getByText('Project created')).toHaveCount(2)
 
@@ -183,7 +180,7 @@ test('the history is searched, saved, checked and taken back', async ({ page, po
   const question = page.getByRole('dialog', { name: 'Take back “Project created: Second”?' })
   await question.getByRole('button', { name: 'Take back' }).click()
   await expect(entry.getByText('Taken back.')).toBeVisible()
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await expect(page.getByRole('link', { name: 'First' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Second' })).toHaveCount(0)
 })

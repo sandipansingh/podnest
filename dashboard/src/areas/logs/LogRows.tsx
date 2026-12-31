@@ -65,7 +65,7 @@ export function LogRows({ lines, filter, empty }: Props) {
           setView({ top: scrollTop, height: clientHeight })
           setHeldIn(scrollHeight - scrollTop - clientHeight < ROW ? undefined : filter)
         }}
-        className="h-[60dvh] min-h-64 overflow-auto rounded-md border border-line bg-panel font-mono text-xs [overflow-anchor:none]"
+        className="h-[60dvh] min-h-64 overflow-auto rounded-md border border-line bg-panel font-mono text-xs [font-variant-ligatures:none] [overflow-anchor:none]"
       >
         {count === 0 && <p className="p-4 font-sans text-sm text-muted">{empty}</p>}
         <div className="relative w-max min-w-full" style={{ height: count * ROW }}>
@@ -143,7 +143,9 @@ function WholeLine({ line, close }: { line: LogLine; close: () => void }) {
       <Button look="plain" onClick={() => dialog.current?.close()}>
         Close
       </Button>
-      <pre className="mt-4 font-mono text-xs break-all whitespace-pre-wrap">{line.text}</pre>
+      <pre className="mt-4 font-mono text-xs break-all whitespace-pre-wrap [font-variant-ligatures:none]">
+        {line.text}
+      </pre>
     </dialog>
   )
 }

@@ -37,8 +37,8 @@ pub struct Fill<'a> {
     pub domain: &'a dyn Fn(&str) -> String,
     /// What a person filled in.
     pub given: &'a Values,
-    /// The values that an installed service has. They stay, except for those that are made of
-    /// others.
+    /// The values of an installed service that stay. Leave out those that are made of others, so
+    /// that a new version may change them.
     pub kept: &'a Values,
 }
 
@@ -155,9 +155,7 @@ impl Filling<'_> {
         if let Some(given) = given.get(&variable.name) {
             return Ok(Some(given.expose().to_owned()).filter(|given| !given.is_empty()));
         }
-        if variable.make.is_some()
-            && let Some(kept) = kept.get(&variable.name)
-        {
+        if let Some(kept) = kept.get(&variable.name) {
             return Ok(Some(kept.expose().to_owned()));
         }
         self.make(variable)
@@ -434,11 +432,12 @@ mod tests {
             { "name": "URL", "value": "https://${HOST}/v2" },
             { "name": "NEW", "make": "password" },
             { "name": "ZONE", "make": "input", "value": "UTC" },
+            { "name": "MODE", "value": "fast" },
         ]);
         let kept = [
             ("KEY", "old"),
             ("HOST", "own.example.com"),
-            ("URL", "https://x"),
+            ("MODE", "slow"),
             ("GONE", "x"),
             ("ZONE", "Asia/Kolkata"),
         ];
@@ -446,7 +445,7 @@ mod tests {
         assert_eq!(made["KEY"].expose(), "old");
         assert_eq!(made["HOST"].expose(), "own.example.com");
         assert_eq!(made["ZONE"].expose(), "Asia/Kolkata");
-        // The template says what it is made of, so a new version may change it.
+        assert_eq!(made["MODE"].expose(), "slow");
         assert_eq!(made["URL"].expose(), "https://own.example.com/v2");
         assert_eq!(made["NEW"].expose().len(), 32);
         assert!(!made.contains_key("GONE"));

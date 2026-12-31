@@ -1,4 +1,5 @@
 import type { MapDomain, MapService, ProjectMap } from '../../api/schema'
+import type { Look } from '../../ui/Status'
 import { stateOf } from '../domains/domain'
 
 /** A service that another one is connected to. */
@@ -10,11 +11,14 @@ export type Other = {
   elsewhere: string | undefined
 }
 
-export type Status = { word: string; color: string }
+export type Status = { word: string; look: Look }
 
 export type Item = {
   id: string
   name: string
+  kind: MapService['kind']
+  /** Only of a database, such as `postgres`. */
+  engine: string | undefined
   /** What it is, such as `PostgreSQL database`. */
   what: string
   status: Status | undefined
@@ -51,31 +55,31 @@ function whatOf({ kind, engine }: MapService) {
 /** Only what has deploys has a state. About the others, the map knows nothing. */
 export function statusOf({ kind, live, last_deploy: last }: MapService): Status | undefined {
   if (!last && !live) {
-    return kind === 'app' ? { word: 'Not deployed', color: 'text-muted' } : undefined
+    return kind === 'app' ? { word: 'Not deployed', look: 'asleep' } : undefined
   }
   switch (last?.state) {
     case 'queued':
     case 'building':
     case 'starting':
     case 'checking':
-      return { word: live ? 'Live, building' : 'Building', color: 'text-building' }
+      return { word: live ? 'Live, building' : 'Building', look: 'building' }
     case 'failed':
-      return { word: live ? 'Live, deploy failed' : 'Failed', color: 'text-failed' }
+      return { word: live ? 'Live, deploy failed' : 'Failed', look: 'failed' }
     default:
-      return live ? { word: 'Live', color: 'text-live' } : { word: 'Not live', color: 'text-muted' }
+      return live ? { word: 'Live', look: 'live' } : { word: 'Not live', look: 'asleep' }
   }
 }
 
 function screenOf(projectId: string, { id, kind }: MapService) {
   if (kind === 'app') return `/projects/${projectId}/apps/${id}`
   if (kind === 'database') return `/databases/${id}`
-  // Compose stacks and one-click services have no page yet.
-  return undefined
+  if (kind === 'template') return `/templates/installed/${id}`
+  return `/compose/${id}`
 }
 
 const nameOf = ({ host, path }: MapDomain) => (path === '/' ? host : host + path)
 
-/** Everything the map and the list show, by environment. Empty environments are left out. */
+/** Everything the map and the table show, by environment. */
 export function places(projectId: string, map: ProjectMap): Place[] {
   const services = new Map(map.services.map((service) => [service.id, service]))
   const environments = new Map(map.environments.map((one) => [one.id, one.name]))
@@ -89,6 +93,8 @@ export function places(projectId: string, map: ProjectMap): Place[] {
   const item = (service: MapService): Item => ({
     id: service.id,
     name: service.name,
+    kind: service.kind,
+    engine: service.engine ?? undefined,
     what: whatOf(service),
     status: statusOf(service),
     to: screenOf(projectId, service),
@@ -107,26 +113,22 @@ export function places(projectId: string, map: ProjectMap): Place[] {
       .filter((link) => link.to === service.id)
       .flatMap((link) => other(link.from, service, link.env_vars)),
   })
-  return map.environments
-    .map(({ id, name }) => ({
-      id,
-      name,
-      items: map.services.filter((service) => service.environment_id === id).map(item),
-    }))
-    .filter((place) => place.items.length > 0)
+  return map.environments.map(({ id, name }) => ({
+    id,
+    name,
+    items: map.services.filter((service) => service.environment_id === id).map(item),
+  }))
 }
 
 /** Keeps what has the text in it, and what is connected to that. */
-export function filter(all: Place[], text: string): Place[] {
+export function filter(items: Item[], text: string): Item[] {
   const wanted = text.trim().toLowerCase()
-  if (!wanted) return all
+  if (!wanted) return items
   const kept = new Set<string>()
-  for (const item of all.flatMap((place) => place.items)) {
+  for (const item of items) {
     const words = [item.name, item.what, ...item.domains.map((domain) => domain.name)]
     if (!words.some((word) => word.toLowerCase().includes(wanted))) continue
     for (const { id } of [item, ...item.uses, ...item.usedBy]) kept.add(id)
   }
-  return all
-    .map((place) => ({ ...place, items: place.items.filter((item) => kept.has(item.id)) }))
-    .filter((place) => place.items.length > 0)
+  return items.filter((item) => kept.has(item.id))
 }
