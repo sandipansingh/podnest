@@ -235,6 +235,10 @@ are styled.
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
    Podnest's access is only for the repository itself, so Git submodules must be public.
+   A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
+   tag that was pushed last, so a fix for an old version does not replace a newer one. With a
+   branch as well, only tags on that branch count. A service can also watch some folders. Then a
+   push only deploys if one of them changed since the live version. Tags always deploy.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
    can also stop a running build.

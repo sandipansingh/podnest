@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use podnest_actions::{
-    areas::services::{Found, SourceSpec},
+    areas::{
+        git::fits,
+        services::{Found, SourceSpec},
+    },
     instance_team,
 };
 use podnest_core::{Error, Result, Secret};
@@ -12,7 +15,7 @@ use podnest_integrations::network::Reach;
 
 use crate::{
     Engine,
-    build::{Commit, fetch, is_on, newest},
+    build::{Commit, commits, fetch, is_on, newest, tags},
     git,
     host::Host,
 };
@@ -37,7 +40,7 @@ pub async fn take(
 }
 
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
-/// `trusted` must be on the service's branch.
+/// `trusted` must be on the service's branch, or have a tag that it follows.
 pub async fn get(
     engine: &Engine,
     found: &Found,
@@ -55,19 +58,72 @@ pub async fn get(
     match commit {
         Some(commit) => {
             // It would run with the app's secrets.
-            if !trusted && !is_on(&url, source.branch.as_deref(), commit, reach).await? {
-                let branch = source.branch.as_deref().unwrap_or("main");
-                return Err(Error::invalid(
-                    "commit_sha",
-                    format!("The commit {} is not on the branch \"{branch}\".", &commit[..7]),
-                ));
+            let place = if trusted { None } else { followed(&url, source, commit, reach).await? };
+            if !trusted && place.is_none() {
+                let place = match &source.tag_pattern {
+                    Some(pattern) => format!("has no tag that fits \"{pattern}\""),
+                    None => {
+                        let branch = source.branch.as_deref().unwrap_or("main");
+                        format!("is not on the branch \"{branch}\"")
+                    }
+                };
+                let message = format!("The commit {} {place}.", &commit[..7]);
+                return Err(Error::invalid("commit_sha", message));
             }
             wanted.id = commit.to_owned();
+            wanted.branch = place.unwrap_or_default();
         }
-        None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
+        None => match &source.tag_pattern {
+            Some(pattern) => {
+                let mut fitting = fitting_tags(&url, source, pattern, reach).await?.into_iter();
+                wanted = fitting.next().ok_or_else(|| no_tag(source, pattern))?;
+            }
+            None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
+        },
     }
     let got = fetch(&url, &wanted.id, into, reach).await?;
     Ok(Commit { branch: wanted.branch, ..got })
+}
+
+/// The branch or tag through which the service follows a commit. `None` means that it does not. The
+/// name is empty for the repository's main branch.
+pub(crate) async fn followed(
+    url: &Secret,
+    source: &SourceSpec,
+    commit: &str,
+    reach: Reach,
+) -> Result<Option<String>> {
+    if let Some(pattern) = &source.tag_pattern {
+        let fitting = fitting_tags(url, source, pattern, reach).await?;
+        return Ok(fitting.into_iter().find(|tag| tag.id == commit).map(|tag| tag.branch));
+    }
+    let branch = source.branch.as_deref();
+    let on_it = is_on(url, branch, commit, reach).await?;
+    Ok(on_it.then(|| branch.unwrap_or_default().to_owned()))
+}
+
+/// The commits of the tags that a service follows, the highest version first. If the service also
+/// names a branch, only tags on that branch count.
+pub(crate) async fn fitting_tags(
+    url: &Secret,
+    source: &SourceSpec,
+    pattern: &str,
+    reach: Reach,
+) -> Result<Vec<Commit>> {
+    let mut all = tags(url, reach).await?;
+    all.retain(|tag| fits(pattern, &tag.branch));
+    if let (Some(branch), false) = (&source.branch, all.is_empty()) {
+        let on_branch = commits(url, Some(branch), reach).await?;
+        all.retain(|tag| on_branch.contains(&tag.id));
+    }
+    Ok(all)
+}
+
+pub(crate) fn no_tag(source: &SourceSpec, pattern: &str) -> Error {
+    let place = source.branch.as_ref().map(|branch| format!(" on the branch \"{branch}\""));
+    let message =
+        format!("The repository has no tag{} that fits \"{pattern}\".", place.unwrap_or_default());
+    Error::invalid("tag_pattern", message)
 }
 
 /// What Git may connect to for a service. Only the team that owns the install may use Git servers in
