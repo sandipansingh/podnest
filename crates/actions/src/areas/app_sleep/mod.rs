@@ -84,7 +84,7 @@ pub async fn is_asleep(db: &impl ConnectionTrait, service_id: &str) -> Result<bo
 /// Only for `engine`, right before it stops an app that nobody visits, and for whatever makes a
 /// version of an app run.
 pub async fn set_asleep(tx: &WriteTx, service_id: &str, asleep: bool) -> Result<()> {
-    put(tx, ASLEEP, service_id, asleep.then(|| json!(true))).await
+    put(tx, ASLEEP, service_id, asleep.then_some(Value::Bool(true))).await
 }
 
 /// Counts the time without visitors from now on, if the app may sleep.
