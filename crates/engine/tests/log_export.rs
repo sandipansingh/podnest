@@ -6,7 +6,10 @@ use std::{
     collections::BTreeSet,
     net::TcpListener,
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -14,28 +17,33 @@ use async_trait::async_trait;
 use podnest_actions::{
     Action, Cx, Outcome,
     areas::{
-        connections::{ChangeConnection, CreateConnection},
+        connections::{ChangeConnection, CreateConnection, DeleteConnection},
+        databases::{CreateDatabase, NewDatabase, password_place},
         log_export::SetLogTargets,
         projects::CreateProject,
         services::CreateService,
     },
     run as act,
     testing::Team,
+    undo,
 };
-use podnest_core::{Config, Result, Secret};
+use podnest_core::{Config, Result, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{connections, environments, settings},
-    kinds::{ConnectionKind, ServiceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    entities::{connections, databases, deploys, environments, settings},
+    kinds::{ConnectionKind, DeployState, DeployTrigger, ServiceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
+    values::Json,
 };
 use podnest_engine::{
     host::{Host, LocalHost},
     log_export::{self, Pace},
     monitoring::Hosts,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{task::JoinHandle, time::sleep};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use world::{World, docker, run};
@@ -48,6 +56,9 @@ const FAST: Pace = Pace {
     give_up: Duration::from_secs(600),
     save: Duration::ZERO,
 };
+
+/// Deploys of one service have different numbers.
+static COUNT: AtomicI64 = AtomicI64::new(1);
 
 struct Here(Arc<LocalHost>);
 
@@ -167,6 +178,28 @@ impl Install {
         Engine(tokio::spawn(async move { log_export::run(&cx, &hosts, pace).await }))
     }
 
+    /// Only the row, with one env var.
+    async fn deploy(&self, service: &str, key: &str) -> String {
+        let id = new_id("dep");
+        let env = json!({ "KEY": { "value": key, "build_time": false } }).to_string();
+        let env = self.cx.secrets.seal(env.as_bytes(), &format!("deploys:{id}")).unwrap();
+        let row = deploys::ActiveModel {
+            id: Set(id.clone()),
+            service_id: Set(service.to_owned()),
+            number: Set(COUNT.fetch_add(1, Ordering::Relaxed)),
+            state: Set(DeployState::Ready),
+            url_id: Set(id.clone()),
+            env_sealed: Set(Some(env.into())),
+            settings: Set(Json(json!({}))),
+            trigger: Set(DeployTrigger::Manual),
+            ..Default::default()
+        };
+        let tx = self.cx.db.begin_write().await.unwrap();
+        deploys::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
     async fn positions(&self) -> Option<Value> {
         let row = settings::Column::Key.eq("log_export_positions");
         let row = settings::Entity::find().filter(row).one(self.cx.db.read()).await.unwrap();
@@ -211,24 +244,32 @@ async fn send(cx: &Cx, team: &Team, service: &str, to: &[&str]) {
 struct App(String);
 
 impl App {
-    fn start(service: &str, script: &str) -> Self {
-        let label = format!("dev.podnest.service={service}");
-        let managed = "dev.podnest.managed=true";
-        let command = ["busybox:1.37", "sh", "-c", script];
-        let mut args = vec!["run", "-d", "--label", managed, "--label", &label];
-        args.extend(command);
-        Self(docker(&args))
+    async fn start(install: &Install, service: &str, script: &str) -> Self {
+        let deploy = install.deploy(service, "").await;
+        Self::run(&[("service", service), ("deploy", &deploy)], script)
     }
 
     /// One that writes what `say` tells it.
-    fn quiet(service: &str) -> Self {
-        Self::start(service, "exec tail -f /dev/null")
+    async fn quiet(install: &Install, service: &str) -> Self {
+        Self::start(install, service, QUIET).await
+    }
+
+    fn run(labels: &[(&str, &str)], script: &str) -> Self {
+        let labels = labels.iter().chain(&[("managed", "true")]);
+        let labels: Vec<_> =
+            labels.map(|(name, value)| format!("--label=dev.podnest.{name}={value}")).collect();
+        let mut args = vec!["run", "-d"];
+        args.extend(labels.iter().map(String::as_str));
+        args.extend(["busybox:1.37", "sh", "-c", script]);
+        Self(docker(&args))
     }
 
     fn say(&self, script: &str) {
         docker(&["exec", &self.0, "sh", "-c", &format!("{{ {script}; }} >/proc/1/fd/1")]);
     }
 }
+
+const QUIET: &str = "exec tail -f /dev/null";
 
 impl Drop for App {
     fn drop(&mut self) {
@@ -275,8 +316,10 @@ async fn both_streams_arrive_and_nobody_elses() {
         install.send(&shop, &[&logs]).await;
         let _engine = install.engine(FAST);
         // It is over before anybody looks.
-        let _shop = App::start(&shop, "echo a; sleep 0.1; echo b >&2; sleep 0.1; echo 'c d'");
-        let _blog = App::start(&blog, "echo secret; sleep 60");
+        let _shop =
+            App::start(&install, &shop, "echo a; sleep 0.1; echo b >&2; sleep 0.1; echo 'c d'")
+                .await;
+        let _blog = App::start(&install, &blog, "echo secret; sleep 60").await;
         let expected = ["shop out a", "shop err b", "shop out c d"];
         assert_eq!(loki.wait_for("c d").await, expected);
         install.wait_for_status(&logs, "ok").await;
@@ -296,7 +339,7 @@ async fn a_target_that_was_down_gets_every_line_once() {
         let a = connect(&install.cx, &install.team, &down).await;
         let b = connect(&install.cx, &install.team, &up).await;
         install.send(&shop, &[&a, &b]).await;
-        let app = App::quiet(&shop);
+        let app = App::quiet(&install, &shop).await;
         let _engine = install.engine(FAST);
         app.say("seq 1 10");
         down.wait_for(" 10").await;
@@ -326,7 +369,7 @@ async fn lines_that_are_never_taken_do_not_hold_up_later_ones() {
             ResponseTemplate::new(if bad { 400 } else { 204 })
         };
         Mock::given(any()).respond_with(refuses).mount(&loki.0).await;
-        let app = App::quiet(&shop);
+        let app = App::quiet(&install, &shop).await;
         let _engine = install.engine(Pace { give_up: Duration::from_secs(2), ..FAST });
         app.say("echo bad");
         install.wait_for_status(&logs, "failing").await;
@@ -346,7 +389,7 @@ async fn a_restart_of_engine_loses_and_repeats_nothing() {
         let start = Instant::now();
         let install = Install::new(db).await;
         let (loki, shop) = (Loki::new().await, install.service("Shop").await);
-        let app = App::quiet(&shop);
+        let app = App::quiet(&install, &shop).await;
         app.say("echo from before it was switched on");
         sleep(Duration::from_millis(50)).await;
         // The clock of the tests stands still, so it is moved to now, or a little later.
@@ -383,7 +426,7 @@ async fn it_ends_when_nothing_is_sent_and_leaves_nothing_behind() {
 
         let logs = connect(&install.cx, &install.team, &loki).await;
         install.send(&shop, &[&logs]).await;
-        let app = App::quiet(&shop);
+        let app = App::quiet(&install, &shop).await;
         let mut engine = install.engine(FAST);
         app.say("echo one");
         loki.wait_for("one").await;
@@ -411,7 +454,7 @@ async fn a_changed_address_is_used_at_once() {
         let shop = install.service("Shop").await;
         let logs = connect(&install.cx, &install.team, &old).await;
         install.send(&shop, &[&logs]).await;
-        let app = App::quiet(&shop);
+        let app = App::quiet(&install, &shop).await;
         let _engine = install.engine(FAST);
         app.say("echo one");
         old.wait_for("one").await;
@@ -421,6 +464,102 @@ async fn a_changed_address_is_used_at_once() {
         app.say("echo two");
         assert_eq!(new.wait_for("two").await, ["shop out two"]);
         assert_eq!(old.lines().await, ["shop out one"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_target_that_comes_back_goes_on_where_it_was() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let app = App::quiet(&install, &shop).await;
+        let _engine = install.engine(FAST);
+        app.say("seq 1 5");
+        loki.wait_for(" 5").await;
+        let gone = act(&install.cx, &install.team.owner, DeleteConnection { id: logs }).await;
+        let Outcome::Done { audit_event_id, .. } = gone.unwrap() else { panic!("it waits") };
+        sleep(Duration::from_secs(1)).await;
+        app.say("seq 6 9");
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(loki.lines().await, numbers(1, 5));
+        undo(&install.cx, &install.team.owner, &audit_event_id).await.unwrap();
+        assert_eq!(loki.wait_for(" 9").await, numbers(1, 9));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn secrets_are_taken_out_with_the_values_of_that_container() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let older = install.deploy(&shop, "older-hunter2").await;
+        let newer = install.deploy(&shop, "newer-hunter2").await;
+        let older = App::run(&[("service", &shop), ("deploy", &older)], QUIET);
+        let newer = App::run(&[("service", &shop), ("deploy", &newer)], QUIET);
+        let _engine = install.engine(FAST);
+        older.say("echo key is older-hunter2, first");
+        loki.wait_for("first").await;
+        newer.say("echo key is newer-hunter2, second");
+        let expected = ["shop out key is ***, first", "shop out key is ***, second"];
+        assert_eq!(loki.wait_for("second").await, expected);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_password_of_a_running_database_is_taken_out_too() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let loki = Loki::new().await;
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: install.environment.clone(),
+            server_id: podnest_actions::LOCAL_SERVER.into(),
+            name: "Data".into(),
+            engine: "postgres".into(),
+            version: Some("17".into()),
+            ..Default::default()
+        });
+        let data = install.act(new.unwrap()).await.id;
+        install.send(&data, &[&logs]).await;
+        let row = || databases::Entity::find().filter(databases::Column::ServiceId.eq(&data));
+        let app = App::run(&[("service", &data)], QUIET);
+        let _engine = install.engine(FAST);
+        for (password, end) in [("first-hunter2", "one"), ("second-hunter2", "two")] {
+            let id = row().one(install.cx.db.read()).await.unwrap().unwrap().id;
+            let sealed = install.cx.secrets.seal(password.as_bytes(), &password_place(&id));
+            let tx = install.cx.db.begin_write().await.unwrap();
+            let mut change = row().one(&*tx).await.unwrap().unwrap().into_active_model();
+            change.password_sealed = Set(Some(sealed.unwrap().into()));
+            change.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            app.say(&format!("echo password {password}, {end}"));
+            let lines = loki.wait_for(end).await;
+            assert_eq!(*lines.last().unwrap(), format!("data out password ***, {end}"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nothing_leaves_while_its_secrets_are_unknown() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let app = App::run(&[("service", &shop), ("deploy", "dep_gone")], QUIET);
+        let _engine = install.engine(FAST);
+        app.say("echo key is hunter2-hunter2");
+        install.wait_for_status(&logs, "failing").await;
+        sleep(Duration::from_secs(1)).await;
+        assert!(loki.lines().await.is_empty());
     })
     .await;
 }

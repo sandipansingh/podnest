@@ -8,6 +8,9 @@
 //! can arrive twice after a crash or a lost answer. They are lost only if Docker has already
 //! deleted them, or if a target has not taken them for [`Pace::give_up`].
 //!
+//! The values of an app's env vars and a database's password are taken out first. If they cannot be
+//! read, nothing is sent.
+//!
 //! While no service has a target, only one small question to the database is left.
 
 mod follow;
@@ -33,6 +36,7 @@ use podnest_db::{
 use podnest_integrations::log_sinks::LogSink;
 use serde_json::json;
 use tokio::{
+    sync::Semaphore,
     task::JoinHandle,
     time::{Instant, sleep, timeout},
 };
@@ -99,13 +103,16 @@ pub async fn run(cx: &Cx, hosts: &dyn Hosts, pace: Pace) -> Result<()> {
     if targets::all(cx.db.read()).await?.is_empty() {
         return Ok(());
     }
+    let positions = load(cx).await?;
     let mut export = Export {
         cx,
         hosts,
         pace,
         copies: HashMap::new(),
         sinks: HashMap::new(),
-        positions: load(cx).await?,
+        saved: positions.clone(),
+        positions,
+        room: Arc::new(Semaphore::new(follow::ALL_AT_ONCE)),
         saved_at: Instant::now(),
     };
     loop {
@@ -126,8 +133,11 @@ struct Export<'a> {
     copies: HashMap<Key, Copy>,
     /// By the connection's ID.
     sinks: HashMap<String, Arc<Sink>>,
-    /// As they are in the database.
+    /// How far each log was sent, also for a deleted connection, which may come back.
     positions: BTreeMap<String, Position>,
+    /// As they are in the database.
+    saved: BTreeMap<String, Position>,
+    room: Arc<Semaphore>,
     saved_at: Instant,
 }
 
@@ -191,6 +201,8 @@ impl Export<'_> {
         if targets.is_empty() {
             return Ok(false);
         }
+        let connections: BTreeSet<String> =
+            targets.values().flat_map(|targets| targets.keys().cloned()).collect();
         let mut wanted = HashMap::new();
         for (service_id, targets) in targets {
             if let Some(service) = self.wanted(&service_id, targets).await? {
@@ -199,7 +211,7 @@ impl Export<'_> {
         }
         self.open_sinks(&wanted).await;
         self.reap().await;
-        self.copy(&wanted).await;
+        self.copy(&wanted, &connections).await;
         self.report(&wanted).await?;
         if self.saved_at.elapsed() >= self.pace.save {
             self.save().await?;
@@ -306,7 +318,8 @@ impl Export<'_> {
     }
 
     /// Starts what is missing and ends what is no longer wanted.
-    async fn copy(&mut self, wanted: &HashMap<String, Wanted>) {
+    /// `connections` are all that are in a setting, deleted ones too.
+    async fn copy(&mut self, wanted: &HashMap<String, Wanted>, connections: &BTreeSet<String>) {
         let servers: BTreeSet<&str> = wanted.values().map(|service| &*service.server_id).collect();
         let hosts = self.hosts;
         let lists = join_all(servers.into_iter().map(|id| async move {
@@ -324,6 +337,7 @@ impl Export<'_> {
         .await;
 
         let mut seen = BTreeSet::new();
+        let mut listed = BTreeSet::new();
         let mut silent = BTreeSet::new();
         for (server_id, found) in lists {
             let Some((host, containers)) = found else {
@@ -331,6 +345,7 @@ impl Export<'_> {
                 continue;
             };
             for container in containers {
+                listed.insert(container.id.clone());
                 let Some(service_id) = container.labels.get(SERVICE) else { continue };
                 let service = wanted.get(service_id).filter(|one| one.server_id == server_id);
                 let Some(service) = service else { continue };
@@ -346,13 +361,22 @@ impl Export<'_> {
                 service.connections.iter().any(|(row, _)| row.id == key.connection)
             })
         };
+        let positions = &mut self.positions;
         self.copies.retain(|key, copy| {
             let hidden = silent.contains(&*copy.server_id) && still_wanted(key, copy);
-            seen.contains(&key.name()) || hidden
+            let keep = seen.contains(&key.name()) || hidden;
+            if !keep {
+                positions.insert(key.name(), *lock(&copy.at));
+            }
+            keep
         });
         // Whether the others still exist is only known once every server has answered.
         if silent.is_empty() {
-            self.positions.retain(|name, _| seen.contains(name));
+            self.positions.retain(|name, _| {
+                name.split_once(' ').is_some_and(|(container, connection)| {
+                    listed.contains(container) && connections.contains(connection)
+                })
+            });
         }
     }
 
@@ -387,12 +411,16 @@ impl Export<'_> {
         }
         let Some(sink) = self.sinks.get(&key.connection) else { return };
         let follow = Follow {
+            cx: self.cx.clone(),
             host: host.clone(),
+            labels: container.labels.clone(),
             container: key.container,
             source: service.slug.clone(),
             sink: sink.clone(),
             at: copy.at.clone(),
             gather: self.pace.gather,
+            room: self.room.clone(),
+            careful: copy.failing.is_some(),
         };
         copy.task = Some(Task {
             started_at: *lock(&copy.at),
@@ -438,11 +466,11 @@ impl Export<'_> {
     }
 
     async fn save(&mut self) -> Result<()> {
-        let mut now = self.positions.clone();
-        now.extend(self.copies.iter().map(|(key, copy)| (key.name(), *lock(&copy.at))));
-        if now != self.positions {
-            store(self.cx, Some(&now)).await?;
-            self.positions = now;
+        let now = self.copies.iter().map(|(key, copy)| (key.name(), *lock(&copy.at)));
+        self.positions.extend(now);
+        if self.positions != self.saved {
+            store(self.cx, Some(&self.positions)).await?;
+            self.saved = self.positions.clone();
         }
         self.saved_at = Instant::now();
         Ok(())
