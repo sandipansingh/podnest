@@ -53,7 +53,8 @@ export default function AppVolumes(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-prose text-muted">
           Every deploy starts with fresh files. A volume is a folder that stays, for example for
-          uploads. Its files are in no backup until you{' '}
+          uploads. A config file is a small text that you write here and the app reads. The files in
+          volumes are in no backup until you{' '}
           <Link
             to="/projects/$projectId/apps/$serviceId/$tab"
             params={{ projectId: props.project.id, serviceId: props.app.id, tab: 'backups' }}
@@ -61,8 +62,7 @@ export default function AppVolumes(props: Props) {
           >
             set up backups
           </Link>
-          . The app is offline while they are copied. A config file is a small text that you write
-          here and the app reads.
+          . The app is offline while they are copied.
         </p>
         {mayAdd && !adding && (
           <div className="flex gap-2">

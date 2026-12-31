@@ -161,7 +161,12 @@ function OnePort({ line, number, change, remove }: OneProps) {
           <option value="udp">UDP</option>
         </select>
       </label>
-      <Button look="quiet" className="h-10" aria-label={`Remove port ${number}`} onClick={remove}>
+      <Button
+        look="danger-soft"
+        className="h-10"
+        aria-label={`Remove port ${number}`}
+        onClick={remove}
+      >
         <X size={16} />
       </Button>
     </fieldset>
