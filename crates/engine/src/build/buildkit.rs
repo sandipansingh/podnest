@@ -81,6 +81,15 @@ const KEY: &str = "cd /var/lib/buildkit
     }
     cat podnest-key";
 
+/// Prints which cache folders an app uses: nothing, or a word that is new since its last build
+/// without a cache. It lives as long as the cache. $0 is the app's cache name.
+const FRESH: &str = "cd /var/lib/buildkit
+    if [ \"$1\" = yes ]; then
+        mkdir -p podnest-fresh
+        head -c 32 /dev/urandom | sha256sum | cut -c 1-64 > \"podnest-fresh/$0\"
+    fi
+    if [ -s \"podnest-fresh/$0\" ]; then cat \"podnest-fresh/$0\"; fi";
+
 #[derive(Clone)]
 pub struct BuildKit(Arc<Inner>);
 
@@ -244,6 +253,15 @@ impl Work {
         }
     }
 
+    /// Which cache folders the app uses now. With `renew` it gets new, empty ones.
+    pub async fn fresh(&self, app: &str, renew: bool) -> Result<String> {
+        let renew = if renew { "yes" } else { "no" };
+        match self.kit.0.run(&["sh", "-c", FRESH, app, renew]).await? {
+            (Some(0), word) => Ok(word),
+            (_, text) => Err(anyhow!("the cache folders of an app: {text}").into()),
+        }
+    }
+
     /// Runs `buildctl build` and hands the image to the host while it is written.
     pub async fn solve(
         &self,
@@ -355,6 +373,9 @@ impl Work {
             command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
+        if req.no_cache {
+            command.push("--no-cache".into());
+        }
 
         let (exec, mut output) = inner.exec(command, env).await?;
         let mut progress = Progress::new(log);

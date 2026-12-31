@@ -57,8 +57,11 @@ export function settingsOf(form: Form) {
     ...(base_images && { base_images }),
     ...(form.reach && { reach: form.reach }),
     ...(form.copies && { copies: Number(form.copies) }),
-    build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    build: buildOf(form),
     build_on: placeOf(form.build_on),
+    install_command: form.install_command || null,
+    build_command: form.build_command || null,
+    output_dir: form.output_dir || null,
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
@@ -99,9 +102,11 @@ const linesOf = (text: string) =>
     .map((line) => line.trim())
     .filter((line) => line !== '')
 
-export function buildOf(method: string, path: string): BuildMethod {
-  if (method === 'dockerfile') return { method, path }
-  if (method === 'static') return { method, dir: path }
+function buildOf({ method, build: path = '', single_page, stage }: Form): BuildMethod {
+  if (method === 'dockerfile') return { method, path, ...(stage && { stage }) }
+  if (method === 'static') {
+    return { method, dir: path, ...(single_page && { single_page: true }) }
+  }
   const plain = ['railpack', 'nixpacks', 'heroku', 'paketo'] as const
   return { method: plain.find((name) => name === method) ?? 'auto' }
 }

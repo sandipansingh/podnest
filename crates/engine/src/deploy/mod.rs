@@ -7,6 +7,7 @@ pub(crate) mod alert;
 mod before;
 pub mod check;
 pub(crate) mod copies;
+pub(crate) mod facts;
 mod files;
 pub(crate) mod log;
 pub(crate) mod ports;
@@ -29,7 +30,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
-        deploys::{DeployEnv, PORT, RUNNING, is_stopped, open_env},
+        deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
         previews::is_fork,
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
         volumes,
@@ -388,7 +389,9 @@ async fn build(
         change.settings = Set(Json(json!(settings)));
         advance(engine, &row.id, DeployState::Building, change).await?;
         let row = find(engine, &row.id).await?;
-        let ask = github_builds::ask(engine, found, &row, &source, settings, env, host);
+        let mut facts = facts::of(engine, found, &row, env).await?;
+        facts.extend(facts::commands(settings, env, log).await);
+        let ask = github_builds::ask(engine, found, &row, &source, settings, env, &facts, host);
         let url = until(stop, ask).await?;
         log.say(&format!("GitHub builds this version: {url}")).await;
         github_builds::wait(engine, found, &row).await?;
@@ -402,6 +405,9 @@ async fn build(
         true => until(stop, source::bases(engine, found, &settings.base_images)).await?,
         false => vec![],
     };
+    let mut facts = facts::of(engine, found, &find(engine, &row.id).await?, env).await?;
+    facts.extend(facts::commands(settings, env, log).await);
+    let public = facts.iter().map(|(name, value)| (name.clone(), value.as_str().into()));
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
@@ -411,7 +417,10 @@ async fn build(
             .iter()
             .filter(|(_, value)| value.build_time)
             .map(|(name, value)| (name.clone(), value.value.clone()))
+            .chain(public)
             .collect(),
+        facts,
+        no_cache: is_without_cache(engine.cx.db.read(), row).await?,
         login: None,
         bases,
         image: image_name(row),
@@ -449,7 +458,10 @@ pub(crate) async fn spec(
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
-    let mut env = values(&open_env(&engine.cx, row)?);
+    let saved = open_env(&engine.cx, row)?;
+    let mut env = values(&saved);
+    let facts = facts::of(engine, found, row, &saved).await?;
+    env.extend(facts.into_iter().map(|(name, value)| (name, value.into())));
     if settings.reach != Reach::Nobody {
         env.insert("PORT".to_owned(), port(row).to_string().into());
     }
@@ -704,8 +716,8 @@ async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
 fn method(method: &BuildMethod) -> Method {
     match method.clone() {
         BuildMethod::Auto => Method::Auto,
-        BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
-        BuildMethod::Static { dir } => Method::Static { dir },
+        BuildMethod::Dockerfile { path, stage } => Method::Dockerfile { path, stage },
+        BuildMethod::Static { dir, single_page } => Method::Static { dir, single_page },
         BuildMethod::Railpack => Method::Railpack,
         BuildMethod::Nixpacks => Method::Nixpacks,
         BuildMethod::Heroku => Method::Heroku,
