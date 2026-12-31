@@ -119,14 +119,14 @@ export function Tools(props: {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative min-w-48 flex-1 md:max-w-xs">
-        <Search size={16} className="absolute top-2.5 left-3 text-muted" />
+        <Search size={16} className="pointer-events-none absolute top-3 left-3 text-muted" />
         <input
           type="search"
           aria-label={props.label}
           placeholder={props.label}
           value={props.text}
           onChange={(event) => props.find(event.target.value)}
-          className="h-10 w-full rounded-sm border border-line bg-panel pr-3 pl-9 placeholder:text-muted"
+          className="h-10 w-full rounded-md border border-line bg-panel pr-3 pl-9 placeholder:text-muted"
         />
       </div>
       {props.children}

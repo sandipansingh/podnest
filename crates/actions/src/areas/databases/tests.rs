@@ -620,11 +620,19 @@ async fn an_app_gets_the_folder_of_a_file_and_the_database_stays_while_it_has_it
         let of_app = crate::areas::volumes::of(db, &app).await.unwrap().remove(0);
         assert_eq!(volume_of(db, &service, &of_app).await.unwrap(), shop.rows().await.2.id);
 
+        // They stay on one server as long as they belong together.
+        for id in [&app, &shop.id] {
+            let error = check_can_leave(db, id).await.unwrap_err();
+            assert_eq!(error.code(), "conflict");
+        }
         let delete = || DeleteDatabase { id: shop.id.clone() };
         assert!(shop.refused(delete()).await.contains("Web"));
         // Undoing it takes the folder away again, and leaves the data.
         shop.undo(&event).await.unwrap();
         assert!(connection(db, &shop.id).await.unwrap().1.folders.is_empty());
+        for id in [&app, &shop.id] {
+            check_can_leave(db, id).await.unwrap();
+        }
         let change = crate::preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
         assert!(change.warnings[0].contains("restart it first"), "{:?}", change.warnings);
         shop.run(delete()).await;

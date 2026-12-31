@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { EnvVar, ScopeType } from '../../api/schema'
-import { isReplaced } from './scopes'
+import { changeOf, isReplaced } from './scopes'
 
 const item = (name: string, scope_type: ScopeType): EnvVar => ({
   id: `${scope_type} ${name}`,
@@ -17,4 +17,15 @@ test('the closest env var with a name counts', () => {
     'team A',
     'project A',
   ])
+})
+
+test('only what is different is sent, and an empty value keeps a secret', () => {
+  const secret = item('A', 'service')
+  expect(changeOf(secret, { value: '', build_time: true })).toBeUndefined()
+  expect(changeOf(secret, { value: '', build_time: false })).toEqual({ build_time: false })
+  expect(changeOf(secret, { value: ' new', build_time: true })).toEqual({ value: ' new' })
+
+  const plain = { ...secret, secret: false, value: 'hello' }
+  expect(changeOf(plain, { value: 'hello', build_time: true })).toBeUndefined()
+  expect(changeOf(plain, { value: '', build_time: true })).toEqual({ value: '' })
 })

@@ -33,6 +33,11 @@
     {
       "name": "SERVICE_HASH",
       "value": "${service_hash}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
