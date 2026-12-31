@@ -92,8 +92,12 @@ fn the_ports_of_an_app_are_repaired_while_a_deploy_waits() {
         assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
         let taken = TcpListener::bind("0.0.0.0:0").unwrap();
         let port = taken.local_addr().unwrap().port();
-        let wanted =
-            WantedPort { container: 7000, server: Some(port), protocol: PortProtocol::Tcp };
+        let wanted = WantedPort {
+            container: 7000,
+            server: Some(port),
+            protocol: PortProtocol::Tcp,
+            local_only: false,
+        };
         world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
         world.finish().await;
         let problem = async || ports::problem(world.cx.db.read(), &app.id).await.unwrap();
