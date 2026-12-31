@@ -1,5 +1,8 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/verify.rs"]
+mod verify;
+
 use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
@@ -232,7 +235,7 @@ impl Shop {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore] {
+            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify] {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)
