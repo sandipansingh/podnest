@@ -136,7 +136,7 @@ function Command({ id }: { id: string }) {
             error={run.error}
           />
         </div>
-        <Button type="submit" disabled={run.isPending}>
+        <Button look="go" type="submit" disabled={run.isPending}>
           <Play size={16} />
           Run
         </Button>
