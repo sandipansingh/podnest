@@ -70,7 +70,8 @@ pub struct NewNotificationTarget {
     pub name: String,
     /// The fields that `GET /providers` names
     pub settings: BTreeMap<String, Value>,
-    /// Such as `site.down`, `site.*` for all about sites, or `*` for everything. An empty list
+    /// Such as `site.down`, `site.*` for all about sites, or `*` for everything. Only
+    /// `deploy.live`, for a deploy that worked, must be named itself. An empty list
     /// pauses it.
     pub events: Vec<String>,
 }

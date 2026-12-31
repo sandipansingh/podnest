@@ -55,6 +55,14 @@ test('if an env var fails, the app is not deployed and its ID is known', async (
   expect(log).toEqual(['create'])
 })
 
+test('if the files do not arrive, the app is kept and the upload is named', async () => {
+  const problem = new Error('no')
+  const deploy = vi.fn().mockRejectedValue(problem)
+  const { all } = steps({ deploy })
+  const files = { ...plan, app: { ...plan.app, source: { kind: 'upload' as const } } }
+  expect(await createApp(files, all)).toEqual({ id: 'svc_1', failed: 'the upload', problem })
+})
+
 test('if the deploy fails to start, the app is kept', async () => {
   const problem = new Error('no')
   const deploy = vi.fn().mockRejectedValue(problem)
