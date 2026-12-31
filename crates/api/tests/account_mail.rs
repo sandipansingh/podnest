@@ -620,8 +620,11 @@ async fn the_owner_sees_where_emails_go_but_no_secret() {
         let choices = install.look().await["choices"].clone();
         let shown: Vec<_> = choices[0]["settings"].as_array().unwrap().iter().collect();
         let names: Vec<_> = shown.iter().map(|one| one["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["Server", "Port", "Security", "User name", "From"]);
-        assert_eq!(shown[0]["value"], "127.0.0.1");
+        assert_eq!(names, ["Kind", "Server", "Port", "Security", "User name", "From"]);
+        assert_eq!(
+            (&shown[0]["value"], &shown[1]["value"]),
+            (&json!("Email"), &json!("127.0.0.1"))
+        );
         assert!(!choices.to_string().contains("very-secret"));
     })
     .await;

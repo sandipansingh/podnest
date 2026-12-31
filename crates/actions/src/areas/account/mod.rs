@@ -92,13 +92,14 @@ pub fn look_at(secrets: &SecretBox, row: notification_targets::Model) -> Result<
     let mut saved = read_settings(secrets, &row)?;
     // Whom it writes to is about alerts only.
     saved.remove("to");
-    let fields = providers::<dyn Notifier>().find(|known| known.id == row.provider);
-    let fields = fields.iter().flat_map(|known| known.fields);
+    let provider = providers::<dyn Notifier>().find(|known| known.id == row.provider);
+    let kind = provider.map(|known| ("Kind".to_owned(), known.name.to_owned()));
+    let fields = provider.iter().flat_map(|known| known.fields);
     let settings = fields.filter(|field| !is_secret(&row.provider, field.id)).filter_map(|field| {
         let value = saved.get(field.id)?.as_ref()?.expose().to_owned();
         Some((field.name.to_owned(), value))
     });
-    let settings = settings.collect();
+    let settings = kind.into_iter().chain(settings).collect();
     Ok(EmailConnection { settings, mark: mark(&row.settings_sealed), id: row.id, name: row.name })
 }
 

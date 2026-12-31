@@ -145,7 +145,7 @@ function Setting({ saved }: { saved: AccountMailSettings }) {
           </dl>
           <p className="text-building">
             Whoever can read what this connection sends can set new passwords for the people of this
-            Podnest. Use it only if you know this mail server and trust it.
+            Podnest. That is whoever runs this mail server, or owns the account of its API key.
           </p>
         </FormWindow>
       )}
