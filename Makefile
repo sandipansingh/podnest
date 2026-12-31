@@ -61,6 +61,7 @@ test:
 e2e: saml-install
 	npm --prefix dashboard run build
 	cargo build -p podnest-server
+	scripts/test.sh -p podnest-server --test first_deploy -- --ignored
 	npm --prefix tests/e2e run check
 	npm --prefix tests/e2e test
 ifneq ($(HAS_SAML),)

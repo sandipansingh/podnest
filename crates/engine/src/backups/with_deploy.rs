@@ -10,6 +10,7 @@ use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{GO_BACK, Mark, save_before_deploy},
     deploys::{DeployEnv, open_env},
+    notifications,
     services::{AppSettings, Found},
 };
 use podnest_core::{Error, Result};
@@ -27,7 +28,7 @@ use tokio::time::sleep;
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source};
-use crate::{Engine, databases::Databases, deploy, host::Host, monitoring::notify, work::Handler};
+use crate::{Engine, databases::Databases, deploy, host::Host, work::Handler};
 
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STOP: Duration = Duration::from_secs(10);
@@ -132,7 +133,7 @@ async fn database_of(
         if named.is_empty() {
             continue;
         }
-        let host = engine.host(&service.server_id)?;
+        let host = engine.host(&service.server_id).await?;
         let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host);
         let open = databases.open(&service.id).await?;
         let has_structure = open.engine.structure(&open.spec).is_some();
@@ -254,7 +255,7 @@ impl<'a> Way<'a> {
             // Interrupted right after the end.
             return Ok(());
         }
-        let host = self.engine.host(&found.service.server_id)?;
+        let host = self.engine.host(&found.service.server_id).await?;
         let done = self.try_go(&*host, stop).await;
         let Err(error) = done else { return Ok(()) };
         if let Err(error) = self.start_live(&found).await {
@@ -323,7 +324,7 @@ impl<'a> Way<'a> {
             at_ms: cx.clock.now_ms(),
         };
         let tx = cx.db.begin_write().await?;
-        notify::send(&tx, &*cx.clock, &found.place.project.team_id, &notice).await?;
+        notifications::send(&tx, &*cx.clock, &found.place.project.team_id, &notice).await?;
         tx.commit().await
     }
 }

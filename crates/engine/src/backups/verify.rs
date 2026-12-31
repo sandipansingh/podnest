@@ -22,6 +22,7 @@ use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{Subject, VERIFY, is_checked, open_jobs, verify_later},
     databases::Settings,
+    notifications,
 };
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
@@ -46,7 +47,6 @@ use super::{Backups, BoxRead, Source, backup_id, seal};
 use crate::{
     databases::{Databases, OpenDatabase},
     host::{ENVIRONMENT, Host, RESERVED_BYTES},
-    monitoring::notify,
     network,
     work::{Every, Handler},
 };
@@ -150,7 +150,7 @@ impl Backups<'_> {
 
     /// Removes the containers of checks that no job works on.
     async fn clear(&self, server_id: &str) -> Result<()> {
-        let (db, host) = (self.engine.cx.db.read(), self.engine.host(server_id)?);
+        let (db, host) = (self.engine.cx.db.read(), self.engine.host(server_id).await?);
         for state in host.list().await? {
             let labels = (state.labels.get(CHECK), state.labels.get(ENVIRONMENT));
             let (Some(id), Some(environment)) = labels else { continue };
@@ -177,7 +177,7 @@ impl Backups<'_> {
         let service =
             services::Entity::find_by_id(service_id).one(self.engine.cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
-        let host = self.engine.host(&service.server_id)?;
+        let host = self.engine.host(&service.server_id).await?;
         // What an interrupted try may have left behind.
         remove(&*host, backup_id).await?;
         let verdict = self.examine(&row, &service, &host, stop).await;
@@ -208,7 +208,7 @@ impl Backups<'_> {
             && let Ok(subject) = Subject::find(&*tx, &service_id).await
         {
             let notice = notice(backup_id, &subject, now);
-            notify::send(&tx, &*cx.clock, &subject.place.project.team_id, &notice).await?;
+            notifications::send(&tx, &*cx.clock, &subject.place.project.team_id, &notice).await?;
         }
         tx.commit().await
     }

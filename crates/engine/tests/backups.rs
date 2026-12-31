@@ -23,6 +23,7 @@ use podnest_db::{
     queue,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
+    values::Json,
 };
 use podnest_engine::{
     Engine, backups::Backups, build::Builder, databases::Databases, host::LocalHost, routes::Caddy,
@@ -87,7 +88,8 @@ const CLICKHOUSE: Sample = Sample {
         -q "SELECT v FROM t""#,
 };
 
-/// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`.
+/// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`. If
+/// it finds `/tmp/slow`, it stands still for a while.
 const FRAGILE: Sample = Sample { engine: "fragile", ..POSTGRES };
 const BREAK: &str = r#"
 if [ -e /tmp/break ]; then
@@ -97,6 +99,10 @@ if [ -e /tmp/break ]; then
     exit 1
 fi
 shift 2
+if [ -e /tmp/slow ]; then
+    rm /tmp/slow
+    sleep 3
+fi
 exec "$@"
 "#;
 
@@ -238,6 +244,15 @@ impl Shop {
             Outcome::Done { value, .. } => value,
             Outcome::Waiting { .. } => panic!("it waits for approval"),
         }
+    }
+
+    async fn settings(&self, settings: serde_json::Value) {
+        let tx = self.engine.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&self.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.settings = Set(Json(settings));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     fn client(&self, script: &str, value: &str) -> std::result::Result<String, String> {
@@ -445,6 +460,38 @@ async fn a_restore_that_breaks_halfway_puts_the_data_back() {
 }
 
 #[tokio::test]
+async fn a_repair_waits_for_a_restore() {
+    both(|db| async move {
+        let shop = Shop::new(db, &FRAGILE).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        shop.write("second");
+        docker(&["exec", &shop.name, "touch", "/tmp/slow"]).unwrap();
+        let (cx, host) = (&shop.engine.cx, shop.engine.host(LOCAL_SERVER).await.unwrap());
+        let databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host);
+        let restore = async {
+            assert_eq!(shop.restore(&made.id).await, None);
+            Instant::now()
+        };
+        let repair = async {
+            // Until the restore stands still in the middle.
+            while docker(&["exec", &shop.name, "test", "-e", "/tmp/slow"]).is_ok() {
+                sleep(Duration::from_millis(50)).await;
+            }
+            // So that it wants a new container.
+            shop.settings(json!({ "memory_mb": 700 })).await;
+            let done = databases.repair(LOCAL_SERVER).await.unwrap();
+            assert_eq!(done.repaired, [shop.service.as_str()]);
+            Instant::now()
+        };
+        let (restored, repaired) = tokio::join!(restore, repair);
+        assert!(repaired >= restored, "the repair did not wait");
+        shop.holds("first");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn nothing_is_restored_if_the_data_of_now_cannot_be_saved() {
     both(|db| async move {
         let shop = Shop::new(db, &POSTGRES).await;
@@ -491,7 +538,7 @@ async fn a_crash_during_a_restore_keeps_the_copy_from_before() {
         {
             // engine dies as soon as the copy is done.
             let backups = shop.backups();
-            let restore = backups.restore(&made.id, Some(&before), &stop);
+            let restore = backups.restore(&made.id, Some(&before), false, &stop);
             let saved = async {
                 while shop.row(&before).await.state != BackupState::Done {
                     sleep(Duration::from_millis(5)).await;
@@ -663,6 +710,81 @@ async fn a_deleted_backup_takes_its_file_with_it() {
         let jobs = jobs::Entity::find().all(shop.engine.cx.db.read()).await.unwrap();
         assert!(jobs.iter().all(|job| job.state == JobState::Done), "{jobs:?}");
         assert!(!format!("{jobs:?}").contains(&json!(PASSWORD).to_string()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_restore_does_not_cost_the_last_good_backup() {
+    both(|db| async move {
+        let shop = Shop::new(db, &FRAGILE).await;
+        shop.write("good");
+        let made = shop.backup().await;
+        // Too old by its plan, and kept only because it is the last one.
+        let tx = shop.engine.cx.db.begin_write().await.unwrap();
+        let mut row = shop.row(&made.id).await.into_active_model();
+        row.expires_at = Set(Some(1));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.backups().tidy().await.unwrap();
+        assert_eq!(shop.work().await, None);
+        assert!(shop.rows().await.iter().any(|row| row.id == made.id), "kept so far");
+
+        shop.write("wrecked");
+        docker(&["exec", &shop.name, "touch", "/tmp/break"]).unwrap();
+        shop.restore(&made.id).await.unwrap();
+        shop.backups().tidy().await.unwrap();
+        shop.work().await;
+        assert!(shop.rows().await.iter().any(|row| row.id == made.id), "the good one is gone");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_second_try_that_cannot_start_puts_the_data_back() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        shop.write("second");
+        shop.run(RestoreData::new(&made.id, false)).await;
+        let before = shop.rows().await.pop().unwrap().id;
+        // First try: the copy is made, then engine dies while the data is loaded.
+        shop.backups().make(&before, &CancellationToken::new()).await.unwrap();
+        shop.write("half");
+        // Second try: the backup cannot be read any more.
+        fs::remove_file(shop.file(&made)).unwrap();
+        let error = shop.work().await.unwrap();
+        assert!(error.contains("has its data from right before again"), "{error}");
+        shop.holds("second");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restore_that_was_given_up_says_what_to_do() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        shop.run(RestoreData::new(&made.id, false)).await;
+        let cx = &shop.engine.cx;
+        for _ in 0..2 {
+            // engine takes the job and dies.
+            let worker = &shop.engine.worker;
+            let kind = JobKind::Restore;
+            queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 1).await.unwrap().unwrap();
+            shop.team.clock.advance(Duration::from_secs(60));
+            queue::recover(&cx.db, &*cx.clock, LOCAL_SERVER).await.unwrap();
+        }
+        for _ in 0..2 {
+            shop.backups().tidy().await.unwrap();
+        }
+        let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        let error = jobs.into_iter().find(|job| job.kind == JobKind::Restore).unwrap().error;
+        let error = error.unwrap();
+        assert_eq!(error.matches("may hold only a part of the data").count(), 1, "{error}");
+        assert!(error.ends_with("so restore that one."), "{error}");
     })
     .await;
 }

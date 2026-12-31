@@ -4,7 +4,7 @@ use podnest_actions::areas::backups::{self as area, open_jobs};
 use podnest_core::{Result, created_at_ms};
 use podnest_db::{
     entities::{backup_plans, backups},
-    kinds::BackupState,
+    kinds::{BackupReason, BackupState},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
 };
 
@@ -19,6 +19,7 @@ impl Backups<'_> {
         let cx = &self.engine.cx;
         // All in one transaction, so that nobody can start to restore one of them meanwhile.
         let tx = cx.db.begin_write().await?;
+        self.explain_given_up(&tx).await?;
         let jobs = open_jobs(&*tx).await?;
         let rows = backups::Entity::find().order_by_desc(backups::Column::Id).all(&*tx).await?;
         let plans: HashMap<_, _> = backup_plans::Entity::find()
@@ -75,8 +76,9 @@ fn is_open(state: BackupState) -> bool {
 /// Which backups can go. `rows` has the newest first, each with whether a job needs it.
 ///
 /// The newest good backup of a service always stays, even if it is too old: when backups have
-/// stopped working, it is the only one left. One that failed its check does not count for anything,
-/// so it never takes the place of a good one.
+/// stopped working, it is the only one left. Two kinds never take the place of a good one: one that
+/// failed its check, and the copy from right before a restore, which may hold the very data that
+/// somebody wanted to get rid of. Those go when their time is over.
 fn too_old<'a>(
     rows: &'a [(bool, backups::Model)],
     plans: &HashMap<String, backup_plans::Model>,
@@ -94,7 +96,9 @@ fn too_old<'a>(
                     old.push(row);
                 }
             }
-            BackupState::Done if row.verify_result.is_some() => {
+            BackupState::Done
+                if row.verify_result.is_some() || row.reason == BackupReason::BeforeRestore =>
+            {
                 if !named && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
@@ -121,7 +125,6 @@ fn too_old<'a>(
 #[cfg(test)]
 mod tests {
     use podnest_core::new_id;
-    use podnest_db::kinds::BackupReason;
 
     use super::*;
 
@@ -208,6 +211,17 @@ mod tests {
         let good = || backup(BackupState::Done, plan, Some(NOW - 1));
         assert_eq!(gone(vec![broken(None), good(), good()], Some(1), &[]), [2]);
         assert_eq!(gone(vec![broken(Some(NOW - 1)), good()], Some(1), &[]), [0]);
+    }
+
+    #[test]
+    fn the_copy_from_before_a_restore_never_costs_a_good_one() {
+        let copy = |expires_at| backups::Model {
+            reason: BackupReason::BeforeRestore,
+            ..backup(BackupState::Done, None, expires_at)
+        };
+        let good = || backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1));
+        assert_eq!(gone(vec![copy(Some(NOW + 1)), good()], Some(1), &[]), [0; 0]);
+        assert_eq!(gone(vec![copy(Some(NOW - 1)), good()], Some(1), &[]), [0]);
     }
 
     #[test]
