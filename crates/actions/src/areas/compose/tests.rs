@@ -585,7 +585,10 @@ async fn private_base_images_need_the_right_to_use_their_connection() {
             base("ghcr.io/acme/base", &ai),
             base("ghcr.io/acme/base", "con_of_somebody_else"),
         ] {
-            assert!(preview(cx, owner, with(&[wrong.clone()])).await.is_err(), "{wrong:?}");
+            assert!(
+                preview(cx, owner, with(std::slice::from_ref(&wrong))).await.is_err(),
+                "{wrong:?}"
+            );
         }
 
         let tx = cx.db.begin_write().await.unwrap();
