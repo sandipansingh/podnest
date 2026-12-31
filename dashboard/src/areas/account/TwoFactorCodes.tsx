@@ -4,45 +4,49 @@ import { encode } from 'uqr'
 import { client, codeOf } from '../../api/client'
 import type { TwoFactor } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
+import { Status } from '../../ui/Status'
+import { Row } from '../../ui/Table'
 import { Confirm } from '../../ui/changes'
 import { focus } from '../../ui/fields'
 import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
-import { OnlyOnce, Section } from '../teams/parts'
+import { FormWindow, OnlyOnce } from '../teams/parts'
 import { useAgain } from './again'
 
-export function TwoFactorCodes({ on }: { on: boolean }) {
-  const [codes, setCodes] = useState<string[]>()
+export function TwoFactorCodes({ on, show }: { on: boolean } & Show) {
   return (
-    <>
-      <Section title="Two-factor codes">
-        <p className="text-muted">
-          After your password, Podnest also asks for a code from an app on your phone.
-        </p>
-        <p>
-          They are <strong className="font-medium">{on ? 'on' : 'off'}</strong>.
-        </p>
-        {on ? <On show={setCodes} /> : <Off show={setCodes} />}
-      </Section>
-      {codes && (
-        <OnlyOnce
-          title="Your recovery codes"
-          label="All recovery codes"
-          secret={codes.join(' ')}
-          close={() => setCodes(undefined)}
-        >
-          <p>
-            Save these codes now, they are shown only this once. Without your phone, each of them
-            lets you in one time.
-          </p>
-          <ul className="grid grid-cols-1 gap-1 font-mono sm:grid-cols-2">
-            {codes.map((code) => (
-              <li key={code}>{code}</li>
-            ))}
-          </ul>
-        </OnlyOnce>
-      )}
-    </>
+    <Row
+      title={
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          Two-factor codes <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
+        </span>
+      }
+      about="After your password, Podnest also asks for a code from an app on your phone."
+    >
+      {on ? <On show={show} /> : <Off show={show} />}
+    </Row>
+  )
+}
+
+/** On the page and not in a window, because the Escape key can close every window. */
+export function RecoveryCodes({ codes, close }: { codes: string[]; close: () => void }) {
+  return (
+    <OnlyOnce
+      title="Your recovery codes"
+      label="All recovery codes"
+      secret={codes.join(' ')}
+      close={close}
+    >
+      <p>
+        Save these codes now, they are shown only this once. Without your phone, each of them lets
+        you in one time.
+      </p>
+      <ul className="grid grid-cols-1 gap-x-6 gap-y-1 font-mono sm:grid-cols-2 lg:grid-cols-5">
+        {codes.map((code) => (
+          <li key={code}>{code}</li>
+        ))}
+      </ul>
+    </OnlyOnce>
   )
 }
 
@@ -54,18 +58,13 @@ function Off({ show }: Show) {
     gcTime: 0,
     mutationFn: async () => (await again(() => client.POST('/me/two-factor'))).data!,
   })
-  if (start.data) return <FirstCode setup={start.data} show={show} close={() => start.reset()} />
   return (
     <>
       <Problem error={start.error} />
-      <Button
-        look="plain"
-        className="self-start"
-        disabled={start.isPending}
-        onClick={() => start.mutate()}
-      >
+      <Button look="plain" disabled={start.isPending} onClick={() => start.mutate()}>
         Switch on
       </Button>
+      {start.data && <FirstCode setup={start.data} show={show} close={() => start.reset()} />}
     </>
   )
 }
@@ -86,12 +85,14 @@ function FirstCode({ setup, show, close }: Show & { setup: TwoFactor; close: () 
     },
   })
   return (
-    <form
-      className="flex max-w-md flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        confirm.mutate(String(new FormData(event.currentTarget).get('code') ?? '').trim())
-      }}
+    <FormWindow
+      title="Switch two-factor codes on"
+      action="Switch on"
+      pending={confirm.isPending}
+      error={confirm.error}
+      fields={['code']}
+      send={(form) => confirm.mutate(String(form.get('code') ?? '').trim())}
+      close={close}
     >
       <p>Scan this with your authenticator app, then enter the code that it shows.</p>
       <Picture text={setup.url} />
@@ -108,16 +109,10 @@ function FirstCode({ setup, show, close }: Show & { setup: TwoFactor; close: () 
         required
         error={confirm.error}
       />
-      <Problem error={confirm.error} fields={['code']} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={confirm.isPending}>
-          Switch on
-        </Button>
-        <Button look="plain" onClick={close}>
-          {codeOf(confirm.error) === 'invalid' ? 'Start again' : 'Cancel'}
-        </Button>
-      </div>
-    </form>
+      {codeOf(confirm.error) === 'invalid' && (
+        <p className="text-muted">If it stays wrong, cancel and start again.</p>
+      )}
+    </FormWindow>
   )
 }
 
@@ -168,7 +163,7 @@ function On({ show }: Show) {
     setAsking(undefined)
   }
   return (
-    <div className="flex flex-wrap gap-2">
+    <>
       <Button look="plain" onClick={() => setAsking('codes')}>
         Make new recovery codes
       </Button>
@@ -199,6 +194,6 @@ function On({ show }: Show) {
           <p>Your password alone is then enough to sign in. Your recovery codes stop working.</p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }

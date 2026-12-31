@@ -1,4 +1,4 @@
-import { expect, setUp, test } from './podnest.ts'
+import { expect, openSettings, setUp, test } from './podnest.ts'
 
 test('a person lets an AI delete projects without asking, and takes it back', async ({
   page,
@@ -22,7 +22,7 @@ test('a person lets an AI delete projects without asking, and takes it back', as
   }
   expect(await deleteOne('One')).toBe(202)
 
-  await page.getByRole('link', { name: 'AI tools' }).click()
+  await openSettings(page, 'AI tools')
   const box = page.getByLabel('Delete projects')
   await expect(box).not.toBeChecked()
   await expect(page.getByText(/7 days/)).toBeVisible()

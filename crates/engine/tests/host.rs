@@ -14,8 +14,8 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use podnest_core::{
-    Config, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port, Result, Secret, Stream,
-    TestClock, VolumePart, new_id,
+    Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port,
+    Result, Secret, Stream, TestClock, VolumePart, new_id,
 };
 use podnest_db::{
     Db,
@@ -717,6 +717,21 @@ async fn a_command_returns_its_output_and_code() {
     assert_eq!(error.code(), "conflict");
 }
 
+/// The app decides which program it is, so it may never stop writing.
+#[tokio::test]
+async fn a_command_that_writes_without_end_does_not_fill_the_memory() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let before = memory_mb();
+    let yes = ["yes".to_owned(), "x".repeat(4000)];
+    let answer = tokio::time::timeout(Duration::from_secs(20), host.exec(&id, &yes)).await;
+    let grown = memory_mb().saturating_sub(before);
+    assert!(grown < 200, "{grown} MB more");
+    let error = answer.expect("it goes on").unwrap_err();
+    assert!(error.public_message().contains("too much"), "{error}");
+}
+
 async fn pipe(host: &LocalHost, id: &str, script: &str, input: Option<BoxRead>) -> BoxRead {
     host.exec_stream(id, &["sh".into(), "-c".into(), script.into()], input).await.unwrap()
 }
@@ -757,6 +772,28 @@ async fn streamed_bytes_arrive_unchanged_both_ways() {
     // What it says on the other stream must not end up in the dump.
     pipe(&host, &id, "echo note >&2; cat", Some(input)).await.read_to_end(&mut out).await.unwrap();
     assert!(out == bytes, "{} bytes", out.len());
+}
+
+#[tokio::test]
+async fn a_command_gets_its_secrets_in_the_environment() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let secret = "o'n\"e $1\ntwo";
+    let script = r#"tr '\0' ' ' < /proc/$$/cmdline >&2; printf '%s' "$KEY"; cat"#;
+    let command = ContainerCommand::new(["sh", "-c", script]).env("KEY", secret);
+    assert!(!format!("{command:?}").contains("two"), "{command:?}");
+
+    let answer = host.exec_with(&id, &command).await.unwrap();
+    assert_eq!(answer.out, secret.as_bytes());
+    let arguments = String::from_utf8(answer.err).unwrap();
+    assert!(arguments.contains("$KEY") && !arguments.contains("two"), "{arguments}");
+
+    let input: BoxRead = Box::pin(std::io::Cursor::new(b"three".to_vec()));
+    let mut all = String::new();
+    let mut read = host.exec_stream_with(&id, &command, Some(input)).await.unwrap();
+    read.read_to_string(&mut all).await.unwrap();
+    assert_eq!(all, format!("{secret}three"));
 }
 
 #[tokio::test]

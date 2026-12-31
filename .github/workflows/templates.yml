@@ -1,0 +1,110 @@
+name: templates
+
+# Starts one-click templates for real, and hands back their files for templates/checks. Only a person
+# or a thread starts it, never a pull request. Each template gets a machine of its own, because the
+# images are other people's programs. So there are no secrets here, and no cache that others use.
+# The numbers of downloads from Docker Hub are not limited on GitHub's own machines.
+on:
+  workflow_dispatch:
+    inputs:
+      templates:
+        description: Names of folders in templates/catalog, with spaces between them. 250 at most
+        required: true
+      at_once:
+        description: How many run at the same time. Leave room for the checks of pull requests
+        type: choice
+        options: ["4", "8", "12"]
+        default: "8"
+
+concurrency:
+  group: templates
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      names: ${{ steps.names.outputs.names }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: names
+        env:
+          TEMPLATES: ${{ inputs.templates }}
+        run: scripts/template-names.sh "$TEMPLATES" >>"$GITHUB_OUTPUT"
+
+  start:
+    needs: list
+    runs-on: ubuntu-24.04
+    # Downloading may take 15 minutes and starting 5. A template that is stopped here has no result.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.at_once) }}
+      matrix:
+        name: ${{ fromJSON(needs.list.outputs.names) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          check-latest: true
+      - name: Make room for large images
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - run: npm --prefix templates/converter ci
+      # A template that does not work is a result, not a failure of this job.
+      - run: npm --prefix templates/converter run check -- "$NAME" --timeout 300
+        env:
+          NAME: ${{ matrix.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: check-${{ matrix.name }}
+          path: templates/checks/${{ matrix.name }}.json
+          if-no-files-found: error
+          retention-days: 3
+
+  results:
+    needs: [list, start]
+    if: always() && needs.list.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: check-*
+          path: checks
+          merge-multiple: true
+      - name: Say what happened
+        env:
+          NAMES: ${{ needs.list.outputs.names }}
+        run: |
+          shopt -s nullglob
+          files=(checks/*.json)
+          {
+            echo "Working: $(jq -s 'map(select(.ok)) | length' "${files[@]}" </dev/null)"
+            echo
+            echo "| Not working, or not tested | Why |"
+            echo "|---|---|"
+            for name in $(jq -r '.[]' <<<"$NAMES"); do
+              if [ ! -e "checks/$name.json" ]; then
+                echo "| $name | no result, its machine was stopped |"
+              else
+                jq -r --arg name "$name" \
+                  'select(.ok | not) | "| \($name) | \(.reason | gsub("[|\n]"; " ")[:200]) |"' "checks/$name.json"
+              fi
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: template-checks
+          path: checks
+          if-no-files-found: error
+          retention-days: 14

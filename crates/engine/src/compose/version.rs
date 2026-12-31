@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Content, Project, StackSettings, read_env_file},
+    compose::{Content, MOST_FILLED_IN, Project, StackSettings, read_env_file},
     deploys::open_env,
     services::Found,
 };
@@ -45,8 +45,9 @@ impl Version {
         for (path, text) in &content.raw {
             files.insert(path.clone(), BASE64_STANDARD.decode(text.expose()).internal()?);
         }
+        let mut left = MOST_FILLED_IN;
         for (path, text) in &content.files {
-            files.insert(path.clone(), fill_known(text.expose(), &own).into_bytes());
+            files.insert(path.clone(), fill_known(text.expose(), &own, &mut left)?.into_bytes());
         }
         // Like in Docker Compose, this file next to it has values too. The person's own win.
         let mut env = files
@@ -84,8 +85,8 @@ impl Version {
 }
 
 /// Fills in `${NAME}` where the name has a value. Everything else stays, because files such as
-/// nginx's have a `$` of their own.
-fn fill_known(text: &str, env: &BTreeMap<String, Secret>) -> String {
+/// nginx's have a `$` of their own. `left` is how many bytes of values may still be filled in.
+fn fill_known(text: &str, env: &BTreeMap<String, Secret>, left: &mut usize) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("${") {
@@ -93,7 +94,12 @@ fn fill_known(text: &str, env: &BTreeMap<String, Secret>) -> String {
         out.push_str(before);
         let value = after.find('}').and_then(|end| Some((env.get(&after[2..end])?, end)));
         if let Some((value, end)) = value {
-            out.push_str(value.expose());
+            let value = value.expose();
+            *left = left.checked_sub(value.len()).ok_or_else(|| {
+                let message = "The files are too large with their env vars filled in.";
+                Error::invalid("files", message)
+            })?;
+            out.push_str(value);
             rest = &after[end + 1..];
         } else {
             out.push_str("${");
@@ -101,7 +107,7 @@ fn fill_known(text: &str, env: &BTreeMap<String, Secret>) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -112,9 +118,13 @@ mod tests {
     fn only_known_names_in_braces_are_filled_in() {
         let env =
             BTreeMap::from([("A".to_owned(), Secret::from("1${B}")), ("B".into(), "2".into())]);
-        let fill = |text: &str| fill_known(text, &env);
+        let fill = |text: &str| fill_known(text, &env, &mut 100).unwrap();
         assert_eq!(fill("a ${A}${B} $A ${C} ${A"), "a 1${B}2 $A ${C} ${A");
         assert_eq!(fill("${${A}"), "${1${B}");
         assert_eq!(fill("é${B}é"), "é2é");
+        // The limit is for all files together.
+        let mut left = 3;
+        assert!(fill_known("${B}${B}", &env, &mut left).is_ok());
+        assert!(fill_known("${B}${B}", &env, &mut left).is_err());
     }
 }

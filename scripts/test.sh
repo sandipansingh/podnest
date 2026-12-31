@@ -26,4 +26,5 @@ done
 
 export PODNEST_TEST_POSTGRES_URL="postgres://postgres:podnest@127.0.0.1:$port/postgres"
 [ $# -gt 0 ] || set -- --workspace
-cargo test "$@"
+# One failure does not hide the next: a whole run on GitHub takes over 20 minutes.
+cargo test --no-fail-fast "$@"

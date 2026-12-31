@@ -4,20 +4,22 @@ import { api, client } from '../../api/client'
 import type { LinkedAccount } from '../../api/schema'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
+import { Row } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
 import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
 import { openLoginPage } from '../sign-in/leave'
-import { List, Section } from '../teams/parts'
+import { List, Named, Section } from '../teams/parts'
 import { useAgain } from './again'
 
 /** Google, GitHub and others, and the company login. */
 export function LinkedAccounts({ email }: { email: string }) {
   const linked = api.useQuery('get', '/me/linked-accounts')
   return (
-    <Section title="Other accounts">
-      <p className="text-muted">
-        Connect an account once. From then on you can sign in with it, without your password.
-      </p>
+    <Section
+      title="Other accounts"
+      about="Connect an account once. From then on you can sign in with it."
+    >
       <Load query={linked}>
         {({ items }) => (
           <>
@@ -26,7 +28,7 @@ export function LinkedAccounts({ email }: { email: string }) {
             ) : (
               <List>
                 {items.map((account) => (
-                  <Row key={account.id} account={account} />
+                  <One key={account.id} account={account} />
                 ))}
               </List>
             )}
@@ -41,7 +43,7 @@ export function LinkedAccounts({ email }: { email: string }) {
   )
 }
 
-function Row({ account }: { account: LinkedAccount }) {
+function One({ account }: { account: LinkedAccount }) {
   const { id, name, works } = account
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
@@ -55,15 +57,16 @@ function Row({ account }: { account: LinkedAccount }) {
     },
   })
   return (
-    <li className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <div className="min-w-0 flex-1 basis-48">
-        <p className="break-words">{name}</p>
-        {!works && (
-          <p className="text-muted">
-            It does not work any more, because it was switched off or replaced.
-          </p>
-        )}
-      </div>
+    <Row
+      title={
+        <Named
+          icon={<Tile of={[name.toLowerCase()]} name={name} size="small" />}
+          about={!works && 'It does not work any more: switched off or replaced.'}
+        >
+          {name}
+        </Named>
+      }
+    >
       <Button look="plain" aria-label={`Disconnect ${name}`} onClick={() => setAsking(true)}>
         Disconnect
       </Button>
@@ -82,7 +85,7 @@ function Row({ account }: { account: LinkedAccount }) {
           <p>You cannot sign in with it any more, until you connect it again.</p>
         </Confirm>
       )}
-    </li>
+    </Row>
   )
 }
 

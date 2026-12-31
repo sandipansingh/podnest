@@ -14,7 +14,7 @@ use axum::{
 use podnest_actions::{Target, areas::env_vars::open};
 use podnest_core::Error;
 use podnest_db::{
-    entities::{databases, deploys, domains, env_vars, projects, services},
+    entities::{databases, deploys, domains, env_vars, projects, service_servers, services},
     kinds::{DeployState, ServiceKind},
     sea_orm::{
         ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
@@ -24,7 +24,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use super::projects::Environment;
+use super::{projects::Environment, servers};
 use crate::{Answer, AppState, Caller, Places, Routes};
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -46,6 +46,15 @@ pub struct MapService {
     /// Whether visitors see one of its deploys
     pub live: bool,
     pub last_deploy: Option<LastDeploy>,
+    /// Where it runs. Its own server comes first, and after it those with a copy of the app
+    pub servers: Vec<MapServer>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MapServer {
+    pub id: String,
+    /// Empty if you may not see this server
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -132,11 +141,23 @@ async fn read(
     let mut last = last_deploys(db, &rows, &with("deploys.read")).await?;
     let mut engines = engines(db, &rows, &with("databases.read")).await?;
 
+    let mut copies = copies(db, &rows).await?;
+    let on: BTreeSet<&str> = rows
+        .iter()
+        .map(|row| &*row.server_id)
+        .chain(copies.values().flatten().map(|id| &**id))
+        .collect();
+    let names = servers::names(db, &caller, on).await?;
+
     let environments = environments.iter().filter_map(|id| places.get(id));
     let services = rows.into_iter().map(|row| MapService {
         engine: engines.remove(&row.id),
         last_deploy: last.remove(&row.id),
         live: row.live_deploy_id.is_some(),
+        servers: std::iter::once(row.server_id)
+            .chain(copies.remove(&row.id).unwrap_or_default())
+            .map(|id| MapServer { name: names.get(&id).cloned(), id })
+            .collect(),
         id: row.id,
         environment_id: row.environment_id,
         kind: row.kind,
@@ -171,6 +192,23 @@ async fn domains_of(
         .order_by_asc(domains::Column::Host)
         .order_by_asc(domains::Column::Path);
     Ok(domains.all(db).await?)
+}
+
+/// The other servers that run a copy of each service.
+async fn copies(
+    db: &impl ConnectionTrait,
+    rows: &[services::Model],
+) -> podnest_core::Result<HashMap<String, Vec<String>>> {
+    let found = service_servers::Entity::find()
+        .filter(service_servers::Column::ServiceId.is_in(ids(rows)))
+        .order_by_asc(service_servers::Column::ServerId)
+        .all(db)
+        .await?;
+    let mut copies = HashMap::<String, Vec<String>>::new();
+    for row in found {
+        copies.entry(row.service_id).or_default().push(row.server_id);
+    }
+    Ok(copies)
 }
 
 /// The kind of each database in these environments, by its service.
