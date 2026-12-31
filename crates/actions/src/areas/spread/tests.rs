@@ -100,6 +100,36 @@ fn done(result: Result<Outcome<Ref>>) -> Ref {
 }
 
 #[tokio::test]
+async fn a_server_without_copies_gets_a_new_key_next_time() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let word = async |id: &str| {
+            let keys = super::keys(&shop.cx, shop.cx.db.read()).await.unwrap();
+            keys.get(id).map(|key| key.word.expose().to_owned())
+        };
+        let forget = async || {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            forget_keys(&tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        done(shop.to(&["srv_b", "srv_c"]).await);
+        let (b, c) = (word("srv_b").await, word("srv_c").await);
+        done(shop.to(&["srv_c"]).await);
+        // Visitors still leave it, so it stays for now.
+        assert_eq!(word("srv_b").await, b);
+        forget().await;
+        assert_eq!((word("srv_b").await, word("srv_c").await), (None, c));
+        done(shop.to(&["srv_b", "srv_c"]).await);
+        let new = word("srv_b").await;
+        assert!(new.is_some() && new != b);
+        done(shop.to(&[]).await);
+        forget().await;
+        assert_eq!((word("srv_b").await, word("srv_c").await), (None, None));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_app_gets_copies_and_goes_back_to_one_server() {
     both(|db| async move {
         let shop = Shop::new(db).await;

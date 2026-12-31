@@ -23,7 +23,7 @@ use podnest_actions::areas::{
     deploys::Rollback,
     environments::CreateEnvironment,
     servers::{AddServer, CheckServer},
-    spread::{CopyState, Spread, State, states},
+    spread::{CopyState, Spread, State, keys, states},
 };
 use podnest_core::Secret;
 use podnest_db::{entities::environments, kinds::DeployState, sea_orm::EntityTrait, testing::both};
@@ -259,6 +259,7 @@ fn an_app_runs_on_three_servers() {
             assert_eq!((server.runs(&one.id), server.runs(&two.id)), (None, None));
             assert_eq!(server.images(&app), 0);
         }
+        assert!(keys(&world.engine.cx, world.engine.cx.db.read()).await.unwrap().is_empty());
         until_answers(&app, &["own"]).await;
     }));
 }

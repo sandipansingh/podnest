@@ -20,7 +20,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub use key::{Key, NAME, keys};
+pub use key::{Key, NAME, forget_keys, keys};
 pub use state::{CopyState, State, save_states, states};
 
 use crate::{

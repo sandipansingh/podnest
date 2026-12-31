@@ -9,10 +9,12 @@
 //! file here and nothing on the other servers, and a server that missed a deploy has no such
 //! container, which counts as away. Nobody gets an old version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_actions::areas::spread::{Key, NAME};
 use serde_json::{Value, json};
+
+use crate::network::network_name;
 
 /// The container that a request is for, such as `dep_1.podnest-env_1:8080`. `keep_apart` in
 /// `routes/config.rs` takes everything that starts with `X-Podnest-` out of what visitors send.
@@ -43,7 +45,15 @@ pub struct Shares {
     /// The servers with these copies.
     pub ways: Vec<Way>,
     /// Set if this server has copies of apps of other servers.
-    pub own: Option<Key>,
+    pub own: Option<WayIn>,
+}
+
+/// What the other servers may reach here.
+#[derive(Clone, Debug)]
+pub struct WayIn {
+    pub key: Key,
+    /// The IDs of the environments that have a copy here. Never empty.
+    pub environments: BTreeSet<String>,
 }
 
 /// An app with copies.
@@ -74,17 +84,17 @@ impl Shares {
     pub(crate) fn add_to(&self, config: &mut Value) {
         let servers = &mut config["apps"]["http"]["servers"];
         if !self.shared.is_empty() {
-            servers["copies-0"] = listener(0, receive(&hang_up()));
+            servers["copies-0"] = listener(0, receive(ANY, &hang_up()));
             for way in &self.ways {
                 let number = way.key.number;
                 servers[format!("copies-{number}")] = listener(number, send(way));
             }
         }
-        if let Some(key) = &self.own {
+        if let Some(WayIn { key, environments }) = &self.own {
             // Before the sites, because the request has the name of the site at the other server.
             let route = json!({
                 "match": [{ "header": { WORD: [word(key)] } }],
-                "handle": [receive(&json!({
+                "handle": [receive(&networks(environments), &json!({
                     "handler": "static_response", "status_code": 502, "headers": { AWAY: ["yes"] }
                 }))],
                 "terminal": true
@@ -92,9 +102,15 @@ impl Shares {
             if let Some(routes) = servers["main"]["routes"].as_array_mut() {
                 routes.insert(0, route);
             }
-            config["apps"]["tls"]["certificates"] = json!({ "load_pem": [{
+            // Others may have put theirs there. They count them from the start.
+            let pem = json!({
                 "certificate": key.certificate, "key": key.private_key.expose()
-            }] });
+            });
+            let all = &mut config["apps"]["tls"]["certificates"]["load_pem"];
+            match all.as_array_mut() {
+                Some(all) => all.push(pem),
+                None => *all = json!([pem]),
+            }
         }
     }
 
@@ -218,8 +234,18 @@ fn send(way: &Way) -> Value {
     })
 }
 
-/// Passes a request on to the container that it names. `away` is the answer if it is not there.
-fn receive(away: &Value) -> Value {
+/// The networks of all environments, for requests that this Caddy made itself.
+const ANY: &str = "podnest-env_[a-zA-Z0-9]+";
+
+/// Only these, because a server that was broken into knows the word too.
+fn networks(environments: &BTreeSet<String>) -> String {
+    let names: Vec<_> = environments.iter().map(|id| network_name(id)).collect();
+    names.join("|")
+}
+
+/// Passes a request on to the container that it names, in one of these networks. `away` is the
+/// answer if it is not there.
+fn receive(networks: &str, away: &Value) -> Value {
     let proxy = |request: Value, transport: Value| {
         json!({
             "handler": "reverse_proxy",
@@ -244,11 +270,20 @@ fn receive(away: &Value) -> Value {
         "handler": "subroute",
         "routes": [
             {
-                // Only containers in the network of an environment, and not Podnest's own parts.
+                // Not Podnest's own parts or anything else that has an address.
                 "match": [{ "not": [{ "header_regexp": { TO: {
                     "pattern": r"^[a-zA-Z0-9_-]+\.podnest-env_[a-zA-Z0-9]+:[0-9]+$"
                 }}}]}],
                 "handle": [status_only(404)],
+                "terminal": true
+            },
+            {
+                // Looks like one that is not there. After a move, the app's own server can know
+                // the new environment first, and then another copy takes the request.
+                "match": [{ "not": [{ "header_regexp": { TO: {
+                    "pattern": format!(r"^[^.]+\.({networks}):[0-9]+$")
+                }}}]}],
+                "handle": [away],
                 "terminal": true
             },
             { "match": is_check, "handle": [check], "terminal": true },
@@ -278,4 +313,34 @@ fn status_only(status: u16) -> Value {
 /// Caddy would fill in what stands in braces.
 fn plain(path: &str) -> String {
     path.replace('{', "%7B").replace('}', "%7D")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_certificate_joins_those_of_others() {
+        let key = Key {
+            number: 1,
+            certificate: "ours".into(),
+            private_key: "our key".to_owned().into(),
+            word: "word".to_owned().into(),
+        };
+        let own = WayIn { key, environments: ["env_1".to_owned()].into() };
+        let shares = Shares { own: Some(own), ..Default::default() };
+        let theirs = json!({ "certificate": "theirs", "key": "their key" });
+        let ours = json!({ "certificate": "ours", "key": "our key" });
+        for before in [vec![], vec![theirs]] {
+            let mut config = json!({ "apps": {
+                "http": { "servers": { "main": { "routes": [] } } }, "tls": {}
+            }});
+            if !before.is_empty() {
+                config["apps"]["tls"]["certificates"] = json!({ "load_pem": before });
+            }
+            shares.add_to(&mut config);
+            let all = [before, vec![ours.clone()]].concat();
+            assert_eq!(config["apps"]["tls"]["certificates"], json!({ "load_pem": all }));
+        }
+    }
 }

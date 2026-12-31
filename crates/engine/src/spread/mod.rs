@@ -18,7 +18,8 @@ use podnest_actions::areas::{
     servers::{OFFLINE, WAITING},
     services::{AppSettings, Found},
     spread::{
-        CopyState, HANDLER, State, all, ask, copies_of, has_volumes, keys, save_states, states,
+        CopyState, HANDLER, State, all, ask, copies_of, forget_keys, has_volumes, keys,
+        save_states, states,
     },
 };
 use podnest_core::{Error, Result};
@@ -33,7 +34,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use share::SHARED;
-pub use share::{Shared, Shares, Way};
+pub use share::{Shared, Shares, Way, WayIn};
 
 use crate::{
     Engine, deploy,
@@ -78,9 +79,15 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         return Ok(Shares::default());
     }
     let mut keys = keys(&engine.cx, db).await?;
-    let own = copies.iter().any(|(_, server)| server == server_id);
-    let mut shares =
-        Shares { own: own.then(|| keys.remove(server_id)).flatten(), ..Default::default() };
+    let mut environments = BTreeSet::new();
+    for (service_id, _) in copies.iter().filter(|(_, server)| server == server_id) {
+        if let Ok(found) = Found::find_active(db, service_id).await {
+            environments.insert(found.service.environment_id);
+        }
+    }
+    let own = keys.remove(server_id).filter(|_| !environments.is_empty());
+    let own = own.map(|key| WayIn { key, environments });
+    let mut shares = Shares { own, ..Default::default() };
 
     let mut by_service: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (service, server) in &copies {
@@ -548,5 +555,7 @@ async fn leave(engine: &Engine, job: &Job) -> Result<()> {
             tracing::warn!("{service_id} stays on {server_id} for now: {error}");
         }
     }
-    Ok(())
+    let tx = engine.cx.db.begin_write().await?;
+    forget_keys(&tx).await?;
+    tx.commit().await
 }

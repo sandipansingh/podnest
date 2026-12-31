@@ -28,7 +28,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     routes::{Caddy, Site, SiteTarget, Tls},
-    spread::{Shared, Shares, Way},
+    spread::{Shared, Shares, Way, WayIn},
 };
 use reqwest::{Client, RequestBuilder};
 use tokio::{
@@ -165,6 +165,10 @@ impl World {
         format!("{}-app{number}", self.id)
     }
 
+    fn foreign(&self) -> String {
+        format!("{}-foreign", self.id)
+    }
+
     fn network(&self, number: usize) -> String {
         format!("{}-net{number}", self.id)
     }
@@ -275,7 +279,11 @@ impl World {
                     .collect(),
                 own: None,
             },
-            _ => Shares { own: Some(self.keys[number - 1].clone()), ..Default::default() },
+            _ => {
+                let key = self.keys[number - 1].clone();
+                let own = WayIn { key, environments: [ENVIRONMENT.to_owned()].into() };
+                Shares { own: Some(own), ..Default::default() }
+            }
         };
         let sites = if number == 0 { vec![site] } else { Vec::new() };
         caddy.apply_shared(&sites, &Tls::Internal, &shares).await.unwrap();
@@ -330,6 +338,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let run = |args: &[&str]| drop(Command::new("docker").args(args).output());
+        run(&["rm", "-fv", &self.foreign()]);
         for number in 0..3 {
             run(&["rm", "-fv", &self.caddy(number), &self.app(number)]);
             run(&["network", "rm", &self.network(number)]);
@@ -590,5 +599,24 @@ async fn a_stranger_gets_no_way_in() {
     // And with it, only the way to apps is open.
     for to in ["podnest-web.podnest:3000", "127.0.0.1:2019", "1.1.1.1:80", "x.podnest-env_1:80/x"] {
         assert_eq!(ask(with(Some(&word), to)).await.unwrap().0, 404, "{to}");
+    }
+
+    // This server also runs an app of others, which has no copy here.
+    let foreign = "db_1.podnest-env_2";
+    let app = ["run", "-d", "--name", &world.foreign(), "--network", &world.network(1)];
+    let app = [&app[..], &["--network-alias", foreign, PYTHON, "python", "-c", APP, "f"]].concat();
+    docker(&app);
+    let start = Instant::now();
+    let direct = ["exec", &world.caddy(1), "wget", "-q", "-O-", &format!("http://{foreign}:8080")];
+    while !Command::new("docker").args(direct).output().unwrap().status.success() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the other app does not start");
+        sleep(Duration::from_millis(200)).await;
+    }
+    // Nobody learns whether it is there.
+    for to in [foreign, "db_2.podnest-env_2", "dep_2.podnest-env_1", "dep_1.podnest-env_12"] {
+        let request = with(Some(&word), &format!("{to}:8080"));
+        assert_eq!(ask(request).await.unwrap(), (502, String::new()), "{to}");
+        let check = with(Some(&word), &format!("{to}:8080")).header("X-Podnest-Check", "1");
+        assert_eq!(ask(check).await.unwrap(), (502, String::new()), "{to}");
     }
 }

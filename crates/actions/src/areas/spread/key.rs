@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use podnest_core::{OrInternal, Result, Secret, new_id, secret::for_sealing};
 use podnest_db::{
@@ -11,6 +11,7 @@ use rcgen::{CertifiedKey, generate_simple_self_signed};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::all;
 use crate::Cx;
 
 /// The name in the certificate. It leads nowhere, so nobody else can get a certificate for it.
@@ -23,7 +24,7 @@ const KEY: &str = "spread_key:";
 /// server has its own, so one that was broken into does not open the others.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Key {
-    /// Different for each server and never changed.
+    /// Different for each server. It stays while the server has copies.
     pub number: u16,
     pub certificate: String,
     #[serde(with = "for_sealing")]
@@ -72,6 +73,18 @@ pub async fn keys(cx: &Cx, db: &impl ConnectionTrait) -> Result<HashMap<String, 
         keys.insert(id.to_owned(), serde_json::from_slice(&plain).internal()?);
     }
     Ok(keys)
+}
+
+/// Deletes the keys of servers without copies, so that the next copy there gets a new one.
+pub async fn forget_keys(tx: &WriteTx) -> Result<()> {
+    let used = all(&**tx).await?.into_iter().map(|(_, server_id)| place(&server_id));
+    let used: BTreeSet<String> = used.collect();
+    settings::Entity::delete_many()
+        .filter(settings::Column::Key.starts_with(KEY))
+        .filter(settings::Column::Key.is_not_in(used))
+        .exec(&**tx)
+        .await?;
+    Ok(())
 }
 
 /// 256 random bits.
