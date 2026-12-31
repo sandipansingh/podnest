@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -30,7 +31,14 @@ export default function AppVolumes(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-prose text-muted">
           Every deploy starts with fresh files. A volume is a folder that stays, for example for
-          uploads. Podnest does not back up volumes of apps yet.
+          uploads. A{' '}
+          <Link
+            to={`/projects/${props.project.id}/apps/${props.app.id}/backups`}
+            className="underline hover:text-text"
+          >
+            backup
+          </Link>{' '}
+          holds all volumes of the app.
         </p>
         {mayAdd && !adding && <Button onClick={() => setAdding(true)}>Add volume</Button>}
       </div>

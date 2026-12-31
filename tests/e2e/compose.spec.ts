@@ -86,6 +86,9 @@ test('the file, its files and the pages are changed, and taken back', async ({ p
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByText('Not deployed yet.')).toBeVisible()
 
+  await tab(page, 'Backups').click()
+  await expect(page.getByText('It has no volumes, so there are no files')).toBeVisible()
+
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Compose file', { exact: true })).toHaveCount(0)
   const open = page.getByRole('button', { name: 'Open the Compose file' })

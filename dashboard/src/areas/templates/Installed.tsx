@@ -11,6 +11,7 @@ import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
 import { ago } from '../deploys/words'
+import { AppBackups } from '../backups/ServiceBackups'
 import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
@@ -49,6 +50,7 @@ type Props = { service: Service; project: Project; newest: Deploy | undefined }
 
 const TABS = [
   { path: 'env-vars', title: 'Env vars' },
+  { path: 'backups', title: 'Backups' },
   { path: 'settings', title: 'Settings' },
 ]
 
@@ -86,6 +88,8 @@ function Page(props: Props) {
             <Restart {...props} />
             <EnvVars app={service} project={project} />
           </>
+        ) : tab === 'backups' ? (
+          <AppBackups app={service} />
         ) : tab === 'settings' ? (
           <Settings {...props} />
         ) : (
