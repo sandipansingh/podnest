@@ -88,8 +88,16 @@ SELECT json_build_object(
     'settings', (SELECT coalesce(json_agg(json_build_object(
         'database', d.datname,
         'role', CASE s.setrole WHEN 0 THEN NULL ELSE pg_get_userbyid(s.setrole) END,
-        'name', split_part(line, '=', 1),
-        'value', substr(line, strpos(line, '=') + 1))), '[]')
+        -- Any role can choose its own, so each word is quoted: this runs as the administrator later.
+        'set', format('%I TO %s', split_part(line, '=', 1),
+            CASE WHEN split_part(line, '=', 1) IN ('search_path', 'temp_tablespaces',
+                'local_preload_libraries', 'session_preload_libraries', 'shared_preload_libraries',
+                'unix_socket_directories')
+            THEN coalesce((SELECT string_agg(quote_literal(CASE WHEN m[1] LIKE '"%'
+                    THEN replace(substr(m[1], 2, length(m[1]) - 2), '""', '"') ELSE m[1] END), ', ')
+                FROM regexp_matches(substr(line, strpos(line, '=') + 1),
+                    '("(?:[^"]|"")*"|[^",\s]+)', 'g') m), quote_literal(''))
+            ELSE quote_literal(substr(line, strpos(line, '=') + 1)) END))), '[]')
         FROM pg_db_role_setting s LEFT JOIN found d ON d.oid = s.setdatabase, unnest(s.setconfig) line
         WHERE s.setdatabase = 0 OR d.oid IS NOT NULL)
 );
@@ -111,9 +119,7 @@ CREATE TEMP TABLE missing AS SELECT r->>'name' AS name, r->>'options' AS options
 SELECT format('CREATE ROLE %I %s', name, options) FROM missing \gexec
 SELECT format('GRANT %I TO %I', g.value, name) FROM missing, json_array_elements_text(groups) g
     WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = g.value) \gexec
-SELECT format('ALTER ROLE %I', s->>'role') || format(CASE WHEN s->>'name' IN ('search_path',
-        'temp_tablespaces', 'local_preload_libraries', 'session_preload_libraries')
-        THEN ' SET %s TO %s' ELSE ' SET %s TO %L' END, s->>'name', s->>'value')
+SELECT format('ALTER ROLE %I SET %s', s->>'role', s->>'set')
     FROM json_array_elements(:'about'::json->'settings') s
     WHERE s->>'database' IS NULL AND s->>'role' IN (SELECT name FROM missing) \gexec
 SQL
@@ -133,9 +139,7 @@ SELECT format('GRANT %s ON DATABASE %I TO %s', a->>'what', :'new', coalesce(quot
     WHERE d->>'name' = :'part' \gexec
 SELECT CASE WHEN s->>'role' IS NULL THEN format('ALTER DATABASE %I', :'new')
         ELSE format('ALTER ROLE %I IN DATABASE %I', s->>'role', :'new') END
-        || format(CASE WHEN s->>'name' IN ('search_path', 'temp_tablespaces',
-            'local_preload_libraries', 'session_preload_libraries')
-            THEN ' SET %s TO %s' ELSE ' SET %s TO %L' END, s->>'name', s->>'value')
+        || ' SET ' || (s->>'set')
     FROM json_array_elements(:'about'::json->'settings') s WHERE s->>'database' = :'part' \gexec
 SQL
     }

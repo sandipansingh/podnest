@@ -52,6 +52,9 @@ pub struct Backup {
     pub created_at: i64,
     /// Empty for Podnest's own data, or if the service was removed for good
     pub service_id: Option<String>,
+    /// The database inside a Compose project that it holds, by its name in the file. Empty means
+    /// everything
+    pub part: Option<String>,
     /// Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`
     // Always sent. Optional in the description, so that older programs still fit.
     #[schema(required = false)]
@@ -93,13 +96,17 @@ impl From<&jobs::Model> for BackupTask {
 
 impl From<backups::Model> for Backup {
     fn from(row: backups::Model) -> Self {
-        let folder = |name: &String| name.split_once('/').map(|(folder, _)| folder.to_owned());
+        let folder = |name: &String| {
+            let (folder, _) = name.split_once('/')?;
+            Some(area::from_folder(folder).0.to_owned())
+        };
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             of_podnest: area::is_own(&row),
             made_from: row.location.as_ref().and_then(folder),
             id: row.id,
             service_id: row.service_id,
+            part: row.part,
             plan_id: row.plan_id,
             store_id: row.store_id,
             state: row.state,
@@ -230,13 +237,16 @@ async fn read(
 pub struct NewBackup {
     /// A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data
     pub service_id: String,
+    /// Only this database inside a Compose project, by its name in the file. Empty means everything
+    pub part: Option<String>,
     pub store_id: String,
 }
 
 /// Back up now
 ///
 /// A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline
-/// while they are copied, and starts again by itself.
+/// while they are copied, and starts again by itself. With `part`, the backup holds one database of
+/// a project, and nothing goes offline.
 #[utoipa::path(post, path = "/backups", operation_id = "create_backup",
     request_body = NewBackup, responses((status = 200, body = Changed<Id>)))]
 async fn create(
@@ -245,8 +255,9 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewBackup>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let offline = area::goes_offline(state.cx.db.read(), &new.service_id).await?;
-    let action = CreateBackup::new(new.service_id, new.store_id).offline(offline);
+    let offline = area::goes_offline(state.cx.db.read(), &new.service_id, new.part.as_deref()).await?;
+    let action =
+        CreateBackup::new(new.service_id, new.store_id).only(new.part).offline(offline);
     caller.change(&state, plan, action).await
 }
 
@@ -263,7 +274,8 @@ struct RestoreOptions {
 
 /// Restore a backup
 ///
-/// The data that is there now is saved first, as a backup with the reason `before_restore`.
+/// The data that is there now is saved first, as a backup with the reason `before_restore`. A backup
+/// of one database inside a project goes into the database with the same name, while the project runs.
 #[utoipa::path(post, path = "/backups/{id}/restore", operation_id = "restore_backup",
     params(("id" = String, Path), RestoreOptions),
     responses((status = 200, body = Changed<Id>)))]

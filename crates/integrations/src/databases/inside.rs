@@ -329,6 +329,14 @@ mod tests {
             "ALTER ROLE writer IN DATABASE shop SET search_path = own, public",
         );
         sql(&real, "shop", "sh-op", "ALTER DATABASE shop SET search_path = \"$user\", own, public");
+        // Any role can do this, and a restore runs as the administrator.
+        sql(
+            &real,
+            "shop",
+            "writer",
+            "BEGIN; SELECT set_config('search_path', 'a;ALTER/**/ROLE/**/writer/**/SUPERUSER', true); \
+             ALTER ROLE writer SET search_path FROM CURRENT; COMMIT",
+        );
         sql(&real, "shop", "sh-op", "ALTER DATABASE shop SET my.motto = 'it''s, \"good\"'");
         sql(&real, "shop", "sh-op", "REVOKE ALL ON DATABASE shop FROM PUBLIC");
         sql(&real, "shop", "sh-op", "GRANT CONNECT ON DATABASE shop TO writer WITH GRANT OPTION");
@@ -369,6 +377,9 @@ mod tests {
                 sql(on, "shop", user, "SHOW search_path"),
                 sql(on, "shop", "writer", "SHOW search_path"),
                 sql(on, "shop", "writer", "SHOW work_mem"),
+                // Harmless as one word, with or without quotes.
+                sql(on, "template1", "writer", "SHOW search_path").replace('"', ""),
+                sql(on, "shop", user, "SELECT rolsuper FROM pg_roles WHERE rolname = 'writer'"),
                 sql(
                     on,
                     "shop",
