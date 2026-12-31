@@ -30,6 +30,7 @@ use super::{
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join, set_login},
+    network::Reach,
     settings::Read,
     signature,
 };
@@ -106,15 +107,17 @@ pub struct NewApp {
 }
 
 /// Gets the key of an app that a person just made from a manifest. The code works once, for an hour.
-/// `url` is only for GitHub Enterprise Server.
-pub async fn finish_app(code: &str, url: Option<&str>) -> Result<NewApp> {
+/// `url` is only for GitHub Enterprise Server, and `first_team` is as in `open_with`.
+pub async fn finish_app(code: &str, url: Option<&str>, first_team: bool) -> Result<NewApp> {
     let mut settings: Settings =
         url.map(|url| ("url".to_owned(), Secret::from(url))).into_iter().collect();
     let place = Place::new(&settings)?;
     if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
         return Err(expired());
     }
-    let http = Http::new("GitHub", &Settings::from([("code".into(), Secret::from(code))]))?;
+    let mut hidden = Settings::from([("code".into(), Secret::from(code))]);
+    hidden.reach = Reach::new(first_team);
+    let http = Http::new("GitHub", &hidden)?;
     let url = join(&place.api, ["app-manifests", code, "conversions"])?;
     let app: AppAnswer = match http.json(versioned(http.post(url))).await {
         Err(Error::NotFound { .. }) => return Err(expired()),
@@ -891,7 +894,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(201).set_body_json(answer))
             .mount(&server)
             .await;
-        let app = finish_app("c0de", Some(&server.uri())).await.unwrap();
+        let app = finish_app("c0de", Some(&server.uri()), true).await.unwrap();
         assert_eq!(app.owner, "acme");
         let mut expected = settings(Some(&server.uri()));
         let install = "https://github.com/apps/podnest-acme/installations/new";
@@ -904,8 +907,11 @@ mod tests {
         assert!(!format!("{app:?}").contains("s3cret"));
         // The code comes from a browser.
         for bad in ["", "..", "a/b", "a?b"] {
-            assert!(finish_app(bad, Some(&server.uri())).await.is_err(), "{bad}");
+            assert!(finish_app(bad, Some(&server.uri()), true).await.is_err(), "{bad}");
         }
-        assert_eq!(finish_app("old", Some(&server.uri())).await.unwrap_err().code(), "invalid");
+        assert_eq!(
+            finish_app("old", Some(&server.uri()), true).await.unwrap_err().code(),
+            "invalid"
+        );
     }
 }
