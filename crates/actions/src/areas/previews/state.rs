@@ -1,0 +1,177 @@
+//! What is saved about previews besides the table `previews`. Each is a row in `settings`.
+
+use std::collections::{BTreeMap, HashSet};
+
+use podnest_core::{Error, OrInternal, Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{previews, services, settings},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    },
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{Cx, areas::deploys::deploy_group};
+
+/// The name of the job's handler in `engine`, which removes the containers, images and network of
+/// a closed preview. The payload also holds the `preview_id`.
+pub const CLEAN: &str = "previews.clean";
+
+/// With the ID of a service that gets previews.
+const ON: &str = "previews_on:";
+/// With the ID of a preview. Holds [`Details`].
+const DETAILS: &str = "preview:";
+/// With the ID of a copy that runs a fork's code. Holds the approved commit, or null. It belongs to
+/// the service, so the rule stays when the service moves.
+const FORK: &str = "preview_fork:";
+
+/// What Podnest knows about the pull request of a preview.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Details {
+    /// The service that runs the preview.
+    pub copy_id: String,
+    pub title: String,
+    pub commit: String,
+    pub author: Option<String>,
+    pub from_repo: Option<String>,
+    pub from_fork: bool,
+    /// Only for a fork: the commit a person said yes to.
+    pub approved: Option<String>,
+    /// When it was changed last, by the host's clock.
+    pub changed_at: Option<i64>,
+}
+
+impl Details {
+    pub fn needs_approval(&self) -> bool {
+        self.from_fork && self.approved.as_ref() != Some(&self.commit)
+    }
+
+    pub(super) async fn find(db: &impl ConnectionTrait, preview_id: &str) -> Result<Self> {
+        let value = read(db, &format!("{DETAILS}{preview_id}")).await?;
+        let value = value.ok_or_else(|| Error::not_found("preview"))?;
+        serde_json::from_value(value).internal()
+    }
+
+    pub(super) async fn save(&self, tx: &WriteTx, preview_id: &str) -> Result<()> {
+        write(tx, &format!("{DETAILS}{preview_id}"), Some(json!(self))).await?;
+        if self.from_fork {
+            write(tx, &format!("{FORK}{}", self.copy_id), Some(json!(self.approved))).await?;
+        }
+        Ok(())
+    }
+}
+
+/// By the ID of the preview.
+pub async fn all_details(
+    db: &impl ConnectionTrait,
+    preview_ids: impl IntoIterator<Item = &str>,
+) -> Result<BTreeMap<String, Details>> {
+    let keys = preview_ids.into_iter().map(|id| format!("{DETAILS}{id}"));
+    let rows = settings::Entity::find().filter(settings::Column::Key.is_in(keys)).all(db).await?;
+    rows.into_iter()
+        .map(|row| {
+            let id = row.key.trim_start_matches(DETAILS).to_owned();
+            Ok((id, serde_json::from_value(row.value.unwrap_or_default().0).internal()?))
+        })
+        .collect()
+}
+
+/// Whether a service gets previews.
+pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(read(db, &format!("{ON}{service_id}")).await?.is_some())
+}
+
+pub(super) async fn turn(tx: &WriteTx, service_id: &str, on: bool) -> Result<()> {
+    write(tx, &format!("{ON}{service_id}"), on.then_some(json!(true))).await
+}
+
+/// Whether a service runs code from a fork. It gets no env vars of the team or the project.
+pub(crate) async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())
+}
+
+/// Refuses a commit of a fork that no person approved. Every deploy asks this, whoever starts it.
+pub(crate) async fn check_commit(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+    commit: Option<&str>,
+) -> Result<()> {
+    let Some(approved) = read(db, &format!("{FORK}{service_id}")).await? else { return Ok(()) };
+    if commit.is_some() && approved.as_str() == commit {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This code comes from another repository. A person has to look at the commit and approve \
+         it first.",
+    ))
+}
+
+/// Lets `engine` remove what a closed preview left on the server.
+pub async fn clean_later(cx: &Cx, tx: &WriteTx, preview_id: &str, copy_id: &str) -> Result<()> {
+    let copy = services::Entity::find_by_id(copy_id).one(&**tx).await?;
+    let Some(copy) = copy else { return Ok(()) };
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": CLEAN, "preview_id": preview_id }),
+        server_id: copy.server_id,
+        // In line with the builds: when the pull request opens again, its deploy comes after this,
+        // or replaces it.
+        group_key: Some(deploy_group(copy_id)),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await.map(drop)
+}
+
+/// Removes the rows here that belong to nothing any more. Only `engine` calls it.
+pub async fn forget_lost(cx: &Cx) -> Result<()> {
+    let tx = cx.db.begin_write().await?;
+    let services: HashSet<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .into_tuple()
+        .all(&*tx)
+        .await?
+        .into_iter()
+        .collect();
+    let previews: HashSet<String> = previews::Entity::find()
+        .select_only()
+        .column(previews::Column::Id)
+        .into_tuple()
+        .all(&*tx)
+        .await?
+        .into_iter()
+        .collect();
+    for (start, there) in [(ON, &services), (FORK, &services), (DETAILS, &previews)] {
+        let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(start));
+        for row in rows.all(&*tx).await? {
+            if row.key.strip_prefix(start).is_some_and(|id| !there.contains(id)) {
+                settings::Entity::delete_by_id(row.id).exec(&*tx).await?;
+            }
+        }
+    }
+    tx.commit().await
+}
+
+async fn read(db: &impl ConnectionTrait, key: &str) -> Result<Option<Value>> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?;
+    Ok(row.map(|row| row.value.unwrap_or_default().0))
+}
+
+async fn write(tx: &WriteTx, key: &str, value: Option<Value>) -> Result<()> {
+    settings::Entity::delete_many().filter(settings::Column::Key.eq(key)).exec(&**tx).await?;
+    if let Some(value) = value {
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(key.to_owned()),
+            value: Set(Some(Json(value))),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}

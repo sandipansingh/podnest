@@ -42,7 +42,12 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
     config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
     let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
-    let wanted = branch.map_or_else(|| "HEAD".to_owned(), |branch| format!("refs/heads/{branch}"));
+    let wanted = match branch {
+        None => "HEAD".to_owned(),
+        // The commits of a pull request from a fork are not on a branch. See `areas::previews`.
+        Some(whole) if whole.starts_with("refs/") => whole.to_owned(),
+        Some(branch) => format!("refs/heads/{branch}"),
+    };
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
     let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
         .await

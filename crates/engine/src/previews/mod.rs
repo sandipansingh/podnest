@@ -1,0 +1,125 @@
+//! Removes what closed previews of pull requests left on a server. Making and updating them needs
+//! nothing here: a preview is a service, deployed like every other one.
+
+use podnest_actions::{
+    Actor,
+    areas::{
+        previews::{CLEAN, ClosePreview, Details, all_details, clean_later, forget_lost, is_on},
+        services::Found,
+    },
+    run,
+};
+use podnest_core::{Error, Result};
+use podnest_db::{
+    entities::{deploys, environments, jobs, previews},
+    kinds::JobState,
+    queue::{Job, JobKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+};
+
+use crate::{
+    Engine,
+    deploy::SERVICE,
+    work::{Every, Handler},
+};
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Update,
+        name: CLEAN,
+        run: |engine, job, _| Box::pin(async move { clean(&engine, &job).await }),
+    }
+}
+
+inventory::submit! {
+    Every {
+        name: "previews",
+        seconds: 5 * 60,
+        run: |engine| Box::pin(async move { look(&engine).await }),
+    }
+}
+
+async fn clean(engine: &Engine, job: &Job) -> Result<()> {
+    let id = job.payload["preview_id"].as_str().ok_or_else(|| Error::not_found("preview"))?;
+    let db = engine.cx.db.read();
+    let Some(row) = previews::Entity::find_by_id(id).one(db).await? else { return Ok(()) };
+    let Some(details) = all_details(db, [id]).await?.remove(id) else { return Ok(()) };
+    // The pull request may be open again, or a person took the copy out of the bin.
+    if row.closed_at.is_none() || !in_bin(engine, &row).await? {
+        return Ok(());
+    }
+    engine.apply_routes(&job.server_id).await?;
+    let host = engine.host(&job.server_id)?;
+    for container in host.list().await? {
+        if container.labels.get(SERVICE) == Some(&details.copy_id) {
+            host.remove(&container.id).await?;
+        }
+    }
+    for row in with_image(engine, &details).await? {
+        host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
+        let mut row = row.into_active_model();
+        row.image = Set(None);
+        let tx = engine.cx.db.begin_write().await?;
+        row.update(&*tx).await?;
+        tx.commit().await?;
+    }
+    // Its range of addresses is free for another environment only when the network is gone.
+    if engine.caddy(&job.server_id)?.leave(&row.environment_id).await? {
+        let tx = engine.cx.db.begin_write().await?;
+        let id = Set(row.environment_id);
+        environments::ActiveModel { id, network_subnet: Set(None), ..Default::default() }
+            .update(&*tx)
+            .await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn in_bin(engine: &Engine, row: &previews::Model) -> Result<bool> {
+    let environment = environments::Entity::find_by_id(&row.environment_id);
+    let environment = environment.one(engine.cx.db.read()).await?;
+    Ok(environment.is_none_or(|environment| environment.deleted_at.is_some()))
+}
+
+async fn with_image(engine: &Engine, details: &Details) -> Result<Vec<deploys::Model>> {
+    let rows = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&details.copy_id))
+        .filter(deploys::Column::Image.is_not_null());
+    Ok(rows.all(engine.cx.db.read()).await?)
+}
+
+/// Closes the previews of apps that are gone, and cleans up again where it did not work.
+async fn look(engine: &Engine) -> Result<()> {
+    let db = engine.cx.db.read();
+    let rows = previews::Entity::find().all(db).await?;
+    let mut details = all_details(db, rows.iter().map(|row| &*row.id)).await?;
+    for row in rows {
+        let Some(details) = details.remove(&row.id) else { continue };
+        if row.closed_at.is_none() {
+            let there = Found::find_active(db, &row.service_id).await.is_ok();
+            if !there || !is_on(db, &row.service_id).await? {
+                let close = ClosePreview { id: row.id, changed_at: None };
+                run(&engine.cx, &Actor::system("previews"), close).await?;
+            }
+            continue;
+        }
+        if !in_bin(engine, &row).await? {
+            continue;
+        }
+        let environment = environments::Entity::find_by_id(&row.environment_id).one(db).await?;
+        let network = environment.is_some_and(|row| row.network_subnet.is_some());
+        if network || !with_image(engine, &details).await?.is_empty() {
+            let waits = jobs::Entity::find()
+                .filter(jobs::Column::Kind.eq(JobKind::Update))
+                .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+            let tx = engine.cx.db.begin_write().await?;
+            if waits.all(&*tx).await?.iter().all(|job| job.payload.0["preview_id"] != *row.id) {
+                clean_later(&engine.cx, &tx, &row.id, &details.copy_id).await?;
+                tx.commit().await?;
+            }
+        }
+    }
+    forget_lost(&engine.cx).await
+}
