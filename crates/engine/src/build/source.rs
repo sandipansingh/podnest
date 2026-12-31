@@ -175,6 +175,23 @@ pub async fn differ(
         .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
 }
 
+/// The whole message of a commit.
+pub async fn message(url: &Secret, commit: &str, reach: Reach) -> Result<String> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git).await?;
+        // Without the files, where the Git server can do that.
+        let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        Ok::<_, Error>(git.run(&["log", "-1", "--format=%B", "FETCH_HEAD"]).await?)
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps)
+        .await
+        .map_err(|_| Error::invalid("source", "Reading a commit took over 15 minutes."))?
+}
+
 /// An empty repository without files, which only knows where the other one is.
 async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
     git.run(&["init", "-q", "--bare"]).await?;

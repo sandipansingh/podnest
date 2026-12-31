@@ -9,7 +9,13 @@ use std::{fs, sync::atomic::Ordering, time::Duration};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use git_host::{HOOK_SECRET, Shop, TOKEN, message};
-use podnest_actions::areas::deploys::Rollback;
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::Rollback,
+        git::{PushJob, enqueue},
+    },
+};
 use podnest_db::{
     entities::{audit_events, deploys, jobs},
     kinds::{DeployState, DeployTrigger},
@@ -479,4 +485,45 @@ fn a_host_that_refuses_the_state_does_not_hold_up_a_deploy() {
         shop.wait().await;
         assert_eq!(shop.host.statuses.lock().unwrap().last().unwrap().1["state"], "success");
     });
+}
+
+async fn a_commit_can_say_that_it_is_not_deployed(provider: &'static str) {
+    let world = World::new().await;
+    let shop = Shop::new(&world, provider).await;
+    let says = |page: &str, message: &str| {
+        shop.app.push_text(page);
+        git(&shop.app.folder, &["commit", "-q", "--amend", "-m", message]);
+        git(&shop.app.folder, &["rev-parse", "HEAD"])
+    };
+    // The first one always deploys.
+    shop.pushed(&says("one", "Begin [skip ci]")).await;
+    shop.shows("/", "one").await;
+    shop.pushed(&says("two", "Fix a word [skip ci]")).await;
+    shop.pushed(&says("three", "Fix a word\n\nNot now: [Skip Deploy]")).await;
+    // The search for missed pushes does not bring it back.
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let missed = PushJob { service_id: shop.app.id.clone(), ..Default::default() };
+    enqueue(&tx, LOCAL_SERVER, &missed, world.cx.clock.now_ms()).await.unwrap();
+    tx.commit().await.unwrap();
+    world.finish().await;
+    assert_eq!(shop.deploys().await.len(), 1);
+    // A person decides for themselves.
+    shop.app.deploy().await;
+    shop.shows("/", "three").await;
+    assert_eq!(shop.deploys().await.len(), 2);
+    // Only the newest commit counts.
+    says("four", "Not yet [skip ci]");
+    shop.pushed(&says("five", "Now skip deploy is over")).await;
+    shop.shows("/", "five").await;
+    assert_eq!(shop.deploys().await.len(), 3);
+}
+
+#[test]
+fn a_commit_at_github_can_say_that_it_is_not_deployed() {
+    run(a_commit_can_say_that_it_is_not_deployed("github"));
+}
+
+#[test]
+fn a_commit_at_bitbucket_can_say_that_it_is_not_deployed() {
+    run(a_commit_can_say_that_it_is_not_deployed("bitbucket"));
 }

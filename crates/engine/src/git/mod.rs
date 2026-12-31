@@ -27,7 +27,7 @@ use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, differ, newest},
+    build::{Commit, differ, message, newest},
     deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
@@ -110,7 +110,7 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
                 _ => false,
             }
         };
-        let is_new = is_new && changes_it(engine, &found, &source, &url, &newest, reach).await?;
+        let is_new = is_new && should_deploy(engine, &found, &source, &url, &newest, reach).await?;
         Ok((newest, is_new, known))
     };
     match look.await {
@@ -132,9 +132,13 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     }
 }
 
-/// Whether something changed since the live version in the places that the service watches. A tag is
-/// a choice of its own, so there it does not matter.
-async fn changes_it(
+/// What a commit's message holds, in any case, if a push of it is not to be deployed.
+const SKIP: [&str; 3] = ["[skip ci]", "[ci skip]", "[skip deploy]"];
+
+/// Whether the newest commit is to be deployed: it does not say otherwise, and something changed
+/// since the live version in the places that the service watches. A tag is a choice of its own, and
+/// the first version always deploys, so there neither matters.
+async fn should_deploy(
     engine: &Engine,
     found: &Found,
     source: &SourceSpec,
@@ -143,10 +147,16 @@ async fn changes_it(
     reach: Reach,
 ) -> Result<bool> {
     let live = found.service.live_deploy_id.as_ref();
-    let (Some(live), None, false) = (live, &source.tag_pattern, source.watch_paths.is_empty())
-    else {
+    let (Some(live), None) = (live, &source.tag_pattern) else { return Ok(true) };
+    // Read from the host, because what came with the push may be old or only the first line. If it
+    // cannot be read, it is better to deploy.
+    let text = message(url, &newest.id, reach).await.unwrap_or_default().to_lowercase();
+    if SKIP.iter().any(|mark| text.contains(mark)) {
+        return Ok(false);
+    }
+    if source.watch_paths.is_empty() {
         return Ok(true);
-    };
+    }
     let live = deploys::Entity::find_by_id(live).one(engine.cx.db.read()).await?;
     let Some(old) = live.and_then(|live| live.commit_sha) else { return Ok(true) };
     // The old commit may be gone, such as after a forced push. Then it is better to deploy.
