@@ -5,6 +5,8 @@ import logo from '../../design/logo/logo-white.svg'
 import { api } from '../api/client'
 import { areas } from '../areas'
 import { Button, Load, Problem } from '.'
+import { UndoNotice } from './changes'
+import { closeUndo } from './undo'
 
 /** The navigation around every screen, for people who are signed in. */
 export function Frame({ children }: { children: ReactNode }) {
@@ -22,6 +24,7 @@ export function Frame({ children }: { children: ReactNode }) {
       <main className="mx-auto w-full max-w-5xl p-6">
         <Load query={me}>{() => children}</Load>
       </main>
+      {me.data && <UndoNotice />}
     </div>
   )
 }
@@ -53,6 +56,7 @@ function Account({ name }: { name: string }) {
       await navigate({ to: '/sign-in' })
       // Nothing of this person may stay for the next one.
       queries.clear()
+      closeUndo()
     },
   })
   return (

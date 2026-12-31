@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "9.19.0",
-  "checked_at": "2026-12-30T22:26:01.029Z",
-  "seconds": 0,
-  "reason": "not tested: needs a test value for PGADMIN_DEFAULT_EMAIL, PGADMIN_DEFAULT_PASSWORD"
+  "checked_at": "2026-12-30T23:02:48.512Z",
+  "seconds": 53
 }

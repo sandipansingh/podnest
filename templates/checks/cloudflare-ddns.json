@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.15.1",
+  "checked_at": "2026-12-30T23:20:02.847Z",
+  "seconds": 0,
+  "reason": "not tested: it needs host_network"
+}

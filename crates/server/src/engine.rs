@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use podnest_actions::{Cx, Registry};
-use podnest_core::{Config, Result, SecretBox, SystemClock};
+use podnest_core::{Config, Result};
 use podnest_db::Db;
 use podnest_engine::{
     Engine,
@@ -33,17 +32,12 @@ pub async fn run(config: &Config, stop: CancellationToken) -> Result<()> {
 }
 
 async fn ready(db: &Db, config: Config, host: Arc<LocalHost>) -> Result<(Work, saml::Helper)> {
-    let cx = Cx {
-        db: db.clone(),
-        secrets: Arc::new(SecretBox::load_or_create(&config.key_file())?),
-        clock: Arc::new(SystemClock),
-        registry: Arc::new(Registry::collect()),
-    };
+    let cx = crate::cx(&config, db.clone())?;
     let builder = Builder::new(BUILDKIT, IDLE)?;
     if let Err(error) = builder.stop_leftovers().await {
         tracing::warn!("a build that a crash left behind may still run: {error}");
     }
-    let saml = saml::Helper::new(saml::NAME, &saml::image(), &config)?;
+    let saml = saml::Helper::new(saml::NAME, &saml::image(), &config);
     let caddy = Caddy::new(config.caddy_socket.clone());
     let engine = Engine::new(cx, config, host, caddy, Arc::new(builder));
     Ok((Work::new(Arc::new(engine)), saml))

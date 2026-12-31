@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "0.4.5051",
+  "checked_at": "2026-12-30T23:07:17.381Z",
+  "seconds": 307,
+  "reason": "not tested: it downloads packages at start, and this machine's network breaks that (pds keeps restarting)",
+  "log": "pds-1  |     required by: world[gnupg]\npds-1  |   jq (no such package):\npds-1  |     required by: world[jq]\npds-1  |   openssl (no such package):\npds-1  |     required by: world[openssl]\npds-1  |   util-linux-misc (no such package):\npds-1  |     required by: world[util-linux-misc]\npds-1  | Installing required packages and pdsadmin...\npds-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/APKINDEX.tar.gz: TLS: server certificate not trusted\npds-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.23/community/x86_64/APKINDEX.tar.gz: TLS: server certificate not trusted\npds-1  | ERROR: unable to select packages:\npds-1  |   bash (no such package):\npds-1  |     required by: world[bash]\npds-1  |   coreutils (no such package):\npds-1  |     required by: world[coreutils]\npds-1  |   curl (no such package):\npds-1  |     required by: world[curl]\npds-1  |   gnupg (no such package):\npds-1  |     required by: world[gnupg]\npds-1  |   jq (no such package):\npds-1  |     required by: world[jq]\npds-1  |   openssl (no such package):\npds-1  |     required by: world[openssl]\npds-1  |   util-linux-misc (no such package):\npds-1  |     required by: world[util-linux-misc]\n"
+}

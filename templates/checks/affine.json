@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.27.4",
+  "checked_at": "2026-12-30T22:32:11.612Z",
+  "seconds": 1,
+  "reason": "not tested: image downloads from ghcr.io are blocked on the test machine"
+}
