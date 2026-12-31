@@ -21,6 +21,7 @@ const app: Service = {
   },
   settings: {
     build: { method: 'auto' },
+    build_on: 'server',
     patch: null,
     start_command: null,
     before_live_command: null,
@@ -61,6 +62,10 @@ test('only what changed is sent', () => {
     settings: { before_live_command: 'npm run migrate' },
   })
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
+})
+
+test('GitHub can build it', () => {
+  expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })
 
 test('a patch keeps its spaces and lines, because they have a meaning', () => {

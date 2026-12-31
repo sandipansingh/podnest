@@ -156,6 +156,10 @@
               "method": "auto"
             }
           },
+          "build_on": {
+            "$ref": "#/components/schemas/BuildPlace",
+            "default": "server"
+          },
           "cpu_milli": {
             "default": null,
             "description": "1000 is one processor core. Empty means no limit.",
@@ -633,6 +637,17 @@
         ],
         "type": "object"
       },
+      "BestBuildPlace": {
+        "properties": {
+          "build_on": {
+            "$ref": "#/components/schemas/BuildPlace"
+          }
+        },
+        "required": [
+          "build_on"
+        ],
+        "type": "object"
+      },
       "BinItem": {
         "properties": {
           "deleted_at": {
@@ -782,6 +797,14 @@
             "type": "object"
           }
         ]
+      },
+      "BuildPlace": {
+        "description": "Whose machines do the work of a build.",
+        "enum": [
+          "server",
+          "github"
+        ],
+        "type": "string"
       },
       "Challenge": {
         "properties": {
@@ -3628,6 +3651,27 @@
         "required": [
           "action",
           "manifest"
+        ],
+        "type": "object"
+      },
+      "GithubWorkflow": {
+        "properties": {
+          "add_url": {
+            "description": "Opens the file on GitHub, filled in and ready to save. It must be on the main branch and on\nthe branch that is deployed",
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the file belongs in the repository",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content",
+          "add_url"
         ],
         "type": "object"
       },
@@ -15511,6 +15555,23 @@
         "summary": "Go back to an app after signing in"
       }
     },
+    "/git/build-place": {
+      "get": {
+        "operationId": "best_build_place",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BestBuildPlace"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Where a new app from GitHub is best built. It is GitHub if this server has less than 4 GB of\nmemory"
+      }
+    },
     "/git/github/finish": {
       "post": {
         "operationId": "finish_github",
@@ -15633,7 +15694,7 @@
     },
     "/hooks/build/{deploy}": {
       "post": {
-        "operationId": "post_hooks_build_deploy",
+        "operationId": "github_build",
         "parameters": [
           {
             "in": "path",
@@ -15642,14 +15703,47 @@
             "schema": {
               "type": "string"
             }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
           },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Received"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workflow on GitHub sends the finished image, a gzipped tar in the format of `docker save`"
+      }
+    },
+    "/hooks/build/{deploy}/failed": {
+      "post": {
+        "operationId": "github_build_failed",
+        "parameters": [
           {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
+            "in": "path",
+            "name": "deploy",
+            "required": true,
             "schema": {
-              "type": "boolean"
+              "type": "string"
             }
           }
         ],
@@ -15658,74 +15752,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "An image built on GitHub",
-        "x-podnest-planned": true
+        "summary": "The workflow on GitHub could not build the image"
+      }
+    },
+    "/hooks/build/{deploy}/start": {
+      "post": {
+        "operationId": "github_build_started",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deploy",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/x-shellscript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workflow on GitHub asks what to do. The answer is a script with the env vars of the build"
       }
     },
     "/hooks/deploy/{token}": {
@@ -24668,6 +24728,33 @@
           }
         },
         "summary": "The content of a file"
+      }
+    },
+    "/services/{id}/github-workflow": {
+      "get": {
+        "operationId": "github_workflow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubWorkflow"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The file that lets GitHub build this app. It is the same for every app of a repository"
       }
     },
     "/services/{id}/log-targets": {

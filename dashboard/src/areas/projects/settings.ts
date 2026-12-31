@@ -36,6 +36,7 @@ export function settingsOf(form: Form) {
   const cores = number(form.cpu_milli)
   return {
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    build_on: form.build_on === 'github' ? 'github' : 'server',
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,

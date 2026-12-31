@@ -7,6 +7,7 @@ import type { Connection, Environment, Project, SourceSpec } from '../../api/sch
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
+import { BuildPlace } from './BuildPlace'
 import { type Created, createApp, type Plan } from './create'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
@@ -243,6 +244,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               </option>
             ))}
           </datalist>
+          {connection?.provider === 'github' && <BuildPlace error={create.error} />}
         </>
       )}
 

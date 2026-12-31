@@ -6,6 +6,7 @@ import { Select, TextArea } from '../../ui/fields'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'build_on',
   'patch',
   'start_command',
   'before_live_command',
