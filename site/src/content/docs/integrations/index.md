@@ -14,10 +14,12 @@ not with real accounts.
 |---|---|
 | Messages when something goes wrong | [Notifications](/docs/integrations/notifications/) |
 | Copying app logs elsewhere | [Log targets](/docs/integrations/log-targets/) |
+| Questions about your server | [AI assistant](/docs/tools/assistant/) |
 | Numbers for your own dashboards | [Prometheus metrics](/docs/integrations/metrics/) |
 | Code | [Git hosts](/docs/git/) |
 | Backups | [Backup stores](/docs/databases/backup-stores/) |
 | Addresses and certificates | [Domains](/docs/domains/own-domain/) |
 
-Secret stores, such as Vault or Doppler, can be saved as a connection, but apps cannot read their
-secrets yet.
+Secret stores can be saved as a connection: Vault or OpenBao, Doppler, Infisical, Phase, AWS
+Secrets Manager and Parameter Store, Azure Key Vault and Scaleway. **Apps cannot read their secrets
+yet**, so there is no use for one today.
