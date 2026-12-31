@@ -169,9 +169,11 @@ pub async fn take_with_builder(
     let request = BuildRequest {
         source: folder.path().to_owned(),
         root_dir: String::new(),
-        method: Method::Dockerfile { path: "Dockerfile".into() },
+        method: Method::Dockerfile { path: "Dockerfile".into(), stage: None },
         args: BTreeMap::new(),
         env: BTreeMap::new(),
+        facts: BTreeMap::new(),
+        no_cache: false,
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
         bases: vec![],
         image: name.to_owned(),

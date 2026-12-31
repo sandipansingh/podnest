@@ -34,7 +34,7 @@ pub(crate) use local::{
     MOST_PROCESSES, RIGHTS_NO_APP_HAS, labels, runtime, to_health, to_mount, to_part, to_ulimits,
 };
 pub use on_server::{Task, kept_out};
-pub(crate) use one_image::only;
+pub(crate) use one_image::{each, only};
 pub use space::{SpaceOf, SpaceUsed};
 pub(crate) use usage::of_server;
 

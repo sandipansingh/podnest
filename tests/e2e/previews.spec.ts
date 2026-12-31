@@ -113,6 +113,11 @@ test('previews are switched on, shown, removed and switched off', async ({ page,
   ).toBeVisible()
   await switchOn(page)
   await expect(page.getByText('There are no open previews.')).toBeVisible()
+  const comments = page.getByRole('checkbox', { name: 'Write the address as a comment' })
+  await expect(comments).toBeChecked()
+  await comments.click()
+  await expect(page.getByText('Comments about previews of Web were switched off.')).toBeVisible()
+  await expect(comments).not.toBeChecked()
 
   await pull(page, podnest, git, { number: 7, commit: ONE })
   await pull(page, podnest, git, {

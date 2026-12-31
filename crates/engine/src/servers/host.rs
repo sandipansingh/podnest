@@ -24,6 +24,7 @@ use super::{
     set_up::{Places, set_up},
 };
 use crate::{
+    build_servers::Builds,
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
@@ -54,6 +55,7 @@ pub struct SshHost {
     config: Config,
     /// Only while an app there has a login gate.
     gate: Mutex<Option<Gate>>,
+    pub(crate) builds: Builds,
     _doors: [Door; 3],
 }
 
@@ -86,6 +88,7 @@ impl SshHost {
             places,
             config,
             gate: Mutex::default(),
+            builds: Builds::default(),
             _doors: [calls, streams, routes],
         })
     }

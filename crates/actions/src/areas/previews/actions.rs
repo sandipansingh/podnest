@@ -38,6 +38,7 @@ use crate::{
 pub struct PreviewsState {
     pub on: bool,
     pub branches: Branches,
+    pub comments: bool,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -48,20 +49,24 @@ pub struct SetPreviews {
     /// For each pull request.
     pub on: Option<bool>,
     pub branches: Option<Branches>,
+    /// Whether a comment on each pull request says where its preview is.
+    #[serde(default)]
+    pub comments: Option<bool>,
 }
 
 impl SetPreviews {
     pub fn of_pulls(service_id: impl Into<String>, on: bool) -> Self {
-        Self { service_id: service_id.into(), on: Some(on), branches: None }
+        Self { service_id: service_id.into(), on: Some(on), branches: None, comments: None }
     }
 
     pub fn of_branches(service_id: impl Into<String>, branches: Branches) -> Self {
-        Self { service_id: service_id.into(), on: None, branches: Some(branches) }
+        Self { service_id: service_id.into(), on: None, branches: Some(branches), comments: None }
     }
 
     fn after(&self, before: &Wanted) -> Result<Wanted> {
         let mut after = before.clone();
         after.pulls = self.on.unwrap_or(before.pulls);
+        after.comments = self.comments.unwrap_or(before.comments);
         if let Some(new) = &self.branches {
             after.branches = new.clone();
             for name in &mut after.branches.names {
@@ -142,9 +147,11 @@ impl Action for SetPreviews {
             service_id: self.service_id.clone(),
             on: Some(before.pulls),
             branches: Some(before.branches),
+            comments: Some(before.comments),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
-        Ok((PreviewsState { on: after.pulls, branches: after.branches }, undo))
+        let Wanted { pulls: on, branches, comments } = after;
+        Ok((PreviewsState { on, branches, comments }, undo))
     }
 }
 
@@ -787,7 +794,7 @@ pub(super) async fn copy_vars(
     all.extend(own);
     // Nobody can see here where such a value leads, and it is read again at each deploy.
     all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
-    let swap = Swap::find(cx, tx, &details.copy_id).await?;
+    let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
     // The original's databases stay in its environment, where a preview cannot reach them. Only the
     // one that the preview has a copy of has another place to lead to.
     all.retain_mut(|var| {

@@ -76,7 +76,8 @@ impl Backups<'_> {
             url: None,
             at_ms: now,
         };
-        notifications::send(&tx, &*cx.clock, thing.team_id(), &notice).await?;
+        let about = row.service_id.as_deref();
+        notifications::send_about(&tx, &*cx.clock, thing.team_id(), about, &notice).await?;
         tx.commit().await
     }
 }

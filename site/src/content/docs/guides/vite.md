@@ -11,8 +11,9 @@ built with no settings changed.
 | Prepare | `npm ci && npm run build` |
 | Start | `npm run preview` |
 
-To serve only the built files, choose **Finished files, without a build** for a folder that already
-holds them.
+To serve only the built files, without a running program, set **Output folder** to `dist` in the
+app's settings. Pages such as `/about` then work too. If your repository already holds the built
+files, choose **Finished files, without a build** and switch on **Single-page app**.
 
 ## Deploy it
 

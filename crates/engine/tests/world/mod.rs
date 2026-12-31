@@ -25,6 +25,7 @@ use podnest_actions::{
     areas::{
         deploys::{CreateDeploy, UploadDeploy, upload_file},
         env_vars::{ChangeEnvVar, CreateEnvVar},
+        notifications::only,
         projects::CreateProject,
         services::{ChangeService, CreateService, SourceSpec},
     },
@@ -402,6 +403,16 @@ impl World {
         .exec_without_returning(&*tx)
         .await
         .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// From now on, every place for messages hears only about this app.
+    pub async fn hears_only_about(&self, service_id: &str) {
+        let rows = notification_targets::Entity::find().all(self.cx.db.read()).await.unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        for row in rows {
+            only::save(&tx, &row.id, &[service_id.to_owned()]).await.unwrap();
+        }
         tx.commit().await.unwrap();
     }
 
