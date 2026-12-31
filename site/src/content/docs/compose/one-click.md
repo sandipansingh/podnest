@@ -1,0 +1,42 @@
+---
+title: One-click services
+description: Install a ready-made service, update it, and go back if an update fails.
+---
+
+Podnest comes with a list of ready-made services, such as monitoring tools and content systems. The
+list is built into Podnest, and shows only services that passed a start test for the version it
+offers. A passing start test means the containers start and a page answers. It does not mean every
+feature was tried.
+
+The templates are adapted from the open collections of Dokploy (MIT) and Coolify (Apache 2.0).
+
+## Install one
+
+1. In your project choose **One-click service**, then pick one.
+2. Read **Good to know first**. Some services open ports on the server.
+3. Give it a **name**, pick the project and environment, and fill in what it asks for.
+4. Choose **Install**.
+
+Podnest makes the passwords and shows them once. Save them then.
+
+## Update
+
+The page of an installed service shows its version and the newest tested one. An update:
+
+1. Downloads the new images.
+2. Stops the service and copies its volumes.
+3. Starts the new version and watches it for a short time.
+
+If the new version does not work, Podnest puts the copies back and starts the version before. Env
+vars you changed yourself are kept. The server needs enough free disk space for the copies.
+
+There is no going back to an older version by hand, because an old version may not understand data
+that a newer one changed.
+
+## Change it
+
+Change environment variables on the **Env vars** tab. They are used after the next start. Stop,
+start, restart and rename work from the service's page. A deleted service can be brought back for
+7 days.
+
+The volumes of a one-click service are **not in any backup yet**.

@@ -1,0 +1,9 @@
+---
+// Lucide icons (ISC license), put into the page while it is built.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const { name, size = 16, class: className } = Astro.props;
+const svg = readFileSync(join(process.cwd(), `node_modules/lucide-static/icons/${name}.svg`), 'utf8');
+const inner = svg.slice(svg.indexOf('>', svg.indexOf('<svg')) + 1, svg.lastIndexOf('</svg>'));
+---
+<svg class:list={['icon', className]} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={inner} />
