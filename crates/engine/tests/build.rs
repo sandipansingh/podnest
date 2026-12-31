@@ -465,16 +465,17 @@ fn builds_with_a_local_railpack() {
     run(async {
         let program = std::env::var("PODNEST_TEST_RAILPACK").unwrap();
         let mut bench = Bench::new(IDLE);
+        // First, because the container is made for one image of Railpack.
+        let image = "localhost:5000/railpack:test";
+        bench.builder.railpack_image = image.into();
         bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
 
         let _registry = Registry::beside(&bench);
-        let image = "localhost:5000/railpack:test";
         let dir = with_dockerfile(
             "FROM node:22-slim\nCOPY railpack /railpack\nENTRYPOINT [\"/railpack\", \"frontend\"]\n",
         );
         fs::copy(program, dir.path().join("railpack")).unwrap();
         push(&bench, dir.path(), image);
-        bench.builder.railpack_image = image.into();
 
         let mut request = bench.request(&app("own-steps"), Method::Auto);
         request.env = values();
