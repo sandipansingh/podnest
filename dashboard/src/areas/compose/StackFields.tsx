@@ -146,7 +146,7 @@ export function StackFields({ settings, error }: FieldsProps) {
           rows={2}
           defaultValue={folders.join('\n')}
           placeholder="/mnt/films:ro"
-          hint="One on each line, with :ro at its end to only read it. Everyone who can change or deploy this project can use them."
+          hint="One on each line, with :ro at its end to only read it. Everyone who can deploy this project, push to its repository or change its env vars can use them."
           error={error}
         />
       )}
