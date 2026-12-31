@@ -1,6 +1,14 @@
 import { expect, test } from 'vitest'
 import type { Alert } from '../../api/schema'
-import { choiceOf, describeAlert, describeEvents, duration, eventsOf, eventsToTick } from './alert'
+import {
+  WORKED,
+  choiceOf,
+  describeAlert,
+  describeEvents,
+  duration,
+  eventsOf,
+  eventsToTick,
+} from './alert'
 
 const alert: Alert = {
   id: 'alt_1',
@@ -17,6 +25,11 @@ test('the events are shown as a choice and sent back the same', () => {
   expect(eventsOf('all', ['site.*'])).toEqual(['*'])
   expect(eventsOf('none', ['site.*'])).toEqual([])
   expect(eventsOf('some', ['site.*'])).toEqual(['site.*'])
+
+  // Not even "everything" holds this one, so it is a choice of its own.
+  expect(choiceOf(['*', WORKED])).toBe('all')
+  expect(choiceOf([WORKED])).toBe('some')
+  expect(eventsToTick([WORKED]).some(({ event }) => event === WORKED)).toBe(false)
 })
 
 test('an event that a script has set can still be ticked', () => {
@@ -39,6 +52,8 @@ test('an event that a script has set can still be ticked', () => {
 test('what a place gets is one line', () => {
   expect(describeEvents(['*'])).toBe('Gets everything')
   expect(describeEvents([])).toBe('Paused, gets nothing')
+  expect(describeEvents(['*', WORKED])).toBe('Gets everything, also when a deploy worked')
+  expect(describeEvents(['site.*', WORKED])).toBe('Gets: A site is down, or back; A deploy worked')
   expect(describeEvents(['site.*', 'deploy.failed'])).toBe(
     'Gets: A site is down, or back; deploy.failed',
   )

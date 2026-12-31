@@ -149,6 +149,18 @@ test('the question warns about a backup that is not known to work', () => {
   )
 })
 
+test('the question before a file replaces a database does not speak of a time', () => {
+  const sent = { ...backup, reason: 'upload' as const, verified_at: at }
+  expect(restoreWarning(sent, service, at, true, place).lines).toEqual([
+    'All data in shop-db is replaced with the data in the file that was sent on 31 December 2026 at 03:00 UTC.',
+    'Nothing of what is in shop-db now stays in it.',
+    'The data of now is saved first, as a backup that is kept for 7 days.',
+  ])
+  expect(restoreWarning(sent, service, at, false, place).lines).toContain(
+    'Everything that is in shop-db now is lost for good.',
+  )
+})
+
 test('an app loses its files, not a database, and is offline meanwhile', () => {
   const app = { ...service, name: 'blog', kind: 'app' } as Service
   const warning = restoreWarning(backup, app, at, true, place)

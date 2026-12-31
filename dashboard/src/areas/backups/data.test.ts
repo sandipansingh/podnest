@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
   backupName,
+  mayDownload,
+  mayLoad,
   mayMove,
   mayPlan,
   only,
@@ -66,6 +68,15 @@ test('taking an app offline and moving data need more than the right to backups'
   expect(mayMove(having('backups.restore', 'databases.update'), db)).toBe(true)
   expect(mayMove(having('backups.restore', 'databases.update'), app)).toBe(false)
   expect(mayMove(having('backups.restore', 'databases.update'), { team_id: 'a' })).toBe(false)
+  expect(mayDownload(having('backups.restore'), db)).toBe(false)
+  expect(mayDownload(having('backups.restore', 'databases.update'), db)).toBe(true)
+  expect(mayDownload(having('backups.restore', 'databases.update'), app)).toBe(false)
+  expect(mayDownload(having('backups.restore', 'volumes.update'), app)).toBe(true)
+  expect(mayDownload(having('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
+  expect(mayLoad(having('backups.create'), db)).toBe(false)
+  expect(mayLoad(having('backups.create', 'databases.update'), db)).toBe(true)
+  expect(mayLoad(() => true, app)).toBe(false)
+  expect(mayLoad(() => true, { ...db, engine: 'sqlite' })).toBe(false)
 })
 
 test('a database inside a project is named, and needs no right to stop the project', () => {
@@ -89,4 +100,5 @@ test('a database inside a project is named, and needs no right to stop the proje
   // Only a project has databases inside.
   expect(targetsOf(sources, db, 'a', 'db').map(({ id }) => id)).toEqual(['copy'])
   expect(targetsOf(sources, undefined, 'a', 'db').map(({ id }) => id)).toEqual(['s', 'copy'])
+  expect(mayLoad(() => true, db)).toBe(false)
 })

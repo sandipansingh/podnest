@@ -1,7 +1,14 @@
-import { CornerUpRight, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
+import {
+  CornerUpRight,
+  Download as DownloadIcon,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
-import { api } from '../../api/client'
+import { api, client } from '../../api/client'
 import type { Backup, BackupStore } from '../../api/schema'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
@@ -12,12 +19,14 @@ import { time, When } from '../teams/parts'
 import {
   backupName,
   type Source,
+  mayDownload,
   mayMove,
   only,
   targetsOf,
   type useBackups,
   useRefresh,
 } from './data'
+import { downloadUrl, saveFile } from './file'
 import { More, MoreItem, SourceOptions, SourceTile } from './parts'
 import {
   canBeChecked,
@@ -92,7 +101,7 @@ function Copy(props: {
   ofOne: boolean | undefined
 }) {
   const { backup, sources, store, ofOne } = props
-  const [asks, setAsks] = useState<'restore' | 'elsewhere' | 'delete'>()
+  const [asks, setAsks] = useState<'restore' | 'elsewhere' | 'download' | 'delete'>()
   const can = useCan()
   const refresh = useRefresh()
   const check = api.useMutation('post', '/backups/{id}/verify', {
@@ -125,6 +134,8 @@ function Copy(props: {
   const mayCheck = can('backups.verify', place) && canBeChecked(backup, source)
   const mayDelete =
     can('backups.delete', place) && (backup.state === 'done' || backup.state === 'failed')
+  // No other program can read the copy of a database inside a project.
+  const mayTake = !own && !backup.part && backup.state === 'done' && mayDownload(can, place)
   const close = () => setAsks(undefined)
   return (
     <li className="flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-raised">
@@ -165,7 +176,11 @@ function Copy(props: {
               Restore
             </Button>
           )}
-          {(mayCheck || mayDelete || (source && mayElsewhere) || (mayStart && !restoreFirst)) && (
+          {(mayCheck ||
+            mayTake ||
+            mayDelete ||
+            (source && mayElsewhere) ||
+            (mayStart && !restoreFirst)) && (
             <More label={`More for the backup of ${name} from ${at}`}>
               {mayCheck && (
                 <MoreItem
@@ -186,6 +201,12 @@ function Copy(props: {
                 <MoreItem onClick={() => setAsks('elsewhere')}>
                   <CornerUpRight size={16} className="text-muted" />
                   Restore into another service
+                </MoreItem>
+              )}
+              {mayTake && (
+                <MoreItem onClick={() => setAsks('download')}>
+                  <DownloadIcon size={16} className="text-muted" />
+                  Download
                 </MoreItem>
               )}
               {mayDelete && (
@@ -221,6 +242,7 @@ function Copy(props: {
           close={close}
         />
       )}
+      {asks === 'download' && <Download backup={backup} name={name} from={at} close={close} />}
       {asks === 'delete' && <Delete backup={backup} name={name} from={at} close={close} />}
     </li>
   )
@@ -334,6 +356,37 @@ function RestoreElsewhere(props: {
             <p key={line}>{line}</p>
           ))}
       </div>
+    </Confirm>
+  )
+}
+
+function Download(props: { backup: Backup; name: string; from: string; close: () => void }) {
+  const { backup, name, from, close } = props
+  // Asked first, because a browser would save the text of an error as the file.
+  const start = useMutation({
+    mutationFn: () =>
+      client.GET('/backups/{id}/download', {
+        params: { path: { id: backup.id }, query: { check: true } },
+      }),
+    onSuccess: () => {
+      saveFile(downloadUrl(backup.id))
+      close()
+    },
+  })
+  return (
+    <Confirm
+      look="warn"
+      title={`Download the backup of ${name}?`}
+      action="Download"
+      pending={start.isPending}
+      error={start.error}
+      onConfirm={() => start.mutate()}
+      close={close}
+    >
+      <p>
+        The file holds all data from {from}, and it is not encrypted. Whoever has it can read it.
+      </p>
+      <p>The history of the team shows that you downloaded it.</p>
     </Confirm>
   )
 }

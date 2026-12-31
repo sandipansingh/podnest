@@ -7,7 +7,7 @@ use std::{
 use podnest_actions::areas::backups::{
     NewBackup, PODNEST, RESTORE, enqueue_later, hold_data, is_own,
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
     WriteTx,
     entities::{backup_plans, backups, jobs, services},
@@ -24,7 +24,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Backups, BoxRead, Source,
+    Backups, BoxRead, LIMITS, Source,
     feed::{Limits, Overdue, counted},
     make::check_room,
     project::{has_files, is_of_files, what},
@@ -35,6 +35,8 @@ use crate::databases;
 const KEEP_NOTE_MS: i64 = 7 * 24 * 3_600_000;
 /// So that one is enough for many restores.
 const NOTE_AFTER_MS: i64 = 5 * 60_000;
+/// And they never fill a place, however often somebody restores something.
+const NOTE_EVERY_MS: i64 = 60 * 60_000;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
@@ -247,16 +249,19 @@ impl Backups<'_> {
             .all(&*tx)
             .await?;
         for store_id in plans.into_iter().map(|plan| plan.store_id).collect::<BTreeSet<_>>() {
-            // One that has not begun holds the note too.
-            let waits = backups::Entity::find()
+            let mut own = backups::Entity::find()
                 .filter(backups::Column::ServiceId.is_null())
                 .filter(backups::Column::StoreId.eq(&store_id))
-                .filter(backups::Column::State.eq(BackupState::Queued))
                 .all(&*tx)
                 .await?;
-            if waits.iter().any(is_own) {
+            own.retain(is_own);
+            // One that has not begun holds the note too.
+            if own.iter().any(|row| row.state == BackupState::Queued) {
                 continue;
             }
+            let last = own.iter().filter(|row| row.plan_id.is_none() && row.expires_at.is_some());
+            let last = last.filter_map(|row| created_at_ms(&row.id)).max();
+            let next = last.map_or(0, |last| last + NOTE_EVERY_MS - cx.clock.now_ms());
             let new = NewBackup {
                 service_id: PODNEST.to_owned(),
                 part: None,
@@ -266,7 +271,7 @@ impl Backups<'_> {
                 reason: BackupReason::Schedule,
                 expires_at: Some(cx.clock.now_ms() + KEEP_NOTE_MS),
             };
-            enqueue_later(cx, &tx, new, NOTE_AFTER_MS).await?;
+            enqueue_later(cx, &tx, new, next.max(NOTE_AFTER_MS)).await?;
         }
         tx.commit().await
     }
@@ -276,7 +281,7 @@ impl Backups<'_> {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
         let source = self.source(&service.id).await?;
-        let loaded = source.load(self.read(backup_id).await?, self.limits).await;
+        let loaded = source.load_within(self.read(backup_id).await?, self.limits).await;
         let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
         if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
@@ -375,8 +380,13 @@ impl Backups<'_> {
 }
 
 impl Source {
-    /// Puts this data in place of what is there, and checks that the database can read all of it.
-    pub(super) async fn load(
+    /// Puts this data in place of what is there, and checks that the database can read all of it. If
+    /// that fails, the command may still wait in the container, so remove or restart it.
+    pub async fn load(&self, data: BoxRead) -> Result<()> {
+        self.load_within(data, LIMITS).await.map_err(|failed| failed.error)
+    }
+
+    pub(super) async fn load_within(
         &self,
         mut data: BoxRead,
         limits: Limits,
@@ -420,7 +430,7 @@ impl Source {
     }
 
     /// Some databases restart to load a copy.
-    async fn wait(&self) -> Result<()> {
+    pub(super) async fn wait(&self) -> Result<()> {
         let (start, spec) = (Instant::now(), &self.database.spec);
         let ready = self.database.engine.ready(spec);
         loop {

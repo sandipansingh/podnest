@@ -1,9 +1,20 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/preview_data.rs"]
+mod preview_data;
 #[path = "backups/verify.rs"]
 mod verify;
 
-use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
+#[path = "backups/files.rs"]
+mod files;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
 
 use podnest_actions::{
     Action, LOCAL_SERVER, Outcome,
@@ -18,7 +29,9 @@ use podnest_actions::{
     run,
     testing::Team,
 };
-use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, Result, Secret, new_id};
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Result, Secret, created_at_ms, new_id,
+};
 use podnest_db::{
     Db,
     entities::{backup_plans, backups, databases as database_rows, environments, jobs, services},
@@ -29,8 +42,13 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, backups::Backups, build::Builder, databases::Databases, host::LocalHost, routes::Caddy,
-    work::Handler,
+    Engine,
+    backups::Backups,
+    build::Builder,
+    databases::Databases,
+    host::LocalHost,
+    routes::Caddy,
+    work::{Every, Handler},
 };
 use podnest_integrations::{
     Kind, Label, Provider, all,
@@ -655,6 +673,20 @@ SQL"#;
         assert_eq!(held.backup_id, made.id);
         let own = shop.rows().await.pop().unwrap();
         assert!(own.state == BackupState::Queued && is_own(&own), "{own:?}");
+        // And not again for every restore that follows.
+        let tx = shop.engine.cx.db.begin_write().await.unwrap();
+        let mut done = own.clone().into_active_model();
+        done.state = Set(BackupState::Done);
+        done.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(shop.restore(&made.id).await, None);
+        }
+        let later = shop.rows().await.into_iter().filter(is_own).collect::<Vec<_>>();
+        let [_, later] = &later[..] else { panic!("{later:?}") };
+        let jobs = jobs::Entity::find().all(shop.engine.cx.db.read()).await.unwrap();
+        let job = jobs.iter().find(|job| job.payload.0["backup_id"] == *later.id).unwrap();
+        assert!(job.run_at > created_at_ms(&own.id).unwrap() + 59 * 60_000, "{job:?}");
     })
     .await;
 }

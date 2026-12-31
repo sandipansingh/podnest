@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { Upload } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -7,6 +8,7 @@ import type { Service } from '../../api/schema'
 import type { Database } from '../databases/data'
 import { Copies } from './Copies'
 import {
+  mayLoad,
   mayPlan,
   only,
   type Source,
@@ -16,6 +18,7 @@ import {
   useSources,
   useStores,
 } from './data'
+import { LoadFile } from './LoadFile'
 import { BackUpButton, BackUpNow, NextBar } from './parts'
 import { PlanForm } from './PlanForm'
 import { nextPlan } from './words'
@@ -60,7 +63,7 @@ function ServiceBackups(props: {
   const stores = useStores()
   const sources = useSources()
   const can = useCan()
-  const [open, setOpen] = useState<'now' | 'plan' | 'edit'>()
+  const [open, setOpen] = useState<'now' | 'plan' | 'edit' | 'file'>()
   const own = plans.data?.filter(({ service_id }) => service_id === id) ?? []
   const plan = nextPlan(own) ?? own[0]
   const source: Source | undefined = sources.data?.get(id)
@@ -86,6 +89,12 @@ function ServiceBackups(props: {
               Make a plan
             </Button>
           )}
+          {ready && mayLoad(can, source) && (
+            <Button look="plain" onClick={() => setOpen('file')}>
+              <Upload size={16} />
+              Load a file
+            </Button>
+          )}
           {ready && part && !nothing && mayPlan(can, 'create', part) && (
             <BackUpButton onClick={() => setOpen('now')} />
           )}
@@ -105,6 +114,7 @@ function ServiceBackups(props: {
       {ready && open === 'now' && (
         <BackUpNow only={source} sources={[]} stores={stores.data} close={close} />
       )}
+      {ready && open === 'file' && <LoadFile source={source} stores={stores.data} close={close} />}
       {ready && (open === 'plan' || open === 'edit') && sources.data && (
         <PlanForm
           {...(open === 'edit' && plan ? { plan } : { only: source })}

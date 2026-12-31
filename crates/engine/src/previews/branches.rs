@@ -106,11 +106,14 @@ async fn compare(
             close(engine, row).await
         } else if let Some(newest) = newest(&row.branch) {
             let pushed = job.pushes.iter().any(|push| push.branch == row.branch);
-            let old = commit_of(engine, Some(row)).await?;
-            if pushed || old.as_ref() == Some(&newest.id) {
+            if pushed {
                 continue;
             }
-            update(engine, found, source, newest, "").await
+            match commit_of(engine, Some(row)).await {
+                Ok(old) if old.as_ref() == Some(&newest.id) => continue,
+                Ok(_) => update(engine, found, source, newest, "").await,
+                Err(error) => Err(error),
+            }
         } else if !heads.whole || heads.branches.is_empty() {
             // A list like this proves nothing.
             continue;
@@ -134,10 +137,13 @@ async fn compare(
         let known = newest.is_some_and(|newest| newest.id == push.commit);
         if let Some(newest) = newest {
             let old = open.iter().find(|row| row.branch == push.branch);
-            if known || commit_of(engine, old).await?.as_ref() != Some(&newest.id) {
-                let title = push.message.as_deref().filter(|_| known).unwrap_or_default();
-                done = done.and(update(engine, found, source, newest, title).await);
-            }
+            let title = push.message.as_deref().filter(|_| known).unwrap_or_default();
+            let one = match commit_of(engine, old).await {
+                Ok(old) if !known && old.as_ref() == Some(&newest.id) => Ok(()),
+                Ok(_) => update(engine, found, source, newest, title).await,
+                Err(error) => Err(error),
+            };
+            done = done.and(one);
         }
         if !known && wait(&mut push, now) {
             later.push(push);

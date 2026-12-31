@@ -136,6 +136,8 @@ struct World {
     id: String,
     dir: tempfile::TempDir,
     keys: [Key; 2],
+    /// Of the first app, on each server.
+    copies: u16,
 }
 
 impl World {
@@ -143,7 +145,8 @@ impl World {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let id = format!("sr{}x{count}", std::process::id());
-        let world = Self { id, dir: tempfile::tempdir().unwrap(), keys: two_keys().await };
+        let world =
+            Self { id, dir: tempfile::tempdir().unwrap(), keys: two_keys().await, copies: 1 };
         docker(&["network", "create", &world.front()]);
         for number in 0..3 {
             world.start_server(number);
@@ -178,6 +181,16 @@ impl World {
         let app = ["run", "-d", "--name", &self.more(), "--network", &self.network(1)];
         let rest = ["--network-alias", &alias, PYTHON, "python", "-c", APP, "more"];
         docker(&[&app[..], &rest].concat());
+    }
+
+    /// A second copy of the first app on a server.
+    fn start_second(&self, number: usize) {
+        let (container, name) = (format!("{}b", self.app(number)), format!("{number}b"));
+        let app = ["run", "-d", "--name", &container, "--network", &self.network(number)];
+        let alias = "dep_1-2.podnest-env_1";
+        docker(
+            &[&app[..], &["--network-alias", alias, PYTHON, "python", "-c", APP, &name]].concat(),
+        );
     }
 
     fn network(&self, number: usize) -> String {
@@ -286,6 +299,7 @@ impl World {
         let shared = |service: &str, keys: &[Key]| Shared {
             address: address_of(service),
             numbers: keys.iter().map(|key| key.number).collect(),
+            copies: if service == "svc_1" { self.copies } else { 1 },
             health_path: "/health".into(),
         };
         let shares = match number {
@@ -383,7 +397,8 @@ impl Drop for World {
         let run = |args: &[&str]| drop(Command::new("docker").args(args).output());
         run(&["rm", "-fv", &self.more()]);
         for number in 0..3 {
-            run(&["rm", "-fv", &self.caddy(number), &self.app(number)]);
+            let second = format!("{}b", self.app(number));
+            run(&["rm", "-fv", &self.caddy(number), &self.app(number), &second]);
             run(&["network", "rm", &self.network(number)]);
         }
         run(&["network", "rm", &self.front()]);
@@ -722,5 +737,28 @@ async fn a_stranger_gets_no_way_in() {
         assert_eq!(ask(request).await.unwrap(), (502, String::new()), "{to}");
         let check = with(Some(&word), &format!("{to}:8080")).header("X-Podnest-Check", "1");
         assert_eq!(ask(check).await.unwrap(), (502, String::new()), "{to}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_server_can_have_several_copies() {
+    let mut world = World::new().await;
+    for number in 0..3 {
+        world.start_second(number);
+    }
+    world.copies = 2;
+    world.apply(0).await;
+    world.until_shared(&["0", "0b", "1", "1b", "2", "2b"]).await;
+    // Each counts for itself.
+    docker(&["exec", &format!("{}b", world.app(1)), "touch", "/sick"]);
+    docker(&["rm", "-fv", &world.app(0)]);
+    world.until_shared(&["0b", "1", "2", "2b"]).await;
+    // Another app on the same servers stays with its one copy.
+    let (client, url) = world.client_for(0, OTHER_HOST);
+    world.start_more(OTHER);
+    let start = Instant::now();
+    while ask(client.get(&url)).await.unwrap() != (200, "more".into()) {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        sleep(Duration::from_millis(200)).await;
     }
 }

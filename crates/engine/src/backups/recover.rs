@@ -481,6 +481,8 @@ async fn newest_data(tx: &WriteTx, service_id: &str) -> Result<Option<backups::M
         .filter(backups::Column::ServiceId.eq(service_id))
         // It is not all the data of the project, and needs the database to run.
         .filter(backups::Column::Part.is_null())
+        // Somebody sent it. It is the data of the service only if it was restored.
+        .filter(backups::Column::Reason.ne(BackupReason::Upload))
         .order_by_desc(backups::Column::Id)
         .all(&**tx)
         .await?;

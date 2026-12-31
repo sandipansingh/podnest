@@ -20,6 +20,7 @@ use crate::{
     undo,
 };
 
+mod files;
 mod with_deploy;
 
 const PASSWORD: &str = "store-password";

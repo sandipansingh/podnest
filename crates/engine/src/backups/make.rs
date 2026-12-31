@@ -55,14 +55,14 @@ enum Of {
 }
 
 /// Why a backup is not in its store.
-enum NotSaved {
+pub(super) enum NotSaved {
     /// Reading the data failed, for this reason.
     Data(String),
     Store(Error),
 }
 
 impl NotSaved {
-    fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
+    pub(super) fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
         match self {
             Self::Data(reason) => {
                 Error::conflict(format!("The {what} could not be copied: {}", clean(&reason)))
@@ -254,7 +254,7 @@ impl Backups<'_> {
     }
 
     /// Encrypts data and puts it into a store. If that fails, nothing stays there.
-    async fn save_file(
+    pub(super) async fn save_file(
         &self,
         backup_id: &str,
         store: &dyn BackupStore,
@@ -279,7 +279,7 @@ impl Backups<'_> {
         Ok((size, checksum))
     }
 
-    async fn start(&self, id: &str, name: &str) -> Result<()> {
+    pub(super) async fn start(&self, id: &str, name: &str) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         let row = backups::ActiveModel {
             id: Set(id.to_owned()),
@@ -291,7 +291,12 @@ impl Backups<'_> {
         tx.commit().await
     }
 
-    async fn end(&self, id: &str, state: BackupState, file: Option<(u64, String)>) -> Result<()> {
+    pub(super) async fn end(
+        &self,
+        id: &str,
+        state: BackupState,
+        file: Option<(u64, String)>,
+    ) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         let row = backups::Entity::find_by_id(id).one(&*tx).await?;
         let mut row = row.ok_or_else(|| Error::not_found("backup"))?.into_active_model();
@@ -320,7 +325,7 @@ async fn forget(store: &dyn BackupStore, name: &str) {
 }
 
 /// Starts with the time, so that people find the right file in their store.
-fn file_name(backup_id: &str) -> String {
+pub(super) fn file_name(backup_id: &str) -> String {
     let at = created_at_ms(backup_id).unwrap_or_default();
     let at = time::OffsetDateTime::from_unix_timestamp(at / 1000)
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);

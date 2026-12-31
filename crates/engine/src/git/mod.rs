@@ -27,7 +27,7 @@ use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, differ, newest},
+    build::{Commit, differ, history as commits_until, newest, says_skip},
     deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
@@ -89,7 +89,7 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
             let newest = newest(&url, source.branch.as_deref(), reach).await?;
             // Without a branch of its own, the service follows the repository's main branch.
             if push.branch.as_ref().is_some_and(|branch| *branch != newest.branch) {
-                return Ok((newest, false, true));
+                return Ok((None, true));
             }
             let known = push.commit.as_ref();
             let known = known.is_none_or(|commit| *commit == newest.id || history.has(commit));
@@ -110,14 +110,17 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
                 _ => false,
             }
         };
-        let is_new = is_new && changes_it(engine, &found, &source, &url, &newest, reach).await?;
-        Ok((newest, is_new, known))
+        if !is_new {
+            return Ok((None, known));
+        }
+        let about = (newest, &push, &history);
+        Ok((to_deploy(engine, &found, &source, &url, about, reach).await?, known))
     };
     match look.await {
-        Ok((newest, true, _)) => deploy(engine, &push, &newest).await,
+        Ok((Some(commit), _)) => deploy(engine, &push, &commit).await,
         // Large hosts take a moment until every one of their machines knows a new commit.
-        Ok((_, false, false)) => again(engine, &found, push).await.map(drop),
-        Ok((_, false, true)) => Ok(()),
+        Ok((None, false)) => again(engine, &found, push).await.map(drop),
+        Ok((None, true)) => Ok(()),
         Err(error) => {
             let Some(commit) = push.commit.clone() else { return Err(error) };
             if again(engine, &found, push.clone()).await? {
@@ -132,25 +135,53 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     }
 }
 
-/// Whether something changed since the live version in the places that the service watches. A tag is
-/// a choice of its own, so there it does not matter.
-async fn changes_it(
+/// The commit to deploy, if any. That is the newest one, unless it says otherwise or nothing changed
+/// since the live version in the places that the service watches. A tag is a choice of its own, and
+/// the first version always deploys, so there neither matters.
+async fn to_deploy(
     engine: &Engine,
     found: &Found,
     source: &SourceSpec,
     url: &Secret,
-    newest: &Commit,
+    (newest, push, history): (Commit, &PushJob, &History),
     reach: Reach,
-) -> Result<bool> {
+) -> Result<Option<Commit>> {
     let live = found.service.live_deploy_id.as_ref();
-    let (Some(live), None, false) = (live, &source.tag_pattern, source.watch_paths.is_empty())
-    else {
-        return Ok(true);
-    };
+    let (Some(live), None) = (live, &source.tag_pattern) else { return Ok(Some(newest)) };
     let live = deploys::Entity::find_by_id(live).one(engine.cx.db.read()).await?;
-    let Some(old) = live.and_then(|live| live.commit_sha) else { return Ok(true) };
+    let old = live.and_then(|live| live.commit_sha);
+    // Read from the host, because what came with the push may be old or only the first line. If it
+    // cannot be read, it is better to deploy.
+    let skips = async |commit: &str| says_skip(url, commit, reach).await.unwrap_or(false);
+    let commit = if !skips(&newest.id).await {
+        newest
+    } else {
+        // A commit that is not to be deployed may have been pushed just after one that is.
+        let Some(old) = &old else { return Ok(None) };
+        let mut found = None;
+        let mut others: Vec<&String> = push.commit.iter().chain(&push.earlier).collect();
+        others.retain(|id| **id != newest.id && !history.has(id));
+        if others.is_empty() {
+            return Ok(None);
+        }
+        let on_branch = commits_until(url, &newest.id, reach).await?;
+        for id in others {
+            if on_branch.contains(id)
+                && !skips(id).await
+                // The message of an old push can come again, and must not bring back what was before.
+                && commits_until(url, id, reach).await?.contains(old)
+            {
+                found = Some(Commit { id: id.clone(), ..newest });
+                break;
+            }
+        }
+        let Some(found) = found else { return Ok(None) };
+        found
+    };
+    let (Some(old), false) = (old, source.watch_paths.is_empty()) else { return Ok(Some(commit)) };
     // The old commit may be gone, such as after a forced push. Then it is better to deploy.
-    Ok(differ(url, &old, &newest.id, &source.watch_paths, reach).await.unwrap_or(true))
+    let differs = differ(url, &old, &commit.id, &source.watch_paths, reach).await.unwrap_or(true);
+    Ok(differs.then_some(commit))
 }
 
 /// Looks again later. `false` if that was done often enough.

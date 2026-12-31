@@ -182,6 +182,11 @@ impl Action for RestoreData {
                  something else. {meanwhile} Podnest first tries it in a separate container, and \
                  changes nothing if it does not fit."
             )
+        } else if backup.reason == BackupReason::Upload {
+            format!(
+                "Everything in {name} is replaced with the data of a file that somebody sent. \
+                 {meanwhile}"
+            )
         } else {
             format!(
                 "Everything that was saved in {name} after this backup is replaced. {meanwhile}"
