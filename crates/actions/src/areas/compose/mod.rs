@@ -230,11 +230,11 @@ impl Action for CreateCompose {
 }
 
 /// Whoever chooses the images can read every one in the registry, as with code from Git.
-fn read_connection(team_id: &str, id: &str) -> (String, Target) {
+pub(super) fn read_connection(team_id: &str, id: &str) -> (String, Target) {
     ("connections.read".to_owned(), target_of(team_id, id))
 }
 
-async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
+pub(super) async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
     if ids.len() > MOST_REGISTRIES {
         let message = format!("There is room for {MOST_REGISTRIES} registries.");
         return Err(Error::invalid("registries", message));
@@ -251,10 +251,10 @@ async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result
     Ok(())
 }
 
-/// How many projects get images through this connection, counting the bin.
+/// How many projects and one-click services get images through this connection, counting the bin.
 pub async fn projects_with_registry(tx: &WriteTx, connection_id: &str) -> Result<u64> {
     let all = services::Entity::find()
-        .filter(services::Column::Kind.eq(ServiceKind::Compose))
+        .filter(services::Column::Kind.is_in([ServiceKind::Compose, ServiceKind::Template]))
         .all(&**tx)
         .await?;
     let mut count = 0;
@@ -443,6 +443,12 @@ impl Action for ChangeCompose {
         let found = compose(tx, &self.id, false).await?;
         let settings = self.settings(&found.service)?;
         settings.check()?;
+        if settings.swarm && (settings.open_ports || !settings.server_folders.is_empty()) {
+            return Err(Error::conflict(
+                "This project is on a Docker Swarm, where it cannot open ports or use folders of a \
+                 server. Switch Docker Swarm off first.",
+            ));
+        }
         if !self.only_name() {
             check_registries(tx, &found.place.project.team_id, &settings.registries).await?;
         }

@@ -27,6 +27,8 @@ use crate::{deploy::SERVICE, host::labels, network::network_name};
 const ENCRYPTED: &str = "encrypted";
 const WAY_OUT: &str = "docker_gwbridge";
 /// Whether containers on one bridge reach each other. All projects share this one.
+pub(super) const WAY_OUT_IS_WRONG: &str = "its network docker_gwbridge has other settings than \
+    Docker gives it, so projects could reach each other";
 const TALK: &str = "com.docker.network.bridge.enable_icc";
 const BRIDGE_NAME: &str = "com.docker.network.bridge.name";
 
@@ -41,17 +43,11 @@ pub(super) fn between(service_id: &str) -> String {
 }
 
 /// Whether projects are kept apart on the bridge they share. Docker makes it so, but a person can
-/// make it themselves with other settings.
-pub(super) async fn check_way_out(docker: &Docker) -> Result<()> {
+/// make it themselves with other settings. An error only says that Docker did not answer.
+pub(super) async fn check_way_out(docker: &Docker) -> Result<bool> {
     let found = docker.inspect_network(WAY_OUT, None::<InspectNetworkOptions>).await;
     let found = found.map_err(explain)?;
-    if is_apart(&found) {
-        return Ok(());
-    }
-    Err(Error::conflict(format!(
-        "its network {WAY_OUT} has other settings than Docker gives it, so projects could reach \
-         each other",
-    )))
+    Ok(is_apart(&found))
 }
 
 fn is_apart(found: &NetworkInspect) -> bool {
@@ -131,8 +127,25 @@ pub(super) fn status(error: &DockerError) -> Option<u16> {
     }
 }
 
+/// In words for a person, when most managers are lost.
+pub(super) const NO_MAJORITY: &str = "The Docker Swarm has lost too many of its managers, so \
+    nothing can be changed. What runs keeps running. Bring the managers back first.";
+
 pub(super) fn explain(error: DockerError) -> Error {
     match error {
+        // It takes a moment until the last manager knows, and until then it gives other errors.
+        DockerError::DockerResponseServerError { status_code: 500 | 503, message }
+            if [
+                "does not have a leader",
+                "lost leader status",
+                "deadline exceeded",
+                "too few managers",
+            ]
+            .iter()
+            .any(|text| message.contains(text)) =>
+        {
+            Error::conflict(NO_MAJORITY)
+        }
         DockerError::DockerResponseServerError { status_code: 400 | 403 | 409 | 503, message } => {
             Error::conflict(format!("Docker Swarm refused it: {}", message.trim()))
         }
@@ -143,6 +156,22 @@ pub(super) fn explain(error: DockerError) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn too_few_managers_are_said_in_words() {
+        let error = |message: &str| DockerError::DockerResponseServerError {
+            status_code: 500,
+            message: message.into(),
+        };
+        let lost = "rpc error: code = Unknown desc = The swarm does not have a leader.";
+        assert!(explain(error(lost)).public_message().contains("too many of its managers"));
+        let late = "rpc error: code = DeadlineExceeded desc = context deadline exceeded";
+        assert!(explain(error(late)).public_message().contains("too many of its managers"));
+        let first = "rpc error: code = Unknown desc = raft: failed to process the request: node lost \
+                     leader status";
+        assert!(explain(error(first)).public_message().contains("too many of its managers"));
+        assert_eq!(explain(error("something else")).code(), "internal");
+    }
 
     #[test]
     fn a_network_that_is_not_safe_is_refused() {

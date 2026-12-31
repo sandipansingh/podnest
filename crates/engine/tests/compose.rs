@@ -26,8 +26,8 @@ use podnest_actions::{
 };
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
-    entities::{connections, deploys, domains, services, volumes},
-    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, services, volumes},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -47,7 +47,7 @@ use serde_json::json;
 use tower::ServiceExt;
 use world::{
     World, docker,
-    registry::{PASSWORD, Registry, USERNAME},
+    registry::{PASSWORD, Registry},
     run, runs,
 };
 
@@ -232,6 +232,27 @@ fn a_project_goes_live_changes_and_goes_back() {
 }
 
 #[test]
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", shop("version one")).await;
+        world.pause(&shop.id).await;
+        let zero = world.pushed(&shop.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(shop.live().await, None, "nobody asked for it");
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+
+        let files = [("index.html".to_owned(), Secret::from("version two"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Ready);
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+    });
+}
+
+#[test]
 fn a_broken_version_changes_nothing() {
     run(async {
         let world = World::new().await;
@@ -243,9 +264,13 @@ fn a_broken_version_changes_nothing() {
         // Found out before the old version is touched.
         let missing = site("two").replace("busybox:1.37", "busybox:not-there");
         shop.change(|change| change.compose = Some(missing.into())).await;
+        world.wants_messages().await;
         let failed = shop.deploy().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.unwrap().contains("busybox:not-there"));
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["title"], "shop did not deploy");
         assert_eq!(shop.docker_id("web"), before);
 
         let cases = [
@@ -696,6 +721,29 @@ fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
         assert_eq!(shop.visit("/").await, ok("two"));
         assert_eq!(shop.docker_id("still"), before);
 
+        // The owner of the install took it off a Docker Swarm. Going back must not bring it there.
+        let settings = |swarm: bool| {
+            let mut settings = first.settings.0.clone();
+            settings["swarm"] = json!(swarm);
+            deploys::ActiveModel {
+                id: Set(first.id.clone()),
+                settings: Set(Json(settings)),
+                ..Default::default()
+            }
+        };
+        let save = async |row: deploys::ActiveModel| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        save(settings(true)).await;
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_ne!(shop.live().await, Some(first.id.clone()));
+        assert!(world.log(&first.id).await.join("\n").contains("It was switched off"));
+        assert_eq!(shop.docker_id("still"), before);
+        save(settings(false)).await;
+
         // Going back does not ask the registry.
         drop(registry);
         world.act(Rollback { deploy_id: first.id.clone() }).await;
@@ -763,27 +811,7 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         let world = World::new().await;
         let registry = Registry::private().await;
         let image = registry.publish("acme/shop:1", "private");
-        // Not with the action, because that refuses the address of this machine.
-        let connection = async |address: &str| {
-            let id = new_id("con");
-            let settings =
-                json!({ "address": address, "username": USERNAME, "password": PASSWORD });
-            let settings = settings.to_string();
-            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-            let row = connections::ActiveModel {
-                id: Set(id.clone()),
-                team_id: Set(world.team.id.clone()),
-                kind: Set(ConnectionKind::Registry),
-                provider: Set("plain".into()),
-                name: Set("A registry".into()),
-                settings_sealed: Set(sealed.unwrap().into()),
-                status: Set("unchecked".into()),
-            };
-            let tx = world.cx.db.begin_write().await.unwrap();
-            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
-            id
-        };
+        let connection = async |address: &str| world.connect(address, PASSWORD).await;
         let (other, right) =
             (connection("registry.example.com").await, connection(&registry.address).await);
         let file = format!("{}  own:\n    image: {image}\n", site("both"));

@@ -31,14 +31,15 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
         });
     }
     let settings = StackSettings::read(&live.settings.0).unwrap_or_default();
-    // On a Docker Swarm, a project has a network of its own.
-    let network = if settings.swarm { &service.id } else { &service.environment_id };
-    let door = settings.doors.get(&web.service).cloned();
-    SiteTarget::App {
-        environment_id: network.clone(),
-        container: door.unwrap_or_else(|| container_name(&service.id, &web.service)),
-        port: web.port,
-    }
+    let name = || container_name(&service.id, &web.service);
+    // On a Docker Swarm, a project has a network of its own, and one name for all copies.
+    let (network, container) = if settings.swarm {
+        (&service.id, name())
+    } else {
+        let door = settings.doors.get(&web.service).cloned();
+        (&service.environment_id, door.unwrap_or_else(name))
+    };
+    SiteTarget::App { environment_id: network.clone(), container, port: web.port }
 }
 
 /// The page a domain leads to: the one that names it, then the one with its port, then the first.

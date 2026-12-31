@@ -40,6 +40,12 @@ pub struct AppSettings {
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
+    /// Watches a new version for its first 10 minutes. If clearly more visitors get server errors
+    /// than with the version before, that one goes live again. It needs the app's request log. It
+    /// does not happen if the structure of the app's database changed, but Podnest knows only a
+    /// database that it runs in the same environment. With another one, leave this off if new
+    /// versions change the structure.
+    pub undo_on_errors: bool,
     #[serde(skip_serializing_if = "is_usual")]
     pub docker: Box<DockerOptions>,
 }
@@ -119,6 +125,7 @@ impl Default for AppSettings {
             cpu_milli: None,
             save_database: false,
             docker: Box::default(),
+            undo_on_errors: false,
         }
     }
 }

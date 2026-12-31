@@ -3,15 +3,10 @@
 //! Podnest downloads or builds an image once, with all its checks, on the project's own server. The
 //! others get a copy of exactly that one.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    io,
-};
+use std::collections::{BTreeMap, HashMap};
 
-use bollard::query_parameters::{ExportImageOptions, InspectImageOptions};
-use futures_util::StreamExt;
+use bollard::query_parameters::InspectImageOptions;
 use podnest_core::{Error, Result};
-use tokio_util::io::StreamReader;
 
 use super::{
     cluster::{Cluster, Member},
@@ -73,9 +68,9 @@ pub(super) async fn bring(
             continue;
         }
         let from = cluster.members.get(image.from).ok_or_else(|| gone(&image.name))?;
-        let tar = from.docker.export_image(&image.name, None::<ExportImageOptions>);
-        let tar = tar.map(|part| part.map_err(io::Error::other)).boxed();
-        member.host.load_image(Box::pin(StreamReader::new(tar))).await?;
+        // Never by asking its Docker directly: `save_image` takes only this one name over from
+        // another server.
+        member.host.load_image(from.host.save_image(&image.name).await?).await?;
         if has().await?.as_ref() != Some(&image.id) {
             // Docker's two ways to keep images give the same image two IDs.
             return Err(Error::conflict(

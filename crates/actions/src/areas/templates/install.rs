@@ -21,7 +21,10 @@ use super::{
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
-        compose::{StackSettings, count_version, for_sealing_map, save_version},
+        compose::{
+            StackSettings, check_registries, count_version, for_sealing_map, read_connection,
+            save_version,
+        },
         deploys::deploy_group,
         env_vars::CreateEnvVar,
         environments::Place,
@@ -49,6 +52,9 @@ pub struct InstallTemplate {
     /// What people filled in.
     #[serde(with = "for_sealing_map")]
     pub variables: Values,
+    /// Connections to the registries of its private images.
+    #[serde(default)]
+    pub registries: Vec<String>,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
 }
@@ -84,6 +90,7 @@ impl InstallTemplate {
             server_id: LOCAL_SERVER.to_owned(),
             name: name.into(),
             variables: Values::new(),
+            registries: Vec::new(),
             apps_domain: None,
         }
     }
@@ -119,12 +126,16 @@ impl Action for InstallTemplate {
         Ok(place.target("service", &self.id))
     }
 
-    /// Values that a person fills in become env vars, which have a permission of their own.
+    /// Values that a person fills in become env vars, which have a permission of their own. They can
+    /// stand in the name of an image, so the logins need theirs too.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        if self.variables.is_empty() {
-            return Ok(Vec::new());
+        let target = self.target(tx).await?;
+        let images = self.registries.iter().map(|id| read_connection(&target.team_id, id));
+        let mut needs: Vec<_> = images.collect();
+        if !self.variables.is_empty() {
+            needs.push(("env_vars.create".to_owned(), target));
         }
-        Ok(vec![("env_vars.create".to_owned(), self.target(tx).await?)])
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -133,6 +144,7 @@ impl Action for InstallTemplate {
         server
             .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
             .ok_or_else(|| Error::not_found("server"))?;
+        check_registries(tx, &team_id, &self.registries).await?;
         let (template, slug, Filled { stack, addresses }) = self.fill(tx).await?;
         for (name, value) in &self.variables {
             CreateEnvVar::new(ScopeType::Service, &self.id, name, value.clone())
@@ -153,6 +165,7 @@ impl Action for InstallTemplate {
             "addresses": addresses,
             "variables": self.variables.keys().collect::<Vec<_>>(),
             "open_ports": stack.open_ports,
+            "registries": self.registries,
         });
         Ok(Change { after, warnings, ..Default::default() })
     }
@@ -166,8 +179,13 @@ impl Action for InstallTemplate {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Installed, Undo)> {
-        let (template, slug, Filled { stack, .. }) = self.fill(tx).await?;
-        let settings = TemplateSettings { template: template.slug.clone(), ..Default::default() };
+        let (template, slug, Filled { mut stack, .. }) = self.fill(tx).await?;
+        stack.registries.clone_from(&self.registries);
+        let settings = TemplateSettings {
+            template: template.slug.clone(),
+            registries: self.registries.clone(),
+            ..Default::default()
+        };
         services::Entity::insert(services::ActiveModel {
             id: Set(self.id.clone()),
             environment_id: Set(self.environment_id.clone()),

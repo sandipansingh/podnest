@@ -264,6 +264,7 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
               </div>
               {removing && (
                 <Confirm
+                  look="warn"
                   title={`Switch previews of branches of ${app.name} off?`}
                   action="Switch off"
                   pending={change.isPending}

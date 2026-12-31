@@ -63,6 +63,10 @@ export default function SwarmSetting({ service, mayEdit }: { service: Service; m
                 data stays on this project&apos;s own server, and is away while that server is.
               </p>
               <p>
+                Use only servers that you trust equally. Whoever controls one manager of the Swarm
+                controls all its servers, and can read the env vars of every project there.
+              </p>
+              <p>
                 Podnest&apos;s firewall then covers all stacks on that Swarm, also your others. They
                 keep the internet, but no longer reach your private network.
               </p>

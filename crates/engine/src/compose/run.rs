@@ -95,8 +95,7 @@ pub(super) async fn apply(
     log: Option<&log::Writer>,
 ) -> Result<Beside> {
     if version.settings.swarm {
-        // A Swarm brings each update to its copies by itself, so nothing starts beside.
-        let mode = if mode == Mode::Update { Mode::Deploy } else { mode };
+        // It replaces one copy after the other by itself.
         swarm::apply(engine, found, version, mode, end, log).await?;
         return Ok(Beside::new());
     }

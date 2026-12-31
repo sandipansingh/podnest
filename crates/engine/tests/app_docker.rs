@@ -4,14 +4,17 @@
 mod world;
 
 use std::{
+    fs::Permissions,
     io::{Read, Write},
     net::{TcpListener, TcpStream, UdpSocket},
-    time::Duration,
+    os::unix::fs::PermissionsExt,
+    time::{Duration, Instant},
 };
 
 use podnest_actions::areas::{
-    deploys::{Rollback, Waking, wake},
+    deploys::{Rollback, UndoDeploy, Waking, wake},
     ports::{self, PortProtocol, SetPorts, WantedPort},
+    request_logs::SetRequestLogs,
     volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
 };
 use podnest_core::Secret;
@@ -46,6 +49,25 @@ fn ask_udp(port: u16) -> Option<String> {
     Some(String::from_utf8_lossy(&buffer[..read]).into_owned())
 }
 
+/// The app may not answer yet in the first moment. Whatever answers must be the right version.
+fn expect(ask: impl Fn() -> Option<String>, text: &str) {
+    let start = Instant::now();
+    loop {
+        match ask() {
+            Some(answer) => return assert_eq!(answer, text),
+            None => assert!(start.elapsed() < Duration::from_secs(30), "no answer"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A folder of the server that every user can read, as the app may not be its owner.
+fn films() -> tempfile::TempDir {
+    let folder = tempfile::Builder::new().prefix("films").tempdir_in("/var/tmp").unwrap();
+    std::fs::set_permissions(folder.path(), Permissions::from_mode(0o755)).unwrap();
+    folder
+}
+
 fn open(app: &str, ports: &[(u16, u16, PortProtocol)]) -> SetPorts {
     let port =
         |&(server, container, protocol)| WantedPort { container, server: Some(server), protocol };
@@ -65,35 +87,59 @@ fn only_the_live_version_has_the_ports() {
         let both = [(tcp, 7000, PortProtocol::Tcp), (udp, 7001, PortProtocol::Udp)];
         world.act(open(&app.id, &both)).await;
         world.finish().await;
-        assert_eq!(ask(tcp).as_deref(), Some("version one"));
-        assert_eq!(ask_udp(udp).as_deref(), Some("version one"));
+        expect(|| ask(tcp), "version one");
+        expect(|| ask_udp(udp), "version one");
 
         push("version two");
         let two = app.deploy().await;
         assert_eq!(two.state, DeployState::Ready);
-        assert_eq!(ask(tcp).as_deref(), Some("version two"));
+        expect(|| ask(tcp), "version two");
         assert_eq!(app.visit("/").await, (200, "version two".into()));
 
         // One that does not work never takes them.
         app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD exit 1\n")]);
         assert_eq!(app.deploy().await.state, DeployState::Failed);
-        assert_eq!(ask(tcp).as_deref(), Some("version two"));
+        expect(|| ask(tcp), "version two");
 
         world.act(Rollback { deploy_id: one.clone() }).await;
         world.finish().await;
-        assert_eq!(ask(tcp).as_deref(), Some("version one"));
+        expect(|| ask(tcp), "version one");
         assert_eq!(app.visit("/").await, (200, "version one".into()));
 
         // Also when a person removed the container.
         docker(&["rm", "-f", &one]);
         repair(&world.engine).await.unwrap();
         world.finish().await;
-        assert_eq!(ask(tcp).as_deref(), Some("version one"));
+        expect(|| ask(tcp), "version one");
 
         world.act(open(&app.id, &[])).await;
         world.finish().await;
         assert_eq!(ask(tcp), None);
         assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+/// A version with many errors is replaced by the one before, without a person.
+#[test]
+fn the_ports_go_back_with_the_version() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        app.set("undo_on_errors", json!(true)).await;
+        world.act(SetRequestLogs { service_id: app.id.clone(), on: true }).await;
+        let port = free_port();
+        world.act(open(&app.id, &[(port, 7000, PortProtocol::Tcp)])).await;
+        let push = |text: &str| app.push(&[("Dockerfile", GAME), ("www/index.html", text)]);
+        push("version one");
+        let one = app.deploy().await.id;
+        push("version two");
+        let two = app.deploy().await.id;
+        assert_eq!(ask(port).as_deref(), Some("version two"));
+
+        world.act(UndoDeploy { deploy_id: two, back_to: one.clone(), why: "Errors.".into() }).await;
+        world.finish().await;
+        assert_eq!(app.live().await, Some(one));
+        assert_eq!(ask(port).as_deref(), Some("version one"));
     }));
 }
 
@@ -123,7 +169,7 @@ fn a_port_that_another_program_has_does_not_stop_the_app() {
         drop(other);
         repair(&world.engine).await.unwrap();
         world.finish().await;
-        assert_eq!(ask(port).as_deref(), Some("hello"));
+        expect(|| ask(port), "hello");
         assert_eq!(problem().await, None);
         assert_eq!(runs(&format!("ports_{}", app.id)), None);
     }));
@@ -158,7 +204,7 @@ fn folders_and_options_reach_docker() {
         let app = world.app("shop").await;
         app.push_text("old");
         let old = app.deploy().await.id;
-        let folder = tempfile::Builder::new().prefix("films").tempdir_in("/mnt").unwrap();
+        let folder = films();
         std::fs::File::create(folder.path().join("film")).unwrap().write_all(b"cat").unwrap();
         let path = folder.path().to_str().unwrap();
         let films = AddServerFolder::new(&app.id, "Films", path, true, "/films");
@@ -215,7 +261,7 @@ fn a_visit_never_starts_a_version_older_than_a_server_folder() {
         let app = world.app("shop").await;
         app.push_text("before");
         let before = app.deploy().await.id;
-        let folder = tempfile::Builder::new().prefix("films").tempdir_in("/mnt").unwrap();
+        let folder = films();
         let path = folder.path().to_str().unwrap();
         world.act(AddServerFolder::new(&app.id, "Films", path, false, "/films")).await;
         app.push_text("after");

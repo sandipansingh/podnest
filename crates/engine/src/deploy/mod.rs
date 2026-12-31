@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name. A live site is never touched before
 //! the new version has passed its check.
 
+pub(crate) mod alert;
 mod before;
 pub mod check;
 mod files;
@@ -14,6 +15,7 @@ mod sleep;
 pub(crate) mod source;
 mod stores;
 pub(crate) mod switch;
+pub mod undo;
 mod upload;
 mod visit;
 
@@ -224,6 +226,9 @@ async fn steps(
         log.say("This version is ready, but the app is stopped. Start the app to see it").await;
     } else if live {
         log.say("This version is live").await;
+        if let Some(line) = undo::says(engine, &row).await? {
+            log.say(line).await;
+        }
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
@@ -552,6 +557,7 @@ pub(crate) async fn advance(
     };
     if state == DeployState::Failed {
         change.failed_step = Set(Some(now.state));
+        alert::failed(engine, &tx, &now).await?;
     }
     change.state = Set(state);
     change.update(&*tx).await?;

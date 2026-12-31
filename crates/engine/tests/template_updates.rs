@@ -12,8 +12,8 @@ use podnest_actions::{
         deploys::CancelDeploy,
         teams::limits::{Amounts, CreateLimit},
         templates::{
-            Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
-            TemplateSettings, UpdateTemplateService, template_id,
+            ChangeTemplateRegistries, Definition, DeleteTemplateService, InstallTemplate,
+            RestoreTemplateService, TemplateSettings, UpdateTemplateService, template_id,
         },
     },
 };
@@ -26,7 +26,11 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::{sync::Mutex, time::sleep};
-use world::{World, docker, run, runs};
+use world::{
+    World, docker,
+    registry::{PASSWORD, Registry},
+    run, runs,
+};
 
 /// Counts its starts in a volume and shows them, as a program that changes its data does.
 const WORKS: &str = "echo VERSION >> /data/starts; cp /data/starts /www/index.html";
@@ -191,7 +195,9 @@ fn a_broken_update_goes_back_with_its_data() {
         // It changes the data, adds a volume, answers, and only then falls over.
         let script = format!("{WORKS}; echo x > /more/x; {FALLS_OVER}");
         blog.update(&self::blog("2", &script, "'data:/data', 'more:/more'")).await;
+        world.wants_messages().await;
         world.finish().await;
+        assert_eq!(world.told_of_failures().await.len(), 1);
         let failed = blog.last().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.is_some());
@@ -608,6 +614,97 @@ fn a_crash_while_it_copies_starts_the_copy_again() {
         let last = blog.last().await;
         assert_eq!((last.state, last.reason), (DeployState::Ready, None));
         assert_eq!(blog.page().await, "1 2");
+        blog.is_tidy().await;
+    });
+}
+
+#[test]
+fn a_private_image_gets_the_login_that_was_chosen() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let first = registry.publish("acme/blog:1", "one");
+        let second = registry.publish("acme/blog:2", "two");
+        let blog = |version: &str, image: &str| {
+            let mut blog = self::blog(version, WORKS, DATA);
+            let own = format!("services:\n  own:\n    image: {image}\n");
+            blog.compose = blog.compose.replace("services:\n", &own);
+            blog
+        };
+        let other = world.connect("registry.example.com", PASSWORD).await;
+        let right = world.connect(&registry.address, PASSWORD).await;
+        let installed = Blog::install(&world, &blog("1", &first)).await;
+        let choose = async |registries: Vec<String>| {
+            let id = installed.id.clone();
+            world.act(ChangeTemplateRegistries { id, registries }).await;
+        };
+        let again = async |version: &Definition| {
+            installed.update(version).await;
+            world.finish().await;
+            installed.last().await
+        };
+        world.finish().await;
+        // Neither without a login, nor with one that is for another registry.
+        assert!(installed.last().await.reason.unwrap().contains(&first));
+        choose(vec![other.clone()]).await;
+        assert!(again(&blog("1", &first)).await.reason.unwrap().contains(&first));
+
+        choose(vec![other, right]).await;
+        let deploy = again(&blog("1", &first)).await;
+        assert_eq!((deploy.state, deploy.reason), (DeployState::Ready, None));
+        let deploy = again(&blog("2", &second)).await;
+        assert_eq!((deploy.state, deploy.reason), (DeployState::Ready, None));
+        assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
+
+        // A registry that was taken away is not used any more, and the old version stays.
+        choose(vec![]).await;
+        let failed = again(&blog("3", &first)).await;
+        assert!(failed.reason.unwrap().contains(&first));
+        assert_eq!(installed.service().await.live_deploy_id, Some(deploy.id));
+    });
+}
+
+/// The old version is needed again, but its image is gone and nobody may download it.
+#[test]
+fn going_back_without_the_login_keeps_the_data() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let image = registry.publish("acme/blog:1", "one");
+        let with_own = |mut blog: Definition| {
+            let own = format!("services:\n  own:\n    image: {image}\n");
+            blog.compose = blog.compose.replace("services:\n", &own);
+            blog
+        };
+        let right = world.connect(&registry.address, PASSWORD).await;
+        let blog = Blog::install(&world, &with_own(self::blog("1", WORKS, DATA))).await;
+        world.finish().await;
+        let choose = async |registries: Vec<String>| {
+            let id = blog.id.clone();
+            world.act(ChangeTemplateRegistries { id, registries }).await;
+        };
+        choose(vec![right.clone()]).await;
+        blog.update(&with_own(self::blog("1", WORKS, DATA))).await;
+        world.finish().await;
+        let old = blog.last().await;
+        assert_eq!((old.state, blog.page().await), (DeployState::Ready, "1".to_owned()));
+
+        choose(vec![]).await;
+        let own = format!("{}-own", blog.id);
+        docker(&["rm", "-f", &own]);
+        docker(&["rmi", "-f", &format!("podnest-app/{}:{}-own", blog.id, old.id)]);
+        blog.update(&self::blog("2", FALLS_OVER, DATA)).await;
+        world.finish().await;
+        let failed = blog.last().await;
+        assert_eq!(failed.state, DeployState::Failed);
+        assert_eq!(blog.service().await.live_deploy_id, Some(old.id));
+        assert_eq!(runs(&own), None);
+
+        // With the login again, repair starts it with the data it had.
+        choose(vec![right]).await;
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        assert!(runs(&own).is_some());
+        assert_eq!(blog.page().await, "1 1");
         blog.is_tidy().await;
     });
 }
