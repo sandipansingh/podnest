@@ -28,7 +28,7 @@ use tokio::time::sleep;
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source};
-use crate::{Engine, databases::Databases, deploy, host::Host, work::Handler};
+use crate::{Engine, databases::{self, Databases}, deploy, host::Host, work::Handler};
 
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STOP: Duration = Duration::from_secs(10);
@@ -278,7 +278,7 @@ impl<'a> Way<'a> {
             }
         }
         let backups = Backups::new(self.engine);
-        backups.restore(self.backup_id, Some(self.before_id), stop).await?;
+        backups.restore(self.backup_id, Some(self.before_id), false, stop).await?;
         let Err(error) = deploy::rollback(self.engine, self.service_id, self.deploy_id).await
         else {
             return Ok(());
@@ -287,7 +287,9 @@ impl<'a> Way<'a> {
         host.stop(self.deploy_id, STOP).await.ok();
         let back = async {
             let row = backups.find(self.before_id).await?;
-            let source = backups.source(row.service_id.as_deref().unwrap_or_default()).await?;
+            let database = row.service_id.as_deref().unwrap_or_default();
+            let _held = databases::hold(database).await;
+            let source = backups.source(database).await?;
             source.load(backups.read(self.before_id).await?).await
         };
         Err(Error::conflict(match back.await {

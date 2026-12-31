@@ -110,9 +110,10 @@ impl Server {
     /// and comments that name the version.
     fn structure_only(&self) -> String {
         format!(
-            "{} -u \"$1\" --single-transaction --no-data --routines --events --triggers \
-             --skip-comments --default-character-set=utf8mb4 \"$2\" \
-             | sed 's/ AUTO_INCREMENT=[0-9]*//'",
+            "set -e\n\
+             all=$({} -u \"$1\" --single-transaction --no-data --routines --events --triggers \
+             --skip-comments --default-character-set=utf8mb4 \"$2\")\n\
+             printf '%s\\n' \"$all\" | sed 's/ AUTO_INCREMENT=[0-9]*//'",
             self.dump
         )
     }
