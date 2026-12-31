@@ -41,8 +41,7 @@ use crate::{
 
 pub use docker::{DockerOptions, Ulimit};
 pub use settings::{
-    AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach,
-    copies,
+    AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
 };
 pub use source::SourceSpec;
 
