@@ -10,7 +10,7 @@ import { Status } from '../../ui/Status'
 import { type Column, Table, Tools } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { domainsOf, placeOf } from './data'
-import { certificateOf, detailsOf, type Domain, stateOf } from './domain'
+import { certificateOf, detailsOf, type Domain, problemOf, stateOf } from './domain'
 import { AddDomain } from './DomainForms'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { Address, Certificate, DomainTabs, RowButtons, State } from './parts'
@@ -164,7 +164,7 @@ function partsOf({ tunnel, projectOf, may, open }: PartsProps) {
           <Address
             href={domain ? `https://${domain.host}${domain.path}` : url}
             name={domain?.host ?? url.replace(/^https?:\/\//, '')}
-            problem={domain?.problem}
+            problem={domain && problemOf(domain)}
           >
             {state(entry)}
           </Address>

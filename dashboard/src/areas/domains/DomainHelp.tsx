@@ -5,7 +5,7 @@ import { Button, buttonLook } from '../../ui'
 import { Status } from '../../ui/Status'
 import { Steps, Window } from '../../ui/Window'
 import { Copy } from './Copy'
-import { type DnsRecord, type Domain, readRecord, stateOf, type Step } from './domain'
+import { type DnsRecord, type Domain, problemOf, readRecord, stateOf, type Step } from './domain'
 import { recordNames } from './host'
 import { ORIGIN, type Tunnel, useTunnel } from './tunnel'
 
@@ -34,7 +34,7 @@ export function SetUpDomain({ app, domain, close }: Props) {
       </div>
       {domain.problem && (
         <p className="rounded-sm bg-failed-bg px-3 py-2 wrap-anywhere text-failed">
-          {domain.problem}
+          {problemOf(domain)}
         </p>
       )}
       {steps.length > 0 && <Steps steps={steps} />}
@@ -187,7 +187,7 @@ function RecordParts({ record }: { record: DnsRecord }) {
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="grid gap-x-4 gap-y-1 sm:grid-cols-[4rem_1fr]">
-      <dt className="text-muted sm:pt-2.5">{name}</dt>
+      <dt className="flex items-center text-muted sm:h-11">{name}</dt>
       <dd className="min-w-0">{children}</dd>
     </div>
   )

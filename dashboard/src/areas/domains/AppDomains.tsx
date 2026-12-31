@@ -8,7 +8,7 @@ import { Button, buttonLook, Load, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { type Column, List, Row, Table } from '../../ui/Table'
 import { DOMAINS, domainsOf, placeOf } from './data'
-import { certificateOf, detailsOf, type Domain } from './domain'
+import { certificateOf, detailsOf, type Domain, problemOf } from './domain'
 import { AddDomain } from './DomainForms'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { otherWww } from './host'
@@ -120,7 +120,7 @@ function partsOf({ tunnel, mayChange, mayRemove, setOpened }: PartsProps) {
         <Address
           href={`https://${domain.host}${domain.path}`}
           name={domain.host}
-          problem={domain.problem}
+          problem={problemOf(domain)}
         >
           {state(domain)}
         </Address>

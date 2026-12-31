@@ -35,6 +35,13 @@ export function certificateOf(domain: Domain, tunnel: boolean): string {
   return step === 'certificate' ? 'On its way' : 'Not yet'
 }
 
+/** What is wrong, for a place that already says the name of the domain. */
+export function problemOf({ host, problem }: Domain): string | undefined {
+  if (!problem?.startsWith(`${host} `)) return problem ?? undefined
+  const rest = problem.slice(host.length + 1)
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
 /** Where visitors end up, when it is not simply the whole app. */
 export function detailsOf({ redirect_to, path, port, headers }: Domain): string[] {
   const extra = Object.keys(headers ?? {}).length

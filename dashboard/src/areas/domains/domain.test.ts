@@ -3,6 +3,7 @@ import {
   certificateOf,
   changesOf,
   detailsOf,
+  problemOf,
   type Domain,
   readHeaders,
   readRecord,
@@ -83,6 +84,14 @@ test('says who looks after the certificate', () => {
   expect(at('failed')).toBe('Not yet')
   expect(certificateOf({ ...domain, certificate_id: 'crt_1' }, false)).toBe('Your own')
   expect(certificateOf(domain, true)).toBe('From Cloudflare')
+})
+
+test('does not say the name of a domain twice', () => {
+  const at = (problem?: string | null) => problemOf({ ...domain, problem })
+  expect(at('shop.com leads to 198.51.100.7.')).toBe('Leads to 198.51.100.7.')
+  expect(at('The server of shop.com is away.')).toBe('The server of shop.com is away.')
+  expect(at('shop.com.au leads away.')).toBe('shop.com.au leads away.')
+  expect(at(null)).toBeUndefined()
 })
 
 test('says where a domain leads', () => {

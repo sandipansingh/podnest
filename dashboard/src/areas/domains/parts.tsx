@@ -18,7 +18,7 @@ export const DomainTabs = () => (
 type AddressProps = {
   href: string
   name: string
-  problem?: string | null
+  problem?: string
   /** Its state. On a phone it stands here, as a column of its own has no room. */
   children: ReactNode
 }
@@ -39,17 +39,18 @@ export function Address({ href, name, problem, children }: AddressProps) {
 /** The state, and while something is left to do, the way to it. */
 export function State({ domain, open }: { domain: Domain; open: () => void }) {
   const { look, word, step } = stateOf(domain.status)
+  const link = step === 'certificate' && !domain.proof_record ? 'Details' : 'What to do'
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:flex-nowrap">
       <Status look={look}>{word}</Status>
       {(step !== 'done' || domain.proof_record) && (
         <button
           type="button"
-          aria-label={`What to do for ${domain.host}`}
+          aria-label={`${link} for ${domain.host}`}
           className="cursor-pointer whitespace-nowrap underline decoration-line-strong underline-offset-4 hover:decoration-text"
           onClick={open}
         >
-          What to do
+          {link}
         </button>
       )}
     </div>
