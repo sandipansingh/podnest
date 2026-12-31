@@ -3027,6 +3027,55 @@
         ],
         "type": "object"
       },
+      "Page_BinItem": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "deleted_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "`project`, `environment`, `service` or `volume`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "purged_at": {
+                  "description": "When it is gone for good.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "deleted_at",
+                "purged_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Deploy": {
         "properties": {
           "items": {
@@ -5573,6 +5622,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5584,6 +5642,50 @@
                 }
               }
             }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
         "summary": "Take a change back"
@@ -6708,17 +6810,22 @@
     },
     "/bin": {
       "get": {
-        "operationId": "get_bin",
+        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it.",
+        "operationId": "list_bin",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -6732,41 +6839,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/BinItem"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_BinItem"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "What was deleted in the last 7 days",
-        "x-podnest-planned": true
+        "summary": "What was deleted in the last 7 days, newest first"
       }
     },
     "/bin/{id}/restore": {
       "post": {
-        "operationId": "post_bin_id_restore",
+        "description": "This is the undo of its deletion, so it needs the same permission and is recorded in the same\nway.",
+        "operationId": "restore_from_bin",
         "parameters": [
           {
             "in": "path",
@@ -6791,26 +6876,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6857,8 +6926,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Take something out of the bin",
-        "x-podnest-planned": true
+        "summary": "Take something out of the bin"
       }
     },
     "/branding": {
