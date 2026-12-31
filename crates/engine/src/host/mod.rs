@@ -12,11 +12,13 @@ mod usage;
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use exec::Running;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
 
@@ -145,6 +147,11 @@ pub trait Host: Send + Sync {
     /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
+    /// first is for short questions, the second for what takes long.
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
         Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.

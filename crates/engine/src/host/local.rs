@@ -402,6 +402,11 @@ impl Host for LocalHost {
         on_server::run(self.docker().await?, self.first_process, command).await
     }
 
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let docker = self.docker().await?;
+        Ok([docker.clone(), docker.clone()])
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         let docker = self.docker().await?;
         let mut answers = Box::pin(docker.clone().with_timeout(LOAD_TIMEOUT).import_image_stream(
