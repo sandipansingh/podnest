@@ -74,6 +74,13 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
   }
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
+  if (form.deploy_on !== undefined) {
+    next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
+  }
+  if (form.watch_paths !== undefined) {
+    const lines = form.watch_paths.split('\n').map((line) => line.trim())
+    next.watch_paths = lines.filter((line) => line !== '')
+  }
   return next
 }
 
@@ -86,12 +93,15 @@ function hostOf(repo?: string | null): string | undefined {
   return url && `${url.protocol}//${url.host}`
 }
 
-/** The same content. The order of the names does not count, and `null` is like left out. */
+/** The same content. The order of names does not count. `null` and an empty list are like left out. */
 function same(a: unknown, b: unknown): boolean {
-  if (!isObject(a) || !isObject(b)) return (a ?? null) === (b ?? null)
+  if (!isObject(a) || !isObject(b)) return plain(a) === plain(b)
   const names = new Set([...Object.keys(a), ...Object.keys(b)])
   return [...names].every((name) => same(a[name], b[name]))
 }
+
+const plain = (value: unknown) =>
+  Array.isArray(value) && value.length === 0 ? null : (value ?? null)
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null

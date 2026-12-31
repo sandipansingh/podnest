@@ -148,3 +148,22 @@ test('an image has no branch or folder', () => {
     source: { kind: 'image', repo: 'nginx:2', root_dir: '' },
   })
 })
+
+test('the folders that deploy are one on each line', () => {
+  const git = { ...form, deploy_on: 'push' }
+  expect(editOf(app, { ...git, watch_paths: 'apps/**' })).toBeUndefined()
+  expect(editOf(app, { ...git, watch_paths: ' apps/web \r\n\n!apps/web/docs\n' })).toEqual({
+    source: { ...app.source, tag_pattern: null, watch_paths: ['apps/web', '!apps/web/docs'] },
+  })
+  const { watch_paths: _, ...every } = app.source!
+  expect(editOf({ ...app, source: every }, { ...git, watch_paths: '' })).toBeUndefined()
+})
+
+test('tags deploy instead of commits, and back', () => {
+  const tags = { ...app.source!, tag_pattern: 'v*' }
+  expect(editOf(app, { ...form, deploy_on: 'tag', tag_pattern: 'v*' })).toEqual({ source: tags })
+  const back = { ...form, deploy_on: 'push', watch_paths: 'apps/**' }
+  expect(editOf({ ...app, source: tags }, back)).toEqual({
+    source: { ...tags, tag_pattern: null },
+  })
+})

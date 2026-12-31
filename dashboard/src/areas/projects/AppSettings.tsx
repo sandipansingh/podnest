@@ -6,7 +6,9 @@ import type { AppSettings as Settings, Project, Service } from '../../api/schema
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployHooks } from '../deploys/DeployHooks'
-import { AppFields, GitFields, SETTINGS } from './AppFields'
+import { AppCopies } from '../copies/AppCopies'
+import { AppTags } from '../tags/AppTags'
+import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { editOf, formOf } from './settings'
@@ -26,6 +28,8 @@ export default function AppSettings({ app, project }: Props) {
     <>
       <SettingsForm key={saved} app={app} mayEdit={can('services.update', place)} />
       <DeployHooks app={app} project={project} />
+      <AppTags app={app} project={project} />
+      <AppCopies app={app} project={project} />
       {can('services.delete', place) && <Delete app={app} />}
     </>
   )
@@ -65,6 +69,7 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
           />
         )}
         {git && <GitFields source={app.source ?? undefined} error={error} />}
+        {git && app.source && <DeployWhen source={app.source} error={error} />}
         {(connected || settings.build_on === 'github') && (
           <BuildPlace
             saved={settings.build_on ?? 'server'}
@@ -73,7 +78,7 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
           />
         )}
         <AppFields settings={settings} error={error} builds={kind !== 'image'} />
-        <Problem error={error} fields={['name', 'repo', 'branch', 'root_dir', ...SETTINGS]} />
+        <Problem error={error} fields={['name', 'repo', ...GIT, ...SETTINGS]} />
         {mayEdit && (
           <Button type="submit" disabled={save.isPending} className="self-start">
             Save settings
