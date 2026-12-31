@@ -1,0 +1,24 @@
+---
+import Site from '../layouts/Site.astro';
+import PageTop from '../components/site/PageTop.astro';
+import Head from '../components/site/Head.astro';
+import Icon from '../components/site/Icon.astro';
+import Cta from '../components/site/Cta.astro';
+import { REPO } from '../data/site';
+const rules = [
+  ['split', 'Two parts, not one', 'The part that faces the internet has no access to Docker. Only a second part, which nobody can reach from outside, controls containers.'],
+  ['clipboard-check', 'One way for every change', 'Each change goes through the same check of rights and is written to the history. A test fails if a route leaves it out.'],
+  ['key-round', 'Secrets', 'Env vars and tokens are encrypted in the database and never written to a log by Podnest.'],
+  ['fingerprint', 'Signing in', 'Passkeys, two-factor codes, company login, and a list of open sessions.'],
+  ['network', 'Private networks', 'Apps of different projects do not see each other. A new database is closed to the internet.'],
+  ['bot', 'AI apps', 'An AI has its own key, and risky changes wait for a person.'],
+];
+---
+<Site title="Security of Podnest" description="How Podnest protects your server, and how to report a security problem in private.">
+  <PageTop label="Security" tone="violet" title={['Built so that one mistake', 'is not the end.']} center>What Podnest does to protect your server, and how to tell us when we missed something.</PageTop>
+  <section class="part"><div class="lines" aria-hidden="true"></div><div class="wrap"><Head label="How" tone="violet" title="The rules we build by">The docs have the <a class="link" href="/docs/security/">full security model</a>.</Head>
+    <ul class="grid cards" data-in style="--a: var(--tone-violet)">{rules.map(([icon, name, about]) => <li><span class="tile"><Icon name={icon} /></span><h3>{name}</h3><p>{about}</p></li>)}</ul></div></section>
+  <section class="part"><div class="wrap two top-align"><Head label="Report" tone="white" title="Found a problem?">Please tell us in private, not in a public issue.</Head>
+    <div class="prose" data-in><p>Open the <a class="link" href={`${REPO}/security/advisories/new`}>private report form on GitHub</a>. Only the maintainers can read it. It helps to say:</p><ul><li>which version or commit you used</li><li>what somebody could do with it, and what rights they need first</li><li>the steps to repeat it</li></ul><p>Please leave out real passwords and data of other people, and test only on a server of your own. Until the first stable version, only the newest version gets fixes.</p></div></div></section>
+  <Cta />
+</Site>
