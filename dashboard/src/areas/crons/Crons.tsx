@@ -9,7 +9,7 @@ import {
   type Cron,
   type CronRun,
   isOpen,
-  isServer,
+  placeOf,
   REASONS,
   stateOf,
   time,
@@ -41,9 +41,7 @@ export function Crons(props: Props) {
       <Load query={crons}>
         {({ items }) =>
           items.length === 0 ? (
-            !adding && (
-              <Empty>This {isServer(at) ? 'server' : 'app'} has no scheduled jobs yet.</Empty>
-            )
+            !adding && <Empty>This {placeOf(at)} has no scheduled jobs yet.</Empty>
           ) : (
             <ul className="divide-y divide-line rounded-md border border-line bg-panel">
               {items.map((cron) => (
@@ -85,6 +83,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
           <h3 className="font-medium wrap-anywhere">{cron.name}</h3>
           <code className="font-mono whitespace-pre-wrap wrap-anywhere">{cron.command}</code>
           <p className="text-muted">
+            {cron.part && `In ${cron.part} · `}
             <span className="font-mono">{cron.schedule}</span> · {cron.time_zone} ·{' '}
             {cron.next_at == null ? 'Switched off' : `Next: ${time(cron.next_at, cron.time_zone)}`}
           </p>
@@ -103,7 +102,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
           {mayChange && (
             <>
               <Button
-                look="plain"
+                look="go-soft"
                 aria-label={`Run ${cron.name} now`}
                 disabled={run.isPending}
                 onClick={() => run.mutate({ params })}
@@ -119,7 +118,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
                 Change
               </Button>
               <Button
-                look="plain"
+                look="danger-soft"
                 aria-label={`Delete ${cron.name}`}
                 onClick={() => setOpen('delete')}
               >
@@ -134,6 +133,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
       {open === 'runs' && <Runs at={at} cron={cron} />}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete ${cron.name}?`}
           action="Delete job"
           pending={remove.isPending}

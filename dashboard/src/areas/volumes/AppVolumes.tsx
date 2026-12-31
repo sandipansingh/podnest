@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -30,7 +31,15 @@ export default function AppVolumes(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-prose text-muted">
           Every deploy starts with fresh files. A volume is a folder that stays, for example for
-          uploads. Podnest does not back up volumes of apps yet.
+          uploads. Its files are in no backup until you{' '}
+          <Link
+            to="/projects/$projectId/apps/$serviceId/$tab"
+            params={{ projectId: props.project.id, serviceId: props.app.id, tab: 'backups' }}
+            className="underline"
+          >
+            set up backups
+          </Link>
+          . The app is offline while they are copied.
         </p>
         {mayAdd && !adding && <Button onClick={() => setAdding(true)}>Add volume</Button>}
       </div>
@@ -70,7 +79,7 @@ function Restart({ close, ...props }: Props & { close: () => void }) {
         <output>The app gets the change with its next deploy or restart.</output>
         {can('services.restart', placeOf(props)) && !props.app.stopped && (
           <Button
-            look="plain"
+            look="warn-soft"
             disabled={restart.isPending}
             onClick={() => restart.mutate({ params: { path: { id: props.app.id } } })}
           >
@@ -116,13 +125,18 @@ function Row({ item, done, ...props }: Props & { item: Volume; done: () => void 
           </Button>
         )}
         {can('volumes.delete', place) && (
-          <Button look="plain" aria-label={`Delete ${item.name}`} onClick={() => setOpen('delete')}>
+          <Button
+            look="danger-soft"
+            aria-label={`Delete ${item.name}`}
+            onClick={() => setOpen('delete')}
+          >
             Delete
           </Button>
         )}
       </div>
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete ${item.name}?`}
           action="Delete volume"
           pending={remove.isPending}

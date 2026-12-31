@@ -187,7 +187,7 @@ function LogoField({ logo, mayEdit, error, choose }: LogoProps) {
             </Button>
             {logo && (
               <Button
-                look="quiet"
+                look="danger-soft"
                 onClick={() => {
                   setProblem(undefined)
                   choose(null)

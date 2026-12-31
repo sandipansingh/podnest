@@ -36,8 +36,8 @@ use podnest_db::{
 use tokio::time::timeout;
 
 pub use host::SshHost;
-pub(crate) use link::quote;
 pub use link::{Login, first_contact};
+pub(crate) use link::{Shell, quote};
 #[doc(hidden)]
 pub use set_up::Places;
 

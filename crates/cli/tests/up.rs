@@ -130,7 +130,8 @@ async fn only_the_files_of_the_app_are_sent() {
         "src/main.js",
     ];
     assert_eq!(names, expected);
-    assert!(ran.err.contains("api/.env.local"), "it says which secrets stayed: {}", ran.err);
+    let secret = std::path::Path::new("api").join(".env.local").display().to_string();
+    assert!(ran.err.contains(&secret), "it says which secrets stayed: {}", ran.err);
     ran.ok();
 }
 

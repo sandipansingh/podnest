@@ -29,6 +29,11 @@ use self::{
 };
 use crate::{Answer, ApiError, AppState, Caller, Routes};
 
+/// For a build method that is newer than this code. It does not name the method, because the file or
+/// the server can say anything there, and notes stay in the audit log.
+const BUILT_BY_RAILPACK: &str =
+    "It was built in a way that Podnest does not know. Here Railpack builds it.";
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Import {
     pub id: String,

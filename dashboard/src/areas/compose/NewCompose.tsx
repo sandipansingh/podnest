@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
@@ -9,9 +9,7 @@ import { Check, Select, TextArea } from '../../ui/fields'
 import { GitFields } from '../projects/AppFields'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { readEnvFile } from '../projects/env-file'
-import { Account } from '../projects/NewApp'
 import { formOf } from '../projects/settings'
-import { connectedSource, gitSource } from '../projects/source'
 import { Trail } from '../projects/tabs'
 import { choicesOf, type FileRow, filesOf, type PageRow, textOf } from './form'
 import {
@@ -19,10 +17,12 @@ import {
   Files,
   Pages,
   PathField,
+  Registries,
   SETTINGS,
   StackFields,
   useShownSettings,
 } from './StackFields'
+import { REPOSITORY, Repository, sourceOf, useGit } from './Repository'
 
 export default function NewCompose() {
   const { projectId = '' } = useParams({ strict: false })
@@ -61,23 +61,17 @@ export default function NewCompose() {
 }
 
 /** The fields under "More settings". `web` has no field of its own to show an error at. */
-const MORE = ['branch', 'root_dir', 'path', 'web', ...SETTINGS]
+const MORE = [...REPOSITORY.slice(1), 'web', 'registries', ...SETTINGS]
 
 /** The project is there, but its deploy did not start because of `failed`. */
 type Made = { id: string; failed?: unknown }
 
 function NewForm({ project, environments }: { project: Project; environments: Environment[] }) {
-  // Set when somebody comes back from connecting their GitHub.
-  const search: { connection?: string } = useSearch({ strict: false })
-  const [kind, setKind] = useState<'paste' | 'git'>(search.connection ? 'git' : 'paste')
-  const [connectionId, setConnectionId] = useState(search.connection ?? '')
-  const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
-  const usable = connections.data?.items.filter(
-    (one) => one.kind === 'git' && one.team_id === project.team_id,
-  )
-  const connection = usable?.find((one) => one.id === connectionId)
+  const git = useGit(project)
+  const [kind, setKind] = useState<'paste' | 'git'>(git.cameBack ? 'git' : 'paste')
   const [pages, setPages] = useState<PageRow[]>([])
   const [files, setFiles] = useState<FileRow[]>([])
+  const [registries, setRegistries] = useState<string[]>([])
   const [more, setMore] = useState(false)
   const [problem, setProblem] = useState<string>()
   const navigate = useNavigate()
@@ -109,12 +103,6 @@ function NewForm({ project, environments }: { project: Project; environments: En
       await refresh()
     },
   })
-  const repos = api.useQuery(
-    'get',
-    '/connections/{id}/repos',
-    { params: { path: { id: connection?.id ?? '' } } },
-    { enabled: connection !== undefined },
-  )
 
   const send = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -129,19 +117,13 @@ function NewForm({ project, environments }: { project: Project; environments: En
       environment_id: form.environment_id ?? environments[0]!.id,
       name: form.name ?? '',
       env: Object.fromEntries(env.vars.map(({ name, value }) => [name, value])),
-      ...choicesOf(form, pages),
+      ...choicesOf(form, pages, registries),
     }
     if (kind === 'paste') {
       Object.assign(body, { compose: textOf(event.currentTarget, 'compose'), files: next.files })
     } else {
-      const repo = form.repo ?? ''
-      const found = connection ? connectedSource(repo, connection) : gitSource(repo)
       body.path = form.path || null
-      body.source = {
-        ...found,
-        branch: form.branch || found.branch || null,
-        root_dir: form.root_dir || found.root_dir || '',
-      }
+      body.source = sourceOf(form, git.connection)
     }
     create.mutate({ body, deploy: submitter?.dataset.deploy !== 'no' })
   }
@@ -166,7 +148,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
   const mayDeploy = environments.some(({ id }) =>
     can('deploys.create', { ...place, environment_id: id }),
   )
-  const shown = ['name', kind === 'git' ? 'repo' : 'compose', 'branch', 'root_dir', 'path']
+  const shown = ['name', ...(kind === 'git' ? REPOSITORY : ['compose'])]
   return (
     <form className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]" onSubmit={send}>
       <Card>
@@ -212,32 +194,12 @@ function NewForm({ project, environments }: { project: Project; environments: En
             <Files rows={files} change={setFiles} />
           </>
         ) : (
-          <>
-            <Account
-              project={project}
-              here={`/compose/new/${project.id}`}
-              connections={usable ?? []}
-              chosen={connection?.id ?? ''}
-              choose={setConnectionId}
-            />
-            <Field
-              label="Repository"
-              name="repo"
-              required
-              autoCapitalize="none"
-              list="repos"
-              placeholder="https://github.com/owner/name"
-              hint="An address, or owner/name for GitHub."
-              error={error}
-            />
-            <datalist id="repos">
-              {repos.data?.items.map((repo) => (
-                <option key={repo.name} value={repo.name}>
-                  {repo.name}
-                </option>
-              ))}
-            </datalist>
-          </>
+          <Repository
+            project={project}
+            here={`/compose/new/${project.id}`}
+            git={git}
+            error={error}
+          />
         )}
       </Card>
       <Card>
@@ -265,6 +227,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
               </>
             )}
             <Pages rows={pages} change={setPages} />
+            <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
             <StackFields error={error} />
           </div>
         </details>
@@ -273,7 +236,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
         <Problem error={error} fields={[...shown, ...settings]} />
         <div className="flex flex-wrap gap-2">
           {mayDeploy && (
-            <Button type="submit" disabled={create.isPending}>
+            <Button look="go" type="submit" disabled={create.isPending}>
               Create and deploy
             </Button>
           )}

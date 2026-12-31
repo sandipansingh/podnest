@@ -16,6 +16,7 @@ use tokio::{
 
 use crate::{
     Engine,
+    compose::is_beside,
     deploy::SERVICE,
     host::{BoxRead, ContainerState, ExecOutput, Host, Task, kept_out},
 };
@@ -61,7 +62,11 @@ impl Place {
         there.retain(|state| match found.service.kind {
             // An older version may still be there for a moment.
             ServiceKind::App => found.service.live_deploy_id.as_ref() == Some(&state.name),
-            _ => part.is_none_or(|part| state.labels.get(PART).is_some_and(|own| own == part)),
+            // One that is there only for an update may be gone soon.
+            _ => {
+                !is_beside(state)
+                    && part.is_none_or(|part| state.labels.get(PART).is_some_and(|own| own == part))
+            }
         });
         there.sort_by(|a, b| a.name.cmp(&b.name));
         match there.into_iter().next() {

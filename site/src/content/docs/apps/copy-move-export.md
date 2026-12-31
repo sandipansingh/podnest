@@ -13,8 +13,9 @@ In an app's settings you can **Copy this app** or **Move this app**. In a projec
 A copy gets the settings, env vars, tags, login gate, site rules, limits, source and empty volumes.
 Scheduled jobs come switched off. It does not get domains, deploys, data or backup plans.
 
-A move takes domains, env vars and deploys along. Apps with volumes and databases cannot move yet, and
-nothing moves between teams. One-click services are not copied: install them again.
+A move to another environment takes domains, env vars and deploys along. Nothing moves between teams.
+To take something to another server, see [move to another server](/docs/apps/move-server/). One-click
+services are not copied: install them again.
 
 ## Export and import
 

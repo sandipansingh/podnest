@@ -9,6 +9,7 @@ import { Window } from '../../ui/Window'
 import { DOMAINS } from './data'
 import { changesOf, type Domain, readHeaders, writeHeaders } from './domain'
 import { readHost } from './host'
+import { nounOf } from '../projects/noun'
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
 const wrong = (field: string, message: string) => new ApiError('invalid', message, field)
@@ -48,7 +49,8 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
     if (problem !== undefined) return setMistake(wrong('host', problem))
     const app = apps.length > 1 ? text(form, 'app') : (apps[0]?.id ?? '')
     if (taken(app).some((domain) => domain.host === host)) {
-      return setMistake(wrong('host', `This app already has ${host}.`))
+      const at = apps.find(({ id }) => id === app)
+      return setMistake(wrong('host', `This ${at ? nounOf(at) : 'app'} already has ${host}.`))
     }
     const target = readTarget(form, host)
     if (target instanceof ApiError) return setMistake(target)
@@ -137,13 +139,13 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
           error={error}
         />
         <Field
-          label="Port of the app"
+          label="Port inside"
           name="port"
           type="number"
           min={1}
           max={65535}
           defaultValue={domain.port ?? ''}
-          hint="Leave it empty to use the port from the app's settings."
+          hint="The one that answers this domain. Leave it empty to use the one from the settings."
           error={error}
         />
         <TextArea
@@ -172,7 +174,7 @@ function Target({ now, error }: { now?: string; error: unknown }) {
         <legend className="mb-1 font-medium">Visitors of this domain</legend>
         <Check
           type="radio"
-          label="see this app"
+          label="see this site"
           name={name}
           checked={!leads}
           onChange={() => setLeads(false)}

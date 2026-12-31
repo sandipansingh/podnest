@@ -262,6 +262,7 @@ function Actions({ limit, scope }: { limit: Limit; scope: Scope }) {
       )}
       {can('limits.delete', scope.place) && (
         <IconButton
+          look="danger-soft"
           icon={Trash2}
           label={`Remove the limit of ${scope.name}`}
           onClick={() => setOpen('delete')}
@@ -282,6 +283,7 @@ function Actions({ limit, scope }: { limit: Limit; scope: Scope }) {
       )}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Remove the limit of ${scope.name}?`}
           action="Remove limit"
           pending={remove.isPending}

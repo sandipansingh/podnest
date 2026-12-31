@@ -98,7 +98,7 @@ function Password({ id, name }: { id: string; name: string }) {
         <Line
           action={
             <Button
-              look="plain"
+              look="warn-soft"
               onClick={() => {
                 change.reset()
                 setAsks(true)
@@ -115,6 +115,7 @@ function Password({ id, name }: { id: string; name: string }) {
       {made && !('id' in made) && <Waits />}
       {asks && (
         <Ask
+          look="warn"
           title={`Change the password of ${name}?`}
           action="Change password"
           pending={change.isPending}
