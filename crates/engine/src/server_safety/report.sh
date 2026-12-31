@@ -62,5 +62,5 @@ fi
 [ ! -e /run/reboot-required ] || say restart_needed
 
 # --- A change that waits for its owner
-if [ -f "$STATE/pending" ]; then say pending $(cat "$STATE/pending"); fi
+if [ -f "$STATE/pending" ]; then say pending "$(cat "$STATE/pending")"; fi
 say end

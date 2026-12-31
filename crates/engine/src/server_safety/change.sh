@@ -84,7 +84,8 @@ firewall_rules() { # SSH's ports
   # What containers may reach is decided elsewhere (podnest-firewall and Docker), never here.
   for name in 'docker*' 'br-*' 'podnest-*' 'veth*'; do echo "    iifname \"$name\" accept"; done
   echo "    ct state established,related accept"
-  echo "    meta l4proto { icmp, ipv6-icmp, igmp } accept"
+  # ICMP, IGMP and ICMPv6. By number, because a small server may not know the names.
+  echo "    meta l4proto { 1, 2, 58 } accept"
   # How the server gets its own address.
   echo "    udp dport { 68, 546 } accept"
   for port in $1; do echo "    tcp dport $port accept comment \"ssh\""; done
