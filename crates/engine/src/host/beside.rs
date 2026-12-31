@@ -50,7 +50,11 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
         }),
         ..Default::default()
     };
-    run_to_end(&Helper { docker: docker.clone(), name: new_id(&start) }, body).await
+    let helper = Helper { docker: docker.clone(), name: new_id(&start) };
+    let result = run_to_end(&helper, body).await;
+    // Not left to `drop`: on another server, the connection may end before that is done.
+    helper.end().await;
+    result
 }
 
 /// Starts a container and waits until it ends.

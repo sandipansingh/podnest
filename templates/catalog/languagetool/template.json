@@ -1,7 +1,7 @@
 {
   "slug": "languagetool",
   "name": "LanguageTool",
-  "description": "LanguageTool is an open-source grammar, spelling, and style checker. Self-host it on your own server with Dokploy, which deploys LanguageTool as a Docker Compose service in a few clicks.",
+  "description": "LanguageTool is an open-source grammar, spelling, and style checker.",
   "category": "writing",
   "tags": [
     "writing",

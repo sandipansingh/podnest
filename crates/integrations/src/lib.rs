@@ -15,6 +15,7 @@
 //!
 //! `tests/providers.rs` checks the rest.
 
+pub mod ai;
 mod aws;
 pub mod backup_stores;
 pub mod clouds;
@@ -25,6 +26,7 @@ mod http;
 pub mod log_sinks;
 pub mod network;
 pub mod notifications;
+pub mod registries;
 pub mod secret_stores;
 mod settings;
 pub mod sign_in;
@@ -39,6 +41,7 @@ pub use settings::Settings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Ai,
     BackupStores,
     Clouds,
     Databases,
@@ -46,6 +49,7 @@ pub enum Kind {
     Git,
     LogSinks,
     Notifications,
+    Registries,
     SecretStores,
     SignIn,
 }
@@ -159,6 +163,7 @@ where
 /// Describes every provider, sorted by kind and name.
 pub fn all() -> Vec<ProviderInfo> {
     let mut all = Vec::new();
+    describe::<dyn ai::AiProvider>(&mut all);
     describe::<dyn backup_stores::BackupStore>(&mut all);
     describe::<dyn clouds::CloudProvider>(&mut all);
     describe::<dyn databases::DatabaseEngine>(&mut all);
@@ -166,6 +171,7 @@ pub fn all() -> Vec<ProviderInfo> {
     describe::<dyn git::GitHost>(&mut all);
     describe::<dyn log_sinks::LogSink>(&mut all);
     describe::<dyn notifications::Notifier>(&mut all);
+    describe::<dyn registries::ImageRegistry>(&mut all);
     describe::<dyn secret_stores::SecretStore>(&mut all);
     describe::<dyn sign_in::SignInProvider>(&mut all);
     all.sort_by_key(|info| (info.kind, info.name));

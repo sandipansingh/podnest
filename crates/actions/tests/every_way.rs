@@ -9,15 +9,13 @@ use podnest_actions::{
         compose::{ChangeCompose, CreateCompose, DeleteCompose, RestoreCompose, Stack, count_live},
         copies::{DuplicateEnvironment, DuplicateProject, DuplicateService},
         databases::{CreateDatabase, DeleteDatabase, NewDatabase, RestoreDatabase},
-        deploys::Rollback,
+        deploys::{Rollback, switch_group},
         gate,
         imports::{Found, FoundEnvironment, FoundProject, FoundService, RunImport, What},
         previews::{Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
-        templates::{
-            Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id,
-        },
+        templates::{DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id},
     },
     run,
     testing::Team,
@@ -29,6 +27,7 @@ use podnest_db::{
     kinds::{
         ConnectionKind, DeployState, DeployTrigger, ScopeType, ServerKind, ServiceKind, SourceKind,
     },
+    queue,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter,
@@ -47,6 +46,7 @@ enum Way {
     Database,
     Preview,
     Copy,
+    CopyOfCompose,
     CopyOfEnvironment,
     CopyOfProject,
     Import,
@@ -54,20 +54,26 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::App,
         Self::Compose,
         Self::Database,
         Self::Preview,
         Self::Copy,
+        Self::CopyOfCompose,
         Self::CopyOfEnvironment,
         Self::CopyOfProject,
         Self::Import,
         Self::Template,
     ];
     /// What makes a service from another one.
-    const COPIES: [Self; 4] =
-        [Self::Preview, Self::Copy, Self::CopyOfEnvironment, Self::CopyOfProject];
+    const COPIES: [Self; 5] = [
+        Self::Preview,
+        Self::Copy,
+        Self::CopyOfCompose,
+        Self::CopyOfEnvironment,
+        Self::CopyOfProject,
+    ];
 
     /// The folder in `areas` that makes them.
     fn area(self) -> &'static str {
@@ -76,7 +82,9 @@ impl Way {
             Self::Compose => "compose",
             Self::Database => "databases",
             Self::Preview => "previews",
-            Self::Copy | Self::CopyOfEnvironment | Self::CopyOfProject => "copies",
+            Self::Copy | Self::CopyOfCompose | Self::CopyOfEnvironment | Self::CopyOfProject => {
+                "copies"
+            }
             Self::Import => "imports",
             Self::Template => "templates",
         }
@@ -93,12 +101,12 @@ struct Shop {
     cx: Cx,
     team: Team,
     environment: String,
-    /// An app with previews, from a private repository.
+    /// An app with previews, from a private repository. For `CopyOfCompose` a Compose project.
     app: String,
 }
 
 impl Shop {
-    async fn new(db: Db) -> Self {
+    async fn new(db: Db, way: Way) -> Self {
         let (cx, team) = Team::new(db).await;
         let mut shop = Self { cx, team, environment: String::new(), app: String::new() };
         shop.environment = shop.place(&shop.team, "Shop").await;
@@ -115,25 +123,12 @@ impl Shop {
         .exec_without_returning(&*tx)
         .await
         .unwrap();
-        let blog = json!({
-            "slug": "blog", "name": "Blog", "version": "1", "compose": FILE,
-            "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
-        });
-        let blog = Definition::read(&blog.to_string()).unwrap();
-        templates::Entity::insert(templates::ActiveModel {
-            id: Set(template_id(&blog.slug)),
-            slug: Set(blog.slug.clone()),
-            name: Set(blog.name.clone()),
-            version: Set(blog.version.clone()),
-            source: Set("https://example.com".into()),
-            license: Set("MIT".into()),
-            definition: Set(serde_json::to_string(&blog).unwrap()),
-            ..Default::default()
-        })
-        .exec_without_returning(&*tx)
-        .await
-        .unwrap();
         tx.commit().await.unwrap();
+        if way == Way::CopyOfCompose {
+            let new = CreateCompose::new(&shop.environment, "Site", Stack::new(FILE));
+            shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
+            return shop;
+        }
         let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Site");
         new.source = Some(private());
         shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
@@ -154,6 +149,31 @@ impl Shop {
 
     fn wish(&self) -> Wish {
         Wish { environment: self.environment.clone(), server: LOCAL_SERVER.into(), source: None }
+    }
+
+    /// Puts a one-click service in the list.
+    async fn list_template(&self) {
+        let definition = json!({
+            "slug": "blog", "name": "Blog", "version": "1", "compose": FILE,
+            "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+            "variables": [{ "name": "KEY", "make": "input" }],
+        });
+        let tx = self.cx.db.begin_write().await.unwrap();
+        templates::Entity::delete_many().exec(&*tx).await.unwrap();
+        templates::Entity::insert(templates::ActiveModel {
+            id: Set(template_id("blog")),
+            slug: Set("blog".into()),
+            name: Set("Blog".into()),
+            version: Set("1".into()),
+            source: Set("https://example.com".into()),
+            license: Set("MIT".into()),
+            definition: Set(definition.to_string()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn make(&self, way: Way, actor: &Actor, wish: Wish) -> Result<Outcome<Ref>> {
@@ -197,7 +217,7 @@ impl Shop {
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
             }
-            Way::Copy => {
+            Way::Copy | Way::CopyOfCompose => {
                 let mut copy = DuplicateService::new(&self.app, "New");
                 copy.environment_id = Some(wish.environment);
                 run(&self.cx, actor, copy).await
@@ -210,6 +230,17 @@ impl Shop {
                 let place = environments::Entity::find_by_id(wish.environment).one(db).await?;
                 let project = place.unwrap().project_id;
                 run(&self.cx, actor, DuplicateProject::new(project, "New")).await
+            }
+            Way::Template => {
+                self.list_template().await;
+                let mut new = InstallTemplate::new(&self.cx, "blog", wish.environment, "New");
+                new.server_id = wish.server;
+                Ok(match run(&self.cx, actor, new).await? {
+                    Outcome::Done { value, audit_event_id } => {
+                        Outcome::Done { value: Ref { id: value.id }, audit_event_id }
+                    }
+                    Outcome::Waiting { plan_id, change } => Outcome::Waiting { plan_id, change },
+                })
             }
             Way::Import => {
                 let db = self.cx.db.read();
@@ -232,16 +263,6 @@ impl Shop {
                 let mut import = RunImport::new(team_id, found);
                 import.server_id = wish.server;
                 Ok(match run(&self.cx, actor, import).await? {
-                    Outcome::Done { value, audit_event_id } => {
-                        Outcome::Done { value: Ref { id: value.id }, audit_event_id }
-                    }
-                    Outcome::Waiting { plan_id, change } => Outcome::Waiting { plan_id, change },
-                })
-            }
-            Way::Template => {
-                let mut new = InstallTemplate::new(&self.cx, "blog", wish.environment, "New");
-                new.server_id = wish.server;
-                Ok(match run(&self.cx, actor, new).await? {
                     Outcome::Done { value, audit_event_id } => {
                         Outcome::Done { value: Ref { id: value.id }, audit_event_id }
                     }
@@ -331,6 +352,15 @@ impl Shop {
         deploy
     }
 
+    async fn set_state(&self, deploy_id: &str, state: DeployState) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let row = deploys::Entity::find_by_id(deploy_id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(state);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Saves another memory limit for the next deploy.
     async fn resize(&self, way: Way, id: &str, memory_mb: u32) -> Result<()> {
         match way {
@@ -401,7 +431,7 @@ fn every_area_that_makes_services_is_tested_here() {
 async fn each(ways: &[Way], test: impl AsyncFn(Shop, Way)) {
     for way in ways {
         eprintln!("way: {way:?}");
-        both(|db| async { test(Shop::new(db).await, *way).await }).await;
+        both(|db| async { test(Shop::new(db, *way).await, *way).await }).await;
     }
 }
 
@@ -411,7 +441,7 @@ async fn no_way_gets_around_the_limits() {
         shop.limit(Some(1), None).await;
         let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
         assert_eq!(error.code(), "conflict", "{error}");
-        // The app itself has 512 MB.
+        // What is there has 512 MB.
         shop.limit(None, Some(600)).await;
         let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
         assert_eq!(error.code(), "conflict", "{error}");
@@ -470,6 +500,76 @@ async fn what_still_runs_counts_in_the_limits() {
         assert_eq!(error.code(), "conflict", "{error}");
         shop.limit(None, Some(2000)).await;
         shop.act(Rollback { deploy_id: big }).await.unwrap();
+    })
+    .await;
+}
+
+/// A deploy keeps the settings it was started with, however long it takes.
+#[tokio::test]
+async fn what_is_about_to_run_counts_in_the_limits() {
+    each(&[Way::App, Way::Compose], async |shop, way| {
+        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+        let big = shop.goes_live(way, &id, 512).await;
+        shop.resize(way, &id, 16).await.unwrap();
+        shop.goes_live(way, &id, 16).await;
+        shop.limit(None, Some(1100)).await;
+        let another = async || shop.make(Way::App, &shop.team.owner, shop.wish()).await;
+
+        shop.set_state(&big, DeployState::Building).await;
+        let error = refused(another().await);
+        assert_eq!(error.code(), "conflict", "{error}");
+
+        // Going back was allowed, but `engine` has not done it yet.
+        shop.set_state(&big, DeployState::Ready).await;
+        shop.act(Rollback { deploy_id: big.clone() }).await.unwrap();
+        let error = refused(another().await);
+        assert_eq!(error.code(), "conflict", "{error}");
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        queue::cancel_waiting(&tx, &switch_group(&id)).await.unwrap();
+        tx.commit().await.unwrap();
+        made(another().await);
+    })
+    .await;
+}
+
+/// An app that runs on several servers uses its memory on each of them.
+#[tokio::test]
+async fn every_copy_on_another_server_counts_in_the_limits() {
+    each(&[Way::App], async |shop, way| {
+        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+        // There is room for the two apps and one more.
+        shop.limit(None, Some(1600)).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_2".into()),
+            name: Set("second".into()),
+            kind: Set(ServerKind::Ssh),
+            roles: Set(Json(json!([]))),
+            builds_at_once: Set(1),
+            status: Set("ok".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set(new_id("ssv")),
+            service_id: Set(id),
+            server_id: Set("srv_2".into()),
+            replicas: Set(1),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
+        assert_eq!(error.code(), "conflict", "{error}");
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        service_servers::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        made(shop.make(way, &shop.team.owner, shop.wish()).await);
     })
     .await;
 }
@@ -558,17 +658,22 @@ async fn every_way_asks_for_the_right_to_use_a_connection() {
 /// Env vars have a permission of their own, so making a project is no way around it.
 #[tokio::test]
 async fn env_vars_of_a_new_project_need_their_own_right() {
-    each(&[Way::Compose], async |shop, _| {
-        let new = || {
-            let mut stack = Stack::new(FILE);
-            stack.env.insert("KEY".into(), "hunter2".into());
-            CreateCompose::new(&shop.environment, "New", stack)
+    each(&[Way::Compose, Way::Template], async |shop, way| {
+        shop.list_template().await;
+        let make = async |actor: Actor| {
+            if way == Way::Compose {
+                let mut stack = Stack::new(FILE);
+                stack.env.insert("KEY".into(), "hunter2".into());
+                let new = CreateCompose::new(&shop.environment, "New", stack);
+                return run(&shop.cx, &actor, new).await.map(drop);
+            }
+            let mut new = InstallTemplate::new(&shop.cx, "blog", &shop.environment, "New");
+            new.variables.insert("KEY".into(), "hunter2".into());
+            run(&shop.cx, &actor, new).await.map(drop)
         };
-        let small = shop.key(&["services.*"]).await;
-        let error = refused(run(&shop.cx, &small, new()).await).public_message();
+        let error = refused(make(shop.key(&["services.*"]).await).await).public_message();
         assert!(error.contains("env_vars.create"), "{error}");
-        let enough = shop.key(&["services.*", "env_vars.create"]).await;
-        made(run(&shop.cx, &enough, new()).await);
+        make(shop.key(&["services.*", "env_vars.create"]).await).await.unwrap();
     })
     .await;
 }

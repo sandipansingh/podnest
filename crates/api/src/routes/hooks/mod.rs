@@ -2,6 +2,7 @@
 //!
 //! Anyone on the internet can send one, so a message is only read as far as needed to refuse it.
 
+mod build;
 mod deploy;
 mod reading;
 
@@ -9,7 +10,7 @@ use axum::{
     Json,
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderMap, Method},
+    http::HeaderMap,
 };
 use podnest_actions::{
     Actor,
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Routes, guard::address, later};
+use crate::{Answer, AppState, Routes, guard::address};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Received {
@@ -40,11 +41,7 @@ pub struct Received {
 
 pub fn routes() -> Routes {
     let routes = Routes::new().read(routes!(from_github)).read(routes!(from_git_host));
-    deploy::routes(routes).planned([later::act::<Received>(
-        Method::POST,
-        "/hooks/build/{deploy}",
-        "An image built on GitHub",
-    )])
+    deploy::routes(build::routes(routes))
 }
 
 /// A message from GitHub, sent by the app that was made for this install

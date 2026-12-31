@@ -1,0 +1,19 @@
+{
+  "variables": [
+    {
+      "name": "TS_HOSTNAME",
+      "make": "input",
+      "value": "podnest"
+    }
+  ],
+  "compose": {
+    "services": {
+      "tailscale-client": {
+        "hostname": "${TS_HOSTNAME:-podnest}",
+        "environment": {
+          "TS_HOSTNAME": "${TS_HOSTNAME:-podnest}"
+        }
+      }
+    }
+  }
+}

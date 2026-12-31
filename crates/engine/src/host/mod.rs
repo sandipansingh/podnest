@@ -4,10 +4,11 @@
 mod apart;
 mod beside;
 mod check;
-mod exec;
+pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
+mod one_image;
 pub mod registry;
 mod usage;
 
@@ -18,9 +19,12 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+use crate::inspect::Inside;
+
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -135,6 +139,11 @@ pub trait Host: Send + Sync {
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
+    /// The opposite of `load_image`, for another server. Read it to the end: only then is it whole.
+    /// It holds no other name than this one, whatever the server says.
+    async fn save_image(&self, _image: &str) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
     ///
@@ -185,6 +194,10 @@ pub trait Host: Send + Sync {
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.
     async fn server_usage(&self) -> Result<ServerUsage>;
+    /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
+    async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
@@ -199,11 +212,24 @@ pub struct ContainerState {
     /// Empty while it runs, and when it never ran.
     pub exit_code: Option<i64>,
     pub restarts: u32,
+    /// If this is true, it ran out of memory. Docker 28 often forgets to say so, see
+    /// `perhaps_out_of_memory`.
     pub out_of_memory: bool,
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
 }
+
+impl ContainerState {
+    /// Linux killed it, or a person did, or it did not stop in time. Only good for explaining a
+    /// crash that nobody asked for: then it was nearly always the memory.
+    pub fn perhaps_out_of_memory(&self) -> bool {
+        self.out_of_memory || self.exit_code == Some(KILLED)
+    }
+}
+
+/// The exit code of a program that was ended with SIGKILL.
+pub(crate) const KILLED: i64 = 128 + 9;
 
 /// What the test of a container says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

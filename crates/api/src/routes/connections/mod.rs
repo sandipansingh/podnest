@@ -198,7 +198,8 @@ async fn delete(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Provider {
     /// The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`
-    /// is the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.
+    /// is the kind `secrets`, `log_sinks` is `logs`, `clouds` is `cloud` and `registries` is
+    /// `registry`.
     pub kind: String,
     pub id: String,
     pub name: String,

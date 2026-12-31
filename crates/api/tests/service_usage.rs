@@ -39,6 +39,7 @@ async fn only_the_team_of_an_app_sees_what_it_used() {
                 disk_bytes: Set(0),
                 net_in: Set(7),
                 net_out: Set(8),
+                ..Default::default()
             };
             let insert = usage_samples::Entity::insert(sample);
             insert.exec_without_returning(web.cx.db.usage()).await.unwrap();

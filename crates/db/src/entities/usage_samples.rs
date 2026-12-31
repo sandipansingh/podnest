@@ -13,6 +13,11 @@ pub struct Model {
     pub disk_bytes: i64,
     pub net_in: i64,
     pub net_out: i64,
+    /// What the server has: 1000 for each core. Empty for a service, and in samples from before
+    /// this was saved.
+    pub cpu_total_milli: Option<i64>,
+    pub memory_total_bytes: Option<i64>,
+    pub disk_total_bytes: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]
