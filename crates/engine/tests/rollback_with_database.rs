@@ -289,6 +289,34 @@ fn a_crash_on_the_way_back_is_finished_later() {
 }
 
 #[test]
+fn a_command_before_going_live_gets_a_copy_first() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        shop.app.set("save_database", json!(false)).await;
+        let one = shop.push(ONE, "name").await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(one.database_backup_id, None, "nobody asked for one");
+        shop.sql("INSERT INTO items VALUES (\'old\')");
+
+        // The command changes the structure, and not the app when it starts.
+        let command = format!("psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -c '{TWO}'");
+        shop.app.set("before_live_command", json!(command)).await;
+        let two = shop.push("SELECT 1", "title").await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        assert_eq!(two.schema_before, one.schema_after);
+        assert_ne!(two.schema_before, two.schema_after);
+        let log = world.log(&two.id).await.join("\n");
+        assert_eq!(log.matches("Saved a copy of").count(), 1, "{log}");
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        world.finish().await;
+        assert_eq!(shop.error().await, None);
+        shop.shows("old").await;
+    });
+}
+
+#[test]
 fn no_copy_means_no_deploy_if_the_person_wants_one() {
     run(async {
         let world = World::new().await;

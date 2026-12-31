@@ -49,6 +49,14 @@ inventory::submit! {
     }
 }
 
+// Such a command prepares the database, so it always gets a copy if there is a place for one.
+inventory::submit! {
+    BeforeCommand {
+        name: "backup",
+        run: |engine, deploy, stop| Box::pin(before(engine, &deploy.id, true, stop)),
+    }
+}
+
 /// Call this right before the new version of an app starts, or right before a command that prepares
 /// its database, and then with `always`. It returns a line for the log.
 ///
@@ -76,6 +84,12 @@ pub async fn before(
         return Ok(None);
     }
     let name = &database.name;
+    if let Some(id) = &row.database_backup_id
+        && backup_state(engine, id).await? == Some(BackupState::Done)
+    {
+        // Saved before the command of this deploy, or before an interruption.
+        return Ok(None);
+    }
     let made = async {
         let id = match &row.database_backup_id {
             Some(id) => Some(id.clone()),
@@ -208,11 +222,15 @@ async fn start_copy(engine: &Engine, deploy_id: &str, database_id: &str) -> Resu
     Ok(id)
 }
 
+async fn backup_state(engine: &Engine, id: &str) -> Result<Option<BackupState>> {
+    let row = backups::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
+    Ok(row.map(|row| row.state))
+}
+
 /// Another job makes the copy, in line with everything else that happens to the database.
 async fn wait_for(engine: &Engine, backup_id: &str, stop: &CancellationToken) -> Result<()> {
     loop {
-        let row = backups::Entity::find_by_id(backup_id).one(engine.cx.db.read()).await?;
-        match row.map(|row| row.state) {
+        match backup_state(engine, backup_id).await? {
             Some(BackupState::Done) => return Ok(()),
             Some(BackupState::Queued | BackupState::Running) => {}
             Some(BackupState::Failed) | None => {

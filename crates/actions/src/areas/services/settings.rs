@@ -10,6 +10,9 @@ pub struct AppSettings {
     pub build: BuildMethod,
     /// Replaces the command of the image. It runs in a shell.
     pub start_command: Option<String>,
+    /// Runs once in each new version before it goes live, such as database migrations. If it fails,
+    /// the old version stays. It runs in a shell, with the app's env vars and network.
+    pub before_live_command: Option<String>,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
     /// A deploy goes live when this address answers with anything below 500.
@@ -45,6 +48,7 @@ impl Default for AppSettings {
         Self {
             build: BuildMethod::Auto,
             start_command: None,
+            before_live_command: None,
             port: None,
             health_path: "/".to_owned(),
             health_timeout_seconds: 60,
@@ -91,6 +95,9 @@ impl AppSettings {
         }
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
+        }
+        if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
+            return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
         }
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
