@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "2026.5",
+  "checked_at": "2026-12-30T23:28:38.173Z",
+  "seconds": 6,
+  "reason": "not tested: it downloads from the internet when it starts, and this machine's proxy certificate is not trusted inside containers (seen: did not start: service \"hivemq-ce-init\" didn't complete successfully: exit 60)",
+  "log": "hivemq-ce-init-1  | curl: (60) SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)\nhivemq-ce-init-1  | More details here: https://curl.se/docs/sslcerts.html\nhivemq-ce-init-1  | \nhivemq-ce-init-1  | curl failed to verify the legitimacy of the server and therefore could not\nhivemq-ce-init-1  | establish a secure connection to it. To learn more about this situation and\nhivemq-ce-init-1  | how to fix it, please visit the webpage mentioned above.\n"
+}

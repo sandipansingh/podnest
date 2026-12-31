@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2026.11.30",
+  "checked_at": "2026-12-30T23:39:58.184Z",
+  "seconds": 325,
+  "reason": "did not start:  Container pn-huginn-huginn-init-1 Waiting"
+}
