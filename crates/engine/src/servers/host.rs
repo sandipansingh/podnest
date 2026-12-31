@@ -12,7 +12,9 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use bollard::Docker;
 use futures_util::stream::BoxStream;
+use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -24,7 +26,7 @@ use super::{
 use crate::{
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server, only,
+        ServerUsage, Task, of_server, only,
     },
     inspect::Inside,
     routes::Caddy,
@@ -250,9 +252,9 @@ impl Host for SshHost {
         Ok(Box::pin(Whole { output, door }))
     }
 
-    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.run_on_server(command)).await?;
+        let output = self.there(host.run_on_server(task, command)).await?;
         Ok(Box::pin(Whole { output, door }))
     }
 
@@ -266,12 +268,21 @@ impl Host for SshHost {
         self.there(self.streams.pull_image(image)).await
     }
 
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
-        self.there(self.streams.take_image(image, name)).await
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&registries::Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, login, name)).await
     }
 
     async fn image_id(&self, name: &str) -> Result<Option<String>> {
         self.there(self.calls.image_id(name)).await
+    }
+
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.there(self.streams.gpus()).await
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {

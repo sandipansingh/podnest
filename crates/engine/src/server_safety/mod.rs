@@ -29,7 +29,7 @@ use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
 pub use images::{SCANNER, Scanner, allow, allow_with, scan_with};
-pub use shell::{Here, Shell};
+pub use shell::Shell;
 
 use crate::{Engine, servers::SshHost, work::Handler};
 use script::Way;
@@ -127,12 +127,10 @@ impl Safety {
 }
 
 async fn safety(engine: &Engine, server_id: &str) -> Result<Safety> {
-    area::check_server(server_id)?;
     Safety::new(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
         // Whatever its ID is, a server without SSH is Podnest's own.
-        None if area::OWN_SERVER => Shell::Here(Here::from_env()),
-        None => return Err(Error::conflict("This server has no SSH connection to work over.")),
+        None => Shell::Here(engine.host(server_id).await?),
     })
 }
 
@@ -148,12 +146,16 @@ pub async fn sign_in_again(host: &SshHost, config: &Config) -> Result<Shell> {
 /// Makes a report and saves it.
 async fn look(engine: &Engine, safety: &Safety, server_id: &str) -> Result<()> {
     let cx = &engine.cx;
-    let report = safety.report(cx.clock.now_ms()).await?;
+    let now = cx.clock.now_ms();
+    let report = safety.report(now).await?;
     let tx = cx.db.begin_write().await?;
     area::save(&tx, server_id, &report).await?;
-    if let Some(pending) = &report.pending {
-        // By then it was kept, or it took itself back.
-        let at = pending.until + 10_000;
+    // By then it was kept, or it took itself back. If that time is over and it still waits, the server
+    // cannot do it, and each look would order the next one at once.
+    if let Some(pending) = &report.pending
+        && let at = pending.until + 10_000
+        && at > now
+    {
         let waiting = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.eq(area::group(server_id)))
             .filter(jobs::Column::State.eq(JobState::Waiting))

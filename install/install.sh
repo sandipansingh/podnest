@@ -25,6 +25,7 @@ Usage: install.sh [options]
   --server-ip IP       Public address of this server, if it cannot be found
   --tls internal       Certificates that browsers do not trust. For tests only
   --image NAME         Use another image
+  --restore FILE       Fill the new Podnest from the backups of a lost server. FILE is its recovery file
   --yes                Ask nothing. Needs --domain and --apps-domain
 T
 }
@@ -286,12 +287,12 @@ finish() {
 }
 
 main() {
-  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' yes=0
+  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' restore='' yes=0
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
       -h | --help) usage; exit 0 ;;
-      --domain | --apps-domain | --database | --version | --server-ip | --tls | --image)
+      --domain | --apps-domain | --database | --version | --server-ip | --tls | --image | --restore)
         [ $# -ge 2 ] || fail "$1 needs a value."
         case $1 in
           --domain) domain=$2 ;;
@@ -301,6 +302,7 @@ main() {
           --server-ip) server_ip=$2 ;;
           --tls) tls=$2 ;;
           --image) image=$2 ;;
+          --restore) restore=$2 ;;
         esac
         shift
         ;;
@@ -320,9 +322,11 @@ main() {
     fail "Put the database you want in $data/data, remove $data/updates/in-progress, then run this again."
   fi
 
+  [ -z "$restore" ] || { [ -s "$restore" ] && [ -r "$restore" ]; } || fail "The recovery file $restore is missing or empty."
   check_system
   check_ports
   read_old_answers
+  [ -z "$restore" ] || [ "$database" = sqlite ] || fail "--restore works only with SQLite. Move to PostgreSQL afterwards with: podnest-admin use-postgres"
   ask_domains
   add_swap
   install_docker
@@ -334,6 +338,13 @@ main() {
   if ! $app/podnest-admin start; then
     docker logs --tail 15 podnest-web 2>&1 | sed 's/^/  /' || true
     fail "Podnest did not start. Its last lines are above. You can run this again after fixing the cause."
+  fi
+  if [ -n "$restore" ]; then
+    step "Restoring from the backups..."
+    if ! $app/podnest-admin restore-server "$restore" --yes; then
+      touch $app/installed
+      fail "Podnest is installed, but still empty. After fixing the cause, run: podnest-admin restore-server $restore"
+    fi
   fi
   finish
 }

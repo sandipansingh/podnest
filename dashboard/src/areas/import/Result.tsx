@@ -1,7 +1,8 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { api } from '../../api/client'
 import type { Import } from '../../api/schema'
-import { Load, Screen } from '../../ui'
+import { buttonLook, Load, Panel, Screen } from '../../ui'
+import { type Look, Status } from '../../ui/Status'
 import { Trail } from '../projects/tabs'
 import { countInWords } from './found'
 import { Items } from './Items'
@@ -15,7 +16,7 @@ export default function Result() {
     { refetchInterval: ({ state }) => (state.data?.state === 'waiting' ? 5_000 : false) },
   )
   return (
-    <div>
+    <>
       <Trail
         steps={[
           { to: '/projects', title: 'Projects' },
@@ -24,40 +25,79 @@ export default function Result() {
       />
       <Load query={found}>
         {(result) => (
-          <Screen title={`Import from ${result.from}`}>
-            <State result={result} />
+          <Screen
+            title={`Import from ${result.from}`}
+            status={<State state={result.state} />}
+            actions={
+              result.state === 'done' && (
+                <Link to="/projects" className={buttonLook()}>
+                  Open projects
+                </Link>
+              )
+            }
+          >
+            <What result={result} />
             <Items items={result.items} />
           </Screen>
         )}
       </Load>
-    </div>
+    </>
   )
 }
 
-const OTHERS: Record<string, string> = {
-  waiting: 'Nothing was created yet. It waits until somebody approves it.',
-  rejected: 'It was turned down. Nothing was created.',
-  expired: 'Nobody approved it in time. Nothing was created.',
-  failed: 'It could not be carried out. Nothing was created.',
-  undone: 'This import was undone. What it had created is gone.',
+const STATES: Record<string, { look: Look; word: string; about: string }> = {
+  waiting: {
+    look: 'building',
+    word: 'Waiting',
+    about: 'Nothing was created yet. It waits until somebody approves it.',
+  },
+  rejected: {
+    look: 'asleep',
+    word: 'Turned down',
+    about: 'It was turned down. Nothing was created.',
+  },
+  expired: {
+    look: 'asleep',
+    word: 'Too late',
+    about: 'Nobody approved it in time. Nothing was created.',
+  },
+  failed: {
+    look: 'failed',
+    word: 'Failed',
+    about: 'It could not be carried out. Nothing was created.',
+  },
+  undone: {
+    look: 'asleep',
+    word: 'Undone',
+    about: 'This import was undone. What it had created is gone.',
+  },
 }
 
-function State({ result }: { result: Import }) {
-  if (result.state !== 'done') return <output>{OTHERS[result.state] ?? result.state}</output>
+function State({ state }: { state: string }) {
+  if (state === 'done') return <Status look="live">Done</Status>
+  const { look, word } = STATES[state] ?? { look: 'asleep', word: state }
+  return <Status look={look}>{word}</Status>
+}
+
+function What({ result }: { result: Import }) {
+  if (result.state !== 'done') {
+    return (
+      <Panel>
+        <output>{STATES[result.state]?.about ?? result.state}</output>
+      </Panel>
+    )
+  }
   return (
-    <div className="flex flex-col gap-2">
-      <output>Done. It created {countInWords(result.items)}.</output>
+    <Panel>
+      <output className="font-medium">It created {countInWords(result.items)}.</output>
       <p className="text-muted">
         Nothing is deployed yet. Check each app, then deploy it from its own page. You can undo the
         whole import under{' '}
-        <Link to="/history" className="underline">
+        <Link to="/history" className="text-text underline">
           History
         </Link>
         .
       </p>
-      <Link to="/projects" className="self-start underline">
-        Open projects
-      </Link>
-    </div>
+    </Panel>
   )
 }

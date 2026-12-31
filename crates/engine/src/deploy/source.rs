@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use podnest_actions::{
     areas::{
+        connections::{find_in_team, open},
         git::fits,
         services::{Found, SourceSpec},
     },
@@ -11,13 +12,16 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
-use podnest_integrations::network::Reach;
+use podnest_integrations::{
+    network::Reach,
+    registries::{ImageRegistry, Login, login_for},
+};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Builder, Commit, Method, commits, fetch, is_on, newest, tags},
+    build::{Access, BuildRequest, Builder, Commit, Method, commits, fetch, is_on, newest, tags},
     git,
     host::{
         Host,
@@ -41,12 +45,21 @@ pub async fn take(
     if commit.is_some() {
         return Err(Error::invalid("commit_sha", "This service runs an image, not a commit."));
     }
-    // Private images come with the connections.
-    if source.connection_id.is_some() {
-        return Err(Error::NotBuiltYet);
-    }
     host.disk().await?.check_room_for_build()?;
-    take_image(engine, found, host, source.repo.as_deref().unwrap_or_default(), name).await
+    let image = source.repo.as_deref().unwrap_or_default();
+    let login = match &source.connection_id {
+        Some(id) => Some(login(engine, found, id, image).await?),
+        None => None,
+    };
+    take_image(engine, found, host, image, login.as_ref(), name).await
+}
+
+/// The login for a private image. Refuses an image that is not in the connection's own registry,
+/// because Docker would send the login there.
+async fn login(engine: &Engine, found: &Found, id: &str, image: &str) -> Result<Login> {
+    let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
+    let registry = open::<dyn ImageRegistry>(&engine.cx, &row).await?;
+    login_for(&*registry, image).await
 }
 
 /// Downloads an image whose name a person typed. Every such download goes through here, because
@@ -56,10 +69,11 @@ pub(crate) async fn take_image(
     found: &Found,
     host: &dyn Host,
     image: &str,
+    login: Option<&Login>,
     name: &str,
 ) -> Result<Option<u16>> {
     let reach = reach(engine, found).await?;
-    let taken = take_from(engine, reach, host, image, name).await;
+    let taken = take_from(engine, reach, host, image, login, name).await;
     if reach.first_team {
         taken
     } else {
@@ -75,7 +89,7 @@ pub(crate) async fn take_owners_image(
     image: &str,
     name: &str,
 ) -> Result<Option<u16>> {
-    let taken = take_from(engine, Reach::new(true), host, image, name).await;
+    let taken = take_from(engine, Reach::new(true), host, image, None, name).await;
     taken.map_err(|error| registry::without_answer(error, image))
 }
 
@@ -84,22 +98,24 @@ async fn take_from(
     reach: Reach,
     host: &dyn Host,
     image: &str,
+    login: Option<&Login>,
     name: &str,
 ) -> Result<Option<u16>> {
     match registry::check(image, reach).await? {
-        Way::Docker => host.take_image(image, name).await,
-        Way::Builder => take_with_builder(&engine.builder, host, image, name).await,
+        Way::Docker => host.take_image(image, login, name).await,
+        Way::Builder => take_with_builder(&engine.builder, host, image, login, name).await,
     }
 }
 
 /// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
 /// the internet, so it does not matter where the registry sends it. If the image has ONBUILD lines,
-/// they run now, also behind the firewall.
+/// they run now, also behind the firewall. With a login, they can take nothing from elsewhere.
 #[doc(hidden)]
 pub async fn take_with_builder(
     builder: &Builder,
     host: &dyn Host,
     image: &str,
+    login: Option<&Login>,
     name: &str,
 ) -> Result<Option<u16>> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:@[]".contains(c);
@@ -118,6 +134,7 @@ pub async fn take_with_builder(
         method: Method::Dockerfile { path: "Dockerfile".into() },
         args: BTreeMap::new(),
         env: BTreeMap::new(),
+        login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
         image: name.to_owned(),
         memory_mb: DOWNLOAD_MEMORY_MB,
     };
