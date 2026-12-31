@@ -231,7 +231,10 @@ function Overview(props: Props) {
         facts={[
           { title: 'Service', value: template?.name ?? templateOf(service) },
           { title: 'Version', value: service.version ?? 'Not installed yet' },
-          { title: 'Newest tested version', value: next ?? '–' },
+          {
+            title: template?.team_id ? 'Newest version' : 'Newest tested version',
+            value: next ?? '–',
+          },
           {
             title: 'Added',
             value: (
