@@ -50,7 +50,7 @@ use crate::{
     github_builds::{self, Progress},
     gpu,
     host::Host,
-    network, patches, repo_settings, server_safety,
+    network, patches, repo_settings, server_safety, spread,
     work::Handler,
 };
 
@@ -193,6 +193,7 @@ async fn steps(
     let checked = until(stop, check::check(&*host, &row)).await;
     with_deploy::after(engine, id).await;
     checked?;
+    spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
     if let Err(error) = before::remove(&*host, &row).await {
@@ -491,7 +492,8 @@ async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
     let host = engine.host(&service.server_id).await?;
     before::remove(&*host, row).await?;
-    host.remove_image(&image_name(row)).await
+    host.remove_image(&image_name(row)).await?;
+    spread::remove(engine, &row.service_id, std::slice::from_ref(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {

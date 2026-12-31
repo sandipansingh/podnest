@@ -32,6 +32,7 @@ use crate::{
     host::ENVIRONMENT,
     server_moves,
     sites::live,
+    spread,
     work::{Every, Handler},
 };
 
@@ -140,7 +141,9 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         .map(|state| (state.name.clone(), state))
         .collect();
     let live = live(engine, server_id).await?;
-    let mut keep = HashSet::new();
+    // `spread` starts these itself, because they may need their image first.
+    let copies = spread::live_on(engine, server_id).await?;
+    let mut keep: HashSet<&str> = copies.iter().map(|(_, row)| &*row.id).collect();
     for (service, row) in &live {
         keep.insert(row.id.as_str());
         let there = containers.get(&row.id).is_some_and(|state| state.running || state.restarting);
@@ -202,7 +205,8 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
 
     // Caddy forgets the networks when its container is made again.
     let caddy = engine.caddy(server_id).await?;
-    let in_use: HashSet<&str> = live.iter().map(|(s, _)| &*s.environment_id).collect();
+    let in_use: HashSet<&str> =
+        live.iter().chain(&copies).map(|(s, _)| &*s.environment_id).collect();
     for id in in_use {
         if let Err(error) = caddy.join(id).await {
             tracing::error!("Caddy cannot reach the environment {id}: {error}");

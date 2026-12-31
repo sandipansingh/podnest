@@ -2,8 +2,8 @@
 
 use podnest_core::created_at_ms;
 use podnest_db::{
-    entities::limits,
-    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    entities::{limits, servers},
+    kinds::{DeployState, DeployTrigger, ScopeType, ServerKind, ServiceKind, SourceKind},
 };
 
 use super::*;
@@ -11,7 +11,9 @@ use crate::{
     areas::{
         deploys::{CreateDeploy, ResumeDeploys, Rollback},
         moves::{Left, MoveService, save_left},
+        servers::ONLINE,
         services::{CreateService, SourceSpec},
+        spread::Spread,
     },
     preview,
 };
@@ -249,6 +251,46 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
         tx.commit().await.unwrap();
         let error = site.chosen(&one).await.unwrap_err();
         assert!(error.public_message().contains("does not know which database"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_copies_on_other_servers_does_not_go_back_with_its_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "a", Some(&copy)).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_b".into()),
+            name: Set("Server b".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("b.example.com".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Each copy would go on writing to the database.
+        shop.run(Spread::new(&site.id, ["srv_b"])).await;
+        shop.finish_jobs().await;
+        let error = site.chosen(&one).await.unwrap_err();
+        assert!(error.public_message().contains("one server first"), "{error}");
+        // The one that leaves still runs for a moment.
+        shop.run(Spread::new(&site.id, Vec::<String>::new())).await;
+        assert!(site.chosen(&one).await.is_err());
+        shop.finish_jobs().await;
+        assert_eq!(site.chosen(&one).await.unwrap(), copy);
+
+        shop.run(GoBackWithDatabase::new(&one)).await;
+        let error = shop.fails(Spread::new(&site.id, ["srv_b"])).await;
+        assert!(error.public_message().contains("being taken back"), "{error}");
     })
     .await;
 }

@@ -30,6 +30,7 @@ use crate::{
         deploys::{RUNNING, switch_group},
         moves::{is_moving, left},
         services::Found,
+        spread::{copies_of, is_leaving},
         teams::limits,
     },
     register_action,
@@ -452,6 +453,15 @@ impl Action for GoBackWithDatabase {
             return Err(Error::conflict(
                 "This app is moving to another server, or still runs on the one it left. Wait until \
                  it runs on one server only.",
+            ));
+        }
+        // Each copy would go on writing to the database too.
+        if !copies_of(&**tx, &app.service.id).await?.is_empty()
+            || is_leaving(&**tx, &app.service.id).await?
+        {
+            return Err(Error::conflict(
+                "This app runs on several servers, or still leaves some of them. Take it back to \
+                 one server first, and wait until it has left the others.",
             ));
         }
         self.check_switches(tx, &app).await?;

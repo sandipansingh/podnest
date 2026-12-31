@@ -15,7 +15,7 @@ use crate::{
     routes::{Caddy, Tls},
     servers::{Places, Servers},
     site_rules::certificates,
-    sites,
+    sites, spread,
     tunnel::{Follower, Tunnel},
 };
 
@@ -109,6 +109,7 @@ impl Engine {
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
+        let caddy = caddy.with_shares(spread::of(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let all = certificates::of(self, &sites).await?;

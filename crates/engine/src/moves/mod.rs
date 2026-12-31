@@ -9,6 +9,7 @@ use crate::{
     backups::with_deploy,
     deploy,
     host::{ContainerState, ENVIRONMENT},
+    spread,
     work::Handler,
 };
 
@@ -53,5 +54,5 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
     for state in old.iter().filter(|state| live != Some(&*state.name)) {
         host.remove(&state.name).await?;
     }
-    Ok(())
+    spread::follow(engine, &found).await
 }

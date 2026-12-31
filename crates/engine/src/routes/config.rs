@@ -13,7 +13,7 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{network::network_name, request_logs, site_rules};
+use crate::{network::network_name, request_logs, site_rules, spread::Shares};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -36,6 +36,8 @@ pub(super) struct Places<'a> {
     /// The addresses that hide who a visitor is, see `site_rules::addresses`.
     pub unknown: &'a [String],
     pub cloudflare: Option<&'a Cloudflare>,
+    /// The apps that run on several servers.
+    pub shares: &'a Shares,
     /// Those that people brought.
     pub certificates: &'a [Certificate],
 }
@@ -119,6 +121,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
+    places.shares.add_to(&mut config);
     Ok(config)
 }
 
@@ -250,7 +253,8 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
             let app = proxy(&placeholder(&site.host), tls);
-            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app))
+            let share = |app| places.shares.share(container, app);
+            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
@@ -508,8 +512,15 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        let places =
-            Places { web: WEB, here: HERE_WORD, unknown: &[], cloudflare: None, certificates: &[] };
+        let shares = Shares::default();
+        let places = Places {
+            web: WEB,
+            here: HERE_WORD,
+            unknown: &[],
+            cloudflare: None,
+            certificates: &[],
+            shares: &shares,
+        };
         super::config(sites, tls, &places)
     }
 
