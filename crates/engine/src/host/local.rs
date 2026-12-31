@@ -48,7 +48,7 @@ use super::{
 use crate::{
     build::{hidden, port_of},
     gpu::look,
-    inspect::Inside,
+    inspect::{Inside, OwnShell, ServerShell},
     network::{self, network_name},
 };
 
@@ -717,6 +717,10 @@ impl Host for LocalHost {
     async fn inside(&self) -> Result<Inside> {
         let docker = self.docker().await?.clone();
         Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
+    }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::Own(OwnShell::open(self, size).await?))
     }
 }
 

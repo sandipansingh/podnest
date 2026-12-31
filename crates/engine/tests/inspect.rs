@@ -3,31 +3,38 @@
 mod machine;
 mod world;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use axum::Router;
 use machine::Machine;
 use podnest_actions::areas::inspect::{DeleteFile, FilePath, LARGEST_FILE, WriteFile};
-use podnest_core::{Error, Result, new_id};
+use podnest_core::{Config, Error, Result, new_id};
 use podnest_db::{
-    entities::{jobs, volumes},
-    kinds::{JobState, VolumeKind},
+    Db,
+    entities::{jobs, servers, settings, volumes},
+    kinds::{JobState, ServerKind, VolumeKind},
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use podnest_engine::{
     host::{Host, LocalHost},
     inspect::{self, ContainerInfo, Entry, Files, ImageInfo},
     monitoring::Hosts,
+    start,
 };
 use reqwest::{Client, StatusCode, Upgraded};
 use serde_json::Value;
+use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, UnixStream},
     time::{sleep, timeout},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use world::{World, docker, run, runs};
 
 const IMAGE: &str = "busybox:1.37";
@@ -49,6 +56,9 @@ struct Shop {
     app: String,
     at: String,
     stop: CancellationToken,
+    open: TaskTracker,
+    database: Arc<OnceLock<Db>>,
+    folder: TempDir,
 }
 
 impl Shop {
@@ -61,8 +71,14 @@ impl Shop {
     }
 
     async fn with(host: Arc<dyn Host>, image: &str, command: &[&str]) -> Self {
-        let stop = CancellationToken::new();
-        let routes: Router = inspect::routes(Arc::new(OneServer(host)), stop.clone());
+        let (stop, open) = (CancellationToken::new(), TaskTracker::new());
+        let database = Arc::new(OnceLock::new());
+        let routes: Router = inspect::routes(
+            Arc::new(OneServer(host)),
+            database.clone(),
+            open.clone(),
+            stop.clone(),
+        );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}/inspect/srv_a", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, routes).await });
@@ -73,6 +89,9 @@ impl Shop {
             app: new_id("app"),
             at,
             stop,
+            open,
+            database,
+            folder: tempfile::tempdir().unwrap(),
         };
         volume(&shop.volume, &shop.environment, &[]);
         let mount = format!("{}:/data", shop.volume);
@@ -147,7 +166,25 @@ impl Shop {
             ("columns", "91"),
             ("rows", "33"),
         ];
-        let ask = client.get(format!("{}/terminal", self.at)).query(&query);
+        Self::upgrade(client.get(format!("{}/terminal", self.at)).query(&query)).await
+    }
+
+    /// What the owner does on the page of the server.
+    async fn switch_on(&self) {
+        let db = database(self.folder.path()).await;
+        self.database.set(db).ok().unwrap();
+    }
+
+    /// A terminal on the server itself.
+    async fn on_server(&self) -> std::result::Result<Terminal, (StatusCode, String)> {
+        let client = Client::builder().no_proxy().http1_only().build().unwrap();
+        let ask = client.get(format!("{}/server-terminal", self.at));
+        Self::upgrade(ask.query(&[("columns", "91"), ("rows", "33")])).await
+    }
+
+    async fn upgrade(
+        ask: reqwest::RequestBuilder,
+    ) -> std::result::Result<Terminal, (StatusCode, String)> {
         let answer = ask.header("connection", "upgrade").header("upgrade", "tcp").send();
         let answer = answer.await.unwrap();
         if answer.status() != 101 {
@@ -159,6 +196,35 @@ impl Shop {
     async fn terminal(&self) -> Terminal {
         self.ask_terminal(&self.app, &self.service, &self.environment).await.unwrap()
     }
+}
+
+/// With one server, whose terminal is on.
+async fn database(folder: &Path) -> Db {
+    let db = Db::connect(&format!("sqlite://{}/podnest.db", folder.display())).await.unwrap();
+    let tx = db.begin_write().await.unwrap();
+    servers::Entity::insert(servers::ActiveModel {
+        id: Set("srv_a".into()),
+        name: Set("A".into()),
+        kind: Set(ServerKind::Local),
+        roles: Set(podnest_db::values::Json(serde_json::json!([]))),
+        builds_at_once: Set(1),
+        status: Set("online".into()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set("server_terminal:srv_a".into()),
+        value: Set(Some(podnest_db::values::Json(serde_json::json!(true)))),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    db
 }
 
 impl Drop for Shop {
@@ -674,4 +740,179 @@ async fn slow_downloads_do_not_block_the_files_of_others() {
     let ask = client.get(format!("{}/files", shop.at)).query(&query).send();
     let answer = timeout(Duration::from_secs(15), ask).await.expect("the other one waits");
     assert_eq!(answer.unwrap().status(), 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_on_a_server_over_ssh() {
+    let machine = Machine::start(&[]).await;
+    let all = "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '";
+    let runs = |what: &str| docker(&["exec", &machine.name, "sh", "-c", all]).contains(what);
+    let shop = Shop::on(Arc::new(machine.host("deploy").await)).await;
+    // The word of `web` is not enough: engine must know that it is on.
+    assert_eq!(shop.on_server().await.err().unwrap().0, 409);
+    shop.switch_on().await;
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.write("stty size; id -un; echo $TERM\n").await;
+    let text = terminal.until("xterm-256color").await;
+    assert!(text.contains("33 91") && text.contains("deploy"), "{text}");
+    terminal.send(1, &[0, 120, 0, 40]).await;
+    terminal.write("sleep 1; stty size\n").await;
+    terminal.until("40 120").await;
+    terminal.write("exit\n").await;
+    terminal.ends().await;
+
+    // The person leaves while something runs.
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.write("echo $((40+2))x; sleep 1234\n").await;
+    terminal.until("42x").await;
+    soon("it runs", || runs("sleep 1234")).await;
+    drop(terminal);
+    soon("it ends", || !runs("sleep 1234")).await;
+
+    // Somebody who does not read must not hold up the apps of this server.
+    let mut busy = shop.on_server().await.unwrap();
+    busy.write("yes\n").await;
+    sleep(Duration::from_secs(2)).await;
+    let list = timeout(Duration::from_secs(10), shop.all::<ContainerInfo>("containers")).await;
+    assert!(list.expect("it waits").iter().any(|it| it.name == shop.app));
+    drop(busy);
+
+    // Somebody switches it off.
+    let db = shop.database.get().unwrap();
+    let tx = db.begin_write().await.unwrap();
+    settings::Entity::delete_many().exec(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let refused = shop.on_server().await.err().unwrap();
+    assert!(refused.0 == 409 && refused.1.contains("switched off"), "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_says_why_it_has_no_terminal() {
+    let machine = Machine::start(&["PermitTTY=no"]).await;
+    let shop = Shop::on(Arc::new(machine.host("root").await)).await;
+    shop.switch_on().await;
+    let error = shop.on_server().await.err().unwrap();
+    assert!(error.0 == 409 && error.1.contains("does not allow a terminal"), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
+async fn a_terminal_on_podnests_own_server() {
+    // It plays the server. The shell steps into its first process.
+    let server = new_id("podnest-test-own");
+    docker(&["run", "-d", "--name", &server, "debian:12", "sleep", "600"]);
+    let first = docker(&["inspect", "-f", "{{.State.Pid}}", &server]).trim().parse().unwrap();
+    let host = LocalHost::new("/var/run/docker.sock".into(), &machine::config());
+    let host = Arc::new(host.with_first_process(first));
+    let shop = Shop::on(host.clone()).await;
+    assert_eq!(shop.on_server().await.err().unwrap().0, 409);
+    shop.switch_on().await;
+    let left = || {
+        let list = docker(&["ps", "-aq", "--filter", "label=dev.podnest.task=terminal"]);
+        list.split_whitespace().count()
+    };
+    let all = "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '";
+    let runs = |what: &str| docker(&["exec", &server, "sh", "-c", all]).contains(what);
+
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.until("# ").await;
+    terminal.write("stty size; hostname; echo $0 $HOME $TERM $(tty) e$((40+2))d\n").await;
+    let text = terminal.until("e42d").await;
+    let name = docker(&["exec", &server, "hostname"]);
+    assert!(text.contains("33 91") && text.contains(name.trim()), "{text}");
+    assert!(text.contains("bash /root xterm-256color /dev/pts/"), "{text}");
+    terminal.send(1, &[0, 120, 0, 40]).await;
+    terminal.write("sleep 1; stty size\n").await;
+    terminal.until("40 120").await;
+    assert_eq!(left(), 1);
+    terminal.write("exit\n").await;
+    terminal.ends().await;
+    soon("the container goes", || left() == 0).await;
+
+    // The person leaves while something runs, also in the background.
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.until("# ").await;
+    terminal.write("nohup sleep 4321 & echo $((40+2))x; sleep 1234\n").await;
+    terminal.until("42x").await;
+    soon("it runs", || runs("sleep 4321") && runs("sleep 1234")).await;
+    drop(terminal);
+    soon("it ends", || !runs("sleep 4321") && !runs("sleep 1234")).await;
+    soon("the container goes", || left() == 0).await;
+
+    // `web` leaves at any moment while it opens.
+    for wait in [0, 20, 60, 120, 200, 300, 450, 700] {
+        timeout(Duration::from_millis(wait), shop.on_server()).await.ok();
+    }
+    timeout(Duration::from_secs(20), async {
+        while !shop.open.is_empty() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("nothing stays open");
+    assert_eq!(left(), 0);
+
+    // Lost ones of an engine that crashed. Scheduled jobs go on, and so does an open terminal.
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.until("# ").await;
+    let label = |task: &str| format!("dev.podnest.task={task}");
+    let (lost, job) = (new_id("podnest-test-own"), new_id("podnest-test-own"));
+    docker(&["run", "-d", "--name", &lost, "--label", &label("terminal"), IMAGE, "sleep", "600"]);
+    docker(&["create", "--label", &label("terminal"), IMAGE]);
+    docker(&["run", "-d", "--name", &job, "--label", &label("job"), IMAGE, "sleep", "600"]);
+    assert_eq!(left(), 3);
+    timeout(Duration::from_secs(5), inspect::end_lost_shells(&*host)).await.ok();
+    assert_eq!(left(), 1);
+    docker(&["rm", "-f", &job]);
+    terminal.write("echo $((40+2))x\n").await;
+    terminal.until("42x").await;
+    drop(terminal);
+
+    // Podnest stops.
+    let mut terminal = shop.on_server().await.unwrap();
+    terminal.until("# ").await;
+    terminal.write("echo $((40+2))x; sleep 1234\n").await;
+    terminal.until("42x").await;
+    shop.stop.cancel();
+    terminal.ends().await;
+    soon("the container goes", || left() == 0).await;
+
+    // The whole engine stops, and only when the shell is gone.
+    let folder = tempfile::tempdir().unwrap();
+    drop(database(folder.path()).await);
+    let config = Config {
+        data_dir: folder.path().into(),
+        database_url: format!("sqlite://{}/podnest.db", folder.path().display()),
+        engine_socket: folder.path().join("engine.sock"),
+        ..machine::config()
+    };
+    let (socket, stop) = (config.engine_socket.clone(), CancellationToken::new());
+    let token = stop.clone();
+    let engine = tokio::spawn(async move {
+        let look: start::Look = Arc::new(|_| Box::pin(async { Ok(()) }));
+        start::run(&config, host.clone(), Arc::new(OneServer(host)), look, token).await
+    });
+    let ask = "GET /inspect/srv_a/server-terminal?columns=80&rows=24 HTTP/1.1\r\nHost: engine\r\n\
+               Connection: upgrade\r\nUpgrade: tcp\r\n\r\n";
+    let mut person = timeout(Duration::from_secs(20), async {
+        loop {
+            sleep(Duration::from_millis(100)).await;
+            // Until the socket and the database are there.
+            let Ok(mut person) = UnixStream::connect(&socket).await else { continue };
+            person.write_all(ask.as_bytes()).await.unwrap();
+            let mut answer = [0; 12];
+            person.read_exact(&mut answer).await.unwrap();
+            if &answer == b"HTTP/1.1 101" {
+                break person;
+            }
+        }
+    })
+    .await
+    .expect("a terminal");
+    assert_eq!(left(), 1);
+    stop.cancel();
+    timeout(Duration::from_secs(15), engine).await.unwrap().unwrap().unwrap();
+    assert_eq!(left(), 0, "it outlives engine");
+    person.read_to_end(&mut Vec::new()).await.ok();
+    docker(&["rm", "-f", &server]);
 }
