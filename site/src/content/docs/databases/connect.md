@@ -34,6 +34,13 @@ copies a password.
 This is **experimental**, from version 0.1.5-preview.4. Without it, copy the address from the
 **Connect** tab into an env var such as `DATABASE_URL` yourself.
 
+## A database outside Podnest
+
+Put its address in an env var yourself. It must have an IPv4 address: **apps and Compose projects
+cannot reach an address that only has IPv6**, because their private networks use IPv4 only. Some
+hosted databases give an IPv6 address by default. Use the IPv4 address or connection pooler that they
+offer instead.
+
 ## From your own computer
 
 While you write an app, you can use the database through a private tunnel. The database stays
