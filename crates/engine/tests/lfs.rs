@@ -577,6 +577,30 @@ async fn a_submodule_brings_its_own_files() {
     assert_eq!(logins, [(batch("lib"), true), (batch("public"), false)].into());
 }
 
+/// Whoever can push chooses how long they are, and they take little room in Git.
+#[tokio::test]
+async fn endless_settings_in_the_code_are_refused() {
+    let server = Server::start().await;
+    let picture = server.keep("a picture");
+    let long = "# nothing\n".repeat(7_000);
+    // Git repeats the first line with each of the others.
+    let repeated = format!("[a \"{}\"]\n{}", "x".repeat(20_000), "\tk = v\n".repeat(5_000));
+    for config in [long, repeated] {
+        let files = [ATTRIBUTES, ("a.png", &*picture), (".lfsconfig", &*config)];
+        let message = server.refused(&server.commit("shop", &files, &[])).await;
+        assert!(message.contains(".lfsconfig") && message.contains("too long"), "{message}");
+    }
+    let long = "# nothing\n".repeat(110_000);
+    let repeated =
+        format!("[submodule \"{}\"]\n{}", "x".repeat(100_000), "\tpath = v\n".repeat(5_000));
+    for modules in [long, repeated] {
+        let message =
+            server.refused(&server.commit("shop", &[(".gitmodules", &modules)], &[])).await;
+        assert!(message.contains(".gitmodules") && message.contains("too long"), "{message}");
+    }
+    assert!(server.asked().is_empty());
+}
+
 /// With a real server: PODNEST_TEST_LFS="<address, may hold a token> <commit> <file> <its SHA-256>".
 #[tokio::test]
 #[ignore = "needs a real repository"]

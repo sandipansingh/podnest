@@ -317,7 +317,7 @@ async fn add_lfs(
     if listed.is_empty() {
         return Ok(());
     }
-    let settings = LfsSettings::read(&git).await;
+    let settings = LfsSettings::read(&git).await?;
     let mut skip = HashSet::new();
     for (patterns, matching) in [(&settings.exclude, true), (&settings.include, false)] {
         if patterns.is_empty() {
@@ -392,11 +392,9 @@ struct LfsSettings {
 }
 
 impl LfsSettings {
-    async fn read(git: &Git<'_>) -> Self {
-        let args = ["config", "-z", "--blob", "HEAD:.lfsconfig", "--get-regexp", "."];
+    async fn read(git: &Git<'_>) -> Result<Self> {
         let mut settings = Self::default();
-        // Most repositories have no such file.
-        let all = git.run(&args).await.unwrap_or_default();
+        let all = git.settings_in(".lfsconfig", ".", 64 << 10).await?;
         let mut other = None;
         for line in all.split('\0') {
             let Some((name, value)) = line.split_once('\n') else { continue };
@@ -413,7 +411,7 @@ impl LfsSettings {
             }
         }
         settings.address = settings.address.or(other).filter(|address| !address.is_empty());
-        settings
+        Ok(settings)
     }
 }
 
@@ -533,15 +531,12 @@ struct Submodule {
 
 /// The submodules of the commit in the folder of `git`, but not those inside them.
 async fn submodules(git: &Git<'_>, first_team: bool) -> Result<Vec<Submodule>> {
+    let names = git.settings_in(".gitmodules", "^submodule\\..*\\.path$", 1 << 20).await?;
     // This only writes down the addresses, and works out those that start with "../".
     git.run(&["submodule", "--quiet", "init"])
         .await
         .map_err(|failure| failure.explain_submodule("the submodules", first_team))?;
-    let args = ["config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp"];
-    let names = git.run(&[&args[..], &["^submodule\\..*\\.path$"]].concat()).await;
     let names: HashMap<_, _> = names
-        .as_deref()
-        .unwrap_or_default()
         .split('\0')
         .filter_map(|line| line.split_once('\n'))
         .filter_map(|(key, path)| {
@@ -837,6 +832,27 @@ impl<'a> Git<'a> {
             return Ok((String::from_utf8_lossy(&out).trim().to_owned(), true));
         }
         Err(self.refused(&errors))
+    }
+
+    /// The settings in a file of the commit whose names fit `names`, as `name\nvalue\0`. Without such a
+    /// file it is empty. Whoever can push decides how long the file is, and Git repeats the name of a
+    /// section with each setting in it. So both have a limit.
+    async fn settings_in(&self, file: &str, names: &str, most: usize) -> Result<String> {
+        let long = || Error::invalid("source", format!("The file {file} in the code is too long."));
+        let blob = format!("HEAD:{file}");
+        let Ok(size) = self.run(&["cat-file", "-s", &blob]).await else {
+            return Ok(String::new());
+        };
+        if size.parse::<usize>().map_or(true, |size| size > most) {
+            return Err(long());
+        }
+        let args = ["config", "-z", "--blob", &blob, "--get-regexp", names];
+        match self.run_up_to(&args, 4 * most).await {
+            Ok((all, true)) => Ok(all),
+            Ok((_, false)) => Err(long()),
+            // Nothing in it has such a name.
+            Err(_) => Ok(String::new()),
+        }
     }
 
     fn no_start(&self, error: &std::io::Error) -> GitFailure {
