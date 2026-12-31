@@ -13,7 +13,9 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
-        databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
+        databases::{
+            DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
+        },
         deploys::scopes,
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
@@ -35,7 +37,7 @@ use crate::{
     Routes,
     later::{self, Id},
     list::{Order, PageQuery},
-    routes::databases::{self, DatabaseChoice, MadeService},
+    routes::databases::{self, DatabaseChoice, DatabaseOverview, MadeService},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -49,6 +51,9 @@ pub struct Service {
     pub slug: String,
     /// The address that always shows the live deploy
     pub url: Option<String>,
+    /// Only for a database
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<DatabaseOverview>,
     /// For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,
     /// `path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`.
     pub settings: Value,
@@ -237,7 +242,12 @@ pub fn routes() -> Routes {
 }
 
 impl Service {
-    fn new(state: &AppState, found: Found, source: Option<SourceSpec>) -> Self {
+    fn new(
+        state: &AppState,
+        found: Found,
+        source: Option<SourceSpec>,
+        database: Option<Overview>,
+    ) -> Self {
         let Found { service, place } = found;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
@@ -262,6 +272,7 @@ impl Service {
             slug: service.slug,
             settings: settings.unwrap_or_default(),
             source,
+            database: database.map(Into::into),
             live_deploy_id: service.live_deploy_id,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
         }
@@ -302,10 +313,13 @@ async fn list(
     };
     let id_of = |row: &services::Model| row.id.clone();
     let page = page.read(db, rows, services::Column::Id, Order::OldestFirst, id_of, show).await?;
+    let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
+    let mut databases = overviews(db, &all).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
-        items.push(Service::new(&state, found, source));
+        let database = databases.remove(&found.service.id);
+        items.push(Service::new(&state, found, source, database));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -322,7 +336,8 @@ async fn read(
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
     let source = SourceSpec::find(db, &id).await?;
-    Ok(Json(Service::new(&state, found, source)))
+    let database = overviews(db, &[&found.service]).await?.remove(&id);
+    Ok(Json(Service::new(&state, found, source, database)))
 }
 
 /// Create a service. Only apps and databases for now
@@ -347,7 +362,7 @@ async fn create(
     if let Some(server_id) = new.server_id {
         action.server_id = server_id;
     }
-    Ok(databases::made(caller.change(&state, plan, action).await?, None))
+    Ok(databases::made(caller.change(&state, plan, action).await?))
 }
 
 /// Change a service. The next deploy uses it
