@@ -47,7 +47,8 @@ function Page({ id }: { id: string }) {
   const inside = project.data
   const up = app && `/projects/${app.project_id}`
   return (
-    <div>
+    // As high as the window, so that the log gets what is left.
+    <div className="flex min-h-[calc(100dvh-6.5rem)] flex-col *:grow max-md:min-h-[calc(100dvh-5.5rem)]">
       {app && inside && (
         <Trail
           steps={[
@@ -87,8 +88,13 @@ function Page({ id }: { id: string }) {
               )}
               <Strip deploy={deploy} liveId={app?.live_deploy_id} team={inside?.team_id} />
               {goingBack ? <GoingBack key={askedBack} /> : <Progress deploy={deploy} />}
-              <section aria-label="Build log" className="contain-inline-size">
-                <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
+              <section
+                aria-label="Build log"
+                className="relative min-h-96 flex-1 max-md:min-h-[32rem]"
+              >
+                <div className="absolute inset-0">
+                  <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
+                </div>
               </section>
             </>
           )}
@@ -301,7 +307,9 @@ function Log(props: { deploy: Deploy; name: string; goingBack: boolean }) {
     const timer = setInterval(() => setRound((now) => now + 1), READ_AGAIN_MS)
     return () => clearInterval(timer)
   }, [goingBack])
-  return <LiveLog key={round} of={{ deploy: deploy.id }} name={`${name}-deploy-${deploy.number}`} />
+  return (
+    <LiveLog fill key={round} of={{ deploy: deploy.id }} name={`${name}-deploy-${deploy.number}`} />
+  )
 }
 
 const STEP_LOOKS = {
@@ -349,7 +357,7 @@ function Progress({ deploy }: { deploy: Deploy }) {
           <p className="wrap-anywhere whitespace-pre-wrap">{reason.text}</p>
           {reason.lines && (
             <pre className="mt-3 max-h-60 overflow-y-auto rounded-md border border-line bg-page/60 px-4 py-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap text-muted [font-variant-ligatures:none]">
-              {clean(reason.lines)}
+              {reason.lines.split('\n').map(clean).join('\n')}
             </pre>
           )}
         </div>

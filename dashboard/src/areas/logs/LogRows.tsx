@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogLine } from '../../api/schema'
 import { Button } from '../../ui'
 import type { Filter, LogLines } from './lines'
 import { parts, rowsInView } from './rows'
 
 /** The height of one row in pixels. All are the same, so that only those in view are drawn. */
-const ROW = 20
+const ROW = 26
 const EXTRA = 20
 /** A longer line is cut in the list, and shown as a whole when asked for. */
 const LONGEST = 2_000
@@ -16,10 +16,18 @@ const clock = new Intl.DateTimeFormat('en-GB', {
   second: '2-digit',
 })
 
-type Props = { lines: LogLines; filter: Filter; empty: string }
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
+type Props = {
+  lines: LogLines
+  filter: Filter
+  empty: string
+  /** What stands beside the day, over the lines. */
+  children: ReactNode
+}
 
 /** The lines that fit the filter. It follows new ones until someone scrolls up. */
-export function LogRows({ lines, filter, empty }: Props) {
+export function LogRows({ lines, filter, empty, children }: Props) {
   const box = useRef<HTMLElement>(null)
   const [view, setView] = useState({ top: 0, height: 0 })
   // The filter in which someone scrolled up. Another filter starts at the newest line again.
@@ -53,8 +61,15 @@ export function LogRows({ lines, filter, empty }: Props) {
 
   const [first, last] = rowsInView({ ...view, count, row: ROW, extra: EXTRA })
   const manySources = lines.sources.length > 1
+  // As wide as the longest name, so that all texts start below each other.
+  const sourceWidth = `${Math.min(20, Math.max(...lines.sources.map((name) => name.length))) + 1}ch`
+  const top = shown[Math.min(Math.floor(view.top / ROW), count - 1)]
   return (
-    <div className="relative">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-9 items-center gap-4 border-b border-line bg-raised px-4 text-[13px] text-muted">
+        {top && <span className="shrink-0 font-medium text-text">{day.format(top.at_ms)}</span>}
+        {children}
+      </div>
       <section
         ref={box}
         aria-label="Log lines"
@@ -65,7 +80,7 @@ export function LogRows({ lines, filter, empty }: Props) {
           setView({ top: scrollTop, height: clientHeight })
           setHeldIn(scrollHeight - scrollTop - clientHeight < ROW ? undefined : filter)
         }}
-        className="h-[60dvh] min-h-64 overflow-auto rounded-md border border-line bg-panel font-mono text-xs [font-variant-ligatures:none] [overflow-anchor:none]"
+        className="min-h-0 flex-1 overflow-auto font-mono text-[13px] -outline-offset-2 [font-variant-ligatures:none] [overflow-anchor:none]"
       >
         {count === 0 && <p className="p-4 font-sans text-sm text-muted">{empty}</p>}
         <div className="relative w-max min-w-full" style={{ height: count * ROW }}>
@@ -75,19 +90,27 @@ export function LogRows({ lines, filter, empty }: Props) {
                 key={shownDropped + first + at}
                 aria-setsize={count}
                 aria-posinset={first + at + 1}
-                className="flex gap-3 px-3 whitespace-pre"
-                style={{ height: ROW, lineHeight: `${ROW}px` }}
+                className={`flex gap-4 border-b border-line/40 px-4 whitespace-pre hover:bg-raised ${line.stream === 'podnest' ? 'font-semibold' : 'text-text/85'}`}
+                style={{ height: ROW, lineHeight: `${ROW - 1}px` }}
               >
                 <time
                   dateTime={new Date(line.at_ms).toISOString()}
                   title={new Date(line.at_ms).toLocaleString()}
-                  className="text-muted"
+                  className="font-normal text-muted"
                 >
                   {clock.format(line.at_ms)}
                 </time>
-                {manySources && <span className="text-muted">{line.source}</span>}
+                {manySources && (
+                  <span
+                    title={line.source}
+                    className="shrink-0 truncate font-normal text-muted"
+                    style={{ width: sourceWidth }}
+                  >
+                    {line.source}
+                  </span>
+                )}
                 {line.stream !== 'out' && !(manySources && line.stream === line.source) && (
-                  <span className="text-muted">{line.stream}</span>
+                  <span className="font-normal text-muted">{line.stream}</span>
                 )}
                 <Text text={line.text.slice(0, LONGEST)} search={filter.search} />
                 {line.text.length > LONGEST && (
@@ -105,7 +128,11 @@ export function LogRows({ lines, filter, empty }: Props) {
         </div>
       </section>
       {!following && count > 0 && (
-        <Button className="absolute right-4 bottom-4" onClick={() => setHeldIn(undefined)}>
+        <Button
+          look="plain"
+          className="absolute right-5 bottom-4 shadow-over"
+          onClick={() => setHeldIn(undefined)}
+        >
           Jump to newest
         </Button>
       )}
@@ -138,7 +165,7 @@ function WholeLine({ line, close }: { line: LogLine; close: () => void }) {
       ref={dialog}
       aria-label="The whole line"
       onClose={close}
-      className="m-auto max-h-[80dvh] w-full max-w-3xl rounded-md border border-line-strong bg-panel p-4 text-text"
+      className="m-auto max-h-[80dvh] w-full max-w-3xl rounded-lg border border-line-strong bg-panel p-6 text-text shadow-over backdrop:bg-page/70"
     >
       <Button look="plain" onClick={() => dialog.current?.close()}>
         Close

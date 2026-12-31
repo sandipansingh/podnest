@@ -134,7 +134,8 @@ test('the build log of a waiting deploy is empty', async ({ page, podnest }) => 
 
 test('a person sees why a deploy failed, and what visitors see now', async ({ page, podnest }) => {
   const app = await addApp(page, podnest)
-  const reason = 'The app stopped right after it started with exit code 1. Its last lines:\nboom'
+  const reason =
+    'The app stopped right after it started with exit code 1. Its last lines:\nboom\n  at x'
   await standIn(
     page,
     [
@@ -153,6 +154,7 @@ test('a person sees why a deploy failed, and what visitors see now', async ({ pa
   await expect(state(page)).toHaveText('Failed')
   await expect(page.getByText('It could not start')).toBeVisible()
   await expect(page.getByText('exit code 1')).toBeVisible()
+  expect(await page.locator('pre').innerText()).toBe('boom\n  at x')
   const steps = page.getByRole('list', { name: 'Steps' }).getByRole('listitem')
   await expect(steps).toHaveText([
     'Wait for its turn(done)',
