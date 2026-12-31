@@ -189,7 +189,7 @@ fn handler(job: &Job) -> Option<&'static Handler> {
 fn at_once(kind: JobKind, builds: i64) -> u32 {
     match kind {
         JobKind::Deploy => builds.try_into().unwrap_or(1).max(1),
-        JobKind::Restore | JobKind::Verify => 1,
+        JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
         JobKind::Backup | JobKind::Update => 2,
         JobKind::Switch | JobKind::Cron | JobKind::Check => 4,
     }

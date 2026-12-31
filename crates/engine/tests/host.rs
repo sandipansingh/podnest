@@ -833,6 +833,99 @@ async fn a_port_can_be_opened_to_the_outside() {
 }
 
 #[tokio::test]
+async fn the_volumes_of_one_environment_are_listed() {
+    let host = local();
+    let (env, other) = (Env::new(&host).await, Env::new(&host).await);
+    let mut volumes = Vec::new();
+    for env in [&env, &other] {
+        let volume = new_id("vol");
+        let mut spec = env.spec("app", "sleep 300");
+        let mount = Mount { source: volume.clone(), target: "/data".into(), read_only: false };
+        spec.mounts = vec![mount];
+        host.start(&spec).await.unwrap();
+        volumes.push(volume);
+    }
+    // The label of the environment alone does not make it Podnest's.
+    let label = format!("{ENVIRONMENT}={}", env.id);
+    let foreign = docker(&["volume", "create", "--label", &label]);
+    let _foreign = Foreign(&["volume", "rm"], foreign);
+    assert_eq!(host.volumes(&env.id).await.unwrap(), [volumes[0].clone()]);
+    assert!(host.volumes("").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_images_with_one_name_are_listed() {
+    let host = local();
+    let name = new_id("podnest-test/app");
+    let tags = [format!("{name}:1"), format!("{name}:2")];
+    let others = [format!("{name}x:1"), new_id("podnest-test-other")];
+    let _tags: Vec<_> = tags
+        .iter()
+        .chain(&others)
+        .map(|tag| {
+            docker(&["tag", IMAGE, tag]);
+            Foreign(&["rmi"], tag.clone())
+        })
+        .collect();
+    let mut found = host.images(&name).await.unwrap();
+    found.sort();
+    assert_eq!(found, tags);
+    assert!(host.images("").await.unwrap().is_empty());
+    assert!(host.images(&new_id("podnest-test/none")).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_network_is_removed_when_only_caddy_is_left_in_it() {
+    let host = local();
+    let (env, other) = (Env::new(&host).await, Env::new(&host).await);
+    let caddy = new_id("podnest-test-caddy");
+    docker(&["run", "-d", "--name", &caddy, IMAGE, "sleep", "300"]);
+    let _caddy = Foreign(&["rm", "-f"], caddy.clone());
+    for env in [&env, &other] {
+        docker(&["network", "connect", &network_name(&env.id), &caddy]);
+    }
+    let networks = |id: &str| inspect(id, "{{json .NetworkSettings.Networks}}");
+    let refused = async || {
+        let error = host.remove_network(&env.id, &caddy).await.unwrap_err();
+        assert_eq!(error.code(), "conflict", "{error}");
+        assert!(networks(&caddy).contains(&network_name(&env.id)));
+    };
+
+    let app = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    refused().await;
+    host.stop(&app, Duration::ZERO).await.unwrap();
+    refused().await;
+    host.remove(&app).await.unwrap();
+
+    // Something the owner of the server connected by hand, even while it is stopped.
+    let own = docker(&["run", "-d", "--network", &network_name(&env.id), IMAGE, "sleep", "300"]);
+    let foreign = Foreign(&["rm", "-f"], own.clone());
+    refused().await;
+    assert!(networks(&own).contains(&network_name(&env.id)));
+    docker(&["kill", &own]);
+    refused().await;
+    drop(foreign);
+
+    host.remove_network(&env.id, &caddy).await.unwrap();
+    host.remove_network(&env.id, &caddy).await.unwrap();
+    assert!(try_docker(&["network", "inspect", &network_name(&env.id)]).is_err());
+    // Caddy still runs, and still reaches the other one.
+    assert_eq!(inspect(&caddy, "{{.State.Running}}"), "true");
+    assert!(networks(&caddy).contains(&network_name(&other.id)));
+
+    // A stopped Caddy could not start again if its network were just gone.
+    docker(&["kill", &caddy]);
+    host.remove_network(&other.id, &caddy).await.unwrap();
+    docker(&["start", &caddy]);
+
+    let id = new_id("env");
+    docker(&["network", "create", &network_name(&id)]);
+    let _foreign = Foreign(&["network", "rm"], network_name(&id));
+    host.remove_network(&id, &caddy).await.unwrap();
+    docker(&["network", "inspect", &network_name(&id)]);
+}
+
+#[tokio::test]
 async fn only_podnests_unused_volumes_are_removed() {
     let host = local();
     let env = Env::new(&host).await;
