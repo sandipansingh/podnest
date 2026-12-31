@@ -153,14 +153,15 @@ impl Web {
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
         let answer = self.router.clone().oneshot(request).await.unwrap();
+        let headers = answer.headers().clone();
         let all = |name| {
-            let values = answer.headers().get_all(name).iter();
+            let values = headers.get_all(name).iter();
             values.map(|value| value.to_str().unwrap().to_owned()).collect::<Vec<_>>()
         };
         let (cookies, location) = (all("set-cookie"), all("location").concat());
         let cookie = cookies.first().cloned();
         let status = answer.status().as_u16();
-        let live = answer.headers().get("content-type");
+        let live = headers.get("content-type");
         let live = live.is_some_and(|kind| kind == "text/event-stream");
         let body = if live { start_of(answer.into_body()).await } else { whole(answer).await };
         Reply { status, cookie, cookies, location, text: String::from_utf8(body).unwrap() }
