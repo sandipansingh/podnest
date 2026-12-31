@@ -237,6 +237,12 @@ pub async fn podnest(folder: &Path, args: &[&str], env: &[(&str, &str)], input: 
         .current_dir(folder)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
+        // Without these, no program can use the network or temporary files on Windows.
+        .envs(
+            ["SystemRoot", "TEMP"]
+                .into_iter()
+                .filter_map(|name| Some((name, std::env::var(name).ok()?))),
+        )
         .env("PODNEST_CONFIG_DIR", folder.join(".podnest-config"))
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
