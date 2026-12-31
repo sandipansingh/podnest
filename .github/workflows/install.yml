@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]
+        from: [this repository, podnest.dev]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -30,9 +31,15 @@ jobs:
           hash -r
           ! command -v docker
       - name: Install with one line
+        env:
+          FROM: ${{ matrix.from }}
         run: |
           [ "$(id -u)" != 0 ]
-          time (cat install/install.sh | sh) | tee said
+          if [ "$FROM" = podnest.dev ]; then
+            time (curl -fsSL https://podnest.dev/install.sh | sh) | tee said
+          else
+            time (cat install/install.sh | sh) | tee said
+          fi
       - name: Make the first account
         run: |
           link=$(sed -n 's/^Ready: //p' said)
