@@ -1,46 +1,113 @@
+import { ExternalLink } from 'lucide-react'
 import type { ReactNode } from 'react'
+import type { Service } from '../../api/schema'
+import { Button, buttonLook } from '../../ui'
+import { Status } from '../../ui/Status'
+import { Steps, Window } from '../../ui/Window'
 import { Copy } from './Copy'
-import { type DnsRecord, type Domain, readRecord, type Step } from './domain'
+import { type DnsRecord, type Domain, readRecord, stateOf, type Step } from './domain'
 import { recordNames } from './host'
-import { ORIGIN, type Tunnel } from './tunnel'
+import { ORIGIN, type Tunnel, useTunnel } from './tunnel'
 
-type Props = { domain: Domain; step: Step; tunnel: Tunnel | undefined }
+type Props = { app: Service; domain: Domain; close: () => void }
 
-/** What a person can do while a domain does not work yet. */
-export function DomainHelp({ domain, step, tunnel }: Props) {
-  if (tunnel) return <ThroughTunnel host={domain.host} tunnel={tunnel} />
+/** What a person can do until a domain works. It stays open and shows when it does. */
+export function SetUpDomain({ app, domain, close }: Props) {
+  const tunnel = useTunnel(app.server_id)
+  const { step, word, look } = stateOf(domain.status)
+  const done = step === 'done'
+  const steps = [
+    ...(domain.proof_record
+      ? [{ title: `Prove that ${domain.host} is yours`, children: <Proof domain={domain} /> }]
+      : []),
+    ...(done ? [] : tunnel ? tunnelSteps(domain, tunnel) : dnsSteps(domain, step)),
+  ]
+  return (
+    <Window title={domain.host} wide close={close}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Status look={look} announce={`${domain.host}: ${word}`}>
+          {word}
+        </Status>
+        <span className="text-muted">
+          {done ? `Visitors reach ${app.name} here.` : 'This page checks again by itself.'}
+        </span>
+      </div>
+      {domain.problem && (
+        <p className="rounded-sm bg-failed-bg px-3 py-2 wrap-anywhere text-failed">
+          {domain.problem}
+        </p>
+      )}
+      {steps.length > 0 && <Steps steps={steps} />}
+      {!done && !tunnel && <StillNot domain={domain} step={step} />}
+      <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <Button look="plain" onClick={close}>
+          Close
+        </Button>
+        {done && (
+          <a
+            href={`https://${domain.host}${domain.path}`}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonLook()}
+          >
+            <ExternalLink size={16} />
+            Open
+          </a>
+        )}
+      </div>
+    </Window>
+  )
+}
+
+const tunnelSteps = (domain: Domain, tunnel: Tunnel) => [
+  {
+    title: 'Lead visitors through your Cloudflare Tunnel',
+    children: <ThroughTunnel host={domain.host} tunnel={tunnel} />,
+  },
+]
+
+const dnsSteps = (domain: Domain, step: Step) => [
+  ...(step === 'certificate'
+    ? []
+    : [{ title: 'Lead the domain to your server', children: <SetRecord domain={domain} /> }]),
+  {
+    title: 'Podnest gets the certificate for HTTPS',
+    children: (
+      <p className="text-muted">
+        {step === 'certificate'
+          ? 'The DNS record is right. This usually takes about a minute.'
+          : 'You do nothing here. It starts when the record works, and takes about a minute.'}
+      </p>
+    ),
+  },
+]
+
+function StillNot({ domain, step }: { domain: Domain; step: Step }) {
   const record = readRecord(domain.dns_record)
   return (
-    <div className="flex flex-col gap-4 border-t border-line pt-4">
-      {step === 'certificate' ? (
-        <p>
-          The DNS record is right. Podnest is getting the certificate for HTTPS, which usually takes
-          about a minute.
-        </p>
-      ) : (
-        <SetRecord domain={domain} record={record} />
-      )}
-      <details open={step === 'failed'}>
-        <summary className="cursor-pointer">It still does not work</summary>
-        <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-muted">
-          {step !== 'certificate' && (
-            <>
+    <details open={step === 'failed'} className="rounded-md border border-line bg-raised px-4 py-3">
+      <summary className="cursor-pointer font-medium">It still does not work</summary>
+      <ul className="mt-3 flex list-disc flex-col gap-2 pl-5 text-muted">
+        {step !== 'certificate' && (
+          <>
+            <li>
+              A new record often works after a few minutes. If you changed an old one, it can take
+              up to two days until everyone sees it.
+            </li>
+            <li>
+              Look for other A, AAAA or CNAME records with the same name, and delete them. They lead
+              visitors somewhere else.
+            </li>
+            {record && (
               <li>
-                A new record often works after a few minutes. If you changed an old one, it can take
-                up to two days until everyone sees it.
+                <p className="mb-2">
+                  See what the internet knows. This should answer {record.value}:
+                </p>
+                <Copy text={`dig +short ${record.type} ${domain.host}`} label="the command" />
               </li>
-              <li>
-                Look for other A, AAAA or CNAME records with the same name, and delete them. They
-                lead visitors somewhere else.
-              </li>
-              {record && (
-                <li>
-                  See what the internet knows. This should answer {record.value}:{' '}
-                  <Copy text={`dig +short ${record.type} ${domain.host}`} label="the command" />
-                </li>
-              )}
-            </>
-          )}
+            )}
+          </>
+        )}
           <li>
             Ports 80 and 443 of the server must be open to everyone. Check the firewall at your
             server&apos;s provider too.
@@ -53,46 +120,48 @@ export function DomainHelp({ domain, step, tunnel }: Props) {
             If the domain has CAA records, one of them must allow letsencrypt.org, or there is no
             certificate.
           </li>
-        </ul>
-      </details>
-      <p className="text-muted">This page checks again by itself.</p>
-    </div>
+      </ul>
+    </details>
   )
 }
 
-function SetRecord({ domain, record }: { domain: Domain; record: DnsRecord | undefined }) {
-  if (!record) {
-    return domain.dns_record ? (
+function SetRecord({ domain }: { domain: Domain }) {
+  const record = readRecord(domain.dns_record)
+  if (record) {
+    return (
       <>
-        <p>Set this where you manage the DNS of {domain.host}:</p>
-        <Copy text={domain.dns_record} label="the record" />
+        <p className="text-muted">
+          Add this record where you manage the DNS of {domain.host}, often where you bought it.
+        </p>
+        <RecordParts record={record} />
       </>
-    ) : domain.proof_record ? null : (
-      <p>
-        The DNS of {domain.host} must lead to this server. Add an A record with the server&apos;s
-        public IP address where you manage the domain.
-      </p>
     )
   }
-  return (
+  return domain.dns_record ? (
     <>
-      <p>Add this record where you manage the DNS of {domain.host}, often where you bought it:</p>
-      <RecordParts record={record} />
+      <p className="text-muted">Set this where you manage the DNS of {domain.host}.</p>
+      <Copy text={domain.dns_record} label="the record" />
     </>
+  ) : (
+    <p className="text-muted">
+      The DNS of {domain.host} must lead to this server. Add an A record with the server&apos;s
+      public IP address where you manage the domain.
+    </p>
   )
 }
 
 /** On an install with several teams, a name belongs to the team that proves it with a record. */
-export function ProofRecord({ host, text }: { host: string; text: string }) {
+function Proof({ domain }: { domain: Domain }) {
+  const text = domain.proof_record ?? ''
   const record = readRecord(text)
   return (
-    <div className="flex flex-col gap-4 border-t border-line pt-4">
-      <p>
-        Prove that {host} is yours. Add this record where you manage its DNS, besides any other
-        record it needs. Without it, Podnest removes the domain after 7 days.
+    <>
+      <p className="text-muted">
+        Add this record where you manage its DNS, besides any other record it needs. Without it,
+        Podnest removes the domain after 7 days.
       </p>
       {record ? <RecordParts record={record} /> : <Copy text={text} label="the record" />}
-    </div>
+    </>
   )
 }
 
@@ -100,13 +169,13 @@ function RecordParts({ record }: { record: DnsRecord }) {
   const [short, full] = recordNames(record.name)
   const of = `of the ${record.type} record`
   return (
-    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-2">
+    <dl className="flex flex-col gap-2">
       <Part name="Type">
-        <code className="font-mono">{record.type}</code>
+        <Copy text={record.type} label={`the type ${of}`} />
       </Part>
       <Part name="Name">
         <Copy text={short} label={`the name ${of}`} />
-        <span className="text-muted">Some providers want the full name: {full}</span>
+        <p className="mt-1 wrap-anywhere text-muted">Some providers want the full name: {full}</p>
       </Part>
       <Part name="Value">
         <Copy text={record.value} label={`the value ${of}`} />
@@ -117,27 +186,27 @@ function RecordParts({ record }: { record: DnsRecord }) {
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <>
-      <dt className="text-muted">{name}</dt>
-      <dd>{children}</dd>
-    </>
+    <div className="grid gap-x-4 gap-y-1 sm:grid-cols-[4rem_1fr]">
+      <dt className="text-muted sm:pt-2.5">{name}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
   )
 }
 
 function ThroughTunnel({ host, tunnel }: { host: string; tunnel: Tunnel }) {
   const problems = tunnel.problems.filter((problem) => !problem.host || problem.host === host)
   return (
-    <div className="flex flex-col gap-3 border-t border-line pt-4">
+    <>
       {tunnel.through === 'account' ? (
-        <p>
-          Visitors come through your Cloudflare Tunnel. Podnest sets the DNS record there by itself,
-          if the domain is in the same Cloudflare account.
+        <p className="text-muted">
+          Podnest sets the DNS record there by itself, if the domain is in the same Cloudflare
+          account.
         </p>
       ) : (
         <>
-          <p>
-            Visitors come through the tunnel you made at Cloudflare. Add {host} to it there, with
-            this address as its service:
+          <p className="text-muted">
+            You made the tunnel at Cloudflare. Add {host} to it there, with this address as its
+            service.
           </p>
           <Copy text={ORIGIN} label="the address" />
         </>
@@ -148,6 +217,6 @@ function ThroughTunnel({ host, tunnel }: { host: string; tunnel: Tunnel }) {
           {problem.message}
         </p>
       ))}
-    </div>
+    </>
   )
 }

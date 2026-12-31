@@ -1,0 +1,80 @@
+import { Globe, Pencil, Trash2, Waypoints } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Button } from '../../ui'
+import { Status } from '../../ui/Status'
+import { Tabs } from '../../ui/Tabs'
+import { type Domain, stateOf } from './domain'
+
+export const DomainTabs = () => (
+  <Tabs
+    label="Domains and tunnel"
+    tabs={[
+      { to: '/domains', title: 'All domains', icon: Globe },
+      { to: '/domains/tunnel', title: 'Cloudflare Tunnel', icon: Waypoints },
+    ]}
+  />
+)
+
+type AddressProps = {
+  href: string
+  name: string
+  problem?: string | null
+  /** Its state. On a phone it stands here, as a column of its own has no room. */
+  children: ReactNode
+}
+
+/** An address, and below it what the server found wrong. */
+export function Address({ href, name, problem, children }: AddressProps) {
+  return (
+    <>
+      <a href={href} target="_blank" rel="noreferrer" className="hover:underline">
+        {name}
+      </a>
+      {problem && <p className="max-w-prose font-normal text-failed">{problem}</p>}
+      <div className="mt-2 font-normal md:hidden">{children}</div>
+    </>
+  )
+}
+
+/** The state, and while something is left to do, the way to it. */
+export function State({ domain, open }: { domain: Domain; open: () => void }) {
+  const { look, word, step } = stateOf(domain.status)
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:flex-nowrap">
+      <Status look={look}>{word}</Status>
+      {(step !== 'done' || domain.proof_record) && (
+        <button
+          type="button"
+          aria-label={`What to do for ${domain.host}`}
+          className="cursor-pointer whitespace-nowrap underline decoration-line-strong underline-offset-4 hover:decoration-text"
+          onClick={open}
+        >
+          What to do
+        </button>
+      )}
+    </div>
+  )
+}
+
+export const Certificate = ({ children }: { children: string }) => (
+  <span className="whitespace-nowrap text-muted">{children}</span>
+)
+
+type RowButtonsProps = { host: string; change?: () => void; remove?: () => void }
+
+export function RowButtons({ host, change, remove }: RowButtonsProps) {
+  return (
+    <>
+      {change && (
+        <Button look="plain" aria-label={`Change ${host}`} title="Change" onClick={change}>
+          <Pencil size={16} className="my-0.5" />
+        </Button>
+      )}
+      {remove && (
+        <Button look="plain" aria-label={`Remove ${host}`} title="Remove" onClick={remove}>
+          <Trash2 size={16} className="my-0.5" />
+        </Button>
+      )}
+    </>
+  )
+}

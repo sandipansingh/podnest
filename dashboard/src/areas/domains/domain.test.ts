@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest'
-import { changesOf, readHeaders, readRecord, stateOf, writeHeaders, type Domain } from './domain'
+import {
+  certificateOf,
+  changesOf,
+  detailsOf,
+  type Domain,
+  readHeaders,
+  readRecord,
+  stateOf,
+  writeHeaders,
+} from './domain'
 
 const domain: Domain = {
   id: 'dom_1',
@@ -64,4 +73,24 @@ test('sends only what changed, and null for what was emptied', () => {
   expect(changesOf(domain, { ...same, headers: {} })).toEqual({ headers: {} })
   expect(changesOf({ ...domain, redirect_to: 'a.com' }, same)).toEqual({ redirect_to: null })
   expect(changesOf(domain, { ...same, path: '' })).toEqual({})
+})
+
+test('says who looks after the certificate', () => {
+  const at = (status: string) => certificateOf({ ...domain, status }, false)
+  expect(at('live')).toBe('Renews by itself')
+  expect(at('waiting_for_certificate')).toBe('On its way')
+  expect(at('waiting_for_dns')).toBe('Not yet')
+  expect(at('failed')).toBe('Not yet')
+  expect(certificateOf({ ...domain, certificate_id: 'crt_1' }, false)).toBe('Your own')
+  expect(certificateOf(domain, true)).toBe('From Cloudflare')
+})
+
+test('says where a domain leads', () => {
+  expect(detailsOf(domain)).toEqual(['Port 3000', '1 header'])
+  expect(detailsOf({ ...domain, port: null, headers: {}, path: '/blog' })).toEqual(['Only /blog'])
+  // A port means nothing while visitors are led away.
+  expect(detailsOf({ ...domain, headers: {}, redirect_to: 'www.shop.com' })).toEqual([
+    'Leads visitors to www.shop.com',
+  ])
+  expect(detailsOf({ ...domain, port: null, headers: {} })).toEqual([])
 })
