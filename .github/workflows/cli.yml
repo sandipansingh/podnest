@@ -55,9 +55,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
         run: cargo build --locked --release -p podnest-cli --target "$TARGET"
-      # The tests that need a whole Podnest run with all others, on Linux.
+      # On Linux also against a whole Podnest, with a PostgreSQL.
       - name: Test
-        run: cargo test --locked --no-fail-fast -p podnest-cli -p podnest-mcp
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            scripts/test.sh --locked -p podnest-cli -p podnest-mcp
+          else
+            cargo test --locked --no-fail-fast -p podnest-cli -p podnest-mcp
+          fi
       - name: Pack
         run: |
           mkdir pack
