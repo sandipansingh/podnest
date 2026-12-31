@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Download, Pause, Play, Search } from 'lucide-react'
+import { Download, Pause, Play, Search } from 'lucide-react'
 import { useEffect, useReducer, useState } from 'react'
 import { client, codeOf } from '../../api/client'
 import type { Stream } from '../../api/schema'
 import { Button, Planned, Problem } from '../../ui'
+import { Dropdown } from '../../ui/Dropdown'
 import { forFile } from './clean'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
@@ -265,7 +266,7 @@ function download(name: string, text: string) {
 }
 
 const control =
-  'h-9 rounded-md border border-line-strong/80 bg-page transition-colors hover:border-line-strong'
+  'h-9 rounded-md border border-line-strong/80 bg-page transition-colors group-hover/dropdown:border-line-strong hover:border-line-strong'
 
 function Choice(props: {
   label: string
@@ -276,26 +277,19 @@ function Choice(props: {
   onChoose: (value: string | null) => void
 }) {
   return (
-    <div className="relative max-w-48">
-      <select
-        aria-label={props.label}
-        value={props.value === null ? '' : `=${props.value}`}
-        onChange={({ target }) =>
-          props.onChoose(target.value === '' ? null : target.value.slice(1))
-        }
-        className={`w-full cursor-pointer appearance-none truncate pr-9 pl-3 font-medium ${control}`}
-      >
-        <option value="">{props.all}</option>
-        {props.options.map(([value, text]) => (
-          <option key={value} value={`=${value}`}>
-            {text}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        size={16}
-        className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
-      />
-    </div>
+    <Dropdown
+      place="max-w-48"
+      aria-label={props.label}
+      value={props.value === null ? '' : `=${props.value}`}
+      onChange={({ target }) => props.onChoose(target.value === '' ? null : target.value.slice(1))}
+      className={`pl-3 font-medium ${control}`}
+    >
+      <option value="">{props.all}</option>
+      {props.options.map(([value, text]) => (
+        <option key={value} value={`=${value}`}>
+          {text}
+        </option>
+      ))}
+    </Dropdown>
   )
 }
