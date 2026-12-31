@@ -16,7 +16,7 @@ use podnest_integrations::{notifications::Notifier, open_with, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use send::{HANDLER, Payload, TestNotificationTarget, TestSent, enqueue, send};
+pub use send::{DEPLOY_LIVE, HANDLER, Payload, TestNotificationTarget, TestSent, enqueue, send};
 
 use crate::{Action, Change, Cx, Risk, Target, Undo, mark, register_action};
 

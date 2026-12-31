@@ -268,6 +268,10 @@ impl DatabaseEngine for Flavor {
         signed_in(DUMP, db, &[])
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "rdb"
+    }
+
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
         signed_in(RESTORE, db, &[self.user, self.checker])
     }

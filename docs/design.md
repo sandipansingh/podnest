@@ -241,7 +241,9 @@ are styled.
    A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
    tag that was pushed last, so a fix for an old version does not replace a newer one. With a
    branch as well, only tags on that branch count. A service can also watch some folders. Then a
-   push only deploys if one of them changed since the live version. Tags always deploy.
+   push only deploys if one of them changed since the live version. A newest commit with `[skip ci]`,
+   `[ci skip]` or `[skip deploy]` in its message is not deployed either; the next one without it
+   brings its changes along. Tags always deploy.
    With a connection, the Git host shows next to a commit how its deploy went. Everyone who can
    read the repository then sees the names of the project, environment and app, and the address of
    the dashboard. Why a deploy failed is not sent.

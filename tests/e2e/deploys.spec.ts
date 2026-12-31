@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, type Podnest, setUp, test } from './podnest.ts'
 
@@ -452,4 +455,51 @@ test('a deploy can be built again without the cache', async ({ page, podnest }) 
   await page.getByRole('button', { name: 'Build again without cache' }).click()
   expect((await asked).postDataJSON()).toMatchObject({ no_cache: true })
   await expect(page.getByRole('heading', { name: 'Deploy 2', exact: true })).toBeVisible()
+})
+
+test('a folder on this computer becomes an app, and other files deploy it again', async ({
+  page,
+  podnest,
+}) => {
+  const folder = join(await mkdtemp(join(tmpdir(), 'podnest-files-')), 'my-site')
+  await mkdir(join(folder, 'node_modules/left'), { recursive: true })
+  await writeFile(join(folder, 'index.html'), '<h1>Hello</h1>')
+  await writeFile(join(folder, '.gitignore'), '*.log')
+  await writeFile(join(folder, 'debug.log'), 'x')
+  await writeFile(join(folder, '.env'), 'KEY=secret')
+  await writeFile(join(folder, 'node_modules/left/index.js'), 'x')
+
+  await setUp(page, podnest)
+  const me = await call(page, 'GET', '/me')
+  const team_id = me.teams[0].id
+  const project = await call(page, 'POST', '/projects', { team_id, name: 'Shop' })
+  await page.goto(`${podnest.url}/projects/${project.id}/new-app`)
+  await page.getByRole('radio', { name: 'Your files' }).check()
+  await page.getByLabel('Name', { exact: true }).fill('site')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(page.getByText('Choose the files of the app first.')).toBeVisible()
+
+  await page.getByLabel('Folder to deploy').setInputFiles(folder)
+  await expect(page.getByText('my-site')).toBeVisible()
+  await expect(page.getByText('2 files, 1 KB')).toBeVisible()
+  await expect(page.getByText(/^\.env stays on this computer/)).toBeVisible()
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'site' })).toBeVisible()
+
+  // The real server has taken it, and engine would build it now.
+  await page.getByRole('link', { name: 'Deploys', exact: true }).last().click()
+  await expect(page.getByText('Deploy 1', { exact: false }).first()).toBeVisible()
+
+  // Dropped anywhere on the page.
+  const dropped = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['<h1>Hello again</h1>'], 'index.html'))
+    return data
+  })
+  await page.dispatchEvent('h1', 'dragover', { dataTransfer: dropped })
+  await expect(page.getByText('Let go to choose this')).toBeVisible()
+  await page.dispatchEvent('h1', 'drop', { dataTransfer: dropped })
+  await expect(page.getByText('1 file, 1 KB')).toBeVisible()
+  await page.getByRole('button', { name: 'Deploy these files' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Deploy 2' })).toBeVisible()
 })

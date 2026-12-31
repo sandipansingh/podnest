@@ -221,3 +221,60 @@ test('works on a phone', async ({ page, podnest, stand }) => {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(375)
 })
+
+test('a database has a log, but not one that is only a file', async ({ page, podnest, stand }) => {
+  await setUp(page, podnest)
+  await createApp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const { items } = await (await page.request.get(`${api}/environments`)).json()
+  const create = async (name: string, engine: string) => {
+    const answer = await page.request.post(`${api}/services`, {
+      data: { environment_id: items[0].id, name, kind: 'database', database: { engine } },
+      headers: { origin: podnest.url },
+    })
+    expect(answer.ok(), await answer.text()).toBe(true)
+    return `${podnest.url}/databases/${(await answer.json()).id}`
+  }
+  const parts = page.getByRole('navigation', { name: 'Parts' })
+  await page.goto(await create('Notes', 'sqlite'))
+  await expect(parts.getByRole('link', { name: 'Settings' })).toBeVisible()
+  await expect(parts.getByRole('link', { name: 'Logs' })).toHaveCount(0)
+
+  await page.goto(await create('Orders', 'postgres'))
+  await page.route('**/api/v1/services/*/logs', (route) => route.continue({ url: stand.url }))
+  await parts.getByRole('link', { name: 'Logs' }).click()
+  await expect.poll(() => stand.connections.length).toBe(1)
+  send(stand, line(1, 'database system is ready') + line(2, 'STATEMENT: select 1'))
+  await expect(page.getByText('database system is ready')).toBeVisible()
+  await page.getByLabel('Search').fill('statement')
+  await expect(page.getByText('database system is ready')).toHaveCount(0)
+  const waiting = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download' }).click()
+  const file = await waiting
+  expect(file.suggestedFilename()).toMatch(/^orders-.*\.txt$/)
+  expect(await readFile(await file.path(), 'utf8')).toContain('STATEMENT: select 1')
+})
+
+test('a member learns why the log of a database is closed', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await createApp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const { items } = await (await page.request.get(`${api}/environments`)).json()
+  const answer = await page.request.post(`${api}/services`, {
+    data: {
+      environment_id: items[0].id,
+      name: 'Orders',
+      kind: 'database',
+      database: { engine: 'postgres' },
+    },
+    headers: { origin: podnest.url },
+  })
+  const { id } = await answer.json()
+  await page.route('**/api/v1/me', async (route) => {
+    const me = await (await route.fetch()).json()
+    for (const team of me.teams) team.permissions = ['*.read']
+    await route.fulfill({ json: me })
+  })
+  await page.goto(`${podnest.url}/databases/${id}/logs`)
+  await expect(page.getByText('only people who may change the database can read it')).toBeVisible()
+})

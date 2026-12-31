@@ -1,11 +1,12 @@
 //! From a commit to a live site, in the steps of "How a deploy works" in `docs/design.md`.
 //!
-//! The container of a deploy has the deploy's ID as its name. A live site is never touched before
-//! the new version has passed its check.
+//! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never
+//! touched before the new version has passed its check.
 
 pub(crate) mod alert;
 mod before;
 pub mod check;
+pub(crate) mod copies;
 pub(crate) mod facts;
 mod files;
 pub(crate) mod log;
@@ -208,12 +209,21 @@ async fn steps(
     }
     let held = hold(found, log, stop).await?;
     log.say("Starting the new version").await;
-    until(stop, start(engine, found, &row, &held)).await?;
+    // One alone first, so that a version that does not work is not started many times, and work that
+    // an app does at its first start has no company.
+    let names = copies::wanted(engine, &row).await?;
+    let (first, more) = names.split_at(1);
+    until(stop, start_these(engine, found, &row, first, &held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     let checked = until(stop, check::check(&*host, &row)).await;
     with_deploy::after(engine, id).await;
     checked?;
+    if !more.is_empty() {
+        log.say(&format!("Starting {} copies in total", names.len())).await;
+        let started = until(stop, start_these(engine, found, &row, more, &held)).await?;
+        until(stop, check::check_all(&*host, &row, &started)).await?;
+    }
     spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
@@ -496,33 +506,75 @@ async fn hold(
     until(stop, compose::lock_soon(id)).await
 }
 
-/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it. The caller
+/// Starts new containers for a deploy, in place of old ones, and lets Caddy reach them. The caller
 /// shows that it holds `compose::lock` of the app.
 pub(crate) async fn start(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
-    _held: &OwnedMutexGuard<()>,
+    held: &OwnedMutexGuard<()>,
 ) -> Result<()> {
+    let wanted = copies::wanted(engine, row).await?;
+    start_these(engine, found, row, &wanted, held).await.map(drop)
+}
+
+/// The same for only some of its containers. The others stay as they are. Returns those that it
+/// started: `names` may be older than a volume or a port that allows only one.
+pub(crate) async fn start_these(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    names: &[String],
+    _held: &OwnedMutexGuard<()>,
+) -> Result<Vec<String>> {
     let spec = spec(engine, found, row).await?;
-    let (host, spec) = prepare(engine, found, spec).await?;
+    // After `spec`, so that this knows every volume that `spec` has.
+    let mut wanted = copies::wanted(engine, row).await?;
+    if !spec.mounts.is_empty() || !spec.extras.parts.is_empty() {
+        wanted.truncate(1);
+    }
+    let mut surplus = copies::names(row);
+    surplus.retain(|name| !wanted.contains(name));
+    if !surplus.is_empty() {
+        copies::remove(&*engine.host(&found.service.server_id).await?, &surplus).await?;
+    }
+    let (host, mut spec) = prepare(engine, found, spec).await?;
     let rows = volumes::of(engine.cx.db.read(), &found.service.id).await?;
     files::put(engine, &*host, found, &rows).await?;
-    host.remove(&spec.name).await?;
-    ports::start_with(engine, &*host, found, row, spec).await.map_err(explain)
+    let mut names = names.to_vec();
+    names.retain(|name| wanted.contains(name));
+    for name in &names {
+        copies::set_name(&mut spec, &row.id, name);
+        host.remove(name).await?;
+        if *name == row.id {
+            ports::start_with(engine, &*host, found, row, spec.clone()).await.map_err(explain)?;
+        } else {
+            host.start(&spec).await.map_err(explain)?;
+        }
+    }
+    Ok(names)
 }
 
 /// The same for a copy on one more server. It needs no lock, because it has no files that somebody
 /// could be copying.
-pub(crate) async fn start_copy(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+pub(crate) async fn start_copy(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    names: &[String],
+) -> Result<()> {
     let spec = spec(engine, found, row).await?;
     if !spec.mounts.is_empty() || !spec.extras.parts.is_empty() {
         return Err(Error::conflict("An app with volumes can only run on one server."));
     }
-    let (host, spec) = prepare(engine, found, spec).await?;
-    host.remove(&spec.name).await?;
-    // Without the ports of the app: only its own server opens them.
-    host.start(&spec).await.map(drop).map_err(explain)
+    let (host, mut spec) = prepare(engine, found, spec).await?;
+    for name in names {
+        copies::set_name(&mut spec, &row.id, name);
+        host.remove(name).await?;
+        // Without the ports of the app: only its own server opens them.
+        host.start(&spec).await.map_err(explain)?;
+    }
+    Ok(())
 }
 
 async fn prepare(
@@ -635,7 +687,7 @@ async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id).await?.remove(&row.id).await
+    copies::remove(&*engine.host(&service.server_id).await?, &copies::names(row)).await
 }
 
 fn method(method: &BuildMethod) -> Method {

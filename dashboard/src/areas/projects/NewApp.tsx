@@ -9,7 +9,10 @@ import { Button, buttonLook, Empty, Field, Load, Panel, Problem, Screen } from '
 import { Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
-import { type Created, createApp, type Plan } from './create'
+import { DropFiles, type Ready } from '../deploys/DropFiles'
+import type { Picked } from '../deploys/pack'
+import { sendFiles } from '../deploys/send'
+import { type Created, createApp, type Plan, type Steps } from './create'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
 import { FieldGroup, Pick } from './parts'
@@ -68,7 +71,7 @@ export default function NewApp() {
 /** The fields under "More settings". */
 const MORE = ['branch', 'root_dir', ...SETTINGS]
 
-const steps = {
+const steps = (files: Picked[] | undefined, onPart: (part: number) => void): Steps => ({
   create: async (app: Plan['app']) => {
     const { data } = await client.POST('/services', { body: app })
     return (data as { id: string }).id
@@ -76,12 +79,17 @@ const steps = {
   setVar: (id: string, body: Plan['vars'][number]) =>
     client.POST('/services/{id}/env-vars', { params: { path: { id } }, body }),
   deploy: (id: string) =>
-    client.POST('/services/{id}/deploys', { params: { path: { id } }, body: {} }),
-}
+    files
+      ? sendFiles(id, files, onPart)
+      : client.POST('/services/{id}/deploys', { params: { path: { id } }, body: {} }),
+})
 
 function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const { project, environments } = props
-  const [kind, setKind] = useState<'git' | 'image'>('git')
+  const [kind, setKind] = useState<'git' | 'image' | 'upload'>('git')
+  const [ready, setReady] = useState<Ready>()
+  const [part, setPart] = useState<number>()
+  const [noFiles, setNoFiles] = useState(false)
   const [repo, setRepo] = useState('')
   const search: { connection?: string } = useSearch({ strict: false })
   const [connectionId, setConnectionId] = useState(search.connection ?? '')
@@ -98,14 +106,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
   const appPage = (id: string) => `/projects/${project.id}/apps/${id}`
   const create = useMutation<Created, Error, Plan>({
-    mutationFn: (plan) => createApp(plan, steps),
+    mutationFn: (plan) =>
+      createApp(plan, steps(kind === 'upload' ? ready?.files : undefined, setPart)),
+    onSettled: () => setPart(undefined),
     onError: (error) => {
       if (error instanceof ApiError && MORE.includes(error.field ?? '')) setMore(true)
     },
-    onSuccess: async ({ id, failed }) => {
-      if (!failed) await navigate({ to: appPage(id) })
-      await refresh()
-    },
+    onSuccess: () => void refresh(),
   })
   const repos = api.useQuery(
     'get',
@@ -123,6 +130,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   )
 
   const sourceOf = (form: Form): SourceSpec => {
+    if (kind === 'upload') return { kind }
     const written = form.repo ?? ''
     if (kind === 'image') {
       return { kind, repo: written, connection_id: form.connection_id || null }
@@ -137,6 +145,10 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
   const send = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (kind === 'upload' && !ready) {
+      setNoFiles(true)
+      return
+    }
     const form = formOf(event.currentTarget)
     const { vars, problem } = readEnvFile(form.env ?? '')
     setEnvProblem(problem)
@@ -146,7 +158,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     const settings = Object.fromEntries(
       Object.entries(settingsOf(form)).filter(([, value]) => value !== null),
     ) as unknown as Plan['app']['settings']
-    create.mutate({
+    const plan: Plan = {
       app: {
         environment_id,
         kind: 'app',
@@ -157,6 +169,12 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       },
       vars,
       deploy: deploy?.dataset.deploy !== 'no',
+    }
+    create.mutate(plan, {
+      // Here, so that nobody who has left this page is taken away from another one.
+      onSuccess: ({ id, failed }) => {
+        if (!failed) void navigate({ to: appPage(id) })
+      },
     })
   }
 
@@ -197,7 +215,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       <div className="flex min-w-0 flex-col gap-6">
         <fieldset className="min-w-0">
           <legend className="mb-3 font-medium">Where it comes from</legend>
-          <div className="grid gap-4 max-md:gap-2 md:grid-cols-2">
+          <div className="grid gap-4 max-md:gap-2 md:grid-cols-2 xl:grid-cols-3">
             <Pick
               name="kind"
               mark="github"
@@ -214,54 +232,78 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               checked={kind === 'image'}
               choose={() => setKind('image')}
             />
+            {mayDeploy && (
+              <Pick
+                name="kind"
+                mark="upload"
+                title="Your files"
+                about="A folder or zip on this computer"
+                checked={kind === 'upload'}
+                choose={() => setKind('upload')}
+              />
+            )}
           </div>
         </fieldset>
 
-        <Panel>
-          {kind === 'image' ? (
-            <div className="flex flex-col gap-5">
-              <Field
-                key="image"
-                label="Image"
-                name="repo"
-                required
-                autoCapitalize="none"
-                placeholder="nginx:1.29"
-                error={create.error}
-              />
-              <RegistryChoice teamId={project.team_id} error={create.error} />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-5">
-              <Account
-                project={project}
-                here={`/projects/${project.id}/new-app`}
-                connections={usable ?? []}
-                chosen={connection?.id ?? ''}
-                choose={setConnectionId}
-              />
-              <Field
-                key="repo"
-                label="Repository"
-                name="repo"
-                required
-                value={repo}
-                onChange={(event) => setRepo(event.target.value)}
-                autoCapitalize="none"
-                autoComplete="off"
-                placeholder={connection ? 'Find a repository' : 'https://github.com/owner/name'}
-                hint={
-                  connection
-                    ? 'Name private Git submodules under More settings.'
-                    : 'An address, or owner/name for GitHub.'
-                }
-                error={create.error}
-              />
-              {connection && <Repos query={repos} written={repo} choose={setRepo} />}
-              {connection?.provider === 'github' && <BuildPlace error={create.error} />}
-            </div>
-          )}
-        </Panel>
+        {kind === 'upload' ? (
+          <div className="flex flex-col gap-3">
+            <DropFiles
+              ready={ready}
+              change={(next) => {
+                setReady(next)
+                setNoFiles(false)
+              }}
+              part={part}
+            />
+            {noFiles && <Problem error={new Error('Choose the files of the app first.')} />}
+          </div>
+        ) : (
+          <Panel>
+            {kind === 'image' ? (
+              <div className="flex flex-col gap-5">
+                <Field
+                  key="image"
+                  label="Image"
+                  name="repo"
+                  required
+                  autoCapitalize="none"
+                  placeholder="nginx:1.29"
+                  error={create.error}
+                />
+                <RegistryChoice teamId={project.team_id} error={create.error} />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-5">
+                <Account
+                  project={project}
+                  here={`/projects/${project.id}/new-app`}
+                  connections={usable ?? []}
+                  chosen={connection?.id ?? ''}
+                  choose={setConnectionId}
+                />
+                <Field
+                  key="repo"
+                  label="Repository"
+                  name="repo"
+                  required
+                  value={repo}
+                  onChange={(event) => setRepo(event.target.value)}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  placeholder={connection ? 'Find a repository' : 'https://github.com/owner/name'}
+                  hint={
+                    connection
+                      ? 'Name private Git submodules under More settings.'
+                      : 'An address, or owner/name for GitHub.'
+                  }
+                  error={create.error}
+                />
+                {connection && <Repos query={repos} written={repo} choose={setRepo} />}
+                {connection?.provider === 'github' && <BuildPlace error={create.error} />}
+              </div>
+            )}
+          </Panel>
+        )}
 
         {mayAddVars && (
           <Panel>
@@ -296,7 +338,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                 />
               </FieldGroup>
             )}
-            <AppFields teamId={project.team_id} error={create.error} builds={kind === 'git'} />
+            <AppFields teamId={project.team_id} error={create.error} builds={kind !== 'image'} />
           </div>
         </details>
       </div>
@@ -334,9 +376,11 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                   Create and deploy
                 </Button>
               )}
-              <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
-                Create without deploying
-              </Button>
+              {kind !== 'upload' && (
+                <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
+                  Create without deploying
+                </Button>
+              )}
             </div>
           </div>
         </Panel>

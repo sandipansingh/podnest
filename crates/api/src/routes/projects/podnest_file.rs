@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{AppState, Caller, guard::new_token};
+use crate::{AppState, Caller, guard::new_token, routes::site_rules::SiteRedirect};
 
 /// Goes up when an older Podnest could no longer read the file.
 const VERSION: u32 = 1;
@@ -141,6 +141,8 @@ pub struct FileRules {
     pub block_ips: Vec<String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub redirects: Vec<SiteRedirect>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -240,12 +242,13 @@ async fn write_service(
         limit_minutes: row.limit_minutes,
     };
     let rules = site_rules::read(db, id).await?;
-    let site_rules::Shown { pages, allow_ips, block_ips, headers, .. } = rules.clone();
+    let site_rules::Shown { pages, allow_ips, block_ips, headers, redirects, .. } = rules.clone();
+    let redirects = redirects.into_iter().map(Into::into).collect();
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
     let any = without != site_rules::Shown::default();
     Ok(FileService {
         password: rules.login.is_some(),
-        site_rules: any.then_some(FileRules { pages, allow_ips, block_ips, headers }),
+        site_rules: any.then_some(FileRules { pages, allow_ips, block_ips, headers, redirects }),
         what: write_kind(db, &service).await?,
         login_gate: gate::is_on(db, id).await?,
         env_vars: write_vars(state, db, ScopeType::Service, id).await?,
@@ -418,8 +421,9 @@ fn read_service(service: FileService) -> Result<FoundService> {
         crons: service.cron_jobs.into_iter().map(cron).collect(),
         protected: service.login_gate || service.password,
         rules: service.site_rules.map_or_else(FoundRules::default, |rules| {
-            let FileRules { pages, allow_ips, block_ips, headers } = rules;
-            FoundRules { pages, allow_ips, block_ips, headers }
+            let FileRules { pages, allow_ips, block_ips, headers, redirects } = rules;
+            let redirects = redirects.into_iter().map(Into::into).collect();
+            FoundRules { pages, allow_ips, block_ips, headers, redirects }
         }),
         notes,
         ..FoundService::new(service.name, what)

@@ -32,6 +32,7 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (source && !same(source, app.source)) edit.source = source
   const old = app.settings as Partial<AppSettings>
   const saved: Record<string, unknown> = {
+    copies: 1,
     ...old,
     base_images: inOrder(old.base_images ?? []),
     submodules: byRepo(old.submodules ?? []),
@@ -57,6 +58,7 @@ export function settingsOf(form: Form) {
   return {
     ...(base_images && { base_images }),
     ...(submodules && { submodules }),
+    ...(form.copies && { copies: Number(form.copies) }),
     build: buildOf(form),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     install_command: form.install_command || null,
@@ -73,7 +75,9 @@ export function settingsOf(form: Form) {
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'submodules' | 'docker'>]: unknown }
+  } satisfies {
+    [name in Exclude<keyof AppSettings, 'base_images' | 'submodules' | 'copies' | 'docker'>]: unknown
+  }
 }
 
 /** Each connection has its own field, with one image on each line. */

@@ -39,7 +39,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     build::{Access, BuildRequest, Method},
-    deploy::take_with_builder,
+    deploy::{switch_to, take_with_builder},
     repair::repair,
 };
 use podnest_integrations::registries::Login;
@@ -141,6 +141,37 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         assert_eq!(app.deploy().await.state, DeployState::Ready);
         assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine\n"));
         assert_eq!(app.visit("/build").await.1, format!("https://shop.test {commit}\n"));
+    });
+}
+
+#[test]
+fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        // Whoever asked for everything means what goes wrong.
+        world.wants(json!(["*", "deploy.*"])).await;
+        let first = app.deploy().await;
+        assert_eq!(world.told_of("deploy.live").await.len(), 0);
+
+        world.wants(json!(["deploy.live"])).await;
+        app.push_text("version two");
+        let second = app.deploy().await;
+        let told = world.told_of("deploy.live").await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (&told[0]["title"], &told[0]["level"]),
+            (&json!("shop was deployed"), &json!("success"))
+        );
+        assert_eq!(told[0]["text"], "The new version is live.");
+        let number = json!({ "name": "Deploy", "value": format!("#{}", second.number) });
+        assert!(told[0]["facts"].as_array().unwrap().contains(&number));
+
+        // A person who goes back knows it already.
+        switch_to(&world.engine, &app.id, &first.id).await.unwrap();
+        world.finish().await;
+        assert_eq!(world.told_of("deploy.live").await.len(), 1);
     });
 }
 
@@ -357,8 +388,11 @@ fn a_person_stops_starts_and_restarts_an_app() {
         // A new version does not start it, also not one that was on its way when a person stopped it.
         // A push or an AI made it, and nobody who may start the app was asked.
         app.push_text("version two");
+        world.wants(json!(["deploy.live"])).await;
         world.act(StopApp { id: app.id.clone() }).await;
         let two = app.deploy().await.id;
+        // Nobody sees it yet, so there is nothing to tell.
+        assert_eq!(world.told_of("deploy.live").await.len(), 0);
         assert_eq!(app.live().await, Some(two.clone()));
         assert_eq!(runs(&two), Some(false));
         assert_eq!(app.visit("/").await.0, 503);
