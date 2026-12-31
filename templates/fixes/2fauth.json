@@ -1,0 +1,1 @@
+{ "compose": { "services": { "2fauth": { "entrypoint": ["sh", "-c", "sed '/listen \\[::\\]/d' /etc/nginx/nginx.conf > /tmp/nginx.conf && cat /tmp/nginx.conf > /etc/nginx/nginx.conf && exec /usr/local/bin/entrypoint.sh"] } } } }

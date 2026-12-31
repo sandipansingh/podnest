@@ -38,6 +38,7 @@ pub struct Oidc {
 
 impl Oidc {
     pub async fn start() -> Self {
+        podnest_integrations::network::allow_this_machine();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let issuer = format!("http://{}", listener.local_addr().unwrap());
         let oidc = Self { issuer, next: Arc::default() };
