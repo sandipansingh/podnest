@@ -9,7 +9,7 @@ sidebar:
 Experimental. Not tried on a real cloud server.
 :::
 
-Under **Server safety** you can set a server's firewall and open ports, SSH settings and system
+Under **Settings**, then **Server safety**, you can set a server's firewall and open ports, SSH settings and system
 updates.
 
 A firewall or "no SSH passwords" change takes itself back after 10 minutes, unless you sign in again

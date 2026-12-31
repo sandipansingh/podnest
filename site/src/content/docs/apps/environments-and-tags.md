@@ -12,4 +12,4 @@ env vars. Add one with **New environment** in the project. Roles can differ for 
 
 ## Tags
 
-A tag has a name and a color. Make them under **Tags**, and add them to apps to find them.
+A tag has a name and a color. Make them under **Settings**, then **Tags**, and add them to apps to find them.
