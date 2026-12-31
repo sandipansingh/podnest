@@ -11,6 +11,7 @@ mod prepare;
 mod repair;
 mod run;
 mod sites;
+mod state;
 mod version;
 
 use std::{
@@ -53,6 +54,7 @@ pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use sites::{addresses, own_domains, wrong_page};
+pub use state::routes;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";

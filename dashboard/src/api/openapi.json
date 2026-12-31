@@ -378,6 +378,10 @@
               "null"
             ]
           },
+          "of_podnest": {
+            "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+            "type": "boolean"
+          },
           "plan_id": {
             "type": [
               "string",
@@ -399,7 +403,7 @@
             ]
           },
           "service_id": {
-            "description": "Empty means that the service was removed for good",
+            "description": "Empty for Podnest's own data, or if the service was removed for good",
             "type": [
               "string",
               "null"
@@ -510,6 +514,34 @@
           "before_deploy",
           "before_update",
           "before_restore"
+        ],
+        "type": "string"
+      },
+      "BackupRecovery": {
+        "properties": {
+          "file_made_at": {
+            "description": "When the recovery file was made, if it still fits",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupRecoveryState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "BackupRecoveryState": {
+        "enum": [
+          "no_backup",
+          "no_file",
+          "old_file",
+          "ready"
         ],
         "type": "string"
       },
@@ -1466,6 +1498,44 @@
         },
         "required": [
           "ticket"
+        ],
+        "type": "object"
+      },
+      "ComposeService": {
+        "description": "A service in the Compose file.",
+        "properties": {
+          "exit_code": {
+            "description": "How it ended",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "restarts": {
+            "description": "How often it was started again after a crash",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PartState"
+          },
+          "url": {
+            "description": "Where visitors reach it, if it has a page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "restarts"
         ],
         "type": "object"
       },
@@ -3034,6 +3104,39 @@
         ],
         "type": "object"
       },
+      "FileCron": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "limit_minutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "overlap": {
+            "type": "boolean"
+          },
+          "run_if_missed": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "time_zone",
+          "command"
+        ],
+        "type": "object"
+      },
       "FileEntry": {
         "properties": {
           "changed_at": {
@@ -3058,6 +3161,267 @@
           "path",
           "folder",
           "size_bytes"
+        ],
+        "type": "object"
+      },
+      "FileEnvironment": {
+        "properties": {
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/FileVar"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "production": {
+            "type": "boolean"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/FileService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "FileKind": {
+        "oneOf": [
+          {
+            "properties": {
+              "auto_deploy": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "app"
+                ],
+                "type": "string"
+              },
+              "private_source": {
+                "description": "The source needs a connection, such as for a private repository.",
+                "type": "boolean"
+              },
+              "settings": {
+                "$ref": "#/components/schemas/AppSettings"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SourceSpec",
+                    "description": "Without its connection, which belongs to one team."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An import gives it a new password.",
+            "properties": {
+              "database_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "engine": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "database"
+                ],
+                "type": "string"
+              },
+              "settings": {
+                "type": "object"
+              },
+              "username": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "engine",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Podnest cannot put this into a file yet.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "other"
+                ],
+                "type": "string"
+              },
+              "was": {
+                "$ref": "#/components/schemas/ServiceKind"
+              }
+            },
+            "required": [
+              "was",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileRules": {
+        "properties": {
+          "allow_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "block_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HTML by the status it is for, such as `404`, or `5xx` or `maintenance`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "FileService": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FileKind"
+          },
+          {
+            "properties": {
+              "address": {
+                "description": "The host name other services reach it by. An import gives the new one to the env vars.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cron_jobs": {
+                "items": {
+                  "$ref": "#/components/schemas/FileCron"
+                },
+                "type": "array"
+              },
+              "env_vars": {
+                "items": {
+                  "$ref": "#/components/schemas/FileVar"
+                },
+                "type": "array"
+              },
+              "login_gate": {
+                "description": "Only people of the team can open it.",
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "password": {
+                "description": "Visitors need a password, which is not in the file. An import switches the login gate on\ninstead.",
+                "type": "boolean"
+              },
+              "site_rules": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FileRules",
+                    "description": "Empty if visitors get what the app sends, from everywhere."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "volumes": {
+                "items": {
+                  "$ref": "#/components/schemas/FileVolume"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileVar": {
+        "properties": {
+          "build_time": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one. An import leaves out the ones without a value, and says so.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "FileVolume": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
         ],
         "type": "object"
       },
@@ -3396,9 +3760,11 @@
       "ImportProject": {
         "properties": {
           "export": {
-            "description": "What `GET /projects/{id}/export` gave."
+            "$ref": "#/components/schemas/PodnestFile",
+            "description": "What `GET /projects/{id}/export` gave. You can add the values of the secret env vars first."
           },
           "name": {
+            "description": "Instead of the name in the file.",
             "type": [
               "string",
               "null"
@@ -3881,6 +4247,24 @@
         ],
         "type": "object"
       },
+      "MapServer": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Empty if you may not see this server",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "MapService": {
         "properties": {
           "engine": {
@@ -3915,6 +4299,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "servers": {
+            "description": "Where it runs. Its own server comes first, and after it those with a copy of the app",
+            "items": {
+              "$ref": "#/components/schemas/MapServer"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3922,7 +4313,8 @@
           "environment_id",
           "kind",
           "name",
-          "live"
+          "live",
+          "servers"
         ],
         "type": "object"
       },
@@ -4134,6 +4526,7 @@
       "NewBackup": {
         "properties": {
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -4167,6 +4560,7 @@
             "type": "string"
           },
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -5460,6 +5854,10 @@
                     "null"
                   ]
                 },
+                "of_podnest": {
+                  "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+                  "type": "boolean"
+                },
                 "plan_id": {
                   "type": [
                     "string",
@@ -5481,7 +5879,7 @@
                   ]
                 },
                 "service_id": {
-                  "description": "Empty means that the service was removed for good",
+                  "description": "Empty for Podnest's own data, or if the service was removed for good",
                   "type": [
                     "string",
                     "null"
@@ -5732,6 +6130,62 @@
               "required": [
                 "name",
                 "commit_sha"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeService": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A service in the Compose file.",
+              "properties": {
+                "exit_code": {
+                  "description": "How it ended",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "restarts": {
+                  "description": "How often it was started again after a crash",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/PartState"
+                },
+                "url": {
+                  "description": "Where visitors reach it, if it has a page",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state",
+                "restarts"
               ],
               "type": "object"
             },
@@ -8084,6 +8538,20 @@
         ],
         "type": "object"
       },
+      "PartState": {
+        "description": "What a service of a Compose project does now",
+        "enum": [
+          "running",
+          "starting",
+          "unhealthy",
+          "restarting",
+          "finished",
+          "failed",
+          "stopped",
+          "unknown"
+        ],
+        "type": "string"
+      },
       "Passkey": {
         "properties": {
           "id": {
@@ -8273,6 +8741,38 @@
           "failed"
         ],
         "type": "string"
+      },
+      "PodnestFile": {
+        "description": "A project with everything that Podnest can create again somewhere else. Not in it: data,\ndomains, deploys, people, tags, limits and backup plans.",
+        "properties": {
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/FileVar"
+            },
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/FileEnvironment"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "podnest": {
+            "description": "The version of this format.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "podnest",
+          "name",
+          "environments"
+        ],
+        "type": "object"
       },
       "Preview": {
         "properties": {
@@ -8547,7 +9047,7 @@
       "Received": {
         "properties": {
           "accepted": {
-            "description": "Whether something here follows this repository and branch",
+            "description": "Whether something here follows this repository, and this branch or tag",
             "type": "boolean"
           }
         },
@@ -11816,6 +12316,23 @@
         "x-podnest-permission": "backups.update"
       }
     },
+    "/backup-recovery": {
+      "get": {
+        "operationId": "read_backup_recovery",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRecovery"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Could everything come back if the server is lost?"
+      }
+    },
     "/backup-stores": {
       "get": {
         "operationId": "list_backup_stores",
@@ -13251,6 +13768,34 @@
         "summary": "Change a Compose project. The next deploy uses it",
         "x-podnest-action": "compose.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/services": {
+      "get": {
+        "description": "Those of the live version, or of the saved file before the first deploy.",
+        "operationId": "list_compose_services",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeService"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The services of a Compose project, and what each does now"
       }
     },
     "/compose/{id}/show": {
@@ -15010,7 +15555,7 @@
             }
           }
         },
-        "summary": "Start a deploy of the newest commit. The secret address is the only thing it needs"
+        "summary": "Start a deploy of the newest commit, also if an older one was chosen before. The secret address\nis the only thing it needs, and it works until someone deletes the hook"
       }
     },
     "/hooks/git/{connection}": {
@@ -17808,7 +18353,8 @@
     },
     "/projects/import": {
       "post": {
-        "operationId": "post_projects_import",
+        "description": "Creates everything that is in the file, and deploys nothing. A look first (`?plan=true`) lists\nit, with a note for everything that needs you.",
+        "operationId": "import_project",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -17835,26 +18381,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17901,8 +18431,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Import an export",
-        "x-podnest-planned": true
+        "summary": "Import a project",
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/projects/{id}": {
@@ -18197,7 +18728,8 @@
     },
     "/projects/{id}/export": {
       "get": {
-        "operationId": "get_projects_id_export",
+        "description": "Secret env vars are in it by name, without their value. Data, domains and previews are not in it.",
+        "operationId": "export_project",
         "parameters": [
           {
             "in": "path",
@@ -18206,20 +18738,33 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`podnest` for another Podnest, which is the default.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "podnest",
+                "compose"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PodnestFile"
+                }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Export for Podnest or Docker Compose",
-        "x-podnest-planned": true
+        "summary": "Export a project"
       }
     },
     "/projects/{id}/map": {
@@ -24207,6 +24752,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only for a Compose project, and needed there: the name of the service in its file",
+            "in": "query",
+            "name": "service",
+            "required": false,
             "schema": {
               "type": "string"
             }

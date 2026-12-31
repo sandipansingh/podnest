@@ -1,6 +1,6 @@
-import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Button } from '../../ui'
+import { Tabs as TabRow } from '../../ui/Tabs'
 import { type Look, stateOf } from './server'
 
 const looks: Record<Look, string> = {
@@ -41,28 +41,16 @@ export function Copy({ text, label }: { text: string; label: string }) {
   )
 }
 
-export function Tabs() {
-  const tabs = [
-    ['/servers', 'Servers'],
-    ['/servers/alerts', 'Alerts'],
-    ['/servers/alert-places', 'Where alerts go'],
-  ] as const
-  return (
-    <nav aria-label="Servers and alerts" className="flex flex-wrap gap-1">
-      {tabs.map(([to, title]) => (
-        <Link
-          key={to}
-          to={to}
-          activeOptions={{ exact: true }}
-          className="rounded-sm px-3 py-1.5 text-muted hover:text-text"
-          activeProps={{ className: 'bg-selected text-text' }}
-        >
-          {title}
-        </Link>
-      ))}
-    </nav>
-  )
-}
+export const Tabs = () => (
+  <TabRow
+    label="Servers and alerts"
+    tabs={[
+      { to: '/servers', title: 'Servers' },
+      { to: '/servers/alerts', title: 'Alerts' },
+      { to: '/servers/alert-places', title: 'Where alerts go' },
+    ]}
+  />
+)
 
 export function Buttons(props: {
   action: string

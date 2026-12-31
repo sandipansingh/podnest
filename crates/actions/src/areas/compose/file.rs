@@ -3,7 +3,10 @@
 //! Every key is either understood, known to be harmless to leave out, or refused. A key nobody
 //! thought of is refused too, so a new one in Docker Compose can never open a hole here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+};
 
 use podnest_core::{Error, Result, Secret};
 use serde_json::{Map, Value};
@@ -11,7 +14,10 @@ use serde_json::{Map, Value};
 use super::{fill::fill, stack::Web};
 
 pub const MOST_BYTES: usize = 1024 * 1024;
+/// All values together that are filled in, counted each time.
+pub const MOST_FILLED_IN: usize = 4 * 1024 * 1024;
 const MOST_SERVICES: usize = 100;
+const LONGEST_MESSAGE: usize = 1000;
 
 /// Rights every container has anyway, so asking for them changes nothing.
 const USUAL_RIGHTS: &[&str] = &[
@@ -201,6 +207,25 @@ pub enum Restart {
 impl Project {
     /// `env` has the values for `${NAME}`.
     pub fn read(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        // Every value comes through here, so one count is enough for the whole file.
+        let left = Cell::new(Some(MOST_FILLED_IN));
+        let used = RefCell::new(BTreeSet::new());
+        let counted = |name: &str| {
+            let left_before = left.get()?;
+            let value = env(name)?;
+            left.set(left_before.checked_sub(value.len()));
+            left.get()?;
+            used.borrow_mut().insert(value.clone());
+            Some(value)
+        };
+        let project = Self::read_all(text, &counted);
+        if left.get().is_none() {
+            return Err(wrong("The file is too large with its env vars filled in."));
+        }
+        project.map_err(|error| wrong(without(error.public_message(), &used.borrow())))
+    }
+
+    fn read_all(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
         let raw = parse(text)?;
         let raw = raw.as_object().ok_or_else(|| wrong("This is not a Compose file."))?;
         for name in raw.keys() {
@@ -1240,6 +1265,28 @@ pub fn read_env_file(text: &str) -> BTreeMap<String, Secret> {
         all.insert(name.trim().to_owned(), value.into());
     }
     all
+}
+
+/// A message can name what is wrong, but never the value of an env var, whole or in part.
+fn without(mut message: String, values: &BTreeSet<String>) -> String {
+    // Searching takes longer the longer both are. Only a very long name makes such a message, and
+    // the end of a value must not stay, so it is not cut.
+    if message.len() > LONGEST_MESSAGE {
+        return "Something in the file is far too long to be right.".to_owned();
+    }
+    let parts = |value: &str| -> Vec<String> {
+        value.split([':', '=', ',', '/', ' ', '\n']).map(str::to_owned).collect()
+    };
+    let mut all: Vec<String> = values.iter().flat_map(|value| parts(value)).collect();
+    all.extend(values.iter().cloned());
+    // Shorter ones are no secrets, and are in many words.
+    all.retain(|value| value.len() >= 6);
+    all.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+    all.dedup();
+    for value in all {
+        message = message.replace(&value, "…").replace(&value.to_ascii_uppercase(), "…");
+    }
+    message
 }
 
 fn wrong(message: impl Into<String>) -> Error {

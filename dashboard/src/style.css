@@ -9,6 +9,7 @@
   --color-transparent: transparent;
   --color-page: var(--page);
   --color-panel: var(--panel);
+  --color-raised: var(--raised);
   --color-selected: var(--selected);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
@@ -29,6 +30,32 @@
   --font-mono: 'JetBrains Mono Variable', var(--font-mono);
   --radius-sm: var(--radius-small);
   --radius-md: var(--radius);
+  --radius-lg: 12px;
+  --animate-flow: flow 900ms linear infinite;
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 8px 24px -8px rgb(0 0 0 / 0.8);
+  --shadow-over: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 80px -12px #000;
+
+  /* Dashes run along a line, in the direction of its arrow. */
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+  --animate-panel: panel 160ms ease-out;
+
+  @keyframes panel {
+    from {
+      opacity: 0;
+      transform: translateX(1rem);
+    }
+  }
+}
+
+/* The quiet ground of maps. */
+@utility bg-dots {
+  background-image: radial-gradient(#2c2c31 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-attachment: local;
 }
 
 @layer base {
@@ -37,6 +64,13 @@
     color: var(--text);
     font-size: 14px;
     line-height: 1.5;
+    letter-spacing: 0.004em;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button svg,
+  a svg {
+    flex-shrink: 0;
   }
 
   :focus-visible {

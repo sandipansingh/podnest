@@ -1,6 +1,8 @@
-import { Link } from '@tanstack/react-router'
 import { type ComponentType, lazy } from 'react'
 import type { Project, Service } from '../../api/schema'
+import { Tabs } from '../../ui/Tabs'
+
+export { Trail } from '../../ui/Trail'
 
 /** One tab on the page of an app or a project. It draws no `Screen`, the page around it does. */
 export type Tab<Props> = {
@@ -50,40 +52,15 @@ type TabLinksProps = {
   tabs: { path: string; title: string }[]
 }
 
+/** The tabs of an app, a project or a team. */
 export function TabLinks({ base, first, tabs }: TabLinksProps) {
-  const link = (to: string, title: string) => (
-    <Link
-      key={to}
-      to={to}
-      activeOptions={{ exact: true, includeSearch: false }}
-      className="rounded-sm px-3 py-1.5 text-muted hover:text-text"
-      activeProps={{ className: 'bg-selected text-text' }}
-    >
-      {title}
-    </Link>
-  )
   return (
-    <nav aria-label="Parts" className="flex flex-wrap gap-1">
-      {link(base, first)}
-      {tabs.map((tab) => link(`${base}/${tab.path}`, tab.title))}
-    </nav>
-  )
-}
-
-/** The way back up, above the title. */
-export function Trail({ steps }: { steps: { to: string; title: string }[] }) {
-  return (
-    <nav aria-label="Breadcrumb" className="mb-2">
-      <ol className="flex flex-wrap gap-2 text-muted">
-        {steps.map((step) => (
-          <li key={step.to} className="flex min-w-0 gap-2">
-            <Link to={step.to} className="truncate hover:text-text">
-              {step.title}
-            </Link>
-            <span aria-hidden="true">/</span>
-          </li>
-        ))}
-      </ol>
-    </nav>
+    <Tabs
+      label="Parts"
+      tabs={[
+        { to: base, title: first },
+        ...tabs.map((tab) => ({ to: `${base}/${tab.path}`, title: tab.title })),
+      ]}
+    />
   )
 }

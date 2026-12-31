@@ -141,6 +141,8 @@ impl World {
         start_caddy(&id, dir.path());
 
         let config = Config {
+            // Never the default: that is the database of a Podnest installed on this machine.
+            database_url: format!("sqlite://{}/podnest.db", dir.path().display()),
             data_dir: dir.path().join("podnest"),
             caddy_socket: dir.path().join("run/admin.sock"),
             engine_socket: dir.path().join("engine.sock"),

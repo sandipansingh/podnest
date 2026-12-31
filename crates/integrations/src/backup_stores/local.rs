@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{BackupStore, BoxRead, StoredFile, check_name};
-use crate::{Field, Label, Provider, Settings, settings::Read};
+use crate::{Field, Label, Provider, Settings};
 
 inventory::submit! {
     Provider::<dyn BackupStore> {
@@ -24,12 +24,17 @@ inventory::submit! {
         fields: &[Field::text(
             "folder",
             "Folder",
-            "A folder that is already there, such as /mnt/backups. It is best on another disk.",
-        )],
+            "If empty, it is /var/lib/podnest/backups. Podnest runs in a container, so it cannot \
+             see other folders of the server unless you add them to it. If the server is lost, \
+             these backups are lost with it.",
+        )
+        .optional()],
         open: |settings| Ok(Box::new(Local::new(settings)?)),
     }
 }
 
+/// The installer makes it, and gives it to the container of `engine`.
+const FOLDER: &str = "/var/lib/podnest/backups";
 /// A file has this ending until it is complete.
 const PART: &str = ".part";
 
@@ -39,7 +44,8 @@ struct Local {
 
 impl Local {
     fn new(settings: Settings) -> Result<Self> {
-        let folder = PathBuf::from(settings.need("folder")?.expose().trim());
+        let folder =
+            PathBuf::from(settings.get("folder").map_or(FOLDER, |folder| folder.expose().trim()));
         if !folder.is_absolute() {
             return Err(Error::invalid("folder", "The folder must start with /."));
         }
@@ -50,7 +56,14 @@ impl Local {
     async fn check_folder(&self) -> Result<()> {
         match fs::metadata(&self.folder).await {
             Ok(found) if found.is_dir() => Ok(()),
-            _ => Err(Error::invalid("folder", "The backup folder is not there.")),
+            _ => Err(Error::invalid(
+                "folder",
+                format!(
+                    "Podnest does not see the folder {}. After the normal install, only {FOLDER} \
+                     is there.",
+                    self.folder.display()
+                ),
+            )),
         }
     }
 

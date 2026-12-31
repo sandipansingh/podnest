@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Brings a server through a full disk. Without any free space Docker cannot start a container, and
+# after a restart it does not even find all of them. So a file of 256 MB keeps some space back. It
+# is given up when the disk is full, and taken again once there is plenty.
+#
+#   podnest-room boot    before Docker starts: only the file
+#   podnest-room         each minute: the file, and starts what of Podnest could not run
+set -uo pipefail
+app=${PODNEST_ROOM_APP:-/opt/podnest}
+data=${PODNEST_ROOM_DATA:-/var/lib/podnest}
+note=${PODNEST_ROOM_NOTE:-/run/podnest-disk-full} # is there from a full disk until all is well again
+spare=$data/spare-room
+
+free_mb() { df -Pm "$data" | awk 'NR == 2 { print $4 }'; }
+running() { # Podnest's own parts. The containers of apps are engine's work
+  local parts="web engine caddy" part
+  ! grep -qsx PODNEST_DATABASE=postgres "$app/.env" || parts+=" postgres"
+  for part in $parts; do
+    [ "$(docker inspect -f '{{.State.Running}}' "podnest-$part" 2>/dev/null)" = true ] || return 1
+  done
+}
+
+[ -s "$app/.env" ] || exit 0 # not installed
+free=$(free_mb) && [ -n "$free" ] || exit 1
+if [ "$free" -lt 100 ]; then
+  [ -e "$note" ] || echo "The disk is full. Hosted sites go on, but Podnest and databases cannot save anything. Free some space: docker system df shows what Docker uses."
+  : >"$note"
+  if [ -e "$spare" ]; then
+    rm -f "$spare"
+    echo "The space that was kept back for this, $spare, is given up now."
+  fi
+  free=$(free_mb)
+elif [ "$free" -ge 3072 ] && [ ! -e "$spare" ]; then
+  # Under another name first, so that a file that is too small is never taken for a whole one.
+  if fallocate -l 256M "$spare.new" 2>/dev/null; then mv "$spare.new" "$spare"; else rm -f "$spare.new"; fi
+fi
+
+[ "${1:-}" != boot ] && [ -e "$note" ] && [ "$free" -ge 100 ] || exit 0
+if ! running; then
+  [ ! -e "$data/updates/in-progress" ] || exit 0 # podnest-recover knows what to do
+  # Somebody is using podnest-admin, which may have stopped a part on purpose.
+  flock -n "$app/.lock" true || exit 0
+  echo "There is room again, but a part of Podnest does not run. Starting it."
+  "$app/podnest-admin" start || { echo "It did not start. If this stays so, restart Docker: systemctl restart docker"; exit 1; }
+fi
+if [ "$free" -ge 1024 ]; then
+  rm -f "$note"
+  echo "The disk has room again, and Podnest runs."
+fi
