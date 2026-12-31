@@ -1,0 +1,148 @@
+//! Copies of a service's volumes, made before an update so that it can go back with its data.
+//!
+//! Nothing may use the volumes while they are copied.
+
+use std::{fmt::Write, time::Duration};
+
+use futures_util::TryStreamExt;
+use podnest_core::{ContainerSpec, Error, Mount, Result};
+use tokio::time::sleep;
+
+use crate::host::{Host, RESERVED_BYTES};
+
+const IMAGE: &str = "busybox:1.37";
+const LOOK_EVERY: Duration = Duration::from_millis(200);
+
+/// Replaces everything in `/to<n>` with what is in `/from<n>`: owners, rights, links and times too.
+/// Only a link's own time is new.
+const COPY: &str = r#"
+set -e
+for from in /from*; do
+  to=/to${from#/from}
+  find "$to" -mindepth 1 -delete
+  cp -a "$from/." "$to/"
+  chown "$(stat -c %u:%g "$from")" "$to"
+  chmod "$(stat -c %a "$from")" "$to"
+done
+sync
+"#;
+
+const SIZE: &str = "du -skc /from* | tail -n 1";
+
+/// The copies of one service. Every step can be repeated after a crash.
+pub struct Copies<'a> {
+    pub host: &'a dyn Host,
+    pub environment_id: &'a str,
+    pub service_id: &'a str,
+}
+
+impl Copies<'_> {
+    /// Fails if a copy would not fit. The error is written for the person who asked for the update.
+    pub async fn check_room(&self, volumes: &[String]) -> Result<()> {
+        if volumes.is_empty() {
+            return Ok(());
+        }
+        let mounts = volumes.iter().enumerate();
+        let mounts = mounts.map(|(n, volume)| mount(volume, format!("/from{n}"), true)).collect();
+        let size = self.run(SIZE, mounts).await?;
+        let kb: u64 = size.split_whitespace().next().and_then(|kb| kb.parse().ok()).unwrap_or(0);
+        let free = self.host.disk().await?.free_bytes.saturating_sub(RESERVED_BYTES);
+        if kb * 1024 <= free {
+            return Ok(());
+        }
+        let gb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        Err(Error::conflict(format!(
+            "The server's disk has no room for a copy of the data, which is made before every \
+             update. It needs {:.1} GB, and {:.1} GB can be used. Free some space and try again.",
+            gb(kb * 1024),
+            gb(free)
+        )))
+    }
+
+    /// Copies the volumes. An older copy is replaced.
+    pub async fn save(&self, volumes: &[String]) -> Result<()> {
+        self.copy(volumes.iter().map(|volume| (volume.clone(), copy_of(volume)))).await
+    }
+
+    /// Replaces the volumes with their copies, and keeps the copies.
+    pub async fn put_back(&self, volumes: &[String]) -> Result<()> {
+        self.copy(volumes.iter().map(|volume| (copy_of(volume), volume.clone()))).await
+    }
+
+    pub async fn remove(&self, volumes: &[String]) -> Result<()> {
+        // It still holds them after a crash.
+        self.host.remove(&self.name()).await?;
+        for volume in volumes {
+            self.host.remove_volume(&copy_of(volume)).await?;
+        }
+        Ok(())
+    }
+
+    async fn copy(&self, pairs: impl Iterator<Item = (String, String)>) -> Result<()> {
+        let mounts: Vec<_> = pairs
+            .enumerate()
+            .flat_map(|(n, (from, to))| {
+                [mount(&from, format!("/from{n}"), true), mount(&to, format!("/to{n}"), false)]
+            })
+            .collect();
+        if mounts.is_empty() {
+            return Ok(());
+        }
+        self.run(COPY, mounts).await.map(drop)
+    }
+
+    fn name(&self) -> String {
+        format!("copy-{}", self.service_id)
+    }
+
+    /// Runs a script next to the volumes, and gives what it wrote.
+    async fn run(&self, script: &str, mounts: Vec<Mount>) -> Result<String> {
+        self.host.pull_image(IMAGE).await?;
+        let name = self.name();
+        // Left behind by a crash.
+        self.host.remove(&name).await?;
+        let spec = ContainerSpec {
+            name,
+            image: IMAGE.to_owned(),
+            command: Some(["sh", "-c", script].map(String::from).into()),
+            environment_id: self.environment_id.to_owned(),
+            mounts,
+            memory_mb: 128,
+            ..Default::default()
+        };
+        let id = self.host.start(&spec).await?;
+        let result = self.finish(&id).await;
+        self.host.remove(&id).await?;
+        result
+    }
+
+    async fn finish(&self, id: &str) -> Result<String> {
+        // How long it takes depends on how much there is, so there is no limit.
+        let code = loop {
+            let state = self.host.state(id).await?;
+            let state = state.ok_or_else(|| Error::conflict("The copy was stopped."))?;
+            if let Some(code) = state.exit_code {
+                break code;
+            }
+            sleep(LOOK_EVERY).await;
+        };
+        let mut text = String::new();
+        let mut lines = self.host.logs(id, 0, false).await?;
+        while let Some(line) = lines.try_next().await? {
+            writeln!(text, "{}", line.text).ok();
+        }
+        if code == 0 {
+            return Ok(text);
+        }
+        let last = text.lines().last().unwrap_or("no reason was given").to_owned();
+        Err(Error::conflict(format!("The service's data could not be copied: {last}")))
+    }
+}
+
+fn copy_of(volume: &str) -> String {
+    format!("{volume}.before-update")
+}
+
+fn mount(volume: &str, target: String, read_only: bool) -> Mount {
+    Mount { source: volume.to_owned(), target, read_only }
+}
