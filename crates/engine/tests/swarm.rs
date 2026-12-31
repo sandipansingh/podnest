@@ -540,9 +540,17 @@ fn a_lost_server_is_replaced() {
         // With one of three managers, nobody can decide. What runs keeps running.
         lab.kill(2);
         lab.kill(3);
-        let deploy = shop.deploy().await;
-        assert_eq!(deploy.state, DeployState::Failed);
-        let reason = deploy.reason.unwrap();
+        let refused = async || {
+            let deploy = shop.deploy().await;
+            assert_eq!(deploy.state, DeployState::Failed);
+            deploy.reason.unwrap()
+        };
+        let mut reason = refused().await;
+        if reason.contains("Try again") {
+            // It asked in the moment in which the others went.
+            sleep(Duration::from_secs(20)).await;
+            reason = refused().await;
+        }
         assert!(reason.contains("too many of its managers"), "{reason}");
         assert_eq!(lab.containers(1, &store).len(), 1);
     });
