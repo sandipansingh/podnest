@@ -1,6 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
 mod domains;
+mod wildcard;
 
 use std::collections::BTreeMap;
 
@@ -243,6 +244,7 @@ pub fn routes() -> Routes {
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
         .read(routes!(domains::list))
+        .read(routes!(wildcard::read))
         .read(routes!(domains::read))
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
