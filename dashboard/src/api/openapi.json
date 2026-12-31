@@ -6870,7 +6870,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs`, `clouds` is `cloud` and `registries` is\n`registry`.",
                   "type": "string"
                 },
                 "name": {
@@ -8154,7 +8154,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs`, `clouds` is `cloud` and `registries` is\n`registry`.",
             "type": "string"
           },
           "name": {

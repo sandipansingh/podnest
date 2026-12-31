@@ -84,6 +84,20 @@ async fn a_registry_and_an_ai_provider_can_be_connected() {
         let (id, _) = done(run(&cx, &team.owner, ai).await);
         let ai = open::<dyn AiProvider>(&cx, &row(&cx, &id).await).await.unwrap();
         assert_eq!(ai.chat().key.unwrap().expose(), "secret-token");
+
+        // It is written without https://, and is still an address.
+        let own = |address: &str| {
+            let settings = [("address", address), ("username", "dana"), ("password", "x")];
+            new(ConnectionKind::Registry, "plain", &settings)
+        };
+        assert!(run(&cx, &team.owner, own("registry.example.com:5000")).await.is_ok());
+        for wrong in ["127.0.0.1:5000", "https://127.0.0.1:5000", "dana:pw@registry.example.com"] {
+            let error = preview(&cx, &team.owner, own(wrong)).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "address"),
+                "{wrong}"
+            );
+        }
     })
     .await;
 }
