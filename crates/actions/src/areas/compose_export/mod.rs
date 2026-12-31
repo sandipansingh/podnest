@@ -341,6 +341,9 @@ impl<'a> Writer<'a> {
 
     async fn about_code(&mut self, service: &services::Model, live: &deploys::Model) -> Result<()> {
         let source = SourceSpec::find(self.cx.db.read(), &service.id).await?;
+        if live.settings.0["dockerfile"].is_string() {
+            let _ = writeln!(self.about, "  - Its code: a pasted Dockerfile, in its settings");
+        }
         if let (Some(repo), Some(commit)) =
             (source.and_then(|source| source.repo), &live.commit_sha)
         {

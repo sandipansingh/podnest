@@ -8,7 +8,7 @@ use podnest_db::{
 };
 use podnest_integrations::registries::registry_of;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::docker::DockerOptions;
@@ -24,6 +24,10 @@ pub struct AppSettings {
     pub reach: Reach,
     pub build: BuildMethod,
     pub build_on: BuildPlace,
+    /// A Dockerfile that a person pasted, sealed. Use `open_dockerfile`, and never show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub dockerfile: Option<String>,
     /// The private images that the app's Dockerfile may use. A build gets no others from their
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     pub base_images: Vec<BaseImage>,
@@ -207,6 +211,7 @@ impl Default for AppSettings {
             reach: Reach::Public,
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
+            dockerfile: None,
             base_images: Vec::new(),
             submodules: Vec::new(),
             install_command: None,
@@ -242,6 +247,11 @@ impl AppSettings {
             .map_err(|_| Error::invalid("settings", "The settings are not valid."))?;
         read.check()?;
         Ok(read)
+    }
+
+    /// Without the sealed text, for the API.
+    pub fn shown(&self) -> Value {
+        json!(Self { dockerfile: None, ..self.clone() })
     }
 
     fn check(&self) -> Result<()> {
@@ -440,8 +450,6 @@ fn wrong(name: &str, why: &str) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
