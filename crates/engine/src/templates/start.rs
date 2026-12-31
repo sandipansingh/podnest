@@ -87,7 +87,7 @@ async fn canceled(engine: &Engine, job: &Job) -> Result<()> {
     }
     // The new version never ran, or is taken back already.
     start.end(None).await?;
-    compose::up(engine, service_id, &live).await
+    start.old_again(&live).await
 }
 
 /// One start of one version. The caller holds `compose::lock`.
@@ -139,7 +139,7 @@ impl<'a> Start<'a> {
                 // Nothing of the new version has run. Its reason is enough for the person, and
                 // repair starts the old one within a minute if it was stopped already.
                 self.fail(&error).await?;
-                compose::up(self.engine, self.id(), &live).await?;
+                self.old_again(&live).await?;
             }
             return Err(error);
         }
@@ -228,7 +228,7 @@ impl<'a> Start<'a> {
         compose::stop(self.engine, self.id()).await?;
         self.put_back().await?;
         let result = if self.found.service.deleted_at.is_none() && self.found.place.is_active() {
-            compose::up(self.engine, self.id(), live).await
+            self.old_again(live).await
         } else {
             Ok(())
         };
@@ -236,6 +236,15 @@ impl<'a> Start<'a> {
         // on with that one.
         self.end(None).await?;
         result
+    }
+
+    /// Starts the version from before, unless a person had stopped it.
+    async fn old_again(&self, live: &str) -> Result<()> {
+        let found = Found::find(self.engine.cx.db.read(), self.id()).await?;
+        if TemplateSettings::of(&found.service)?.stopped {
+            return Ok(());
+        }
+        compose::up(self.engine, self.id(), live).await
     }
 
     async fn put_back(&self) -> Result<()> {

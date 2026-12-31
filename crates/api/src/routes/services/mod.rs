@@ -10,7 +10,9 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
-        compose::{ChangeCompose, DeleteCompose, StackSettings},
+        compose::{
+            ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
+        },
         databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
         deploys::scopes,
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
@@ -467,7 +469,14 @@ async fn delete(
     }
 }
 
-/// Restart without a deploy. Only databases for now
+/// Whether it is a Compose project or a one-click service. The action checks who may change it.
+async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
+    let service = services::Entity::find_by_id(id).one(state.cx.db.read()).await?;
+    let kind = service.map(|service| service.kind);
+    Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
+}
+
+/// Restart without a deploy. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(
@@ -476,13 +485,16 @@ async fn restart(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, RestartDatabase { id }).await;
     }
-    caller.change(&state, plan, RestartDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, RestartCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
-/// Stop. Only databases for now
+/// Stop. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(
@@ -491,13 +503,16 @@ async fn stop(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, StopDatabase { id }).await;
     }
-    caller.change(&state, plan, StopDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, StopCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
-/// Start again. Only databases for now
+/// Start again. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/start", operation_id = "start_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn start(
@@ -506,10 +521,13 @@ async fn start(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, StartDatabase { id }).await;
     }
-    caller.change(&state, plan, StartDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, StartCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
 impl EnvVar {

@@ -18,6 +18,11 @@ pub struct TemplateSettings {
     /// is noticed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateMark>,
+    /// A person stopped it. `compose.stop` and `compose.restart` write these two.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restarted_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

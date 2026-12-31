@@ -15,7 +15,7 @@ use podnest_db::{
 use super::{plan::container_name, repair::live};
 use crate::{
     Engine,
-    routes::{Site, SiteTarget},
+    routes::{Site, SiteTarget, StaticPage},
 };
 
 /// The pages of a live version. They were worked out when it was deployed.
@@ -24,6 +24,14 @@ fn pages(deploy: &deploys::Model) -> Vec<Web> {
 }
 
 fn target(service: &services::Model, web: &Web) -> SiteTarget {
+    if StackSettings::read(&service.settings.0).is_ok_and(|settings| settings.stopped) {
+        return SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This site is stopped".into(),
+            message: "Its owner can start it again.".into(),
+            refresh_seconds: None,
+        });
+    }
     SiteTarget::App {
         environment_id: service.environment_id.clone(),
         container: container_name(&service.id, &web.service),
@@ -77,9 +85,8 @@ pub(crate) async fn addresses(engine: &Engine, server_id: &str) -> Result<Vec<Si
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                let gate = gated.get(&service.id).cloned();
-                let to = target(&service, &web);
-                sites.push(Site { host, to, headers: BTreeMap::new(), gate });
+                let (to, headers) = (target(&service, &web), BTreeMap::new());
+                sites.push(Site { host, to, headers, gate: gated.get(&service.id).cloned() });
             }
         }
     }

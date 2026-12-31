@@ -250,3 +250,37 @@ fn a_stack_does_not_print_its_secrets() {
     // Saved arguments of an action are sealed, so they hold the values.
     assert_eq!(serde_json::from_value::<Stack>(saved).unwrap(), stack);
 }
+
+#[tokio::test]
+async fn a_project_is_stopped_started_and_restarted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let state = async || StackSettings::read(&shop.service(&id).await.settings.0).unwrap();
+        let (cx, team) = (&shop.cx, &shop.team);
+        assert!(run(cx, &team.owner, StartCompose { id: id.clone() }).await.is_err());
+        let (_, event) = done(run(cx, &team.owner, StopCompose { id: id.clone() }).await);
+        assert!(state().await.stopped);
+        assert!(run(cx, &team.owner, StopCompose { id: id.clone() }).await.is_err());
+        assert!(run(cx, &team.owner, RestartCompose { id: id.clone() }).await.is_err());
+
+        // Taking back an older change does not start it.
+        let mut change = ChangeCompose::new(&id);
+        change.memory_mb = Some(300);
+        let (_, changed) = done(run(cx, &team.owner, change).await);
+        done(run(cx, &team.owner, StartCompose { id: id.clone() }).await);
+        undo(cx, &team.owner, &changed).await.unwrap();
+        assert!(!state().await.stopped);
+        assert_eq!(shop.stack(&id).await.compose.expose(), FILE);
+        assert!(undo(cx, &team.owner, &event).await.is_err());
+
+        // A member may restart, but not stop.
+        done(run(cx, &team.member, RestartCompose { id: id.clone() }).await);
+        assert!(state().await.restarted_at.is_some());
+        assert!(run(cx, &team.member, StopCompose { id: id.clone() }).await.is_err());
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let asked = run(cx, &ai, StopCompose { id: id.clone() }).await.unwrap();
+        assert!(!matches!(asked, Outcome::Done { .. }));
+    })
+    .await;
+}

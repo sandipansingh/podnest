@@ -1,26 +1,51 @@
 //! Brings projects back to what the database says.
 
 use futures_util::future::join_all;
-use podnest_actions::areas::services::Found;
+use podnest_actions::areas::{
+    compose::{APPLY, StackSettings},
+    services::Found,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, environments, servers, services},
     kinds::ServiceKind,
+    queue::JobKind,
     sea_orm::EntityTrait,
 };
 
 use super::{
+    lock,
     run::{self, Mode},
     stop, try_lock,
     version::Version,
 };
-use crate::{Engine, deploy::find, host::ENVIRONMENT, sites::live_of, work::Every};
+use crate::{
+    Engine,
+    deploy::find,
+    host::ENVIRONMENT,
+    sites::live_of,
+    work::{Every, Handler},
+};
 
 inventory::submit! {
     Every {
         name: "compose.repair",
         seconds: 60,
         run: |engine| Box::pin(async move { repair(&engine).await }),
+    }
+}
+
+inventory::submit! {
+    // After a person stopped, started or restarted a project.
+    Handler {
+        kind: JobKind::Switch,
+        name: APPLY,
+        run: |engine, job, _| Box::pin(async move {
+            let id = job.payload["service_id"].as_str().unwrap_or_default();
+            let _lock = lock(id).await;
+            engine.apply_routes(&job.server_id).await?;
+            follow(&engine, id).await
+        }),
     }
 }
 
@@ -69,11 +94,18 @@ pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()
 async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
     // Somebody is changing it, and leaves it right.
     let Some(_lock) = try_lock(service_id) else { return Ok(()) };
-    // Read again, because it may have changed before the lock.
+    follow(engine, service_id).await
+}
+
+/// Makes the containers of one project what the database says. The caller holds its lock.
+async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
     let found = match Found::find_active(engine.cx.db.read(), service_id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,
     };
+    if StackSettings::read(&found.service.settings.0)?.stopped {
+        return stop(engine, service_id).await;
+    }
     let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
     let version = Version::open(engine, &found, &find(engine, id).await?)?;
     run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await
