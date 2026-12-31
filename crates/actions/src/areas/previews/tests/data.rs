@@ -3,7 +3,7 @@ use podnest_db::entities::{api_keys, databases, limits};
 use super::*;
 use crate::areas::{
     databases::{CreateDatabase, NewDatabase, SetPassword},
-    env_vars::DeleteEnvVar,
+    env_vars::{ConnectDatabase, DatabasePart, DeleteEnvVar, FromDatabase},
 };
 
 const PASSWORD: &str = "p%41s's\"$w/@:#?";
@@ -123,6 +123,45 @@ async fn a_preview_waits_for_its_own_data() {
         shop.hear(&next).await;
         assert!(shop.service(&own.id).await.deleted_at.is_none());
         assert_eq!(shop.copied().await.state, DataState::Ready);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_connected_app_has_previews_that_are_connected_to_their_own_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let real = shop.database("Shop db", "postgres", PASSWORD).await;
+        let other = shop.database("Other db", "postgres", "of-the-other-one").await;
+        let real_parts = [("DATABASE_URL", DatabasePart::Url), ("DB_HOST", DatabasePart::Host)];
+        shop.act(ConnectDatabase::new(&shop.app, &real, real_parts)).await;
+        shop.act(ConnectDatabase::new(&shop.app, &other, [("OTHER_URL", DatabasePart::Url)])).await;
+        shop.act(shop.rules(&real)).await;
+        shop.hear(&pull(ONE)).await;
+        let (.., copy) = shop.one().await;
+        let copied = shop.copied().await;
+        assert_eq!((copied.state, copied.reason), (DataState::Waiting, None));
+        data_done(&shop.cx, &copy.id, None).await.unwrap();
+
+        let [deploy] = shop.deploys().await.try_into().unwrap();
+        let env = open_env(&shop.cx, &deploy).unwrap();
+        assert_eq!(env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "DB_HOST"]);
+        let own =
+            |part| Some(FromDatabase { database_id: copied.database_id.clone().unwrap(), part });
+        assert_eq!(env["DATABASE_URL"].database, own(DatabasePart::Url));
+        assert_eq!(env["DB_HOST"].database, own(DatabasePart::Host));
+        assert!(env["DATABASE_URL"].secret && !env["DB_HOST"].secret);
+        // What `engine` reads when it starts the deploy.
+        let read = |name: &str| {
+            let from = env[name].database.clone().unwrap();
+            let (cx, copy) = (&shop.cx, &copy);
+            async move { crate::areas::databases::read_part(cx, copy, &from).await.unwrap() }
+        };
+        let own = shop.service(copied.database_id.as_ref().unwrap()).await;
+        assert_eq!(read("DB_HOST").await.expose(), own.slug);
+        let url = read("DATABASE_URL").await;
+        assert!(url.expose().contains(&format!("@{}:5432/app", own.slug)));
+        assert!(!url.expose().contains("p%2541"));
     })
     .await;
 }

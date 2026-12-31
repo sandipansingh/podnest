@@ -793,8 +793,13 @@ pub(super) async fn copy_vars(
         above.retain(|var| all.iter().all(|own| own.name != var.name));
         all.extend(above);
     }
+    // A connection leads to the preview's own database, if it has one. The real one stays in the
+    // environment of the original, where a preview cannot reach it.
+    let own_part = |var: &vars::Model| swap.as_ref().and_then(|swap| swap.own_part(var));
+    all.retain(|var| var.database_id.is_none() || own_part(var).is_some());
     for var in all {
         let id = new_id("var");
+        let database = own_part(&var);
         let value = env_vars::open(cx, &var)?;
         let mut value = value.as_ref().map_or("", Secret::expose).to_owned();
         if let Some(swap) = &swap {
@@ -811,6 +816,8 @@ pub(super) async fn copy_vars(
             build_time: Set(var.build_time),
             connection_id: Set(var.connection_id),
             store_path: Set(var.store_path),
+            database_id: Set(database.as_ref().map(|from| from.database_id.clone())),
+            database_part: Set(database.map(|from| from.part.as_str().to_owned())),
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }

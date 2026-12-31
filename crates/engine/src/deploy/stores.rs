@@ -1,7 +1,9 @@
-//! Reads the env vars that a deploy takes from secret stores, such as Vault.
+//! Reads the env vars that a deploy takes from secret stores, such as Vault, and from databases that
+//! its app is connected to.
 //!
 //! What was read is saved with the deploy, sealed like all its env vars. So going back to it, a
-//! restart and a repair work without the store.
+//! restart and a repair work without the store. The address of a database is read again then,
+//! because the password in an old one opens nothing.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -11,13 +13,15 @@ use std::{
 use futures_util::{StreamExt, TryStreamExt, stream};
 use podnest_actions::areas::{
     connections::{self, find_in_team},
-    deploys::{RUNNING, open_env, seal_env},
-    env_vars::{FromStore, check_value},
+    databases::read_part,
+    deploys::{DeployEnv, RUNNING, open_env, seal_env},
+    env_vars::{FromDatabase, FromStore, check_value},
     services::Found,
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::deploys,
+    entities::{deploys, env_vars},
+    kinds::{DeployState, ScopeType},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
 use podnest_integrations::secret_stores::SecretStore;
@@ -47,7 +51,8 @@ pub(super) async fn fill(
             wanted.entry(key).or_insert_with(|| (name.clone(), store.clone()));
         }
     }
-    if wanted.is_empty() {
+    let connected = env.values().any(|value| value.database.is_some());
+    if wanted.is_empty() && !connected {
         return Ok(row.clone());
     }
     let team_id = &found.place.project.team_id;
@@ -61,17 +66,116 @@ pub(super) async fn fill(
             value.value = values[&(store.connection_id, store.path)].clone();
         }
     }
+    for (name, value) in &mut env {
+        if let Some(from) = &value.database {
+            let read = read_part(&engine.cx, &found.service, from).await;
+            value.value = read.map_err(|error| no_database(name, error))?;
+        }
+    }
+    save(engine, row, &env, &RUNNING).await
+}
 
-    let sealed = seal_env(&engine.cx, &row.id, &env)?;
+/// The same version with the addresses that its databases have now, before it starts again. What
+/// cannot be read stays as it was: a version that ran before must not depend on more than then.
+///
+/// Only while the app is still connected to the database, and the password only while it still gets
+/// that. Whoever took it away from the app must not find it there again after somebody goes back.
+pub(crate) async fn renew(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<deploys::Model> {
+    match newer_env(engine, found, row).await? {
+        Some(env) => save_newer(engine, row, &env).await,
+        None => Ok(row.clone()),
+    }
+}
+
+/// Saves what `newer_env` gave.
+pub(crate) async fn save_newer(
+    engine: &Engine,
+    row: &deploys::Model,
+    env: &DeployEnv,
+) -> Result<deploys::Model> {
+    save(engine, row, env, &[DeployState::Ready]).await
+}
+
+/// Whether `renew` would change something.
+pub(super) async fn is_outdated(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<bool> {
+    Ok(newer_env(engine, found, row).await?.is_some())
+}
+
+/// The env vars with the addresses of today, or nothing if they are the same.
+pub(crate) async fn newer_env(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<Option<DeployEnv>> {
+    let mut env = open_env(&engine.cx, row)?;
+    if env.values().all(|value| value.database.is_none()) {
+        return Ok(None);
+    }
+    let connected: Vec<FromDatabase> = env_vars::Entity::find()
+        // Those of a preview belong to its environment. No other environment has any.
+        .filter(env_vars::Column::ScopeType.is_in([ScopeType::Service, ScopeType::Environment]))
+        .filter(env_vars::Column::ScopeId.is_in([&found.service.id, &found.place.environment.id]))
+        .filter(env_vars::Column::DatabaseId.is_not_null())
+        .all(engine.cx.db.read())
+        .await?
+        .iter()
+        .filter_map(FromDatabase::of)
+        .collect();
+    let still_gets = |from: &FromDatabase| {
+        connected.iter().any(|now| {
+            now.database_id == from.database_id && (now.part.is_secret() || !from.part.is_secret())
+        })
+    };
+    let mut is_new = false;
+    for (name, value) in &mut env {
+        let Some(from) = value.database.as_ref().filter(|from| still_gets(from)) else { continue };
+        match read_part(&engine.cx, &found.service, from).await {
+            Ok(now) if now.expose() != value.value.expose() => {
+                value.value = now;
+                is_new = true;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("{} keeps the old value: {}", row.id, no_database(name, error));
+            }
+        }
+    }
+    Ok(is_new.then_some(env))
+}
+
+async fn save(
+    engine: &Engine,
+    row: &deploys::Model,
+    env: &DeployEnv,
+    states: &[DeployState],
+) -> Result<deploys::Model> {
+    let sealed = seal_env(&engine.cx, &row.id, env)?;
     let tx = engine.cx.db.begin_write().await?;
     deploys::Entity::update_many()
         .col_expr(deploys::Column::EnvSealed, Expr::value(sealed))
         .filter(deploys::Column::Id.eq(&row.id))
-        .filter(deploys::Column::State.is_in(RUNNING))
+        .filter(deploys::Column::State.is_in(states.iter().copied()))
         .exec(&*tx)
         .await?;
     tx.commit().await?;
     find(engine, &row.id).await
+}
+
+/// Says which env var it is.
+fn no_database(name: &str, error: Error) -> Error {
+    if let Error::Internal(cause) = &error {
+        tracing::error!("reading the address of a database: {cause:#}");
+    }
+    let reason = error.public_message();
+    Error::conflict(format!("The env var {name} could not be read from its database. {reason}"))
 }
 
 type Key = (String, String);

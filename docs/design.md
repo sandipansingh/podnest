@@ -315,6 +315,7 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
 - A deploy keeps the env vars it was built with, so rolling back restores those too.
   That counts also for values from a secret store: they are read once at the start of a deploy and
   saved with it, encrypted. If the store does not answer, the deploy fails and the site stays.
+  Only the address of a connected database is read again, see "Secrets".
 - After a rollback, new pushes still build but do not go live until the user presses
   "Resume automatic deploys" **(call)**. Otherwise the next push could bring the bug back.
 - **Resume** asks: publish the newest ready build now, or wait for the next push.
@@ -524,6 +525,15 @@ Env vars, the GitHub key and DNS tokens are encrypted in the database (AES-256-G
 key is a root-only file on the server, outside the database, so a leaked database copy is
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
+
+An app can be connected to a database in its own environment and on its own server. Its env vars then
+only say which database and which part, such as the whole address or the password. `engine` reads them
+when a deploy starts, and again when a person goes back to a version or restarts it, because an old
+password opens nothing. That happens only while the app is still connected, and a Compose project
+cannot use more memory or processor that way than its deploy was allowed. A running version never
+restarts by itself. Connecting takes the permission to change the database, because that already lets a
+person choose its password. Copying the app takes it too. Previews never get such an env var, and an
+app cannot leave the environment before it is disconnected.
 
 Logs show `***` in place of the values of secret env vars and database passwords, also inside
 JSON or an address. This catches mistakes, not intent: an app can always write a secret in a

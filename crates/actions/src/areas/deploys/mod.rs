@@ -33,7 +33,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        env_vars::{FromStore, open},
+        env_vars::{FromDatabase, FromStore, open},
         previews,
         services::{Found, SourceSpec},
         teams::limits,
@@ -67,6 +67,10 @@ pub struct EnvValue {
     /// Where `engine` still has to read the value, before anything uses it. Until then it is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<FromStore>,
+    /// Which part of a database's address it is. It stays there after `engine` has read the value,
+    /// which it does again whenever it starts this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<FromDatabase>,
 }
 
 fn yes() -> bool {
@@ -584,6 +588,7 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
                 build_time: var.build_time,
                 secret: var.secret,
                 store: FromStore::of(&var),
+                database: FromDatabase::of(&var),
             };
             env.insert(var.name, value);
         }

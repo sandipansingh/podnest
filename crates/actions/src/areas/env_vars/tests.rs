@@ -25,18 +25,18 @@ use crate::{
 
 const PATH: &str = "shop/production#API_KEY";
 
-struct Shop {
-    db: Db,
-    cx: Cx,
-    team: Team,
-    project: String,
-    environment: String,
-    app: String,
+pub(super) struct Shop {
+    pub db: Db,
+    pub cx: Cx,
+    pub team: Team,
+    pub project: String,
+    pub environment: String,
+    pub app: String,
     vault: String,
 }
 
 impl Shop {
-    async fn new(db: Db) -> Self {
+    pub async fn new(db: Db) -> Self {
         let (cx, team) = Team::new(db.clone()).await;
         let project = CreateProject::new(&team.id, "Shop");
         let project = done(run(&cx, &team.owner, project).await).0.id;
@@ -61,11 +61,11 @@ impl Shop {
         done(run(&self.cx, &team.owner, new).await).0.id
     }
 
-    async fn go<A: Action>(&self, action: A) -> (A::Output, String) {
+    pub async fn go<A: Action>(&self, action: A) -> (A::Output, String) {
         done(run(&self.cx, &self.team.owner, action).await)
     }
 
-    async fn refused<A: Action>(&self, actor: &Actor, action: A) -> (&'static str, String) {
+    pub async fn refused<A: Action>(&self, actor: &Actor, action: A) -> (&'static str, String) {
         let error = run(&self.cx, actor, action).await.err().expect("it was done");
         (error.code(), error.public_message())
     }
@@ -75,12 +75,12 @@ impl Shop {
         CreateEnvVar::from_store(ScopeType::Service, &self.app, "API_KEY", store)
     }
 
-    async fn var(&self, id: &str) -> env_vars::Model {
+    pub async fn var(&self, id: &str) -> env_vars::Model {
         env_vars::Entity::find_by_id(id).one(self.db.read()).await.unwrap().unwrap()
     }
 
     /// Gives a person these permissions, in the whole team or in only the project.
-    async fn grant(&self, actor: &Actor, project: Option<&str>, permissions: &[&str]) {
+    pub async fn grant(&self, actor: &Actor, project: Option<&str>, permissions: &[&str]) {
         let tx = self.db.begin_write().await.unwrap();
         members::Entity::delete_many()
             .filter(members::Column::UserId.eq(&actor.id))
@@ -114,7 +114,7 @@ impl Shop {
     }
 }
 
-fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
+pub(super) fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
     match outcome.unwrap() {
         Outcome::Done { value, audit_event_id } => (value, audit_event_id),
         Outcome::Waiting { .. } => panic!("it waits for approval"),

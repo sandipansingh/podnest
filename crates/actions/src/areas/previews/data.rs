@@ -509,7 +509,13 @@ async fn like_the_real_one(
     let login = Login::open(cx, tx, &source).await?;
     let mut renamed = Renamed::default();
     renamed.add(login.slug.clone(), format!("{}-", login.slug));
-    let swap = Swap { renamed, old: login.old_ones(), new: Secret::default() };
+    let swap = Swap {
+        source: source.service.id.clone(),
+        own: None,
+        renamed,
+        old: login.old_ones(),
+        new: Secret::default(),
+    };
     if !swap.finds_any(cx, tx, app).await? {
         // Else the preview would run with whatever they lead to.
         return Err(Error::conflict(format!(
@@ -644,6 +650,10 @@ fn is_password(name: &str, before: &str, after: &str) -> bool {
 
 /// Changes env vars that lead to the real database, so that they lead to the one of the preview.
 pub(crate) struct Swap {
+    /// The service of the real database.
+    source: String,
+    /// That of the preview's own one, once it is there.
+    own: Option<String>,
     renamed: Renamed,
     old: Vec<Old>,
     new: Secret,
@@ -659,11 +669,24 @@ impl Swap {
         // The real one may be in the bin or gone, and then its login is worth nothing.
         let Ok(source) = Found::find(&**tx, &from.database_id).await else { return Ok(None) };
         let source = Login::open(cx, tx, &source).await?;
-        let own = Login::open(cx, tx, &Found::find(&**tx, &own).await?).await?;
+        let login = Login::open(cx, tx, &Found::find(&**tx, &own).await?).await?;
         let mut renamed = Renamed::default();
-        renamed.add(&*source.slug, own.slug);
-        let new = own.passwords.last().cloned().unwrap_or_default();
-        Ok(Some(Self { renamed, old: source.old_ones(), new }))
+        renamed.add(&*source.slug, login.slug);
+        let new = login.passwords.last().cloned().unwrap_or_default();
+        Ok(Some(Self {
+            source: from.database_id,
+            own: Some(own),
+            renamed,
+            old: source.old_ones(),
+            new,
+        }))
+    }
+
+    /// The same part of the preview's own database, for an env var that is connected to the real one.
+    pub fn own_part(&self, var: &vars::Model) -> Option<env_vars::FromDatabase> {
+        let from =
+            env_vars::FromDatabase::of(var).filter(|from| from.database_id == self.source)?;
+        Some(env_vars::FromDatabase { database_id: self.own.clone()?, part: from.part })
     }
 
     pub fn apply(&self, name: &str, value: &str) -> String {
@@ -688,6 +711,9 @@ impl Swap {
     async fn finds_any(&self, cx: &Cx, tx: &WriteTx, app: &Found) -> Result<bool> {
         let mut vars = vars_of(tx, ScopeType::Service, &app.service.id).await?;
         vars.extend(vars_of(tx, ScopeType::Environment, &app.place.environment.id).await?);
+        if vars.iter().any(|var| var.database_id.as_ref() == Some(&self.source)) {
+            return Ok(true);
+        }
         for var in vars {
             let Some(value) = env_vars::open(cx, &var)? else { continue };
             if self.apply(&var.name, value.expose()) != value.expose() {
