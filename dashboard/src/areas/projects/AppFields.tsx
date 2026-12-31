@@ -3,6 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { PrivateSubmodules } from './PrivateSubmodules'
 import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
@@ -50,6 +51,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           <Build settings={settings} error={error} />
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
+            <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />
           </div>
           <div className="@xl:col-span-2">
             <TextArea

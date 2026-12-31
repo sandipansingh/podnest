@@ -71,6 +71,6 @@ secrets in it.
 ## Limits
 
 - A Dockerfile may only name `docker/dockerfile` in its `# syntax` line.
-- Git submodules must be public.
+- Git submodules must be public, or [named in the settings](/docs/git/#private-submodules).
 - Builds never reach a private network.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.

@@ -362,6 +362,14 @@
               "null"
             ]
           },
+          "submodules": {
+            "default": [],
+            "description": "The private repositories that the Git submodules of the app's code may come from. Podnest signs\nin for no others, because whoever can push writes the addresses. Everyone who can push to the\napp's repository can read these too.",
+            "items": {
+              "$ref": "#/components/schemas/PrivateSubmodule"
+            },
+            "type": "array"
+          },
           "undo_on_errors": {
             "default": false,
             "description": "Watches a new version for its first 10 minutes. If clearly more visitors get server errors\nthan with the version before, that one goes live again. It needs the app's request log. It\ndoes not happen if the structure of the app's database changed, but Podnest knows only a\ndatabase that it runs in the same environment. With another one, leave this off if new\nversions change the structure.",
@@ -12140,6 +12148,25 @@
           "on",
           "branches",
           "comments"
+        ],
+        "type": "object"
+      },
+      "PrivateSubmodule": {
+        "additionalProperties": false,
+        "description": "A private repository that is used as a Git submodule.",
+        "properties": {
+          "connection_id": {
+            "description": "The connection that may read it.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The host's own name for it, as `GET /connections/{id}/repos` gives it, such as `acme/lib`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "connection_id"
         ],
         "type": "object"
       },

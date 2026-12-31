@@ -294,7 +294,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                   placeholder={connection ? 'Find a repository' : 'https://github.com/owner/name'}
                   hint={
                     connection
-                      ? 'Git submodules must be public.'
+                      ? 'Name private Git submodules under More settings.'
                       : 'An address, or owner/name for GitHub.'
                   }
                   error={create.error}
