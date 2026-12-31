@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUpFromLine, ExternalLink, Globe, RefreshCw } from 'lucide-react'
+import { ExternalLink, Globe, RefreshCw, Server } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -209,7 +209,7 @@ function On({ tunnel }: { tunnel: Tunnel }) {
 
 const how = [
   {
-    Icon: ArrowUpFromLine,
+    Icon: Server,
     title: 'The server connects to Cloudflare',
     text: 'It opens the connection itself. No port has to be open, and no public address is needed.',
   },
