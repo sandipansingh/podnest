@@ -576,3 +576,18 @@ async fn a_submodule_brings_its_own_files() {
     let batch = |name: &str| format!("/{name}.git/info/lfs/objects/batch");
     assert_eq!(logins, [(batch("lib"), true), (batch("public"), false)].into());
 }
+
+/// With a real server: PODNEST_TEST_LFS="<address, may hold a token> <commit> <file> <its SHA-256>".
+#[tokio::test]
+#[ignore = "needs a real repository"]
+async fn a_real_repository() {
+    allow_this_machine();
+    let given = std::env::var("PODNEST_TEST_LFS").expect("PODNEST_TEST_LFS says which one");
+    let parts: Vec<_> = given.split(' ').collect();
+    let [url, commit, file, hash] = parts[..] else { panic!("four parts") };
+    let into = tempfile::tempdir().unwrap();
+    let got = fetch(&url.into(), commit, into.path(), Reach::new(true), &[]).await.unwrap();
+    println!("{:?}", got.notes);
+    let content = fs::read(into.path().join(file)).unwrap();
+    assert_eq!(hex::encode(Sha256::digest(content)), hash);
+}
