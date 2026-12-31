@@ -5,21 +5,20 @@ import { api } from '../../api/client'
 import type { Backup, BackupStore } from '../../api/schema'
 import { Button, Empty, Load, Problem, Screen } from '../../ui'
 import { Confirm } from '../../ui/changes'
-import { Select } from '../../ui/fields'
+import { Check, Select } from '../../ui/fields'
 import {
   type Source,
-  sourceName,
+  backupName,
   useBackups,
   useMayCreate,
   useRefresh,
   useSources,
   useStores,
 } from './data'
-import { Form, Item, List, SourceOptions, StatusWord, Tabs } from './parts'
+import { Form, Item, List, StatusWord, Tabs } from './parts'
 import {
   backupStatus,
   checkStatus,
-  isChecking,
   reasons,
   restoreProblem,
   restoreStatus,
@@ -43,19 +42,12 @@ export default function Backups() {
       actions={
         ready &&
         !adding &&
-        (may.podnest || may.sources.length > 0) && (
-          <Button onClick={() => setAdding(true)}>Back up now</Button>
-        )
+        may.length > 0 && <Button onClick={() => setAdding(true)}>Back up now</Button>
       }
     >
       <Tabs />
       {adding && stores.data && sources.data && (
-        <BackUpNow
-          stores={stores.data}
-          sources={may.sources}
-          podnest={may.podnest}
-          close={() => setAdding(false)}
-        />
+        <BackUpNow stores={stores.data} sources={may} close={() => setAdding(false)} />
       )}
       <Load query={backups}>
         {() => (
@@ -101,15 +93,12 @@ function Row(props: {
 }) {
   const { backup, sources, store } = props
   const [restoring, setRestoring] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const can = useCan()
-  const refresh = useRefresh()
-  const check = api.useMutation('post', '/backups/{id}/verify', {
-    onSuccess: () => refresh('/backups'),
-  })
   const source = backup.service_id ? sources.get(backup.service_id) : undefined
   const place = source ?? { team_id: store?.team_id ?? '' }
   const time = timeText(backup.created_at)
-  const name = sourceName(backup.service_id, sources)
+  const name = backupName(backup, sources)
   const states = [backupStatus(backup), checkStatus(backup), restoreStatus(backup)]
   const facts = [
     reasons[backup.reason],
@@ -121,29 +110,27 @@ function Row(props: {
   return (
     <Item
       actions={
-        backup.state === 'done' && (
-          <>
-            {can('backups.verify', place) && (
+        <>
+          {can('backups.update', place) && !problem && (
+            <Button
+              look="plain"
+              aria-label={`Restore the backup of ${name} from ${time}`}
+              onClick={() => setRestoring(true)}
+            >
+              Restore
+            </Button>
+          )}
+          {can('backups.delete', place) &&
+            (backup.state === 'done' || backup.state === 'failed') && (
               <Button
                 look="plain"
-                aria-label={`Check the backup of ${name} from ${time}`}
-                disabled={check.isPending || isChecking(backup)}
-                onClick={() => check.mutate({ params: { path: { id: backup.id } } })}
+                aria-label={`Delete the backup of ${name} from ${time}`}
+                onClick={() => setDeleting(true)}
               >
-                Check
+                Delete
               </Button>
             )}
-            {can('backups.restore', place) && !problem && (
-              <Button
-                look="plain"
-                aria-label={`Restore the backup of ${name} from ${time}`}
-                onClick={() => setRestoring(true)}
-              >
-                Restore
-              </Button>
-            )}
-          </>
-        )
+        </>
       }
     >
       <p className="font-medium">{name}</p>
@@ -165,9 +152,11 @@ function Row(props: {
       </div>
       <p className="text-muted">{facts.filter(Boolean).join(' · ')}</p>
       {backup.state === 'done' && problem && <p className="text-muted">{problem}</p>}
-      <Problem error={check.error} />
       {restoring && source && (
         <Restore backup={backup} source={source} close={() => setRestoring(false)} />
+      )}
+      {deleting && (
+        <Delete backup={backup} name={name} time={time} close={() => setDeleting(false)} />
       )}
     </Item>
   )
@@ -177,35 +166,66 @@ function Restore(props: { backup: Backup; source: Source; close: () => void }) {
   const { backup, source, close } = props
   const refresh = useRefresh()
   const [now] = useState(Date.now)
+  const [copy, setCopy] = useState(true)
   const restore = api.useMutation('post', '/backups/{id}/restore', {
     onSuccess: async () => {
       await refresh('/backups')
       close()
     },
   })
-  const { title, lines } = restoreWarning(backup, source, now)
+  const { title, lines } = restoreWarning(backup, source, now, copy)
   return (
     <Confirm
       title={title}
       action={`Restore ${source.name}`}
       pending={restore.isPending}
       error={restore.error}
-      onConfirm={() => restore.mutate({ params: { path: { id: backup.id } } })}
+      onConfirm={() =>
+        restore.mutate({
+          params: { path: { id: backup.id }, query: copy ? {} : { without_copy: true } },
+        })
+      }
       close={close}
     >
       {lines.map((line) => (
         <p key={line}>{line}</p>
       ))}
+      {backup.restore?.state === 'failed' && (
+        <Check
+          label="Do not save the data of now first"
+          hint="Only if the database is too broken to be copied. Nobody can take this back."
+          checked={!copy}
+          onChange={(event) => setCopy(!event.target.checked)}
+        />
+      )}
     </Confirm>
   )
 }
 
-function BackUpNow(props: {
-  stores: BackupStore[]
-  sources: Source[]
-  podnest: boolean
-  close: () => void
-}) {
+function Delete(props: { backup: Backup; name: string; time: string; close: () => void }) {
+  const { backup, name, time, close } = props
+  const refresh = useRefresh()
+  const remove = api.useMutation('delete', '/backups/{id}', {
+    onSuccess: async () => {
+      await refresh('/backups')
+      close()
+    },
+  })
+  return (
+    <Confirm
+      title={`Delete the backup of ${name}?`}
+      action="Delete backup"
+      pending={remove.isPending}
+      error={remove.error}
+      onConfirm={() => remove.mutate({ params: { path: { id: backup.id } } })}
+      close={close}
+    >
+      <p>The backup from {time} is gone for good. Nobody can bring it back.</p>
+    </Confirm>
+  )
+}
+
+function BackUpNow(props: { stores: BackupStore[]; sources: Source[]; close: () => void }) {
   const { sources, close } = props
   const refresh = useRefresh()
   const [serviceId, setServiceId] = useState(sources[0]?.id ?? '')
@@ -222,18 +242,20 @@ function BackUpNow(props: {
   return (
     <Form
       label="Back up now"
-      submit={() =>
-        store && create.mutate({ body: { service_id: serviceId || null, store_id: store.id } })
-      }
+      submit={() => store && create.mutate({ body: { service_id: serviceId, store_id: store.id } })}
     >
       <Select
-        label="What to back up"
+        label="Database"
         name="service_id"
         value={serviceId}
         error={create.error}
         onChange={(event) => setServiceId(event.target.value)}
       >
-        <SourceOptions sources={sources} podnest={props.podnest} />
+        {sources.map((source) => (
+          <option key={source.id} value={source.id}>
+            {source.label}
+          </option>
+        ))}
       </Select>
       <StoreSelect stores={stores} value={store?.id} error={create.error} choose={setStoreId} />
       <Problem error={create.error} fields={['service_id', 'store_id']} />

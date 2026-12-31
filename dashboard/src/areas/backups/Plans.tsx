@@ -15,7 +15,7 @@ import {
   useSources,
   useStores,
 } from './data'
-import { Form, Item, List, SourceOptions, StatusWord, Tabs } from './parts'
+import { Form, Item, List, StatusWord, Tabs } from './parts'
 import { limit, planChanges } from './plan-form'
 import { type Schedule, describe, read, weekdays, write } from './schedule'
 import { keepText, timeText } from './words'
@@ -33,9 +33,7 @@ export default function Plans() {
       actions={
         ready &&
         !adding &&
-        (may.podnest || may.sources.length > 0) && (
-          <Button onClick={() => setAdding(true)}>New plan</Button>
-        )
+        may.length > 0 && <Button onClick={() => setAdding(true)}>New plan</Button>
       }
     >
       <Tabs />
@@ -82,7 +80,7 @@ function Row(props: { plan: BackupPlan; stores: BackupStore[]; sources: Map<stri
   })
   const remove = api.useMutation('delete', '/backup-plans/{id}', {
     onSuccess: async (answer) => {
-      offerUndo(`The backup plan of ${name} was deleted.`, answer)
+      offerUndo(`The backup plan of ${name} was deleted. Its backups stay.`, answer)
       await refresh('/backup-plans')
     },
   })
@@ -99,7 +97,7 @@ function Row(props: { plan: BackupPlan; stores: BackupStore[]; sources: Map<stri
     <Item
       actions={
         <>
-          {can('backups.change', place) && (
+          {can('backups.update', place) && (
             <>
               <Button
                 look="plain"
@@ -170,9 +168,7 @@ function PlanForm(props: {
   const { plan, sources, close } = props
   const may = useMayCreate(sources)
   const refresh = useRefresh()
-  const [serviceId, setServiceId] = useState(
-    plan ? (plan.service_id ?? '') : (may.sources[0]?.id ?? ''),
-  )
+  const [serviceId, setServiceId] = useState(plan ? (plan.service_id ?? '') : (may[0]?.id ?? ''))
   const [storeId, setStoreId] = useState(plan?.store_id)
   const [schedule, setSchedule] = useState<Schedule>(
     plan ? read(plan.schedule) : { every: 'day', time: '03:00' },
@@ -204,7 +200,7 @@ function PlanForm(props: {
       keep_count: limit(count),
       keep_days: limit(days),
     }
-    if (!plan) return create.mutate({ body: { service_id: serviceId || null, ...form } })
+    if (!plan) return create.mutate({ body: { service_id: serviceId, ...form } })
     const body = planChanges(plan, form)
     if (Object.keys(body).length === 0) return close()
     change.mutate({ params: { path: { id: plan.id } }, body })
@@ -219,13 +215,17 @@ function PlanForm(props: {
         <p className="font-medium">{sourceName(plan.service_id, sources)}</p>
       ) : (
         <Select
-          label="What to back up"
+          label="Database"
           name="service_id"
           value={serviceId}
           error={error}
           onChange={(event) => setServiceId(event.target.value)}
         >
-          <SourceOptions sources={may.sources} podnest={may.podnest} />
+          {may.map((source) => (
+            <option key={source.id} value={source.id}>
+              {source.label}
+            </option>
+          ))}
         </Select>
       )}
       <StoreSelect stores={stores} value={store?.id} error={error} choose={setStoreId} />

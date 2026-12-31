@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test'
 import { expect, setUp, test } from './podnest.ts'
 
-// The routes for backups are not built yet, so a stand-in answers them here, in the shape that
-// `crates/api/src/routes/backups` describes. Everything else is the real server.
+// These tests have no engine, so nothing can be backed up. A stand-in answers the routes for backups,
+// in the shape that `crates/api/src/routes/backups` describes. Everything else is the real server.
 
 const at = Date.UTC(2026, 11, 31, 3, 0)
 const service = {
@@ -85,7 +85,8 @@ async function standIn(page: Page, start: { stores?: Item[]; plans?: Item[]; bac
     if (request.method() === 'GET') return route.fulfill({ json: { items, next: null } })
     const path = new URL(request.url()).pathname.replace('/api/v1', '')
     const body = request.postDataJSON()
-    changes.push({ request: `${request.method()} ${path}`, body })
+    const { search } = new URL(request.url())
+    changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -125,7 +126,7 @@ test('a restore asks first, and names the database, the time and what is lost', 
   await expect(question).toContainText('Restore the database shop-db?')
   await expect(question).toContainText('31')
   await expect(question).toContainText('2026')
-  await expect(question).toContainText('since then is lost')
+  await expect(question).toContainText('since then is no longer in shop-db')
   await question.getByRole('button', { name: 'Cancel' }).click()
   await expect(question).toBeHidden()
   expect(changes).toEqual([])
@@ -138,22 +139,50 @@ test('a restore asks first, and names the database, the time and what is lost', 
   expect(changes).toEqual([{ request: 'POST /backups/bkp_1/restore', body: null }])
 })
 
-test('a backup can be made now and checked', async ({ page, podnest }) => {
+test('a database that is too broken to be copied can be restored without a copy', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const broken = { ...backup, restore: { state: 'failed', error: 'It does not answer.' } }
+  const changes = await standIn(page, { backups: [broken] })
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText('Restore failed: It does not answer.')).toBeVisible()
+  await page.getByRole('button', { name: /^Restore the backup/ }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('saved first')
+  await question.getByLabel('Do not save the data of now first').check()
+  await expect(question).toContainText('lost for good')
+  await question.getByRole('button', { name: 'Restore shop-db' }).click()
+  await expect(question).toBeHidden()
+  expect(changes).toEqual([
+    { request: 'POST /backups/bkp_1/restore?without_copy=true', body: null },
+  ])
+})
+
+test('a backup can be made now, and deleted after a question', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const failed = { ...backup, id: 'bkp_0', state: 'failed', error: 'The disk is full.' }
   const changes = await standIn(page, { backups: [backup, failed] })
   await page.goto(`${podnest.url}/backups`)
   await expect(page.getByText('Failed: The disk is full.')).toBeVisible()
-  await page.getByRole('button', { name: /^Check the backup/ }).click()
   await page.getByRole('button', { name: 'Back up now' }).click()
   await page
     .getByRole('form', { name: 'Back up now' })
     .getByRole('button', { name: 'Back up now' })
     .click()
   await expect(page.getByText('Waiting')).toBeVisible()
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'The disk is full.' })
+    .getByRole('button', { name: /^Delete/ })
+    .click()
+  await expect(page.getByRole('dialog')).toContainText('Delete the backup of shop-db (Shop)?')
+  await page.getByRole('button', { name: 'Delete backup' }).click()
+  await expect(page.getByText('The disk is full.')).toHaveCount(0)
   expect(changes).toEqual([
-    { request: 'POST /backups/bkp_1/verify', body: null },
     { request: 'POST /backups', body: { service_id: 'svc_1', store_id: 'sto_1' } },
+    { request: 'DELETE /backups/bkp_0', body: null },
   ])
 })
 
@@ -177,7 +206,9 @@ test('a plan is made, changed, switched off and deleted', async ({ page, podnest
   await row.getByRole('button', { name: /^Switch off/ }).click()
   await expect(row).toContainText('Switched off')
   await row.getByRole('button', { name: /^Delete/ }).click()
-  await expect(page.getByText('The backup plan of shop-db (Shop) was deleted.')).toBeVisible()
+  await expect(
+    page.getByText('The backup plan of shop-db (Shop) was deleted. Its backups stay.'),
+  ).toBeVisible()
   await expect(row).toHaveCount(0)
   expect(changes).toEqual([
     {
@@ -266,4 +297,40 @@ test('someone who may only look sees no button that changes something', async ({
     await expect(page.getByRole('listitem').first()).toBeVisible()
     await expect(page.getByRole('main').getByRole('button'), path).toHaveCount(0)
   }
+})
+
+test('the real server saves, changes, deletes and brings back a place', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  // The list of kinds is another area's route.
+  const local = { ...sftp, id: 'local', name: 'Folder on this server', experimental: false }
+  const folder = { id: 'folder', name: 'Folder', help: 'A folder.', secret: false, required: true }
+  const items = [{ ...local, fields: [folder] }]
+  await page.route(/\/api\/v1\/providers/, (route) =>
+    route.fulfill({ json: { items, next: null } }),
+  )
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText('There are no backups yet.')).toBeVisible()
+  await page.getByRole('link', { name: 'Plans' }).click()
+  await expect(page.getByText('nothing is backed up by itself')).toBeVisible()
+  await page.getByRole('link', { name: 'Where they are kept' }).click()
+
+  await page.getByRole('button', { name: 'Add a place' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Second disk')
+  await page.getByLabel('Folder', { exact: true }).fill('/mnt/backups')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'Second disk' })
+  await expect(row).toContainText('/mnt/backups')
+
+  await row.getByRole('button', { name: 'Change Second disk' }).click()
+  await page.getByLabel('Folder', { exact: true }).fill('/mnt/other')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(row).toContainText('/mnt/other')
+
+  await row.getByRole('button', { name: 'Delete Second disk' }).click()
+  await expect(row).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(row).toContainText('/mnt/other')
 })

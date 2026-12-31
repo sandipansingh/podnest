@@ -75,8 +75,6 @@ export function restoreStatus({ restore }: Backup): Status | undefined {
   return undefined
 }
 
-export const isChecking = (backup: Backup) => isOpen(backup.check)
-
 export const hasOpenWork = (backups: Backup[]) =>
   backups.some(
     ({ state, check, restore }) =>
@@ -87,7 +85,6 @@ export const hasOpenWork = (backups: Backup[]) =>
 export function restoreProblem(backup: Backup, service: Service | undefined): string | undefined {
   if (backup.state !== 'done') return 'Only a finished backup can be restored.'
   if (isOpen(backup.restore)) return 'It is being restored now.'
-  if (!backup.service_id) return 'A backup of Podnest itself is restored on the server.'
   if (!service) return 'What it was made from is not there any more.'
   return undefined
 }
@@ -123,13 +120,20 @@ export function restoreWarning(
   backup: Backup,
   { name, kind }: Pick<Service, 'name' | 'kind'>,
   now: number,
+  /** The data of now is saved first. */
+  copy: boolean,
   place?: Place,
 ): { title: string; lines: string[] } {
   const database = kind === 'database'
   const from = `the backup from ${timeText(backup.created_at, place)}, ${agoText(backup.created_at, now)}`
   const lines = [
     `${database ? `All data in ${name} is` : `All saved files of ${name} are`} replaced with ${from}.`,
-    `Everything that was added or changed in ${name} since then is lost.`,
+    ...(copy
+      ? [
+          `Everything that was added or changed since then is no longer in ${name}.`,
+          'The data of now is saved first, as a backup that is kept for 7 days.',
+        ]
+      : ['Everything that was added or changed since then is lost for good.']),
   ]
   if (!backup.verified_at) lines.push('This backup was not checked yet, so it may not work.')
   else if (backup.verify_result) {

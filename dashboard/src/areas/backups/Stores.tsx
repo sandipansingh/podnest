@@ -34,7 +34,14 @@ export default function Stores() {
       <Tabs />
       {adding && (
         <Load query={kinds}>
-          {(found) => <NewStore kinds={found} teams={teams} close={() => setAdding(false)} />}
+          {(found) => (
+            <NewStore
+              // A folder of the server is only for those who control the server.
+              kinds={found.filter(({ id }) => id !== 'local' || can('servers.mount'))}
+              teams={teams}
+              close={() => setAdding(false)}
+            />
+          )}
         </Load>
       )}
       <Load query={stores}>
@@ -76,15 +83,17 @@ function Row({ store, kinds }: { store: BackupStore; kinds: Provider[] }) {
     <Item
       actions={
         <>
-          {kind && can('backups.change', store) && (
-            <Button
-              look="plain"
-              aria-label={`Change ${store.name}`}
-              onClick={() => setEditing(true)}
-            >
-              Change
-            </Button>
-          )}
+          {kind &&
+            can('backups.update', store) &&
+            (store.kind !== 'local' || can('servers.mount')) && (
+              <Button
+                look="plain"
+                aria-label={`Change ${store.name}`}
+                onClick={() => setEditing(true)}
+              >
+                Change
+              </Button>
+            )}
           {can('backups.delete', store) && (
             <Button
               look="plain"

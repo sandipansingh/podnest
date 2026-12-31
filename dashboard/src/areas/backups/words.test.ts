@@ -97,21 +97,26 @@ test('only a finished backup of something that is still there can be restored', 
   expect(restoreProblem({ ...backup, restore: { state: 'running' } }, service)).toBeDefined()
   expect(restoreProblem(backup, undefined)).toBeDefined()
   expect(restoreProblem({ ...backup, service_id: null }, undefined)).toBeDefined()
+  expect(restoreProblem({ ...backup, restore: { state: 'failed' } }, service)).toBeUndefined()
 })
 
 test('the question before a restore names the database, the time and what is lost', () => {
   const now = at + 5 * 60 * 60 * 1000
-  const warning = restoreWarning({ ...backup, verified_at: at }, service, now, place)
+  const warning = restoreWarning({ ...backup, verified_at: at }, service, now, true, place)
   expect(warning.title).toBe('Restore the database shop-db?')
   expect(warning.lines).toEqual([
     'All data in shop-db is replaced with the backup from 31 December 2026 at 03:00 UTC, 5 hours ago.',
-    'Everything that was added or changed in shop-db since then is lost.',
+    'Everything that was added or changed since then is no longer in shop-db.',
+    'The data of now is saved first, as a backup that is kept for 7 days.',
   ])
+  const without = restoreWarning(backup, service, now, false, place).lines
+  expect(without).toContain('Everything that was added or changed since then is lost for good.')
+  expect(without.join()).not.toContain('saved first')
 })
 
 test('the question warns about a backup that is not known to work', () => {
   const lines = (changes: Partial<Backup>) =>
-    restoreWarning({ ...backup, ...changes }, service, at, place).lines
+    restoreWarning({ ...backup, ...changes }, service, at, true, place).lines
   expect(lines({})).toContain('This backup was not checked yet, so it may not work.')
   expect(lines({ verified_at: at, verify_result: 'A table is missing.' })).toContain(
     'The automatic check of this backup failed: A table is missing.',
@@ -120,7 +125,7 @@ test('the question warns about a backup that is not known to work', () => {
 
 test('an app loses its files, not a database', () => {
   const app = { ...service, name: 'blog', kind: 'app' } as Service
-  const warning = restoreWarning(backup, app, at, place)
+  const warning = restoreWarning(backup, app, at, true, place)
   expect(warning.title).toBe('Restore the files of blog?')
   expect(warning.lines[0]).toMatch(/^All saved files of blog are replaced with the backup from/)
 })

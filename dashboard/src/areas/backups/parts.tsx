@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import type { Source } from './data'
 import type { Status } from './words'
 
 const looks = {
@@ -65,30 +64,5 @@ export function Form(props: { label: string; submit: () => void; children: React
     >
       {props.children}
     </form>
-  )
-}
-
-/** The choices for what to back up. An empty value is Podnest itself. */
-export function SourceOptions({ sources, podnest }: { sources: Source[]; podnest: boolean }) {
-  const groups = [
-    ['Databases', sources.filter(({ kind }) => kind === 'database')],
-    ['Saved files of apps', sources.filter(({ kind }) => kind !== 'database')],
-  ] as const
-  return (
-    <>
-      {groups.map(
-        ([label, items]) =>
-          items.length > 0 && (
-            <optgroup key={label} label={label}>
-              {items.map((source) => (
-                <option key={source.id} value={source.id}>
-                  {source.label}
-                </option>
-              ))}
-            </optgroup>
-          ),
-      )}
-      {podnest && <option value="">Podnest itself</option>}
-    </>
   )
 }

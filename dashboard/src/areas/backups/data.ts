@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
-import type { BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
+import type { Backup, BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
 import { readAll } from '../projects/data'
 import { hasOpenWork } from './words'
 
@@ -85,18 +85,25 @@ export function useRefresh() {
     queries.invalidateQueries({ queryKey: ['get', path] })
 }
 
-/** What someone may back up. Podnest itself belongs to no project, so its rule is `podnest`. */
-export function useMayCreate(sources: Map<string, Source> | undefined) {
+/** What someone may back up. Only databases, as long as the server cannot back up volumes. */
+export function useMayCreate(sources: Map<string, Source> | undefined): Source[] {
   const can = useCan()
-  const teams = useTeams()
-  return {
-    sources: [...(sources?.values() ?? [])].filter((source) => can('backups.create', source)),
-    podnest: teams.some(({ id }) => can('backups.create', { team_id: id })),
-  }
+  return [...(sources?.values() ?? [])].filter(
+    (source) => source.kind === 'database' && can('backups.create', source),
+  )
 }
 
-/** How to call what a backup or a plan is for. */
+/** How to call what a plan is for. */
 export function sourceName(id: string | null | undefined, sources: Map<string, Source>) {
   if (!id) return 'Podnest itself'
   return sources.get(id)?.label ?? 'Something that was deleted'
+}
+
+/** A backup stays when what it was made from is deleted. */
+export function backupName(
+  { service_id, made_from }: Pick<Backup, 'service_id' | 'made_from'>,
+  sources: Map<string, Source>,
+) {
+  const source = service_id ? sources.get(service_id) : undefined
+  return source?.label ?? (made_from ? `${made_from} (deleted)` : 'Something that was deleted')
 }
