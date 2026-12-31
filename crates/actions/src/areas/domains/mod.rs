@@ -344,14 +344,6 @@ async fn target(tx: &WriteTx, id: &str) -> Result<Target> {
     Ok(Found::find_active(&**tx, &row.service_id).await?.place.target("domain", id))
 }
 
-/// The domains of a service, by name.
-pub async fn of_service(db: &impl ConnectionTrait, id: &str) -> Result<Vec<domains::Model>> {
-    let rows = domains::Entity::find().filter(domains::Column::ServiceId.eq(id));
-    let mut rows = rows.all(db).await?;
-    rows.sort_by(|a, b| a.host.cmp(&b.host));
-    Ok(rows)
-}
-
 async fn tell_engine(cx: &Cx, tx: &WriteTx, handler: &str, found: &Found) -> Result<()> {
     let job = NewJob {
         kind: if handler == LOOK { JobKind::Check } else { JobKind::Update },

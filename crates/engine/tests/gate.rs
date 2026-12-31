@@ -156,7 +156,8 @@ impl World {
         let port = port.lines().next().unwrap().rsplit_once(':').unwrap().1.parse().unwrap();
         // A new connection for each request. Caddy closes the old ones a moment after a change, and
         // a POST that is on its way in one of them fails.
-        let client = Client::builder().redirect(Policy::none()).no_proxy().pool_max_idle_per_host(0);
+        let client =
+            Client::builder().redirect(Policy::none()).no_proxy().pool_max_idle_per_host(0);
         let client = client.build().unwrap();
         let world = Self { id: id.clone(), folder, caddy, port, client, cx, team, service_id };
         world.route(false).await;
