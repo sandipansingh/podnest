@@ -13,6 +13,7 @@ import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { GraphicsCards } from './GraphicsCards'
 import { DeletePart, FieldGroup } from './parts'
+import { RegistryChoice } from './RegistryChoice'
 import { editOf, formOf } from './settings'
 
 type Props = { app: Service; project: Project }
@@ -28,7 +29,12 @@ export default function AppSettings({ app, project }: Props) {
   const saved = JSON.stringify([app.name, app.source, app.settings])
   return (
     <>
-      <SettingsForm key={saved} app={app} mayEdit={can('services.update', place)} />
+      <SettingsForm
+        key={saved}
+        app={app}
+        teamId={project.team_id}
+        mayEdit={can('services.update', place)}
+      />
       <GraphicsCards app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <AppTags app={app} project={project} />
@@ -38,7 +44,9 @@ export default function AppSettings({ app, project }: Props) {
   )
 }
 
-function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
+type FormProps = { app: Service; teamId: string; mayEdit: boolean }
+
+function SettingsForm({ app, teamId, mayEdit }: FormProps) {
   const refresh = useRefresh()
   const save = api.useMutation('patch', '/services/{id}', {
     onSuccess: async (answer) => {
@@ -79,6 +87,9 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
               error={error}
             />
           )}
+          {kind === 'image' && (
+            <RegistryChoice teamId={teamId} saved={app.source?.connection_id} error={error} />
+          )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
           {git && app.source && <DeployWhen source={app.source} error={error} />}
           {(connected || settings.build_on === 'github') && (
@@ -91,7 +102,7 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
             </div>
           )}
         </FieldGroup>
-        <AppFields settings={settings} error={error} builds={kind !== 'image'} />
+        <AppFields teamId={teamId} settings={settings} error={error} builds={kind !== 'image'} />
         {mayEdit && (
           <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
             <output className="text-muted">
@@ -100,7 +111,16 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
             <Button type="submit" look={changed ? 'main' : 'plain'} disabled={save.isPending}>
               Save settings
             </Button>
-            <Problem error={error} fields={['name', 'repo', ...GIT, ...SETTINGS]} />
+            <Problem
+              error={error}
+              fields={[
+                'name',
+                'repo',
+                ...(kind === 'image' ? ['connection_id'] : []),
+                ...GIT,
+                ...SETTINGS,
+              ]}
+            />
           </div>
         )}
       </fieldset>
@@ -130,6 +150,7 @@ function Delete({ app }: { app: Service }) {
       />
       {open && (
         <Confirm
+          look="danger"
           title={`Delete the app ${app.name}?`}
           action="Delete app"
           pending={remove.isPending}

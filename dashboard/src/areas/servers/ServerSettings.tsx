@@ -151,13 +151,14 @@ function NewKey({ server }: { server: ServerDetails }) {
             error={trust.error}
           />
           <Problem error={trust.error ?? check.error} fields={['fingerprint']} />
-          <Button type="submit" look="plain" disabled={trust.isPending} className="self-start">
+          <Button type="submit" look="warn-soft" disabled={trust.isPending} className="self-start">
             Trust new key
           </Button>
         </form>
       </Panel>
       {fingerprint && (
         <Confirm
+          look="warn"
           title={`Trust the new key of ${server.name}?`}
           action="Trust new key"
           pending={trust.isPending}
@@ -185,7 +186,7 @@ const Step = ({ title, about, button, open, children }: StepProps & { children?:
       <h3 className="font-medium">{title}</h3>
       <p className="text-muted">{about}</p>
     </div>
-    <Button look="plain" onClick={open}>
+    <Button look="danger" onClick={open}>
       {button}
     </Button>
     {children}
@@ -210,6 +211,7 @@ function GiveBack({ server }: { server: ServerDetails }) {
     >
       {open && (
         <Confirm
+          look="danger"
           title={`Give the server ${server.name} back?`}
           action="Delete everything on it"
           pending={give.isPending}
@@ -246,6 +248,7 @@ function Forget({ server }: { server: ServerDetails }) {
     <Step title="Remove this server" about={text} button="Remove server" open={() => setOpen(true)}>
       {open && (
         <Confirm
+          look="danger"
           title={`Remove the server ${server.name}?`}
           action="Remove server"
           pending={remove.isPending}

@@ -28,6 +28,14 @@ test('sends only what changed', () => {
   })
 })
 
+test('the service of a Compose project is read and compared too', () => {
+  const form = new FormData()
+  form.set('part', 'web')
+  expect(readForm(form).part).toBe('web')
+  expect(changesOf({ ...old, part: 'web' }, { ...old, part: 'web' })).toEqual({})
+  expect(changesOf({ ...old, part: 'web' }, { ...old, part: 'worker' })).toEqual({ part: 'worker' })
+})
+
 test('says how long a run took', () => {
   const run = { started_at: 1_000, finished_at: 126_000 } as CronRun
   expect(took(run)).toBe('2 min 5 s')

@@ -1,0 +1,187 @@
+name: cli
+
+# Builds and tests the program podnest for each system. It only publishes when a person starts it on
+# main and ticks "publish". That needs the owner's go-ahead.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version for everyone. Leave it off to only build and test
+        type: boolean
+        default: false
+      public:
+        description: Build nothing, and only install what is public from podnest.dev on every system
+        type: boolean
+        default: false
+  # A change of the downloads is tried on every system before it goes into main.
+  pull_request:
+    paths: [.github/workflows/cli.yml, crates/cli/install/**]
+
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !inputs.public && (!inputs.publish || github.ref == 'refs/heads/main') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl, so that one program runs on every Linux.
+          - { name: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { name: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { name: windows-x86_64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: podnest-${{ matrix.name }}
+      CARGO_INCREMENTAL: 0
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Without this, Windows asks for Microsoft's runtime.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup target add "$TARGET"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --locked --release -p podnest-cli --target "$TARGET"
+      # On Linux also against a whole Podnest, with a PostgreSQL.
+      - name: Test
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            scripts/test.sh --locked -p podnest-cli -p podnest-mcp
+          else
+            cargo test --locked --no-fail-fast -p podnest-cli -p podnest-mcp
+          fi
+      - name: Pack
+        run: |
+          mkdir pack
+          cp LICENSE THIRD_PARTY.md pack/
+          crates/cli/install/licenses.sh "$TARGET" >pack/LICENSES.txt
+          cd pack
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "../target/$TARGET/release/podnest.exe" .
+            7z a "../$NAME.zip" ./*
+          else
+            cp "../target/$TARGET/release/podnest" .
+            tar -czf "../$NAME.tar.gz" -- *
+          fi
+          ls -l .. | grep "$NAME"
+      # With the real package, and served like a release.
+      - name: Install it like a person does
+        run: |
+          mkdir -p served/latest/download
+          cp "$NAME".* served/latest/download/
+          (cd served/latest/download && { sha256sum "$NAME".* 2>/dev/null || shasum -a 256 "$NAME".*; } |
+            tr -d '*' >SHA256SUMS)
+          python3 -m http.server 8123 --bind 127.0.0.1 -d served &
+          server=$!
+          curl -fsS --retry 10 --retry-connrefused -o /dev/null http://127.0.0.1:8123/latest/download/SHA256SUMS
+          export PODNEST_DOWNLOADS=http://127.0.0.1:8123
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The Windows PowerShell that every Windows has, then the new one.
+            for shell in powershell pwsh; do
+              "$shell" -NoProfile -Command 'Get-Content -Raw crates/cli/install/cli.ps1 | iex; podnest --version'
+            done
+          else
+            sh <crates/cli/install/cli.sh
+            ~/.local/bin/podnest --version
+          fi
+          kill "$server"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.name }}
+          path: podnest-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  # The same Linux programs on other systems: old, new, and without glibc.
+  linux:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ matrix.name }}
+      - run: |
+          tar -xzf podnest-*.tar.gz podnest
+          for image in debian:11-slim ubuntu:22.04 fedora:latest alpine:latest; do
+            docker run --rm -v "$PWD/podnest:/podnest:ro" "$image" /podnest --version
+          done
+
+  # Every system passed. Only now can people download the version.
+  publish:
+    if: inputs.publish
+    needs: [build, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          cd packages
+          test "$(ls | wc -l)" = 5
+          sha256sum podnest-* >SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$version is already published. Raise the version in Cargo.toml." >&2
+            exit 1
+          fi
+          # Never as a "pre-release": the install scripts ask for the latest one, and GitHub leaves
+          # those out. The text says that it is a preview.
+          note="The program podnest for macOS, Linux and Windows."
+          case "$version" in *-*) note="This is a preview, for trying Podnest out. $note" ;; esac
+          gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Podnest $version" --notes "$note How to install it: https://podnest.dev/docs/tools/cli/" ./*
+
+  # What a person gets who follows the docs today.
+  public:
+    if: inputs.public
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://podnest.dev/cli.sh | sh
+          ~/.local/bin/podnest --version
+          ~/.local/bin/podnest --help
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm https://podnest.dev/cli.ps1 | iex
+          podnest --version
+          podnest --help

@@ -161,6 +161,7 @@ function PlanTable(props: {
                     onClick={() => setEditing(plan)}
                   />
                   <IconButton
+                    look={plan.enabled ? 'warn-soft' : 'go-soft'}
                     icon={Power}
                     label={`${plan.enabled ? 'Switch off' : 'Switch on'} the plan of ${name}`}
                     disabled={busy}
@@ -172,6 +173,7 @@ function PlanTable(props: {
               )}
               {can('backups.delete', placeOf(plan)) && (
                 <IconButton
+                  look="danger-soft"
                   icon={Trash2}
                   label={`Delete the plan of ${name}`}
                   disabled={busy}

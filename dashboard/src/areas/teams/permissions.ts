@@ -20,6 +20,7 @@ export const things: Thing[] = [
   { name: 'databases', title: 'Databases', verbs: [...all, 'restart'] },
   { name: 'backups', title: 'Backups', verbs: all },
   { name: 'servers', title: 'Servers', verbs: all },
+  { name: 'sandboxes', title: 'Sandboxes', verbs: ['read', 'create', 'run', 'stop'] },
   { name: 'members', title: 'Members', verbs: all },
   { name: 'invites', title: 'Invites', verbs: ['read', 'create', 'delete'] },
   { name: 'roles', title: 'Roles', verbs: all },

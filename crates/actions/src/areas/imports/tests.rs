@@ -278,6 +278,7 @@ async fn what_an_app_had_around_it_is_kept_or_named() {
         assert_eq!(after["items"], shown.unwrap().after["items"]);
         let text = after.to_string();
         for part in [
+            "Resume and publish the newest",
             "already has a volume named files",
             "at /usr is not",
             "shop.example.com",

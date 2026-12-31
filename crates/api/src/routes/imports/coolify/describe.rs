@@ -23,7 +23,7 @@ use super::{
     client::{Install, Row},
     env,
 };
-use crate::routes::imports::dokploy::without_login;
+use crate::routes::imports::{BUILT_BY_RAILPACK, dokploy::without_login};
 
 /// One long text could otherwise be copied into hundreds of services or domains.
 const LONGEST_ADDRESS: usize = 2_000;
@@ -120,11 +120,17 @@ fn finish(
     notes: Vec<String>,
     shared: &mut bool,
 ) -> FoundService {
-    let env = env::read(&row.rows("envs").unwrap_or_default());
+    let with_nixpacks = matches!(&found.what, What::App { settings, .. }
+        if settings.get("build").is_some_and(|build| build["method"] == "nixpacks"));
+    let mut env = env::read(&row.rows("envs").unwrap_or_default(), with_nixpacks);
     *shared |= env.shared;
     found.notes = notes;
     found.notes.extend(env.notes);
-    // The commands of the build come first, an env var with the same name counts more.
+    // The commands of the build come first. With Railpack an env var of the same name counts more,
+    // and Coolify gives Nixpacks its own commands in a way that beats them.
+    env.vars.retain(|var| {
+        !var.name.starts_with("NIXPACKS_") || !found.env.iter().any(|own| own.name == var.name)
+    });
     found.env.retain(|own| !env.vars.iter().any(|var| var.name == own.name));
     found.env.extend(env.vars);
     match row.rows("tasks") {
@@ -223,16 +229,16 @@ fn app_settings(
             found.insert("build".to_owned(), json!({ "method": "static", "dir": folder }));
         }
         _ => {
-            found.insert("build".to_owned(), json!({ "method": "railpack" }));
-            if kind != "railpack" {
-                notes.push("It was built with Nixpacks. Here Railpack builds it.".into());
+            let method = if kind == "nixpacks" { "nixpacks" } else { "railpack" };
+            if !matches!(kind, "nixpacks" | "railpack") {
+                notes.push(BUILT_BY_RAILPACK.into());
             }
-            for (field, name) in [
-                ("install_command", "RAILPACK_INSTALL_CMD"),
-                ("build_command", "RAILPACK_BUILD_CMD"),
-            ] {
+            found.insert("build".to_owned(), json!({ "method": method }));
+            for (field, end) in [("install_command", "INSTALL_CMD"), ("build_command", "BUILD_CMD")]
+            {
                 if let Some(command) = row.owned(field) {
-                    env.push(FoundVar::new(name, command.into()));
+                    let name = format!("{}_{end}", method.to_uppercase());
+                    env.push(FoundVar::new(&name, command.into()));
                     let what = field.replace('_', " ");
                     notes.push(format!("Its own {what} is in the env var {name}."));
                 }

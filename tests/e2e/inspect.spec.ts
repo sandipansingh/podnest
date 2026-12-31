@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, type Podnest, setUp, test } from './podnest.ts'
+import { expect, owner, type Podnest, setUp, test } from './podnest.ts'
 
 type File = { name: string; kind: string; size_bytes: number; changed_at: number }
 
@@ -40,7 +40,11 @@ async function openApp(page: Page, podnest: Podnest, tab: string) {
 }
 
 /** Plays the part of `engine` for the files of one volume. */
-async function standIn(page: Page, folders: Record<string, File[]>, contents: Record<string, Buffer>) {
+async function standIn(
+  page: Page,
+  folders: Record<string, File[]>,
+  contents: Record<string, Buffer>,
+) {
   const volume = { id: 'vol_1', name: 'data', mount_path: '/data', kind: 'volume' }
   await page.route(/\/services\/[^/]+\/volumes$/, (route) =>
     route.fulfill({ json: { items: [volume], next: null } }),
@@ -54,7 +58,10 @@ async function standIn(page: Page, folders: Record<string, File[]>, contents: Re
   await page.route(/\/services\/[^/]+\/files(\?.*)?$/, (route) => {
     const request = route.request()
     const done = { id: 'vol_1', done: true, audit_event_id: 'aud_1' }
-    const split = (path: string) => [path.split('/').slice(0, -1).join('/'), path.split('/').at(-1)!]
+    const split = (path: string) => [
+      path.split('/').slice(0, -1).join('/'),
+      path.split('/').at(-1)!,
+    ]
     if (request.method() === 'GET') {
       const path = new URL(request.url()).searchParams.get('path')!
       return route.fulfill({ json: { items: folders[path], complete: true } })
@@ -71,7 +78,10 @@ async function standIn(page: Page, folders: Record<string, File[]>, contents: Re
       folders[folder] = [...folders[folder]!.filter((it) => it.name !== name), entry(name)]
       return route.fulfill({ json: done })
     }
-    const [folder, name] = split(new URL(request.url()).searchParams.get('path')!) as [string, string]
+    const [folder, name] = split(new URL(request.url()).searchParams.get('path')!) as [
+      string,
+      string,
+    ]
     folders[folder] = folders[folder]!.filter((it) => it.name !== name)
     return route.fulfill({ json: done })
   })
@@ -157,7 +167,10 @@ const container = (name: string, created_at: number) => ({
   created_at,
 })
 
-test('a terminal shows colors, takes what is typed and says why it ends', async ({ page, podnest }) => {
+test('a terminal shows colors, takes what is typed and says why it ends', async ({
+  page,
+  podnest,
+}) => {
   await page.route(/\/services\/[^/]+\/containers$/, (route) =>
     route.fulfill({ json: { items: [container('old', 1), container('live', 2)], next: null } }),
   )
@@ -176,7 +189,11 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
       return
     }
     leave = () => void socket.close()
-    socket.send(Buffer.from('\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ '))
+    socket.send(
+      Buffer.from(
+        '\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ ',
+      ),
+    )
     socket.onMessage((message) => {
       if (typeof message === 'string') sizes += Object.keys(JSON.parse(message)).length
       else typed += message.toString()
@@ -193,7 +210,9 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   // A letter from another font always gets a spacing, which must not cost it its color.
   expect(await color('漢')).toBe('rgb(1, 200, 3)')
   // One of the usual colors, which come from a style sheet.
-  expect(await color('red')).not.toBe(await page.evaluate(() => getComputedStyle(document.body).color))
+  expect(await color('red')).not.toBe(
+    await page.evaluate(() => getComputedStyle(document.body).color),
+  )
   expect(new URL(address).searchParams.get('container')).toBe('live')
   expect(Number(new URL(address).searchParams.get('columns'))).toBeGreaterThan(60)
 
@@ -210,7 +229,9 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   refuse = true
   await page.getByLabel('Container').selectOption('old')
   await page.getByRole('button', { name: 'Open terminal' }).click()
-  await expect(page.getByRole('alert')).toHaveText('This image has no shell, so it has no terminal.')
+  await expect(page.getByRole('alert')).toHaveText(
+    'This image has no shell, so it has no terminal.',
+  )
   expect(new URL(address).searchParams.get('container')).toBe('old')
   expect(problems).toEqual([])
 })
@@ -221,7 +242,13 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
     return route.fulfill({ json: { items, next: null } })
   })
   await page.route(/\/servers\/[^/]+\/images$/, (route) => {
-    const image = { id: 'sha256:1', names: ['busybox'], size_bytes: 1, in_use: false, created_at: 1 }
+    const image = {
+      id: 'sha256:1',
+      names: ['busybox'],
+      size_bytes: 1,
+      in_use: false,
+      created_at: 1,
+    }
     return route.fulfill({ json: { items: [image], next: null } })
   })
   await setUp(page, podnest)
@@ -234,4 +261,56 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('Shop')
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('db')
   await expect(page.getByRole('table', { name: 'Images' })).toContainText('Not in use')
+})
+
+test('the owner switches on the terminal of a server and opens it', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/servers`)
+  await page.getByRole('row', { name: /Podnest runs here/ }).getByRole('link').click()
+  await page
+    .getByRole('navigation', { name: 'Parts of the server' })
+    .getByRole('link', { name: 'Terminal' })
+    .click()
+  const part = page.getByRole('region', { name: 'Terminal' })
+  // Podnest's own server. The question says what is at stake there.
+  await expect(part).toContainText('It is switched off.')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('Podnest itself runs on this server.')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+
+  const id = await page.evaluate(async () => {
+    const answer = await fetch('/api/v1/servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Second', host: '192.0.2.1' }),
+    })
+    if (!answer.ok) throw new Error(await answer.text())
+    return (await answer.json()).id
+  })
+  let old = true
+  await page.routeWebSocket(/\/servers\/[^/]+\/terminal\?/, (socket) => {
+    if (old) {
+      socket.send(JSON.stringify({ error: 'Please sign in again.', code: 'sign_in_again' }))
+      void socket.close()
+      return
+    }
+    socket.send(Buffer.from('root@second:~# '))
+  })
+  await page.goto(`${podnest.url}/servers/${id}/terminal`)
+  await expect(part).toContainText('It is switched off.')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Switch on' }).click()
+
+  await part.getByRole('button', { name: 'Open terminal' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
+  await expect(dialog).toContainText('this gives control of a whole server')
+  old = false
+  await dialog.getByLabel('Password').fill(owner.password)
+  await dialog.getByRole('button', { name: 'Sign in' }).click()
+  await expect(part.locator('.xterm-rows')).toContainText('root@second')
+
+  await part.getByRole('button', { name: 'Close terminal' }).click()
+  await part.getByRole('button', { name: 'Switch off' }).click()
+  await expect(part).toContainText('It is switched off.')
 })

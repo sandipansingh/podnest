@@ -138,7 +138,7 @@ const buttons = (runner: CiRunner, open: (open: Open) => void) => (
       Change
     </Button>
     <Button
-      look="plain"
+      look="danger-soft"
       aria-label={`Delete ${runner.repo}`}
       onClick={() => open({ what: 'delete', runner })}
     >
@@ -186,6 +186,7 @@ function Delete({ runner: { id, repo }, close }: { runner: CiRunner; close: () =
   })
   return (
     <Confirm
+      look="danger"
       title={`Delete the runner for ${repo}?`}
       action="Delete runner"
       pending={remove.isPending}

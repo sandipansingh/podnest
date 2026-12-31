@@ -50,6 +50,9 @@ Podnest back on a new server. `restore-server FILE` does the same on a new insta
 `change-domain --back` uses them again. It refuses names that an app has as its own domain. If Podnest does not
 start with the new ones, it goes back by itself.
 
+`PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
+because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
+
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,

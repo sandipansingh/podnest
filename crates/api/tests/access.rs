@@ -160,6 +160,10 @@ impl Routes {
                 let source = json!({ "kind": "github", "repo": "someone/shop" });
                 fields.insert("source".into(), source);
             }
+            // It has a value or a place in a secret store.
+            ("POST", "/services/{id}/env-vars") => {
+                fields.insert("value".into(), json!(SECRET));
+            }
             // Without a team, every team may use it.
             ("POST", "/servers") => {
                 fields.insert("team_id".into(), json!(self.ids["teams"]));

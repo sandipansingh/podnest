@@ -29,6 +29,7 @@ mod repo_settings;
 mod request_logs;
 pub mod routes;
 pub mod saml;
+pub mod sandboxes;
 pub mod server_moves;
 pub mod server_safety;
 pub mod servers;

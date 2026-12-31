@@ -12,8 +12,9 @@ use super::*;
 use crate::{
     Action, ActorKind, Outcome,
     areas::{
+        connections::CreateConnection,
         deploys::{CreateDeploy, open_env},
-        env_vars::CreateEnvVar,
+        env_vars::{CreateEnvVar, FromStore},
         gate,
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, SourceSpec},
@@ -204,6 +205,32 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
         let expected = pairs(&[("A", "preview"), ("B", "service"), ("C", "project")]);
         assert_eq!(shop.env_of(&deploy).await, expected);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_reads_from_the_same_secret_store() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let settings = [("url", "https://vault.example.com"), ("token", "hunter2")];
+        let settings = settings.map(|(name, value)| (name.to_owned(), Some(value.into())));
+        let vault = shop.act(CreateConnection::new(
+            shop.team.id.clone(),
+            ConnectionKind::Secrets,
+            "vault".into(),
+            "Safe".into(),
+            settings.into(),
+        ));
+        let store = FromStore { connection_id: vault.await.id, path: "shop#KEY".into() };
+        let var = CreateEnvVar::from_store(ScopeType::Service, &shop.app, "KEY", store.clone());
+        shop.act(var).await;
+        shop.hear(&pull(ONE)).await;
+        let copy = shop.one().await.2;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        let deploy = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
+        let env = open_env(&shop.cx, &deploy.unwrap()).unwrap();
+        assert_eq!(env["KEY"].store, Some(store));
     })
     .await;
 }

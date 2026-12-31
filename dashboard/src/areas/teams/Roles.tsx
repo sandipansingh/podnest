@@ -163,7 +163,12 @@ function Actions({ role, team, people }: { role: Role; team: Team; people: numbe
         <IconButton icon={Pencil} label={`Change ${role.name}`} onClick={() => setOpen('change')} />
       )}
       {!role.built_in && can('roles.delete', place) && (
-        <IconButton icon={Trash2} label={`Delete ${role.name}`} onClick={() => setOpen('delete')} />
+        <IconButton
+          look="danger-soft"
+          icon={Trash2}
+          label={`Delete ${role.name}`}
+          onClick={() => setOpen('delete')}
+        />
       )}
       {open === 'see' && (
         <Rights title={`What ${role.name} may do`} permissions={role.permissions} close={close} />
@@ -183,6 +188,7 @@ function Actions({ role, team, people }: { role: Role; team: Team; people: numbe
       )}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete the role ${role.name}?`}
           action="Delete role"
           pending={remove.isPending}

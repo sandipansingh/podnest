@@ -147,7 +147,7 @@ impl Action for UpdateTemplateService {
             rows(tx, &self.id).await?.into_iter().map(|row| (row.name.clone(), row)).collect();
         let mut now = Values::new();
         for (name, row) in &rows {
-            now.insert(name.clone(), open(cx, row)?);
+            now.insert(name.clone(), open(cx, row)?.unwrap_or_else(|| "".into()));
         }
         let mut settings = TemplateSettings::of(service)?;
         settings.own.retain(|name| now.contains_key(name));

@@ -22,6 +22,5 @@ not with real accounts.
 | Backups | [Backup stores](/docs/databases/backup-stores/) |
 | Addresses and certificates | [Domains](/docs/domains/own-domain/) |
 
-Secret stores can be saved as a connection: Vault or OpenBao, Doppler, Infisical, Phase, AWS
-Secrets Manager and Parameter Store, Azure Key Vault and Scaleway. **Apps cannot read their secrets
-yet**, so there is no use for one today.
+Env vars can be read from [secret stores](/docs/apps/secret-stores/): Vault or OpenBao, Doppler,
+Infisical, Phase, AWS Secrets Manager and Parameter Store, Azure Key Vault and Scaleway.

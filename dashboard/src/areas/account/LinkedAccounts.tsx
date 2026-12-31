@@ -67,11 +67,12 @@ function One({ account }: { account: LinkedAccount }) {
         </Named>
       }
     >
-      <Button look="plain" aria-label={`Disconnect ${name}`} onClick={() => setAsking(true)}>
+      <Button look="danger-soft" aria-label={`Disconnect ${name}`} onClick={() => setAsking(true)}>
         Disconnect
       </Button>
       {asking && (
         <Confirm
+          look="danger"
           title={`Disconnect ${name}?`}
           action="Disconnect account"
           pending={remove.isPending}
