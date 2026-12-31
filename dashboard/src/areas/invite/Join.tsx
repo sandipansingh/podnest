@@ -84,6 +84,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
                 error={join.error}
                 send={(name, password) => join.mutate({ body: { token, name, password } })}
               />
+              <CompanyLogins token={token} email={invite.email} />
               <p className="text-muted">
                 Do you have an account already?{' '}
                 <a href={signIn} className="text-text underline">
@@ -96,6 +97,20 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
       </Load>
     </>
   )
+}
+
+/** The company logins for this email, if there are any. */
+function CompanyLogins({ token, email }: { token: string; email: string }) {
+  const found = api.useQuery('get', '/sso/find', { params: { query: { email } } })
+  return found.data?.map(({ id, name }) => (
+    <a
+      key={id}
+      href={`/api/v1/sso/${encodeURIComponent(id)}/start?invite=${encodeURIComponent(token)}`}
+      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+    >
+      Join with {name}
+    </a>
+  ))
 }
 
 function SignOut({ to }: { to: string }) {

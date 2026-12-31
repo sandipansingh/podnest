@@ -12,6 +12,11 @@ type TeamTab = { path: string; title: string; Component: ComponentType<{ team: T
 const tabs: TeamTab[] = [
   { path: 'roles', title: 'Roles', Component: lazy(() => import('./Roles')) },
   { path: 'limits', title: 'Limits', Component: lazy(() => import('./Limits')) },
+  {
+    path: 'company-login',
+    title: 'Company login',
+    Component: lazy(() => import('./CompanyLogin')),
+  },
   { path: 'settings', title: 'Settings', Component: lazy(() => import('./Settings')) },
 ]
 
