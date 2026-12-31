@@ -1,7 +1,11 @@
 //! Gets the certificates for `*.shop.com` and others that people brought with a star, through the
 //! DNS account that a person chose for it, and renews them.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures_util::{StreamExt, stream};
 use podnest_actions::{
@@ -28,8 +32,11 @@ use crate::{Engine, routes::Certificate, work::Every};
 /// The account of a team at Let's Encrypt is a row with this and its ID. Let's Encrypt remembers
 /// for some weeks what an account showed, so no two teams may share one.
 const ACME: &str = "domain_acme:";
-/// Teams that get their certificates side by side.
-const TEAMS_AT_ONCE: usize = 4;
+/// Teams that get their certificates side by side. Each mostly waits for others.
+const TEAMS_AT_ONCE: usize = 32;
+/// Nothing new is started for a team after this. The others are first in the next round, because
+/// one that failed has a pause.
+const FOR_ONE_TEAM: Duration = Duration::from_secs(20);
 /// An old DNS record does no harm, so at some point it may stay.
 const MOST_REMOVALS: u32 = 5;
 
@@ -90,7 +97,11 @@ pub async fn look_after_stars(engine: &Arc<Engine>) -> Result<()> {
         }
     }
     let work = by_team.into_iter().map(async |(team, stars)| {
+        let start = Instant::now();
         for (row, one) in stars {
+            if start.elapsed() > FOR_ONE_TEAM {
+                break;
+            }
             if let Err(error) = look_after_one(engine, &team, &row, &one).await {
                 tracing::error!("the certificate of {}: {error}", row.host);
             }
@@ -156,7 +167,8 @@ async fn throw_away(engine: &Engine, id: &str, server_id: Option<&str>) -> Resul
             engine.apply_routes(server_id).await?;
         }
     }
-    if state.next_try_at > now {
+    // Without records that are left, nothing holds up somebody who chooses it again.
+    if !kept.challenges.is_empty() && state.next_try_at > now {
         return Ok(());
     }
     let ids = kept.challenges.iter().map(|one| one.connection_id.clone()).collect::<Vec<_>>();

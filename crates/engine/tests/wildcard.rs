@@ -498,6 +498,33 @@ fn a_person_lets_podnest_get_the_certificate_of_a_star() {
 }
 
 #[test]
+fn a_person_who_chooses_again_does_not_wait() {
+    run(async {
+        let install = Install::new().await;
+        let world = &install.world;
+        let shop = world.app("shop").await;
+        shop.push_text("hello");
+        shop.deploy().await;
+        install.names.leads(STAR, &[&world.caddy_at(443).ip().to_string()]);
+        install.connect("shop.test", true).await;
+        let id = world.act(CreateDomain::new(&shop.id, STAR)).await.id;
+        install.problem(&id).await;
+        world.act(GetCertificate { id: id.clone() }).await;
+        assert!(install.problem(&id).await.is_some(), "the record never shows up");
+        install.change_accounts(|account| account.lazy = false);
+        let asked = || install.asked.lock().unwrap().len();
+        let first = asked();
+        look_after_stars(&world.engine).await.unwrap();
+        assert_eq!(asked(), first, "it is too early");
+
+        world.act(StopCertificate { id: id.clone() }).await;
+        look_after_stars(&world.engine).await.unwrap();
+        world.act(GetCertificate { id: id.clone() }).await;
+        assert_eq!(install.problem(&id).await, None);
+    });
+}
+
+#[test]
 fn a_star_gives_no_certificate_to_the_visitors_of_another_team() {
     run(async {
         let install = Install::new().await;

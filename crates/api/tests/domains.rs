@@ -315,7 +315,11 @@ async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
         };
         let tx = web.cx.db.begin_write().await.unwrap();
         for id in [&plain, &id] {
-            let records = Records { account: Some(account.clone()), ..Default::default() };
+            let records = Records {
+                team_id: team.id.clone(),
+                account: Some(account.clone()),
+                ..Default::default()
+            };
             save_records(&tx, id, &records).await.unwrap();
         }
         tx.commit().await.unwrap();

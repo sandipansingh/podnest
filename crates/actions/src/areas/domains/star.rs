@@ -120,15 +120,17 @@ impl GetCertificate {
         if chosen(tx, &self.id).await?.is_some() {
             return Err(Error::conflict("Podnest already looks after this certificate."));
         }
+        let team_id = Found::find_active(&**tx, &row.service_id).await?.place.project.team_id;
         let known = records(&**tx, [&*self.id]).await?.remove(&self.id).unwrap_or_default();
-        let Some(account) = known.account else {
+        // Just after the project changed its team, it can still be one of the old team.
+        let account = known.account.filter(|_| known.team_id == team_id);
+        let Some(account) = account else {
             return Err(Error::conflict(format!(
                 "No DNS account of this team holds {base}. Connect the one that does, or add a \
                  certificate for {}.",
                 row.host
             )));
         };
-        let team_id = Found::find_active(&**tx, &row.service_id).await?.place.project.team_id;
         Ok(StarAccount { team_id, account })
     }
 }
