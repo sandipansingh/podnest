@@ -23,6 +23,7 @@ Usage: podnest-admin <command>
          [--with-caddy]        Also update Caddy. Sites pause for a few seconds
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
+  use-postgres                 Move Podnest's own data from SQLite to PostgreSQL
   uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data]
 
   reset-password [EMAIL]       Give someone a new password
@@ -58,15 +59,14 @@ save_setting() {
 check_settings() { # command
   local name names
   [ -s "$app/.env" ] || fail "Podnest is not installed here."
-  names="PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_POSTGRES_IMAGE PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_DATABASE_URL"
+  names="PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_POSTGRES_IMAGE PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_DATABASE_URL PODNEST_POSTGRES_PASSWORD"
   [ "$1" = start ] || names+=" PODNEST_DOCKER_GROUP" # "start" writes this one
-  ! uses_postgres || names+=" PODNEST_POSTGRES_PASSWORD"
   for name in $names; do
     [[ $(setting "$name") =~ ^[A-Za-z0-9][A-Za-z0-9./:@_-]*$ ]] || damaged "$name"
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall)
+    update | back | uninstall | use-postgres)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -81,6 +81,17 @@ remove_images() { # image without a version
 
 compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
+use_database() { # sqlite or postgres
+  local url=sqlite://$data/data/podnest.db
+  [ "$1" = sqlite ] || url=postgres://podnest:$(setting PODNEST_POSTGRES_PASSWORD)@podnest-postgres:5432/podnest
+  save_setting PODNEST_DATABASE_URL "$url"
+  save_setting PODNEST_DATABASE "$1"
+}
+start_empty_postgres() {
+  compose --progress quiet --profile postgres up -d --no-recreate --wait postgres &&
+    docker exec podnest-postgres dropdb -U podnest --if-exists --force podnest &&
+    docker exec podnest-postgres createdb -U podnest podnest
+}
 free_kb() { df -Pk "$1" | awk 'NR == 2 { print $4 }'; }
 
 only_one() { # command. Two updates at once would ruin each other
@@ -156,10 +167,11 @@ show_why() {
   done
 }
 
-# --- Copies, made before each update ---------------------------------------------------------
+# --- Copies, made before each change ---------------------------------------------------------
 
 # A copy is a folder with the program files, the version and the database. "Program files" are the
-# scripts and settings of that version; its image stays in Docker.
+# scripts and settings of that version; its image stays in Docker. A copy with podnest.dump was made
+# while Podnest used PostgreSQL, and one without it while Podnest used SQLite.
 make_copy() { # name. web and engine must be stopped
   local dir=$copies/$1
   mkdir -p "$dir/data"
@@ -175,11 +187,13 @@ put_copy_back() { # name
   local dir=$copies/$1
   [ -s "$dir/version" ] || fail "The copy $dir is not complete."
   compose stop -t 30 web engine >/dev/null 2>&1 || true
-  if uses_postgres; then
-    compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
-    docker exec podnest-postgres dropdb -U podnest --if-exists --force podnest
-    docker exec podnest-postgres createdb -U podnest podnest
+  if [ -e "$dir/podnest.dump" ]; then
+    use_database postgres
+    start_empty_postgres
     docker exec -i podnest-postgres pg_restore -U podnest -d podnest --exit-on-error <"$dir/podnest.dump"
+  else
+    use_database sqlite
+    compose --progress quiet --profile postgres rm -sf postgres >/dev/null
   fi
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"
@@ -197,8 +211,9 @@ use_files() { # folder. Moves, never writes over: this script may be running
 }
 newest_copy() { find "$copies" -maxdepth 1 -name "*_$1" 2>/dev/null | sort | tail -n 1; }
 copy_name() { echo "$(date -u +%Y%m%dT%H%M%S)_$(setting PODNEST_VERSION)_$1"; }
-clean_up_copies() { # keeps 3 updates and 1 undone, and only the images they need
+clean_up_copies() { # keeps 3 updates, 1 undone and 1 from before PostgreSQL, and only their images
   local image tag
+  find "$copies" -maxdepth 1 -name '*_sqlite' | sort | head -n -1 | xargs -r rm -rf
   find "$copies" -maxdepth 1 -name '*_update' | sort | head -n -3 | xargs -r rm -rf
   find "$copies" -maxdepth 1 -name '*_undone' | sort | head -n -1 | xargs -r rm -rf
   image=$(setting PODNEST_IMAGE)
@@ -234,8 +249,15 @@ is_older() {
   [ "$one" != "$two" ] && [ "$(printf '%s\n' "$one" "$two" | sort -V | head -n 1)" = "$one" ]
 }
 
+need_space() { # for two copies of the database and 1 GB more
+  local size
+  size=$(du -sk --exclude=secret.key "$data/data" | cut -f 1)
+  ! uses_postgres || size=$((size + $(du -sk "$data/postgres" | cut -f 1)))
+  [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
+}
+
 update() {
-  local version=latest with_caddy=0 now name why size
+  local version=latest with_caddy=0 now name why
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?--version needs a version}; shift ;;
@@ -254,9 +276,7 @@ update() {
   elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
-    size=$(du -sk --exclude=secret.key "$data/data" | cut -f 1)
-    ! uses_postgres || size=$((size + $(du -sk "$data/postgres" | cut -f 1)))
-    [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
+    need_space
 
     say "Updating from $now to $found. Hosted sites keep running."
     name=$(copy_name update)
@@ -408,6 +428,53 @@ back() {
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
 }
 
+# The program copies the data itself, because only it knows its tables. It fails unless everything
+# arrived. The copy of the SQLite database stays, so this can be undone.
+use_postgres() {
+  local name why ok=0
+  recover quiet
+  if uses_postgres; then
+    say "Podnest already uses PostgreSQL."
+    return 0
+  fi
+  need_space
+  say "This moves Podnest's own data from SQLite to PostgreSQL, which then uses more memory."
+  say "The dashboard is away until it is done. Hosted sites keep running."
+  confirm "Continue?"
+  docker pull -q "$(setting PODNEST_POSTGRES_IMAGE)" >/dev/null || fail "Could not download PostgreSQL. Nothing was changed."
+  name=$(copy_name sqlite) why=$copies/failed-postgres.log
+  trap '' HUP INT TERM
+  mark copying "$name"
+  compose stop -t 30 web engine >/dev/null 2>&1
+  make_copy "$name"
+  mark switching "$name"
+  if start_empty_postgres && copy_to_postgres >"$why" 2>&1; then
+    use_database postgres
+    if "$app/podnest-admin" start; then ok=1; else show_why >"$why"; fi
+  fi
+  if [ $ok = 0 ]; then
+    [ ! -s "$why" ] || cat "$why"
+    say "Going back to SQLite..."
+    put_copy_back "$name"
+    "$app/podnest-admin" start || fail "Podnest did not start again. Its copy is in $copies/$name. See: docker logs podnest-web"
+    rm -rf "$marker" "${copies:?}/$name"
+    fail "The move to PostgreSQL failed. Podnest still uses SQLite, with all its data."
+  fi
+  rm -f "$marker" "$why" "$data"/data/podnest.db*
+  clean_up_copies
+  say "Podnest now uses PostgreSQL. To go back to SQLite, as it was before this: podnest-admin back --to $name"
+}
+copy_to_postgres() {
+  local password output result=0
+  password=$(setting PODNEST_POSTGRES_PASSWORD)
+  # Given by name only, so that the list of running programs does not show the password.
+  export PODNEST_NEW_DATABASE_URL=postgres://podnest:$password@podnest-postgres:5432/podnest
+  output=$(compose --progress quiet run --rm --no-deps -T -e PODNEST_NEW_DATABASE_URL web admin copy-database 2>&1 </dev/null) || result=1
+  unset PODNEST_NEW_DATABASE_URL
+  printf '%s\n' "${output//"$password"/***}"
+  return $result
+}
+
 # Puts back what was there before an update that was cut off. Sets $name to its copy.
 put_back_cut_off() {
   local step
@@ -443,7 +510,7 @@ status() {
   local part
   say "Podnest $(setting PODNEST_VERSION), https://$(setting PODNEST_DASHBOARD_DOMAIN)"
   docker ps -a --filter name=^podnest- --filter label=com.docker.compose.project=podnest-system --format '  {{.Names}}: {{.Status}}'
-  for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' \) 2>/dev/null | sort); do
+  for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' -o -name '*_sqlite' \) 2>/dev/null | sort); do
     say "  copy to go back to: $(basename "$part")"
   done
   [ ! -e "$marker" ] || say "  An update was cut off. Run: podnest-admin recover"
@@ -492,8 +559,8 @@ uninstall() {
   if ! compose --progress quiet --profile postgres down -t 30; then
     [ -z "$(docker ps -aq --filter label=com.docker.compose.project=podnest-system --filter name=^podnest-)" ] ||
       fail "Docker could not remove Podnest's containers. Its settings and data are still here."
-    kept+=" the network of Podnest"
   fi
+  kept+=$(docker network ls --filter label=com.docker.compose.project=podnest-system --format '{{.Name}}' | sed 's|^| |' | tr -d '\n')
   if [ $apps = 1 ]; then
     # Images that were built here have no label, so ask the containers which ones they use.
     images=$(docker ps -aq --filter label=dev.podnest.managed | xargs -r docker inspect -f '{{.Config.Image}}' | sort -u)
@@ -565,6 +632,11 @@ main() {
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"
+      ;;
+    use-postgres)
+      docker info >/dev/null 2>&1 || fail "Docker is not running."
+      only_one "$command"
+      use_postgres
       ;;
     *) usage; exit 1 ;;
   esac

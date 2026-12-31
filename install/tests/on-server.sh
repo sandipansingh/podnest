@@ -5,6 +5,7 @@
 #
 #   export PODNEST_THROWAWAY=yes
 #   install/tests/on-server.sh [sqlite|postgres]   # without an argument, both
+#   install/tests/on-server.sh to-postgres         # moves an install from SQLite to PostgreSQL
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -328,6 +329,53 @@ remove_all() {
   check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
+uses() { docker exec podnest-web printenv PODNEST_DATABASE_URL | cut -d: -f1; }
+to_postgres() {
+  local sqlite undone
+  echo "== from SQLite to PostgreSQL"
+  newest 0.1.0; forget
+  check "installs with SQLite" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  newest 0.2.0; admin update
+  hosted_app; check "a hosted app answers" app_answers
+  check "asks first" no admin use-postgres
+  check "and stays on SQLite without an answer" is "$(uses)" sqlite
+
+  site $domain "/test/add?note=unlucky" >/dev/null
+  check "a copy that fails is reported" no admin use-postgres --yes
+  check "in its own words" said "fails on purpose"
+  check "and SQLite is back, with its data" is "$(uses) $(notes)" 'sqlite ["first", "unlucky"]'
+  check "and PostgreSQL does not run" is "$(docker ps -q --filter name=^podnest-postgres$)" ""
+  site $domain "/test/remove?note=unlucky" >/dev/null
+
+  visit & visitor=$!
+  check "moves to PostgreSQL after that" admin use-postgres --yes
+  check "hosted sites miss no visit" all_visits_good
+  sqlite=$(basename "$(ls -d /var/lib/podnest/updates/*_sqlite | tail -n 1)")
+  check "says how to return" said "back --to $sqlite"
+  check "with the data" is "$(uses) $(notes)" 'postgres ["first"]'
+  check "the password is not shown" no grep "$(sed -n 's/^PODNEST_POSTGRES_PASSWORD=//p' /opt/podnest/.env)" "$work/out"
+  check "a second time there is nothing to do" admin use-postgres --yes
+  check "and it says so" said already
+
+  echo "switching $sqlite" >/var/lib/podnest/updates/in-progress
+  check "a move that was cut off is repaired" admin recover
+  check "back to SQLite" is "$(uses) $(notes)" 'sqlite ["first"]'
+  check "can move again" admin use-postgres --yes
+  site $domain "/test/add?note=second" >/dev/null
+
+  check "goes back to a version that still used SQLite" admin back --yes
+  check "with its database" is "$(version) $(uses) $(notes)" '0.1.0 sqlite ["first"]'
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "and forward again" admin back --yes --to "$undone"
+  check "to PostgreSQL" is "$(version) $(uses) $(notes)" '0.2.0 postgres ["first", "second"]'
+  check "a hosted app still answers" app_answers
+  docker run -d --name other-test-program --network podnest caddy:2.11.9-alpine sleep 9999 >/dev/null
+  remove_all
+  check "names our network when another program still uses it" said "Kept.* podnest( |$)"
+  docker rm -f other-test-program >/dev/null; docker network rm podnest >/dev/null
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -380,11 +428,17 @@ case ${1:-all} in
     trap cleanup EXIT
     after_restart
     ;;
+  to-postgres)
+    trap cleanup EXIT
+    prepare
+    to_postgres
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
+    [ "${1:-all}" != all ] || to_postgres
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
