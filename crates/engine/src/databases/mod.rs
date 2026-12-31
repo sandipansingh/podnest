@@ -374,7 +374,7 @@ impl Databases {
             if let Some(state) = &state {
                 self.remove(state).await?;
             }
-            self.host.start(&spec).await?;
+            image.start(&*self.host, &spec).await?;
         }
         let next = match &rows.database.next_password_sealed {
             Some(next) => {

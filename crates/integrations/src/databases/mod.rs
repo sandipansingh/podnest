@@ -124,6 +124,34 @@ pub(crate) fn sample(version: &str) -> DbSpec {
     }
 }
 
+/// Runs a command in a container, for the tests of all engines. Without an input it gets none: Docker
+/// sometimes loses the end of an empty one, and then the program waits for it. The time limit makes a
+/// failed test out of a program that hangs.
+#[cfg(test)]
+pub(crate) fn exec(
+    container: &str,
+    command: &ContainerCommand,
+    input: &[u8],
+) -> std::process::Output {
+    use std::{io::Write, process::Stdio};
+    let mut docker = std::process::Command::new("timeout");
+    docker.args(["300", "docker", "exec"]);
+    if !input.is_empty() {
+        docker.arg("-i");
+    }
+    for (name, value) in &command.env {
+        docker.arg("-e").arg(format!("{name}={}", value.expose()));
+    }
+    docker.arg(container).args(&command.args);
+    docker.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
+    let mut child = docker.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    // A command that fails early stops reading, which is not a problem of these tests.
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).ok();
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
