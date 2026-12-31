@@ -1,13 +1,21 @@
 //! Compose projects from the file to a visitor's answer. They need Docker.
 
+mod monitoring_common;
 mod world;
 
+use std::sync::Arc;
+
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use monitoring_common::{FakeHost, GB};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         compose::{
-            ChangeCompose, CreateCompose, DeleteCompose, RestartCompose, RestoreCompose, Stack,
-            StartCompose, StopCompose, Web, save_version,
+            ChangeCompose, CreateCompose, DeleteCompose, PartNow, PartState, RestartCompose,
+            RestoreCompose, Stack, StartCompose, StopCompose, Web, save_version,
         },
         deploys::{CreateDeploy, Rollback},
         gate,
@@ -15,7 +23,7 @@ use podnest_actions::{
         site_rules::ChangeSiteRules,
     },
 };
-use podnest_core::{Secret, new_id};
+use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
     entities::{deploys, domains, services, volumes},
     kinds::{DeployState, ServiceKind, SourceKind},
@@ -25,8 +33,12 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::{compose, repair::repair, sites};
+use podnest_engine::{
+    Engine, compose, host::Host, monitoring::Hosts, repair::repair, routes::Caddy, sites,
+    work::Work,
+};
 use serde_json::json;
+use tower::ServiceExt;
 use world::{World, docker, registry::Registry, run, runs};
 
 /// A database, a task that uses it, and a website that shows the result.
@@ -65,6 +77,15 @@ fn site(text: &str) -> String {
         "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
          command: ['sh', '-c', 'mkdir /www; echo {text} > /www/index.html; httpd -f -h /www']\n"
     )
+}
+
+struct ThisServer(Arc<Engine>);
+
+#[async_trait::async_trait]
+impl Hosts for ThisServer {
+    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        self.0.host(server_id).await
+    }
 }
 
 struct Shop<'a> {
@@ -114,6 +135,17 @@ impl<'a> Shop<'a> {
         (status, text.trim().to_owned())
     }
 
+    /// What `web` is told about it.
+    async fn states(&self) -> Vec<(String, PartState)> {
+        let request = Request::get(format!("/compose/{LOCAL_SERVER}/{}", self.id));
+        let router = compose::routes(Arc::new(ThisServer(self.world.engine.clone())));
+        let answer = router.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let bytes = to_bytes(answer.into_body(), 100_000).await.unwrap();
+        let parts: Vec<PartNow> = serde_json::from_slice(&bytes).unwrap();
+        parts.into_iter().map(|part| (part.name, part.state)).collect()
+    }
+
     fn container(&self, name: &str) -> String {
         format!("{}-{name}", self.id)
     }
@@ -148,6 +180,15 @@ fn a_project_goes_live_changes_and_goes_back() {
         assert_eq!(shop.visit("/").await, ok("version one"));
         assert_eq!(shop.visit("/starts").await, ok("1"));
         assert_eq!(runs(&shop.container("setup")), Some(false));
+        assert_eq!(
+            shop.states().await,
+            [
+                ("db", PartState::Running),
+                ("setup", PartState::Finished),
+                ("web", PartState::Running)
+            ]
+            .map(|(name, state)| (name.to_owned(), state))
+        );
         let database = shop.docker_id("db");
 
         let files = [("index.html".to_owned(), Secret::from("version two"))].into();
@@ -564,6 +605,45 @@ fn an_image_that_is_only_on_the_server_is_refused() {
         }
         docker(&["rmi", "-f", &name, &local]);
         assert!(read.is_empty(), "{read:?}");
+    });
+}
+
+/// A cloud hands out the server's own keys at this address.
+#[test]
+fn an_image_cannot_name_an_address_that_only_the_server_reaches() {
+    run(async {
+        let world = World::new().await;
+        let file = "services:\n  web:\n    image: '169.254.169.254/latest/meta-data:1'\n";
+        let shop = Shop::new(&world, "shop", Stack::new(file.to_owned())).await;
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("on this server itself"), "{reason}");
+    });
+}
+
+/// The last of the disk is for Podnest itself and for the apps that run.
+#[test]
+fn nothing_is_downloaded_onto_a_full_disk() {
+    run(async {
+        let mut world = World::new().await;
+        let host = FakeHost {
+            free_bytes: GB.into(),
+            usage: None.into(),
+            server_usage: Default::default(),
+            measured: 0.into(),
+            asked: 0.into(),
+        };
+        let caddy = Caddy::new("/nowhere/admin.sock".into());
+        let builder = world.engine.builder.clone();
+        let (cx, config) = (world.cx.clone(), world.config.clone());
+        world.engine = Arc::new(Engine::new(cx, config, Arc::new(host), caddy, builder));
+        world.work = Work::new(world.engine.clone());
+        let shop = Shop::new(&world, "shop", Stack::new(site("one"))).await;
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("disk is almost full"), "{reason}");
     });
 }
 

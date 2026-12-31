@@ -13,16 +13,21 @@ use podnest_db::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What};
+use super::{
+    FoundEnvironment, FoundProject, FoundRules, FoundService, FoundVar, MountKind, RunImport, What,
+};
 use crate::{
     Action, Cx,
     areas::{
+        copies::Renamed,
+        crons::{CreateCron, CronSpec},
         databases::{CreateDatabase, NewDatabase},
         env_vars::CreateEnvVar,
         environments::{CreateEnvironment, RenameEnvironment},
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
+        site_rules::ChangeSiteRules,
         teams::limits,
     },
 };
@@ -53,7 +58,29 @@ pub struct Item {
     pub source: Option<SourceSpec>,
     pub settings: BTreeMap<String, Value>,
     pub env_vars: Vec<String>,
+    /// All of them and all of each command, because whoever approves this has to see what may run.
+    /// Notes can be cut.
+    pub scheduled_jobs: Vec<ShownJob>,
+    /// Also whole, because it decides who gets in and what they get.
+    pub site_rules: Option<ShownRules>,
     pub notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShownRules {
+    pub allow_ips: Vec<String>,
+    pub block_ips: Vec<String>,
+    pub headers: BTreeMap<String, String>,
+    /// How many bytes each page has. The page itself is among the hidden values.
+    pub pages: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShownJob {
+    pub name: String,
+    pub schedule: String,
+    pub time_zone: String,
+    pub command: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -67,7 +94,7 @@ pub enum State {
 /// Without `cx` it only acts it out: it writes bare rows, so that every check sees what came before
 /// it. The caller takes them back. Both ways must give the same items.
 pub async fn all(run: &RunImport, tx: &WriteTx, cx: Option<&Cx>) -> Result<Made> {
-    let mut walk = Walk { run, tx, cx, made: Made::default() };
+    let mut walk = Walk { run, tx, cx, made: Made::default(), renamed: Renamed::default() };
     for project in &run.found.projects {
         walk.project(project).await?;
     }
@@ -96,6 +123,8 @@ struct Walk<'a> {
     tx: &'a WriteTx,
     cx: Option<&'a Cx>,
     made: Made,
+    /// Only filled for [`Found::from_podnest`](super::Found).
+    renamed: Renamed,
 }
 
 /// A service in another environment of the same project, which cannot be reached here.
@@ -110,14 +139,14 @@ impl Walk<'_> {
         let name = tidy(&found.name);
         let id = self.make_project(&name).await?;
         self.made.project_ids.push(id.clone());
-        let mut item = Item {
+        let item = Item {
             kind: "project".to_owned(),
             name: name.clone(),
             project: name.clone(),
             notes: found.notes.clone(),
             ..Default::default()
         };
-        self.vars(ScopeType::Project, &id, &found.env, &mut item).await?;
+        let number = self.made.items.len();
         self.made.items.push(item);
 
         let all = &found.environments;
@@ -146,7 +175,29 @@ impl Walk<'_> {
             let place = Place { id: environment_id, name: own_name, project: name.clone() };
             self.environment(&place, environment, &others).await?;
         }
+        self.vars_of_place(ScopeType::Project, &id, &found.env, number).await
+    }
+
+    /// The env vars of a project or an environment, after its services have their new addresses.
+    async fn vars_of_place(
+        &mut self,
+        scope_type: ScopeType,
+        id: &str,
+        vars: &[FoundVar],
+        number: usize,
+    ) -> Result<()> {
+        let mut item = std::mem::take(&mut self.made.items[number]);
+        self.vars(scope_type, id, &self.with_new_addresses(vars), &mut item).await?;
+        self.made.items[number] = item;
         Ok(())
+    }
+
+    fn with_new_addresses(&self, vars: &[FoundVar]) -> Vec<FoundVar> {
+        let new = |var: &FoundVar| {
+            let value = self.renamed.apply(&var.name, var.value.expose()).into();
+            FoundVar { value, ..var.clone() }
+        };
+        vars.iter().map(new).collect()
     }
 
     async fn environment(
@@ -155,9 +206,8 @@ impl Walk<'_> {
         found: &FoundEnvironment,
         elsewhere: &[&Elsewhere<'_>],
     ) -> Result<()> {
-        let mut item =
-            Item { notes: found.notes.clone(), ..place.item("environment", &place.name) };
-        self.vars(ScopeType::Environment, &place.id, &found.env, &mut item).await?;
+        let item = Item { notes: found.notes.clone(), ..place.item("environment", &place.name) };
+        let number = self.made.items.len();
         self.made.items.push(item);
 
         let mut made = Vec::new();
@@ -171,8 +221,16 @@ impl Walk<'_> {
                 Some((found.old_address.clone()?, item.address.clone()?))
             })
             .collect();
+        if self.run.found.from_podnest {
+            for (old, new) in &addresses {
+                self.renamed.add(old, new);
+            }
+        }
         for (found, (id, mut item)) in made {
-            if let Some(id) = id {
+            if let (Some(id), true) = (&id, self.run.found.from_podnest) {
+                let vars = self.with_new_addresses(&found.env);
+                self.vars(ScopeType::Service, id, &vars, &mut item).await?;
+            } else if let Some(id) = id {
                 let vars: Vec<_> = found
                     .env
                     .iter()
@@ -188,7 +246,7 @@ impl Walk<'_> {
             }
             self.made.items.push(item);
         }
-        Ok(())
+        self.vars_of_place(ScopeType::Environment, &place.id, &found.env, number).await
     }
 
     /// Gives no ID if Podnest refuses it. The item then says why.
@@ -259,6 +317,8 @@ impl Walk<'_> {
                             .to_owned(),
                     );
                 }
+                self.rules(&id, &found.rules, &mut item).await?;
+                self.crons(&id, &found.crons, &mut item).await?;
                 Ok((Some(id), item))
             }
             Err(reason) => {
@@ -407,6 +467,67 @@ impl Walk<'_> {
             }
             item.env_vars.push(var.name.clone());
         }
+        Ok(())
+    }
+
+    async fn crons(&self, service_id: &str, crons: &[CronSpec], item: &mut Item) -> Result<()> {
+        for cron in crons {
+            let spec = CronSpec { enabled: false, ..cron.clone() };
+            let shown = ShownJob {
+                name: spec.name.clone(),
+                schedule: spec.schedule.clone(),
+                time_zone: spec.time_zone.clone(),
+                command: spec.command.clone(),
+            };
+            let create = CreateCron::new(service_id, spec);
+            if let Err(error) = create.preview(self.tx).await {
+                let name: String = shown.name.chars().take(LONGEST_NAME).collect();
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its scheduled job {name} is left out. {reason}"));
+                continue;
+            }
+            if let Some(cx) = self.cx {
+                create.apply(cx, self.tx).await?;
+            }
+            item.scheduled_jobs.push(shown);
+        }
+        if !item.scheduled_jobs.is_empty() {
+            item.notes.push("Its scheduled jobs are switched off here.".to_owned());
+        }
+        Ok(())
+    }
+
+    async fn rules(&self, service_id: &str, rules: &FoundRules, item: &mut Item) -> Result<()> {
+        if *rules == FoundRules::default() {
+            return Ok(());
+        }
+        let FoundRules { pages, allow_ips, block_ips, headers } = rules.clone();
+        let shown = ShownRules {
+            allow_ips: allow_ips.clone(),
+            block_ips: block_ips.clone(),
+            headers: headers.clone(),
+            pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
+        };
+        let change = ChangeSiteRules {
+            pages: Some(pages),
+            allow_ips: Some(allow_ips),
+            block_ips: Some(block_ips),
+            headers: Some(headers),
+            ..ChangeSiteRules::new(service_id)
+        };
+        if let Err(error) = change.preview(self.tx).await {
+            gate::save(self.tx, service_id, true).await?;
+            item.notes.push(format!(
+                "Its rules for visitors are left out. {} So its login gate is on: only people of \
+                 this team can open it.",
+                refusal(error)?
+            ));
+            return Ok(());
+        }
+        if let Some(cx) = self.cx {
+            change.apply(cx, self.tx).await?;
+        }
+        item.site_rules = Some(shown);
         Ok(())
     }
 

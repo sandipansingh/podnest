@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, Navigate, useNavigate, useParams } from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { pages } from '..'
 import { useCan } from '../../api/access'
@@ -10,7 +10,7 @@ import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
 
 export default function AppPage() {
-  const { projectId = '', serviceId = '' } = useParams({ strict: false })
+  const { projectId = '', serviceId = '', tab } = useParams({ strict: false })
   const app = api.useQuery(
     'get',
     '/services/{id}',
@@ -23,7 +23,10 @@ export default function AppPage() {
       {(inside) => (
         <Load query={app}>
           {(found) =>
-            found.kind === 'app' && found.project_id === inside.id ? (
+            // Lists of deploys and domains lead here for every kind.
+            found.kind === 'compose' ? (
+              <Navigate to={`/compose/${found.id}${tab ? `/${tab}` : ''}`} replace />
+            ) : found.kind === 'app' && found.project_id === inside.id ? (
               <Page app={found} project={inside} />
             ) : (
               <Empty>This app is not in {inside.name}.</Empty>

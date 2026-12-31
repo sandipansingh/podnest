@@ -1,6 +1,7 @@
 //! Backups: where they are kept, when they are made, restoring and checking them.
 
 mod plans;
+mod recovery;
 mod stores;
 mod verify;
 
@@ -41,7 +42,7 @@ pub fn routes() -> Routes {
         .change::<CreateBackup>(routes!(create))
         .change::<RestoreData>(routes!(restore))
         .change::<DeleteBackup>(routes!(delete));
-    verify::add(plans::add(stores::add(routes)))
+    recovery::add(verify::add(plans::add(stores::add(routes))))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -49,8 +50,12 @@ pub struct Backup {
     pub id: String,
     /// When it was started. It holds the data of this moment
     pub created_at: i64,
-    /// Empty means that the service was removed for good
+    /// Empty for Podnest's own data, or if the service was removed for good
     pub service_id: Option<String>,
+    /// Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`
+    // Always sent. Optional in the description, so that older programs still fit.
+    #[schema(required = false)]
+    pub of_podnest: bool,
     /// The address of the service it was made from, also after that is gone. Empty until the
     /// backup starts
     pub made_from: Option<String>,
@@ -91,6 +96,7 @@ impl From<backups::Model> for Backup {
         let folder = |name: &String| name.split_once('/').map(|(folder, _)| folder.to_owned());
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
+            of_podnest: area::is_own(&row),
             made_from: row.location.as_ref().and_then(folder),
             id: row.id,
             service_id: row.service_id,
@@ -114,10 +120,13 @@ async fn add_jobs(db: &impl ConnectionTrait, backups: &mut [Backup]) -> Result<(
     // The part after the prefix sorts by time, and a job is never older than its backup.
     let oldest = backups.iter().filter_map(|backup| backup.id.split_once('_')).map(|id| id.1);
     let Some(oldest) = oldest.min().map(|time| format!("job_{time}")) else { return Ok(()) };
-    let services: Vec<_> = backups.iter().filter_map(|backup| backup.service_id.clone()).collect();
+    let services = backups.iter().filter_map(|backup| backup.service_id.as_deref());
+    let mut groups: Vec<_> =
+        services.flat_map(|id| [id.to_owned(), area::verify_group(id)]).collect();
+    groups.push(area::PODNEST.to_owned());
     let jobs = jobs::Entity::find()
         .filter(jobs::Column::Kind.is_in([JobKind::Backup, JobKind::Verify, JobKind::Restore]))
-        .filter(jobs::Column::GroupKey.is_in(services))
+        .filter(jobs::Column::GroupKey.is_in(groups))
         .filter(jobs::Column::Id.gt(oldest))
         .order_by_asc(jobs::Column::Id)
         .all(db)
@@ -214,6 +223,7 @@ async fn read(
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewBackup {
+    /// `podnest` for Podnest's own data
     pub service_id: String,
     pub store_id: String,
 }

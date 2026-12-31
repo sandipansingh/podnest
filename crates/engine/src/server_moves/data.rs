@@ -1,4 +1,5 @@
-//! Moves a service that keeps data: a database, a Compose project or a one-click service.
+//! Moves a service that keeps data: a database, a Compose project, a one-click service, or an app
+//! with volumes.
 //!
 //! Its data can only be in one place at a time, so it stops, all of it is copied and compared, and
 //! then it starts on the new server. The volumes on the old server are only read. If anything goes
@@ -7,18 +8,20 @@
 //! What a crash leaves on the new server is saved as [`Left`] before it is made, so `end_old`
 //! removes it.
 
-use std::time::Duration;
+use std::{sync::PoisonError, time::Duration};
 
 use podnest_actions::areas::{
+    deploys::{RUNNING, is_stopped},
     moves::{Left, left, save_left},
     services::Found,
 };
 use podnest_core::{ContainerSpec, Error, Extras, Mount, Result};
 use podnest_db::{
-    entities::volumes,
+    entities::{deploys, services, volumes},
     kinds::{ServiceKind, VolumeKind},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
 use tokio::{io::AsyncReadExt, sync::OwnedMutexGuard, time::timeout};
@@ -30,10 +33,12 @@ use crate::{
     deploy::SERVICE,
     host::{HELPER_IMAGE, Host},
     network,
+    repair::repair_server,
 };
 
 /// The other moves wait for this one.
 const TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
+const STOP: Duration = Duration::from_secs(10);
 const FOLDER: &str = "/data";
 const GB: u64 = 1024 * 1024 * 1024;
 /// What must stay free on the new server.
@@ -56,13 +61,36 @@ struct Move<'a> {
     found: Found,
     to: &'a str,
     volumes: Vec<String>,
+    /// The number of the last deploy when this began.
+    number: i64,
+    _taken: Option<Taken<'a>>,
 }
 
-/// Held for the whole move, so that nobody else starts or changes it.
-async fn hold(found: &Found) -> OwnedMutexGuard<()> {
+/// While this is there, no version of the app can start on the old server.
+struct Taken<'a>(&'a Engine);
+
+impl<'a> Taken<'a> {
+    fn new(engine: &'a Engine, service: &services::Model) -> Self {
+        let mut taken = engine.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        *taken = Some((service.id.clone(), service.server_id.clone()));
+        Self(engine)
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// Held for the whole move, so that nobody else starts or changes it. For an app, it is [`Taken`].
+async fn hold(found: &Found) -> Option<OwnedMutexGuard<()>> {
     match found.service.kind {
-        ServiceKind::Database => databases::hold(&found.service.id).await,
-        _ => compose::lock(&found.service.id).await,
+        ServiceKind::App => None,
+        ServiceKind::Database => Some(databases::hold(&found.service.id).await),
+        ServiceKind::Compose | ServiceKind::Template => {
+            Some(compose::lock(&found.service.id).await)
+        }
     }
 }
 
@@ -79,7 +107,8 @@ pub(super) async fn run(
     if from == to {
         return Ok(());
     }
-    let mut this = Move { engine, found, to, volumes: Vec::new() };
+    let number = last_number(engine.cx.db.read(), &found).await?;
+    let mut this = Move { engine, found, to, volumes: Vec::new(), number, _taken: None };
     let slow = |_| Error::conflict("Moving it took more than 12 hours.");
     // It still runs, so nothing is lost if this fails.
     let prepare = async { timeout(TIMEOUT, this.prepare()).await.map_err(slow)? };
@@ -89,9 +118,13 @@ pub(super) async fn run(
         return Err(explain(error, "It stays where it was, and kept running."));
     }
     let moved = async {
+        if this.is_app() {
+            this._taken = Some(Taken::new(engine, &this.found.service));
+        }
         let moved = async {
             this.take_down().await?;
             this.copy_all().await?;
+            this.check_nothing_started().await?;
             this.start().await
         };
         timeout(TIMEOUT, moved).await.map_err(slow)?
@@ -102,6 +135,7 @@ pub(super) async fn run(
     };
     if let Err(error) = moved {
         this.clean_up().await;
+        this._taken = None;
         this.bring_back().await;
         return Err(explain(error, "It is on its old server again, with all its data."));
     }
@@ -121,6 +155,21 @@ fn explain(error: Error, end: &str) -> Error {
 impl Move<'_> {
     fn id(&self) -> &str {
         &self.found.service.id
+    }
+
+    fn is_app(&self) -> bool {
+        self.found.service.kind == ServiceKind::App
+    }
+
+    /// The live version, if it has to run.
+    async fn live(&self) -> Result<Option<deploys::Model>> {
+        let db = self.engine.cx.db.read();
+        match &self.found.service.live_deploy_id {
+            Some(live) if !is_stopped(db, self.id()).await? => {
+                Ok(Some(deploy::find(self.engine, live).await?))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn there(&self) -> Found {
@@ -172,7 +221,15 @@ impl Move<'_> {
             databases::on(engine, self.to).await?.download(self.id()).await?;
         } else if let Some(live) = &self.found.service.live_deploy_id {
             let version = deploy::find(engine, live).await?;
-            for image in compose::images(engine, &*here, &self.found, &version).await? {
+            let images = if self.is_app() {
+                let gone = || {
+                    Error::conflict("This version has no image any more. Deploy it again first.")
+                };
+                vec![version.image.clone().ok_or_else(gone)?]
+            } else {
+                compose::images(engine, &*here, &self.found, &version).await?
+            };
+            for image in images {
                 let room = there.disk().await?.free_bytes.saturating_sub(bytes);
                 let file = at_most(room, here.save_image(&image).await?);
                 there.load_image(file).await?;
@@ -196,9 +253,30 @@ impl Move<'_> {
         if self.found.service.kind == ServiceKind::Database {
             let server = &self.found.service.server_id;
             databases::on(self.engine, server).await?.take_down(self.id()).await
+        } else if self.is_app() {
+            let host = self.engine.host(&self.found.service.server_id).await?;
+            for state in host.list().await? {
+                if state.labels.get(SERVICE).is_some_and(|id| id == self.id()) {
+                    if state.running {
+                        host.stop(&state.id, STOP).await?;
+                    }
+                    host.remove(&state.id).await?;
+                }
+            }
+            Ok(())
         } else {
             compose::stop(self.engine, self.id()).await
         }
+    }
+
+    /// Something that started at the last moment could have written what is not in the copy.
+    async fn check_nothing_started(&self) -> Result<()> {
+        let host = self.engine.host(&self.found.service.server_id).await?;
+        let all = host.list().await?;
+        if all.iter().any(|state| state.labels.get(SERVICE).is_some_and(|id| id == self.id())) {
+            return Err(Error::conflict("It was started again meanwhile. Move it again."));
+        }
+        Ok(())
     }
 
     async fn copy_all(&self) -> Result<()> {
@@ -240,6 +318,10 @@ impl Move<'_> {
     async fn start(&self) -> Result<()> {
         if self.found.service.kind == ServiceKind::Database {
             databases::on(self.engine, self.to).await?.apply_held(self.id()).await
+        } else if self.is_app() {
+            let Some(live) = self.live().await? else { return Ok(()) };
+            deploy::start(self.engine, &self.there(), &live).await?;
+            deploy::check::check(&*self.engine.host(self.to).await?, &live).await
         } else {
             compose::start(self.engine, &self.there()).await
         }
@@ -251,6 +333,28 @@ impl Move<'_> {
         let service = Found::find_active(&*tx, self.id()).await?.service;
         if service.server_id != *from {
             return Err(Error::conflict("It moved to another server meanwhile."));
+        }
+        if self.is_app() {
+            let running = deploys::Entity::find()
+                .filter(deploys::Column::ServiceId.eq(self.id()))
+                .filter(deploys::Column::State.is_in(RUNNING));
+            if running.one(&*tx).await?.is_some()
+                || last_number(&*tx, &self.found).await? != self.number
+                || service.live_deploy_id != self.found.service.live_deploy_id
+            {
+                return Err(Error::conflict("It was deployed again meanwhile. Move it again."));
+            }
+            // Only the image of the live version came along.
+            let earlier = deploys::Entity::find()
+                .filter(deploys::Column::ServiceId.eq(self.id()))
+                .filter(deploys::Column::Image.is_not_null());
+            for row in earlier.all(&*tx).await? {
+                if service.live_deploy_id.as_ref() != Some(&row.id) {
+                    let mut row = row.into_active_model();
+                    row.image = Set(None);
+                    row.update(&*tx).await?;
+                }
+            }
         }
         let mut all = left(&*tx, self.id()).await?;
         all.retain(|left| left.server_id != self.to);
@@ -291,6 +395,11 @@ impl Move<'_> {
             if let Err(error) = back.await {
                 tracing::error!("{} does not run on its old server yet: {error}", self.id());
             }
+        } else if self.is_app() {
+            let server = &self.found.service.server_id;
+            if let Err(error) = repair_server(self.engine, server).await {
+                tracing::error!("{} does not run on its old server yet: {error}", self.id());
+            }
         } else {
             compose::bring_back(self.engine, self.id()).await;
         }
@@ -324,6 +433,15 @@ async fn read(host: &dyn Host, helper: &str, script: &str) -> Result<String> {
 
 fn broken(error: std::io::Error) -> Error {
     Error::conflict(format!("Its data could not be copied: {error}"))
+}
+
+async fn last_number(db: &impl ConnectionTrait, found: &Found) -> Result<i64> {
+    let last = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&found.service.id))
+        .order_by_desc(deploys::Column::Number)
+        .one(db)
+        .await?;
+    Ok(last.map_or(0, |row| row.number))
 }
 
 async fn volumes_of(engine: &Engine, service_id: &str) -> Result<Vec<String>> {

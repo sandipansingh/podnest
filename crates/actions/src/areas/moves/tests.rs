@@ -9,9 +9,11 @@ use super::*;
 use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
+        deploys::set_stopped,
         projects::CreateProject,
         servers::{DeleteServer, ONLINE},
         services::CreateService,
+        volumes::{CreateVolume, DeleteVolume},
     },
     run,
     testing::Team,
@@ -106,6 +108,21 @@ async fn it_only_asks_engine_to_move() {
         let mut long = shop.to("two");
         long.old_server_hours = 169;
         assert!(run(&shop.cx, &shop.team.owner, long).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopped_app_is_not_tried_first() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        for stopped in [false, true] {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            set_stopped(&tx, &shop.app, stopped).await.unwrap();
+            let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
+            assert_eq!(warnings.contains("It is stopped"), stopped, "{warnings}");
+        }
     })
     .await;
 }
@@ -211,6 +228,19 @@ async fn what_keeps_data_stops_and_leaves_a_copy() {
         for text in ["It stops while", "keeps a copy", "for 24 hours", "public port"] {
             assert!(warnings.contains(text), "{warnings}");
         }
+
+        // An app with a volume too, also if the volume is in the bin.
+        change(ServiceKind::App, json!({})).await;
+        let owner = &shop.team.owner;
+        let volume = CreateVolume::new(&shop.app, "Uploads", "/srv/uploads");
+        let id = done(run(&shop.cx, owner, volume).await).id;
+        let bin = DeleteVolume { service_id: shop.app.clone(), id };
+        run(&shop.cx, owner, bin).await.unwrap();
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
+        drop(tx);
+        assert!(warnings.contains("It stops while"), "{warnings}");
+        assert!(!warnings.contains("runs on both"), "{warnings}");
 
         change(ServiceKind::Compose, json!({ "server_folders": ["/mnt/films"] })).await;
         assert!(shop.refused("two").await.contains("folders of its server"));

@@ -1,23 +1,24 @@
-//! Moves an app to another server ([`data`] does it for what keeps data): copies its image there, starts it, checks that it answers, and
-//! only then sends visitors to it. Until that moment nothing changes for them.
+//! Moves an app to another server: copies its image there, starts it, checks that it answers, and
+//! only then sends visitors to it. Until that moment nothing changes for them. What keeps data has
+//! to stop for it, see [`data`].
 //!
 //! The old server goes on serving the app for a while, because an address needs time to lead
 //! somewhere else. That version stays as it is, also when the app is deployed again.
 
 mod data;
 
-use std::{io, time::Duration};
+use std::{io, sync::PoisonError, time::Duration};
 
 use futures_util::StreamExt;
 use podnest_actions::areas::{
-    deploys::{RUNNING, open_env},
+    deploys::{RUNNING, is_stopped, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
     servers::OFFLINE,
     services::Found,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{deploys, servers, service_servers, services},
+    entities::{deploys, servers, service_servers, services, volumes},
     kinds::{DeployState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
@@ -33,6 +34,7 @@ use tokio_util::{
 use crate::{
     Engine, deploy,
     host::{BoxRead, ContainerState, Host},
+    repair::repair_server,
     work::{Every, Handler},
 };
 
@@ -63,7 +65,10 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     if from == to {
         return apply_routes(engine, &[&to]).await;
     }
-    if found.service.kind != ServiceKind::App {
+    // Also those in the bin, because someone may want them back.
+    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service_id));
+    let has_data = volumes.one(engine.cx.db.read()).await?.is_some();
+    if found.service.kind != ServiceKind::App || has_data {
         return data::run(engine, &found, &to, stays_ms, stop).await;
     }
     let Some(live) = found.service.live_deploy_id.clone() else {
@@ -123,6 +128,10 @@ async fn copy(
         let slow = |_| Error::conflict("Copying the image took more than an hour.");
         timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
     }
+    if is_stopped(engine.cx.db.read(), &found.service.id).await? {
+        log.say("The app is stopped, so it is not tried there").await;
+        return Ok(());
+    }
     // After a move back, it may still run there and have visitors.
     if !there.state(&row.id).await?.is_some_and(|state| state.running) {
         log.say("Starting it there").await;
@@ -132,6 +141,17 @@ async fn copy(
     }
     log.say("Waiting for its first answer").await;
     deploy::check::check(&*there, row).await
+}
+
+/// Fails while the data of this app is copied away from its server.
+pub(crate) fn check_not_taken(engine: &Engine, service: &services::Model) -> Result<()> {
+    let taken = engine.taken.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*taken {
+        Some((id, server)) if *id == service.id && *server == service.server_id => {
+            Err(Error::conflict("It is moving to another server. Try it again after that."))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Fails after so many bytes. The other server may belong to a team, and could send without an end.
@@ -173,6 +193,10 @@ async fn save(
         || service.server_id != from
     {
         return Err(Error::conflict("It was deployed again meanwhile. Move it again."));
+    }
+    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
+    if volumes.one(&*tx).await?.is_some() {
+        return Err(Error::conflict("It got a volume meanwhile. Move it again."));
     }
 
     let mut all = left(&*tx, &service.id).await?;
@@ -229,6 +253,23 @@ async fn clean_up(engine: &Engine, row: &deploys::Model, to: &str) -> Result<()>
 async fn remove(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     host.remove(&row.id).await?;
     host.remove_image(&deploy::image_name(row)).await
+}
+
+/// After an app stopped or started, its old servers do the same. What fails here is done by a later
+/// repair.
+pub(crate) async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
+    let db = engine.cx.db.read();
+    for left in left(db, service_id).await?.into_iter().filter(|left| !left.data) {
+        let server = servers::Entity::find_by_id(&left.server_id).one(db).await?;
+        // One that is gone would keep a person waiting.
+        if server.is_none_or(|server| server.status == OFFLINE) {
+            continue;
+        }
+        if let Err(error) = repair_server(engine, &left.server_id).await {
+            tracing::warn!("{service_id} did not follow on {} yet: {error}", left.server_id);
+        }
+    }
+    Ok(())
 }
 
 /// Removes the apps from the servers that they left a while ago.
@@ -352,9 +393,10 @@ pub(crate) async fn remove_lost(
         return Ok(false);
     }
     // It may have moved after the list of the live ones was made.
-    let in_bin = Found::find_active(db, &row.service_id).await.is_err();
+    let off = Found::find_active(db, &row.service_id).await.is_err()
+        || is_stopped(db, &row.service_id).await?;
     let stays = still_on(engine, server_id).await?;
-    if !in_bin && stays.iter().any(|(_, deploy_id)| *deploy_id == row.id) {
+    if !off && stays.iter().any(|(_, deploy_id)| *deploy_id == row.id) {
         return Ok(false);
     }
     host.remove(&state.id).await?;

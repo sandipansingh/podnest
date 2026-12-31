@@ -6,11 +6,15 @@ mod world;
 use std::time::Duration;
 
 use machine::{Machine, there};
-use podnest_actions::areas::{
-    gate::SetLoginGate,
-    notifications::CreateNotificationTarget,
-    servers::{AddServer, CheckServer},
-    settings::ChangeSettings,
+use podnest_actions::{
+    Action,
+    areas::{
+        gate::SetLoginGate,
+        notifications::CreateNotificationTarget,
+        servers::{AddServer, CheckServer},
+        settings::ChangeSettings,
+        site_rules::ChangeSiteRules,
+    },
 };
 use podnest_db::{
     entities::usage_samples,
@@ -88,15 +92,27 @@ CMD ["sh", "-c", "while :; do printf \"HTTP/1.1 $(cat /status)\\r\\nContent-Leng
 
 #[test]
 fn a_broken_app_behind_the_login_gate_is_noticed() {
+    broken_behind(|service_id| SetLoginGate { service_id, on: true });
+}
+
+#[test]
+fn a_broken_app_that_only_some_addresses_may_visit_is_noticed() {
+    broken_behind(|service_id| ChangeSiteRules {
+        allow_ips: Some(vec!["10.1.2.3".into()]),
+        ..ChangeSiteRules::new(service_id)
+    });
+}
+
+fn broken_behind<A: Action>(close: impl FnOnce(String) -> A + Send + 'static) {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push(&[("Dockerfile", BREAKABLE)]);
         let live = app.deploy().await;
         assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
-        world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
+        world.act(close(app.id.clone())).await;
         let webhook = webhook(&world).await;
-        // Stands in for the gate, which sends everybody to the sign-in.
+        // Stands in for Caddy, which does not let the check in.
         let gate = MockServer::builder().start().await;
         Mock::given(any()).respond_with(ResponseTemplate::new(302)).mount(&gate).await;
         app.domain(&gate.address().to_string()).await;

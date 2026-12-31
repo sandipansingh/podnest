@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import { ApiError } from '../api/client'
 
-const box = 'rounded-sm border border-line-strong bg-panel px-3 py-1.5 disabled:opacity-60'
+const box = 'rounded-sm border border-line-strong bg-page px-3 py-1.5 disabled:opacity-60'
 
 /** `ref={focus}` for the first field of a form that a click has opened. */
 export const focus = (element: HTMLElement | null) => element?.focus()
@@ -35,7 +35,7 @@ function Around(props: Shared & { name?: string; children: (common: object) => R
 export function Select({ label, hint, error, name, ...props }: ComponentProps<'select'> & Shared) {
   return (
     <Around label={label} hint={hint} error={error} name={name}>
-      {(common) => <select className={box} {...common} {...props} />}
+      {(common) => <select className={`h-9 ${box}`} {...common} {...props} />}
     </Around>
   )
 }

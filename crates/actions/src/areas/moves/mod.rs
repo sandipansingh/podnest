@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        deploys::{RUNNING, switch_group},
+        deploys::{RUNNING, is_stopped, switch_group},
         servers::{OFFLINE, WAITING},
         services::Found,
     },
@@ -143,10 +143,9 @@ impl Action for MoveService {
                 "This project uses folders of its server, which cannot move with it.",
             ));
         }
-        let has_data = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
-        if is_app && has_data.one(&**tx).await?.is_some() {
-            return Err(Error::conflict("This app keeps data in a volume, so it cannot move yet."));
-        }
+        // Also those in the bin, because someone may want them back.
+        let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
+        let has_data = !is_app || volumes.one(&**tx).await?.is_some();
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         let to = to
             .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
@@ -190,15 +189,15 @@ impl Action for MoveService {
             to.host.as_ref().map(|host| format!(" ({host})")).unwrap_or_default(),
         )];
         let hours = self.old_server_hours;
-        warnings.extend(match (is_app, hours) {
-            (true, 0) => vec![format!("Visitors who still come to {} find nothing.", from.name)],
-            (true, _) => vec![format!(
+        warnings.extend(match (has_data, hours) {
+            (false, 0) => vec![format!("Visitors who still come to {} find nothing.", from.name)],
+            (false, _) => vec![format!(
                 "For {hours} more hours it runs on both servers, because some visitors still come \
                  to {}. There it keeps today's version. If it also does work in the background, \
                  both do it.",
                 from.name
             )],
-            (false, _) => vec![
+            (true, _) => vec![
                 "It stops while its data is copied and compared. With a lot of data, that can take \
                  hours."
                     .into(),
@@ -216,6 +215,13 @@ impl Action for MoveService {
         } else {
             "Earlier versions that were built here must be deployed again after the move.".into()
         });
+        if is_stopped(&**tx, &service.id).await? {
+            warnings.push(format!(
+                "It is stopped, so Podnest cannot try whether it works on {}. You see that once \
+                 someone starts it.",
+                to.name
+            ));
+        }
         let neighbors: Vec<String> = services::Entity::find()
             .filter(services::Column::EnvironmentId.eq(&service.environment_id))
             .filter(services::Column::DeletedAt.is_null())

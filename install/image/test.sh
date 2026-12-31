@@ -40,6 +40,8 @@ version() { call GET /system/version | field version; }
 projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
 new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
 
+wait_for_request() { for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done; }
+
 first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
 second=${first%.*}.$((${first##*.} + 1))
 broken=${first%.*}.$((${first##*.} + 2))
@@ -82,9 +84,12 @@ scenario() {
   check "a project is saved" is "$(projects)" '"name":"one" '
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
+  check "the one-click services are in the image" is "$(call GET /templates | grep -c '"slug"')" 1
+  check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine sh -c 'getent hosts podnest-web.podnest-system_database'
+
   newest "$second"
   check "the dashboard asks for an update" is "$(code POST /system/update)" 200
-  for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done
+  wait_for_request
   check "engine passes it to the server" is "$(cat "$asked")" latest
   # systemd does this by itself where there is one. Then there is nothing left to do here.
   check "updates" admin requested-update
@@ -99,7 +104,10 @@ scenario() {
   check "the new one does" is "$(sign_in "$password again")" 200
 
   newest "$broken"
-  check "a broken version is refused" no admin update
+  check "the dashboard asks for a broken version" is "$(code POST /system/update)" 200
+  wait_for_request
+  check "it is refused" no admin requested-update
+  check "the dashboard hears why" grep -q "\"state\":\"failed\".*\"tried\":\"$broken\"" <(call GET /system/version)
   check "and Podnest is back with its data" is "$(version) $(projects)" "$second \"name\":\"one\" \"name\":\"two\" "
 
   check "goes back" admin back --yes

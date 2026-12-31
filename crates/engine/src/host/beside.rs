@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use bollard::{
     Docker,
     container::LogOutput,
@@ -20,6 +20,8 @@ use super::ExecOutput;
 
 pub const IMAGE: &str = "busybox:1.37";
 const MB: i64 = 1024 * 1024;
+/// All output is kept in memory.
+const MOST_OUTPUT: usize = 64 * 1024 * 1024;
 
 /// Needs `IMAGE`. `name` is the name of the app's container.
 pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
@@ -31,14 +33,6 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
         remove(docker, old.id.as_deref().unwrap_or_default()).await;
     }
     // A new name each time, because the last one may only be removed in a moment.
-    let beside = Beside { docker: docker.clone(), name: new_id(&start) };
-    let result = ask(docker, id, &beside.name, command).await;
-    // Not left to `drop`: on another server, the connection may end before that is done.
-    remove(docker, &beside.name).await;
-    result
-}
-
-async fn ask(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
     let body = ContainerCreateBody {
         image: Some(IMAGE.into()),
         cmd: Some(command.to_vec()),
@@ -56,38 +50,60 @@ async fn ask(docker: &Docker, id: &str, name: &str, command: &[String]) -> Resul
         }),
         ..Default::default()
     };
-    let options = CreateContainerOptionsBuilder::default().name(name).build();
+    let helper = Helper { docker: docker.clone(), name: new_id(&start) };
+    let result = run_to_end(&helper, body).await;
+    // Not left to `drop`: on another server, the connection may end before that is done.
+    helper.end().await;
+    result
+}
+
+/// Starts a container and waits until it ends.
+pub async fn run_to_end(helper: &Helper, body: ContainerCreateBody) -> Result<ExecOutput> {
+    let docker = &helper.docker;
+    let options = CreateContainerOptionsBuilder::default().name(&helper.name).build();
     docker.create_container(Some(options), body).await.internal()?;
-    docker.start_container(name, None).await.internal()?;
+    docker.start_container(&helper.name, None).await.internal()?;
 
     let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
-    let mut output = docker.logs(name, Some(options));
+    let mut output = docker.logs(&helper.name, Some(options));
     let mut result = ExecOutput::default();
     while let Some(part) = output.try_next().await.internal()? {
         match part {
             LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
             part => result.out.extend_from_slice(&part.into_bytes()),
         }
+        if result.out.len() + result.err.len() > MOST_OUTPUT {
+            return Err(anyhow!("{} wrote more than Podnest can keep", helper.name).into());
+        }
     }
-    let ended = docker.inspect_container(name, None).await.internal()?.state;
+    let ended = docker.inspect_container(&helper.name, None).await.internal()?.state;
     result.exit_code = ended.and_then(|state| state.exit_code).context("it was cut off")?;
     Ok(result)
 }
 
 /// Removes the container, also when nobody waits for it any more.
-struct Beside {
-    docker: Docker,
-    name: String,
+pub struct Helper {
+    pub docker: Docker,
+    pub name: String,
 }
 
-impl Drop for Beside {
-    fn drop(&mut self) {
-        let (docker, name) = (self.docker.clone(), std::mem::take(&mut self.name));
-        tokio::spawn(async move { remove(&docker, &name).await });
+impl Helper {
+    /// Removes it now, for those who need what it used.
+    pub async fn end(mut self) {
+        remove(&self.docker, &std::mem::take(&mut self.name)).await;
     }
 }
 
-async fn remove(docker: &Docker, name: &str) {
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let (docker, name) = (self.docker.clone(), std::mem::take(&mut self.name));
+        if !name.is_empty() {
+            tokio::spawn(async move { remove(&docker, &name).await });
+        }
+    }
+}
+
+pub async fn remove(docker: &Docker, name: &str) {
     let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
     // Mostly it is not there, and if it stays, it does nothing.
     docker.remove_container(name, Some(options)).await.ok();

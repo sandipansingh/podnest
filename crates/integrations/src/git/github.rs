@@ -5,6 +5,8 @@
 //! The app signs in with its private key and gets tokens that last an hour. Each one is only for
 //! what it is needed for, such as reading one repository.
 
+mod jobs;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -24,8 +26,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
-    moment,
+    Branch, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push, PushTarget,
+    Repo, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -504,6 +506,10 @@ impl GitHost for GitHub {
         let path = ["repos", owner, name, "statuses", &status.commit];
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
+
+    fn jobs(&self) -> Option<&dyn JobHost> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
@@ -519,7 +525,7 @@ mod tests {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::*};
 
     use super::*;
-    use crate::{open, signature::sign};
+    use crate::{git::Runner, open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
     const NEXT: &str = "d049f6c27a2244e12041955e262a404c7faba355";
@@ -852,6 +858,108 @@ mod tests {
         let empty = sign(&Secret::from(""), body.as_bytes());
         headers.insert("x-hub-signature-256", empty.parse().unwrap());
         assert!(git.read_hook(&headers, body.as_bytes()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_waiting_jobs_of_the_repository_itself_are_listed() {
+        let wanted = json!({
+            "repositories": ["shop"],
+            "permissions": { "actions": "read", "administration": "write" },
+        });
+        let server = stand_in(wanted).await;
+        let run = |id: u32, from: serde_json::Value| json!({ "id": id, "head_repository": from });
+        let own = json!({ "full_name": "Acme/shop" });
+        let job = |id: u32, status: &str| json!({ "id": id, "status": status, "labels": ["x"] });
+        // More strangers than are looked at, and all of them have waited longer.
+        let strangers = (100..150).map(|id| run(id, json!({ "full_name": "evil/shop" })));
+        let mut queued = vec![run(1, own.clone()), run(3, json!(null))];
+        queued.extend(strangers);
+        for (state, runs) in
+            [("queued", json!(queued)), ("in_progress", json!([run(4, own.clone()), run(1, own)]))]
+        {
+            Mock::given(method("GET"))
+                .and(path("/api/v3/repos/acme/shop/actions/runs"))
+                .and(query_param("status", state))
+                .and(header("authorization", "Bearer ghs_x.y"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({ "workflow_runs": runs })),
+                )
+                .mount(&server)
+                .await;
+        }
+        for (run, jobs) in [
+            (1, json!([job(11, "queued"), job(12, "queued")])),
+            (4, json!([job(41, "completed"), job(42, "in_progress"), job(43, "queued")])),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v3/repos/acme/shop/actions/runs/{run}/jobs")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jobs": jobs })))
+                .mount(&server)
+                .await;
+        }
+        let host = github(Some(&server.uri()));
+        let waiting = host.jobs().unwrap().waiting("acme/shop").await.unwrap();
+        let waiting: Vec<_> = waiting.iter().map(|job| job.id).collect();
+        assert_eq!(waiting, [11, 12, 43]);
+    }
+
+    #[tokio::test]
+    async fn a_runner_is_added_and_removed() {
+        let wanted = json!({
+            "repositories": ["shop"],
+            "permissions": { "actions": "read", "administration": "write" },
+        });
+        let server = stand_in(wanted).await;
+        let runners = "/api/v3/repos/acme/shop/actions/runners";
+        Mock::given(method("POST"))
+            .and(path(format!("{runners}/generate-jitconfig")))
+            .and(body_json(json!({ "name": "ci-1", "runner_group_id": 1, "labels": ["podnest"] })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(
+                json!({ "runner": { "id": 23, "name": "ci-1" }, "encoded_jit_config": "c2VjcmV0" }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let there = json!({ "total_count": 1, "runners": [
+            { "id": 23, "name": "ci-1", "busy": true, "status": "online" },
+        ] });
+        pages(&server, runners, vec![there, json!({ "total_count": 1, "runners": [] })]).await;
+        for (id, status) in [(23, 204), (24, 404)] {
+            Mock::given(method("DELETE"))
+                .and(path(format!("{runners}/{id}")))
+                .respond_with(ResponseTemplate::new(status))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let host = github(Some(&server.uri()));
+        let jobs = host.jobs().unwrap();
+        let new = jobs.add_runner("acme/shop", "ci-1", &["podnest".into()]).await.unwrap();
+        assert_eq!((new.id, new.config.expose()), (23, "c2VjcmV0"));
+        assert!(!format!("{new:?}").contains("c2Vj"));
+        let runner = Runner { id: 23, name: "ci-1".into(), busy: true };
+        assert_eq!(jobs.runners("acme/shop").await.unwrap(), [runner]);
+        jobs.remove_runner("acme/shop", 23).await.unwrap();
+        // It ended by itself.
+        jobs.remove_runner("acme/shop", 24).await.unwrap();
+        assert!(jobs.waiting("no-owner").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_app_without_the_permission_says_what_to_do() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": 7 })))
+            .mount(&server)
+            .await;
+        let refusal = "The permissions requested are not granted to this installation.";
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "message": refusal })))
+            .mount(&server)
+            .await;
+        let error = github(Some(&server.uri())).jobs().unwrap().runners("acme/shop").await;
+        let message = error.unwrap_err().public_message();
+        assert!(message.contains("Administration"), "{message}");
     }
 
     #[tokio::test]

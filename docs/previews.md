@@ -1,7 +1,8 @@
 # Previews of pull requests
 
 Each pull request can get its own copy of an app, at `https://<app>-pr-<number>.<apps domain>`.
-Previews are off until you switch them on for an app.
+Previews are off until you switch them on for an app, on its **Previews** tab. The tab also shows the
+open previews, and is where a person approves one from a fork.
 
 - A push to the pull request updates its preview. Closing the pull request removes it.
 - A preview has the settings, the login gate and the env vars of the app. They are copied with each
