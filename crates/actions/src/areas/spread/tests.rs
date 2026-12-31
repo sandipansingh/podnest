@@ -1,0 +1,196 @@
+use podnest_db::{
+    entities::{environments, jobs},
+    testing::both,
+};
+
+use super::*;
+use crate::{
+    LOCAL_SERVER, Outcome,
+    areas::{
+        moves::MoveService,
+        projects::CreateProject,
+        servers::{OFFLINE, WAITING},
+        services::CreateService,
+    },
+    run,
+    testing::Team,
+    undo,
+};
+
+struct Shop {
+    cx: Cx,
+    team: Team,
+    environment: String,
+    app: String,
+}
+
+impl Shop {
+    async fn new(db: podnest_db::Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let project = CreateProject::new(&team.id, "Shop");
+        let project = done(run(&cx, &team.owner, project).await).id;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let new = CreateService::new(&environment, ServiceKind::App, "Web");
+        let app = done(run(&cx, &team.owner, new).await).id;
+        let shop = Self { cx, team, environment, app };
+        for (id, status) in [("srv_b", ONLINE), ("srv_c", ONLINE)] {
+            shop.server(id, None, status).await;
+        }
+        shop
+    }
+
+    async fn server(&self, id: &str, team_id: Option<&str>, status: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set(id.into()),
+            team_id: Set(team_id.map(str::to_owned)),
+            name: Set(format!("Server {id}")),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some(format!("{id}.example.com"))),
+            status: Set(status.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn set_status(&self, id: &str, status: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let change = servers::ActiveModel {
+            id: Set(id.into()),
+            status: Set(status.into()),
+            ..Default::default()
+        };
+        servers::Entity::update(change).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn to(&self, servers: &[&str]) -> Result<Outcome<Ref>> {
+        run(&self.cx, &self.team.owner, Spread::new(&self.app, servers.iter().copied())).await
+    }
+
+    async fn refused(&self, servers: &[&str]) -> String {
+        self.to(servers).await.map(|_| ()).expect_err("refused").public_message()
+    }
+
+    async fn copies(&self) -> Vec<String> {
+        copies_of(self.cx.db.read(), &self.app).await.unwrap()
+    }
+
+    async fn warnings(&self, servers: &[&str]) -> String {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let action = Spread::new(&self.app, servers.iter().copied());
+        action.preview(&tx).await.unwrap().warnings.join("\n")
+    }
+}
+
+fn done(result: Result<Outcome<Ref>>) -> Ref {
+    match result.unwrap() {
+        Outcome::Done { value, .. } => value,
+        _ => panic!("it waits for approval"),
+    }
+}
+
+#[tokio::test]
+async fn an_app_gets_copies_and_goes_back_to_one_server() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        done(shop.to(&["srv_b", "srv_c"]).await);
+        assert_eq!(shop.copies().await, ["srv_b", "srv_c"]);
+        let keys = keys(&shop.cx, shop.cx.db.read()).await.unwrap();
+        let (b, c) = (&keys["srv_b"], &keys["srv_c"]);
+        assert!(b.number != c.number && b.word.expose() != c.word.expose());
+        assert!(b.word.expose().len() == 64 && b.certificate != c.certificate);
+
+        done(shop.to(&["srv_c"]).await);
+        assert_eq!(shop.copies().await, ["srv_c"]);
+        let jobs = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let mine: Vec<_> =
+            jobs.iter().filter(|job| job.payload.0["handler"] == HANDLER).collect();
+        assert_eq!(mine.len(), 2);
+        assert!(mine.iter().any(|job| job.payload.0["left"] == json!(["srv_b"])));
+        assert!(mine.iter().all(|job| job.group_key == Some(switch_group(&shop.app))));
+        // The key of a server stays, so nothing has to agree on a new one.
+        let Outcome::Done { audit_event_id, .. } = shop.to(&["srv_b", "srv_c"]).await.unwrap()
+        else {
+            panic!("it waits for approval")
+        };
+        undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
+        assert_eq!(shop.copies().await, ["srv_c"]);
+        let again = super::keys(&shop.cx, shop.cx.db.read()).await.unwrap();
+        assert_eq!(again["srv_b"].word.expose(), b.word.expose());
+        done(shop.to(&[]).await);
+        assert!(shop.copies().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_is_refused_with_a_plain_reason() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        assert!(shop.refused(&[LOCAL_SERVER]).await.contains("own server"));
+        shop.server("srv_new", None, WAITING).await;
+        assert!(shop.refused(&["srv_new"]).await.contains("cannot reach"));
+        shop.server("srv_other", Some(&Team::add(&shop.cx, "Other").await.id), ONLINE).await;
+        assert!(shop.refused(&["srv_other"]).await.contains("server"));
+        assert!(shop.refused(&["srv_none"]).await.contains("server"));
+
+        // A server that is there already may be away, and the others can still change.
+        done(shop.to(&["srv_b"]).await);
+        shop.set_status("srv_b", OFFLINE).await;
+        done(shop.to(&["srv_b", "srv_c"]).await);
+        // An app cannot move while it has copies.
+        let away = MoveService::new(&shop.app, "srv_c");
+        let refused = run(&shop.cx, &shop.team.owner, away).await.map(|_| ()).unwrap_err();
+        assert!(refused.public_message().contains("several servers"), "{refused}");
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        volumes::Entity::insert(volumes::ActiveModel {
+            id: Set("vol_1".into()),
+            service_id: Set(shop.app.clone()),
+            name: Set("data".into()),
+            mount_path: Set("/data".into()),
+            kind: Set(podnest_db::kinds::VolumeKind::Volume),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.refused(&["srv_c"]).await.contains("keeps data in a volume"));
+        // The way back is always open.
+        done(shop.to(&[]).await);
+
+        let database = CreateService::new(&shop.environment, ServiceKind::Compose, "Stack");
+        if let Ok(stack) = run(&shop.cx, &shop.team.owner, database).await {
+            let spread = Spread::new(done(Ok(stack)).id, ["srv_c"]);
+            let refused = run(&shop.cx, &shop.team.owner, spread).await.map(|_| ());
+            assert!(refused.unwrap_err().public_message().contains("Only an app"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_learns_what_a_copy_cannot_do() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = CreateService::new(&shop.environment, ServiceKind::App, "Mail");
+        done(run(&shop.cx, &shop.team.owner, new).await);
+        let warnings = shop.warnings(&["srv_b"]).await;
+        for part in ["443 of Server srv_b (srv_b.example.com)", "sign-ins", "names: Mail"] {
+            assert!(warnings.contains(part), "{warnings}");
+        }
+        assert_eq!(shop.warnings(&[]).await, "");
+    })
+    .await;
+}

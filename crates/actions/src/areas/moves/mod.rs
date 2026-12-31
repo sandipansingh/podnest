@@ -20,6 +20,7 @@ use crate::{
         gate,
         servers::{OFFLINE, WAITING},
         services::Found,
+        spread,
     },
     register_action,
 };
@@ -141,6 +142,11 @@ impl Action for MoveService {
         let has_data = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
         if has_data.one(&**tx).await?.is_some() {
             return Err(Error::conflict("This app keeps data in a volume, so it cannot move yet."));
+        }
+        if !spread::copies_of(&**tx, &service.id).await?.is_empty() {
+            return Err(Error::conflict(
+                "This app runs on several servers. Take it back to one server first.",
+            ));
         }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         let to = to
