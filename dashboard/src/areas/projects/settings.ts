@@ -88,7 +88,8 @@ const linesOf = (text: string) =>
 export function buildOf(method: string, path: string): BuildMethod {
   if (method === 'dockerfile') return { method, path }
   if (method === 'static') return { method, dir: path }
-  return { method: method === 'railpack' ? method : 'auto' }
+  const plain = ['railpack', 'nixpacks', 'heroku', 'paketo'] as const
+  return { method: plain.find((name) => name === method) ?? 'auto' }
 }
 
 function sourceOf(saved: SourceSpec, form: Form): SourceSpec {

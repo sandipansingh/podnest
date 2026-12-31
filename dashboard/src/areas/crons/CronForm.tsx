@@ -4,24 +4,24 @@ import { Button, Field, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { Check, focus, TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
-import { changesOf, type Cron, readForm } from './cron'
+import { type At, changesOf, type Cron, isServer, readForm } from './cron'
 
 const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
 
-type Props = { serviceId: string; cron?: Cron; close: () => void }
+type Props = { at: At; cron?: Cron; close: () => void }
 
 /** Makes a scheduled job, or changes the given one. */
-export function CronForm({ serviceId, cron, close }: Props) {
+export function CronForm({ at, cron, close }: Props) {
   const refresh = useRefresh()
   // What the form began with. The list is read again while a person types.
   const [old] = useState(cron)
-  const create = api.useMutation('post', '/services/{id}/crons', {
+  const create = api.useMutation('post', at.crons, {
     onSuccess: async () => {
       await refresh()
       close()
     },
   })
-  const change = api.useMutation('patch', '/services/{id}/crons/{item}', {
+  const change = api.useMutation('patch', `${at.crons}/{item}`, {
     onSuccess: async (answer) => {
       offerUndo(`${old?.name} was changed.`, answer)
       await refresh()
@@ -32,10 +32,10 @@ export function CronForm({ serviceId, cron, close }: Props) {
 
   const send = (form: FormData) => {
     const filled = readForm(form)
-    if (!old) return create.mutate({ params: { path: { id: serviceId } }, body: filled })
+    if (!old) return create.mutate({ params: { path: { id: at.id } }, body: filled })
     const body = changesOf(old, filled)
     if (Object.keys(body).length === 0) return close()
-    change.mutate({ params: { path: { id: serviceId, item: old.id } }, body })
+    change.mutate({ params: { path: { id: at.id, item: old.id } }, body })
   }
 
   return (
@@ -52,7 +52,7 @@ export function CronForm({ serviceId, cron, close }: Props) {
         name="name"
         required
         defaultValue={old?.name}
-        placeholder="Send mails"
+        placeholder={isServer(at) ? 'Clean up' : 'Send mails'}
         error={error}
       />
       <TextArea
@@ -61,8 +61,12 @@ export function CronForm({ serviceId, cron, close }: Props) {
         required
         rows={2}
         defaultValue={old?.command}
-        placeholder="npm run mails"
-        hint="Runs in the app, in /bin/sh. Everyone who may see the app can read it, so use an env var for a secret."
+        placeholder={isServer(at) ? 'journalctl --vacuum-time=30d' : 'npm run mails'}
+        hint={
+          isServer(at)
+            ? 'Runs as root on the server itself, in /bin/sh. It can change or delete everything there, also Podnest. Do not write a secret here.'
+            : 'Runs in the app, in /bin/sh. Everyone who may see the app can read it, so use an env var for a secret.'
+        }
         error={error}
       />
       <Field

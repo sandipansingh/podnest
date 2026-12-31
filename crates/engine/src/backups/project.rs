@@ -1,0 +1,326 @@
+//! Backups of an app, a Compose project or a one-click service: the files of all its volumes.
+//!
+//! It stops while they are copied, because a file that changes halfway is worth nothing.
+//! That is also what makes the copy of a database in a project a good one.
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use podnest_actions::areas::{
+    backups::volumes_of,
+    compose::APPLY,
+    deploys::{self, POWER, switch_group},
+};
+use podnest_core::{ContainerSpec, Error, Extras, Mount, OrInternal, Result};
+use podnest_db::{
+    WriteTx,
+    entities::{services, volumes},
+    kinds::{JobKind, ServiceKind},
+    queue::{self, NewJob},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, copy, sink};
+
+use super::{Backups, BoxRead};
+use crate::{
+    compose::{self, COMPOSE},
+    deploy::{DEPLOY, SERVICE},
+    host::{HELPER_IMAGE, Host},
+};
+
+/// Where the helper sees the volumes, each in a folder with its ID.
+const PLACE: &str = "/volumes";
+/// Sockets are left out: they only mean something to the program that made them.
+const PACK: &str = r#"set -e
+cd /volumes
+find . -type s > /tmp/sockets
+tar c -X /tmp/sockets ."#;
+/// The arguments are the folders that the backup holds. Others stay as they are.
+const UNPACK: &str = r#"set -e
+cd /volumes
+for folder; do find "$folder" -mindepth 1 -delete; done
+tar x -p --numeric-owner"#;
+/// How long an app may take to end its work.
+const STOP: Duration = Duration::from_secs(10);
+/// More than the first line of any backup needs.
+const LONGEST_LINE: u64 = 1024 * 1024;
+
+pub(super) fn is_project(service: &services::Model) -> bool {
+    matches!(service.kind, ServiceKind::Compose | ServiceKind::Template)
+}
+
+/// Whether a backup of it holds the files of its volumes.
+pub(super) fn has_files(service: &services::Model) -> bool {
+    service.kind != ServiceKind::Database
+}
+
+pub(super) fn kind_name(service: &services::Model) -> &'static str {
+    match service.kind {
+        ServiceKind::Database => "database",
+        ServiceKind::App => "app",
+        ServiceKind::Compose | ServiceKind::Template => "project",
+    }
+}
+
+/// The first line of a backup. The rest is a tar archive with a folder for each of these.
+#[derive(Serialize, Deserialize)]
+struct Contents {
+    podnest_volumes: u32,
+    volumes: Vec<Volume>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Volume {
+    id: String,
+    name: String,
+}
+
+impl Contents {
+    async fn read(data: BoxRead) -> Result<(Self, BoxRead)> {
+        let wrong = || Error::conflict("This backup does not hold the files of volumes.");
+        let mut data = BufReader::new(data);
+        let mut line = Vec::new();
+        (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
+        let contents: Self = serde_json::from_slice(&line).map_err(|_| wrong())?;
+        if contents.podnest_volumes != 1 {
+            return Err(wrong());
+        }
+        Ok((contents, Box::pin(data)))
+    }
+
+    /// Which volume of today each one belongs to. A project that was made again from a copy has the
+    /// same names with other IDs.
+    fn places<'a>(&'a self, now: &'a [volumes::Model]) -> Result<BTreeMap<&'a str, &'a str>> {
+        let place = |volume: &'a Volume| {
+            let same = now.iter().find(|row| row.id == volume.id);
+            let same = same.or_else(|| now.iter().find(|row| row.name == volume.name));
+            let row = same.ok_or_else(|| {
+                Error::conflict(format!("The volume {} is not there any more.", volume.name))
+            })?;
+            Ok((&*volume.id, &*row.id))
+        };
+        self.volumes.iter().map(place).collect()
+    }
+}
+
+/// Only the archive, for a check. An error of the kind `Conflict` means that this is no backup of a
+/// project.
+pub(super) async fn files_in(data: BoxRead) -> Result<BoxRead> {
+    Ok(Contents::read(data).await?.1)
+}
+
+/// A small container that does nothing by itself.
+pub(super) fn helper(name: String, service: &services::Model) -> ContainerSpec {
+    ContainerSpec {
+        name,
+        image: HELPER_IMAGE.into(),
+        command: Some(["sleep", "infinity"].map(String::from).into()),
+        environment_id: service.environment_id.clone(),
+        offline: true,
+        memory_mb: 128,
+        extras: Extras { init: true, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// An app or project whose containers are stopped. The lock keeps repair and deploys away until this is
+/// dropped.
+struct Resting {
+    host: Arc<dyn Host>,
+    service: services::Model,
+    volumes: Vec<volumes::Model>,
+    _lock: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// A project that rests while its files are read.
+pub(super) struct Copying {
+    project: Resting,
+    helper: String,
+}
+
+impl Copying {
+    pub async fn end(self) -> Result<()> {
+        self.project.host.remove(&self.helper).await
+    }
+}
+
+impl Backups<'_> {
+    pub(super) async fn service(&self, id: &str) -> Result<services::Model> {
+        let service = services::Entity::find_by_id(id).one(self.engine.cx.db.read()).await?;
+        service.ok_or_else(|| Error::not_found("service"))
+    }
+
+    async fn rest(&self, service_id: &str) -> Result<Resting> {
+        let lock = compose::lock(service_id).await;
+        let service = self.service(service_id).await?;
+        let volumes = volumes_of(self.engine.cx.db.read(), service_id).await?;
+        if volumes.is_empty() {
+            return Err(Error::conflict("It has no volumes on the server."));
+        }
+        let host = self.engine.host(&service.server_id).await?;
+        // Everything that can fail comes before it stops.
+        host.pull_image(HELPER_IMAGE).await?;
+        if is_project(&service) {
+            compose::stop(self.engine, service_id).await?;
+        } else {
+            stop_app(&*host, service_id).await?;
+        }
+        Ok(Resting { host, service, volumes, _lock: lock })
+    }
+
+    /// Stops a project, and returns its files. It rests until `Copying::end`, which must be called
+    /// however the copy goes. After that, `wake` starts it again. If engine ends before that,
+    /// repair does.
+    pub(super) async fn copy_project(&self, service_id: &str) -> Result<(Copying, BoxRead)> {
+        let project = self.rest(service_id).await?;
+        let mounts = project.volumes.iter().map(|row| (&*row.id, &*row.id)).collect();
+        let helper = project.helper(&mounts, true).await?;
+        let volumes = project.volumes.iter();
+        let contents = Contents {
+            podnest_volumes: 1,
+            volumes: volumes
+                .map(|row| Volume { id: row.id.clone(), name: row.name.clone() })
+                .collect(),
+        };
+        let mut first = serde_json::to_vec(&contents).internal()?;
+        first.push(b'\n');
+        let command = ["sh", "-c", PACK].map(String::from);
+        let files = project.host.exec_stream(&helper, &command, None).await;
+        let copying = Copying { project, helper };
+        match files {
+            Ok(files) => Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files)))),
+            Err(error) => {
+                copying.end().await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Puts the files of a backup in place of those in the volumes. Call `wake` afterwards.
+    pub(super) async fn load_project(&self, service_id: &str, data: BoxRead) -> Result<()> {
+        let (contents, files) = Contents::read(data).await?;
+        // Looked at once before anything stops, and again when nobody can change them any more.
+        contents.places(&volumes_of(self.engine.cx.db.read(), service_id).await?)?;
+        let project = self.rest(service_id).await?;
+        let mounts = contents.places(&project.volumes)?;
+        let helper = project.helper(&mounts, false).await?;
+        let mut command = ["sh", "-c", UNPACK, "sh"].map(String::from).to_vec();
+        command.extend(mounts.keys().map(|&id| id.to_owned()));
+        let result = async {
+            let mut output = project.host.exec_stream(&helper, &command, Some(files)).await?;
+            let done = copy(&mut output, &mut sink()).await;
+            done.map(drop).map_err(|error| Error::conflict(error.to_string()))
+        };
+        let result = result.await;
+        project.host.remove(&helper).await?;
+        result
+    }
+
+    /// After a lost server: the files are back, so what `recover` had stopped may run.
+    pub(super) async fn let_run(&self, backup_id: &str) -> Result<()> {
+        let id = self.find(backup_id).await?.service_id.unwrap_or_default();
+        let service = self.service(&id).await?;
+        let tx = self.engine.cx.db.begin_write().await?;
+        set_stopped(service, false).update(&*tx).await?;
+        tx.commit().await
+    }
+
+    /// Keeps it stopped until a person starts it, because its files may not be complete.
+    pub(super) async fn stay_off(&self, service_id: &str) -> Result<()> {
+        let service = self.service(service_id).await?;
+        let tx = self.engine.cx.db.begin_write().await?;
+        self.switch_off(&tx, service).await?;
+        tx.commit().await
+    }
+
+    pub(super) async fn switch_off(&self, tx: &WriteTx, service: services::Model) -> Result<()> {
+        if is_project(&service) {
+            set_stopped(service.clone(), true).update(&**tx).await?;
+        } else {
+            deploys::set_stopped(tx, &service.id, true).await?;
+        }
+        // Visitors get the page that says so.
+        self.follow(tx, service).await
+    }
+
+    /// Lets a project run again, unless a person stopped it. Its live version starts in a job.
+    pub(super) async fn wake(&self, service_id: &str) -> Result<()> {
+        let service = self.service(service_id).await?;
+        if !is_project(&service) {
+            let host = self.engine.host(&service.server_id).await?;
+            // On a new server it is deployed again once all files are back.
+            match &service.live_deploy_id {
+                Some(live) if host.state(live).await?.is_some() => {}
+                _ => return Ok(()),
+            }
+        }
+        let tx = self.engine.cx.db.begin_write().await?;
+        self.follow(&tx, service).await?;
+        tx.commit().await
+    }
+
+    /// The job that starts or stops it, as its settings say.
+    async fn follow(&self, tx: &WriteTx, service: services::Model) -> Result<()> {
+        let handler = if is_project(&service) { APPLY } else { POWER };
+        let job = NewJob {
+            kind: JobKind::Switch,
+            payload: json!({ "handler": handler, "service_id": service.id }),
+            server_id: service.server_id,
+            group_key: Some(switch_group(&service.id)),
+            run_at_ms: self.engine.cx.clock.now_ms(),
+        };
+        queue::enqueue(tx, job).await?;
+        Ok(())
+    }
+}
+
+/// Stops every version of an app that runs. All of them use the same files.
+async fn stop_app(host: &dyn Host, service_id: &str) -> Result<()> {
+    for state in host.list().await? {
+        let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id)
+            && state.labels.contains_key(DEPLOY);
+        if own && (state.running || state.restarting) {
+            match host.stop(&state.name, STOP).await {
+                Err(Error::NotFound { .. }) => {}
+                result => result?,
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Resting {
+    /// Starts a small container that sees volumes, by the names of their folders.
+    async fn helper(&self, volumes: &BTreeMap<&str, &str>, read_only: bool) -> Result<String> {
+        let id = &self.service.id;
+        let spec = ContainerSpec {
+            mounts: volumes
+                .iter()
+                .map(|(folder, volume)| Mount {
+                    source: (*volume).to_owned(),
+                    target: format!("{PLACE}/{folder}"),
+                    read_only,
+                })
+                .collect(),
+            // With these, repair removes it if a crash leaves it behind.
+            labels: BTreeMap::from([
+                (SERVICE.to_owned(), id.clone()),
+                (COMPOSE.to_owned(), "backup".to_owned()),
+            ]),
+            ..helper(format!("backup-{id}"), &self.service)
+        };
+        self.host.remove(&spec.name).await?;
+        self.host.start(&spec).await
+    }
+}
+
+/// Only the setting. Repair does the rest.
+pub(super) fn set_stopped(service: services::Model, stopped: bool) -> services::ActiveModel {
+    let mut settings = service.settings.0.clone();
+    settings["stopped"] = json!(stopped);
+    let mut row = service.into_active_model();
+    row.settings = Set(Json(settings));
+    row
+}
