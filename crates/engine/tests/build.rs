@@ -23,6 +23,7 @@ use podnest_engine::{
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use podnest_integrations::network::{Reach, allow_this_machine};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -1356,6 +1357,24 @@ impl GitServer {
         git_in(&self.work, &["rev-parse", "HEAD"])
     }
 
+    /// A new commit in the repository `to`, with these files as they are. Without filters, so
+    /// that nothing turns them into something else.
+    fn with_files(&self, to: &str, files: &[(&str, &str)]) -> String {
+        git_in(&self.work, &["read-tree", &self.first]);
+        for (path, content) in files {
+            let path_in = self.work.join(path);
+            fs::create_dir_all(path_in.parent().unwrap()).unwrap();
+            fs::write(&path_in, content).unwrap();
+            let id = git_in(&self.work, &["hash-object", "-w", "--no-filters", path]);
+            let entry = format!("100644,{id},{path}");
+            git_in(&self.work, &["update-index", "--add", "--cacheinfo", &entry]);
+        }
+        git_in(&self.work, &["commit", "-q", "-m", "files"]);
+        let to = format!("../{to}.git");
+        git_in(&self.work, &["push", "-q", "-f", &to, "HEAD:refs/heads/files"]);
+        git_in(&self.work, &["rev-parse", "HEAD"])
+    }
+
     fn url(&self, token: &str) -> Secret {
         self.url_of("repo", token)
     }
@@ -1374,6 +1393,8 @@ fn git_in(folder: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
+        // Some machines have Git LFS here, which adds hooks of its own.
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
         .current_dir(folder)
         .output()
         .unwrap();
@@ -1595,6 +1616,51 @@ fn a_redirect_is_followed_only_where_the_address_itself_may_lead() {
         // The server asks for its password, so Git did get there.
         redirect("127.0.0.1").await;
         assert_ne!(server.connections.load(Ordering::Relaxed), 0);
+    });
+}
+
+/// What Git holds in place of a file that is kept in Git LFS.
+fn pointer(content: &str) -> String {
+    let id = hex::encode(Sha256::digest(content));
+    let size = content.len();
+    format!("version https://git-lfs.github.com/spec/v1\noid sha256:{id}\nsize {size}\n")
+}
+
+const LFS: (&str, &str) = (".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+
+#[test]
+fn it_says_which_files_are_missing_because_they_are_in_git_lfs() {
+    run(async {
+        let server = GitServer::start().await;
+        let get = async |commit: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let got = fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true), &[]).await;
+            got.unwrap().notes
+        };
+        let picture = pointer("a picture");
+        let files = [
+            LFS,
+            ("img/a b\n.png", &*picture),
+            ("img/c.png", &*picture),
+            // One that somebody added without Git LFS is all there.
+            ("img/real.png", "a real picture"),
+            // Nobody asked for LFS here, so it is only a text about it.
+            ("docs/example.txt", &*picture),
+        ];
+        let commit = server.with_files("repo", &files);
+        let notes = get(&commit).await;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("2 files") && notes[0].contains("Git LFS"), "{notes:?}");
+        assert!(notes[0].contains(r#""img/a b\n.png""#), "{notes:?}");
+
+        // Also inside a submodule.
+        let inner = server.with_files("public", &[LFS, ("c.png", &picture)]);
+        let commit = server.with_submodules("repo", &[("sub", "../public.git", &inner)]);
+        let notes = get(&commit).await;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains(r#""sub/c.png""#), "{notes:?}");
+
+        assert!(get(&server.latest).await.is_empty());
     });
 }
 
