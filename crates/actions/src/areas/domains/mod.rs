@@ -5,6 +5,7 @@
 
 mod check;
 mod names;
+mod proof;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,7 @@ use crate::{
 
 pub use check::{Check, checks, forget, save};
 pub use names::{check_headers, read_host};
+pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
@@ -102,8 +104,10 @@ impl Action for CreateDomain {
         has_visitors(found.service.kind)?;
         let wanted = self.wanted()?.checked(tx).await?;
         let there = domains::Entity::find().filter(domains::Column::Host.eq(&*wanted.host));
-        if let Some(there) = there.one(&**tx).await? {
-            return Err(taken(tx, &there, &found).await?);
+        for there in there.all(&**tx).await? {
+            if let Some(error) = taken(tx, &there, &found).await? {
+                return Err(error);
+            }
         }
         Ok(Change { after: wanted.describe(), ..Default::default() })
     }
@@ -297,8 +301,10 @@ impl Wanted {
             if to == self.host {
                 return Err(Error::invalid("redirect_to", "It cannot lead to itself."));
             }
-            let there = domains::Entity::find().filter(domains::Column::Host.eq(&*to));
-            if there.one(&**tx).await?.is_some_and(|there| there.redirect_to.is_some()) {
+            let there = domains::Entity::find()
+                .filter(domains::Column::Host.eq(&*to))
+                .filter(domains::Column::RedirectTo.is_not_null());
+            if there.one(&**tx).await?.is_some() {
                 let message = format!("{to} leads to another domain itself. Enter the last one.");
                 return Err(Error::invalid("redirect_to", message));
             }
@@ -318,10 +324,14 @@ fn has_visitors(kind: ServiceKind) -> Result<()> {
     }
 }
 
-/// Another team only learns that the name is in use, not by whom.
-async fn taken(tx: &WriteTx, there: &domains::Model, mine: &Found) -> Result<Error> {
+/// Why this app cannot have the name of `there`. Another team only learns that it is in use, not by
+/// whom, and does not stand in the way before it showed that the name is its own.
+async fn taken(tx: &WriteTx, there: &domains::Model, mine: &Found) -> Result<Option<Error>> {
     let owner = Found::find(&**tx, &there.service_id).await?;
     let same_team = owner.place.project.team_id == mine.place.project.team_id;
+    if !same_team && there.status != ACTIVE {
+        return Ok(None);
+    }
     let message = match (same_team, owner.service.deleted_at.is_some()) {
         _ if owner.service.id == mine.service.id => format!("This app already has {}.", there.host),
         (true, false) => format!("{} already belongs to {}.", there.host, owner.service.name),
@@ -332,7 +342,7 @@ async fn taken(tx: &WriteTx, there: &domains::Model, mine: &Found) -> Result<Err
         ),
         _ => format!("{} is already in use on this install.", there.host),
     };
-    Ok(Error::invalid("host", message))
+    Ok(Some(Error::invalid("host", message)))
 }
 
 async fn find(tx: &WriteTx, id: &str) -> Result<domains::Model> {

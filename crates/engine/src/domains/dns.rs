@@ -16,6 +16,8 @@ use hickory_resolver::{
 };
 use tokio::time::timeout;
 
+use super::place::is_public;
+
 const TIMEOUT: Duration = Duration::from_secs(3);
 /// For everything that one question needs.
 const ALL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -114,6 +116,15 @@ impl Dns {
         matches!(timeout(ALL_TIMEOUT, look).await, Ok(Ok(true)))
     }
 
+    /// Whether one of its TXT records is this text.
+    pub async fn says(&self, host: &str, text: &str) -> bool {
+        let same = |data: &RData| match data {
+            RData::TXT(data) => data.txt_data.concat() == text.as_bytes(),
+            _ => false,
+        };
+        self.find(host, RecordType::TXT).await.is_ok_and(|all| all.iter().any(same))
+    }
+
     async fn find(&self, host: &str, kind: RecordType) -> Found<RData> {
         timeout(ALL_TIMEOUT, self.look(host, kind)).await.unwrap_or(Err(Silent))
     }
@@ -143,7 +154,9 @@ impl Dns {
             for server in names.into_iter().take(MOST_SERVERS) {
                 let RData::NS(server) = server else { continue };
                 if let Ok(found) = usual.lookup_ip(server.0).await {
-                    servers.extend(found.iter().next());
+                    // Nobody may use this to ask around in the server's own network.
+                    let good = |ip: &IpAddr| self.usual.is_some() || is_public(*ip);
+                    servers.extend(found.iter().find(good));
                 }
             }
             if !servers.is_empty() {
@@ -214,7 +227,7 @@ fn say(host: &str, kind: RecordType, error: &NetError) {
 }
 
 /// `a.shop.com`, then `shop.com`. An ending such as `com` alone is nobody's.
-fn above(host: &str) -> impl Iterator<Item = &str> {
+pub(super) fn above(host: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(host), |name| name.split_once('.').map(|(_, rest)| rest))
         .take_while(|name| name.contains('.'))
 }

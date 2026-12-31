@@ -57,6 +57,10 @@ impl Names {
         self.0.lock().unwrap().entry((name.to_owned(), RecordType::TXT)).or_default().push(text);
     }
 
+    pub fn only_text(&self, name: &str, value: &str) {
+        self.set(name, RecordType::TXT, vec![text(value)]);
+    }
+
     pub fn remove_text(&self, name: &str, value: &str) {
         let text = text(value);
         let mut known = self.0.lock().unwrap();

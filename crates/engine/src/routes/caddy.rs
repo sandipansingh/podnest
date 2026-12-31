@@ -3,7 +3,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context, anyhow};
 use bollard::{
     API_DEFAULT_VERSION, Docker,
-    models::{EndpointSettings, NetworkConnectRequest},
+    models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
@@ -147,6 +147,29 @@ impl Caddy {
             }
             error => Error::Internal(anyhow!(error).context(format!("joining {network}"))),
         })
+    }
+
+    /// Takes Caddy out of an environment that is gone, and removes its network. `false` if other
+    /// containers still run in it. Doing it again changes nothing.
+    pub async fn leave(&self, environment_id: &str) -> Result<bool> {
+        let docker = self.docker()?;
+        let network = network_name(environment_id);
+        let status = |error: &bollard::errors::Error| match error {
+            bollard::errors::Error::DockerResponseServerError { status_code, .. } => *status_code,
+            _ => 0,
+        };
+        let request =
+            NetworkDisconnectRequest { container: self.container.clone(), force: Some(true) };
+        // Being in no such network is what this is for, so only removing it has to work.
+        docker.disconnect_network(&network, request).await.ok();
+        match docker.remove_network(&network).await {
+            Ok(()) => Ok(true),
+            Err(error) if status(&error) == 404 => Ok(true),
+            Err(error) if status(&error) == 403 => Ok(false),
+            Err(error) => {
+                Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
+            }
+        }
     }
 
     fn docker(&self) -> Result<Docker> {

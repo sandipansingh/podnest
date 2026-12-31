@@ -56,6 +56,10 @@ pub struct Domain {
     /// What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is
     /// needed, or until Podnest knows the address of the server
     pub dns_record: Option<String>,
+    /// A second record to add, which shows that the name is yours, such as
+    /// `TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several
+    /// teams use this Podnest. The domain is removed after 7 days without it
+    pub proof_record: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -112,6 +116,7 @@ impl Domain {
             access_rules: row.access_rules.0,
             status: status.to_owned(),
             problem: check.problem,
+            proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
         }
     }

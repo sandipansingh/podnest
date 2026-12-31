@@ -75,12 +75,14 @@ async fn a_domain_is_added_followed_changed_and_removed() {
         let now = web.cx.clock.now_ms();
         let found = Check {
             record: Some("A shop.com 203.0.113.7".into()),
+            proof: Some("TXT _podnest.shop.com podnest-team=1f".into()),
             problem: Some("It leads elsewhere.".into()),
             ..Default::default()
         };
         engine_says(&web, id, "waiting_for_dns", found.clone()).await;
         let domain = read().await;
         assert_eq!(domain["dns_record"], "A shop.com 203.0.113.7");
+        assert_eq!(domain["proof_record"], "TXT _podnest.shop.com podnest-team=1f");
         assert_eq!(domain["problem"], "It leads elsewhere.");
 
         for (ready, since, status) in [
