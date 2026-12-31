@@ -4,7 +4,9 @@
 //! database match, in `podnest_engine::databases`.
 
 mod input;
+mod overview;
 mod password;
+mod public;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -33,7 +35,10 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo, areas::services as services_area, register_action,
 };
 
+use overview::shows_password;
+pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::SetPassword;
+pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;
 
@@ -190,6 +195,8 @@ impl CreateDatabase {
             cpu_milli: self.limits.cpu_milli,
             tls: None,
         };
+        // Some kinds need more memory than others.
+        engine.container(&spec)?;
         Ok((engine, spec))
     }
 }
@@ -322,8 +329,12 @@ impl Action for ChangeDatabase {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let service = find_active(&**tx, &self.id).await?.service;
+        let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
         input::limits(&self.limits)?;
+        let now = spec(&service, &database, "", Secret::default(), None)?;
+        // Some kinds need more memory than others.
+        let Limits { memory_mb, cpu_milli, .. } = self.limits;
+        input::engine(&database.engine)?.container(&DbSpec { memory_mb, cpu_milli, ..now })?;
         let settings = Settings::read(&service)?;
         let restarts = !settings.stopped && settings.limits != self.limits;
         Ok(Change {
@@ -431,7 +442,14 @@ pub struct Connection {
     pub host: String,
     pub port: u16,
     pub public_port: Option<i64>,
-    /// With the word `PASSWORD` where the password belongs.
+    pub tls: bool,
+    /// To check that a program outside really talks to this database. Only while it is open with
+    /// TLS.
+    pub certificate: Option<String>,
+    /// The address of a server other than the one Podnest runs on.
+    pub server_host: Option<String>,
+    /// With the word `PASSWORD` where the password belongs. Some kinds have a token made from the
+    /// password instead. That is left out.
     pub url_without_password: String,
 }
 
@@ -440,9 +458,18 @@ pub struct Connection {
 pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, Connection)> {
     let found = find_active(db, id).await?;
     let engine = input::engine(&found.database.engine)?;
-    let spec = spec(&found.service, &found.database, "", Secret::from("PASSWORD"))?;
+    let spec = spec(&found.service, &found.database, "", Secret::from("PASSWORD"), None)?;
+    let certificate = match found.database.tls {
+        true => certificate(db, &found.service.id).await?.map(|row| row.chain),
+        false => None,
+    };
+    let server = servers::Entity::find_by_id(&found.service.server_id).one(db).await?;
+    let mut url = engine.url(&spec).expose().to_owned();
+    if !shows_password(&*engine) {
+        url.truncate(url.find('?').unwrap_or(url.len()));
+    }
     let connection = Connection {
-        url_without_password: engine.url(&spec).expose().to_owned(),
+        url_without_password: url,
         port: engine.port(),
         host: spec.name,
         engine: found.database.engine.clone(),
@@ -450,8 +477,28 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         username: found.database.username.clone(),
         database_name: found.database.database_name.clone(),
         public_port: found.database.public_port,
+        tls: found.database.tls,
+        certificate,
+        server_host: server.and_then(|server| server.host),
     };
     Ok((found.target(), connection))
+}
+
+/// The whole address for apps, to show once to the person who has just set this password. `None` if
+/// they chose the password and can fill it in themselves.
+pub async fn url_to_show(
+    db: &impl ConnectionTrait,
+    id: &str,
+    password: &Secret,
+    random: bool,
+) -> Result<Option<Secret>> {
+    let found = find_active(db, id).await?;
+    let engine = input::engine(&found.database.engine)?;
+    if !random && shows_password(&*engine) {
+        return Ok(None);
+    }
+    let spec = spec(&found.service, &found.database, "", password.clone(), None)?;
+    Ok(Some(engine.url(&spec)))
 }
 
 /// What the engines need to know about a saved database.
@@ -460,6 +507,7 @@ pub fn spec(
     database: &databases::Model,
     volume_id: &str,
     password: Secret,
+    tls: Option<podnest_integrations::databases::Tls>,
 ) -> Result<DbSpec> {
     let limits = Settings::read(service)?.limits;
     Ok(DbSpec {
@@ -472,7 +520,7 @@ pub fn spec(
         volume: volume_id.to_owned(),
         memory_mb: limits.memory_mb,
         cpu_milli: limits.cpu_milli,
-        tls: None,
+        tls,
     })
 }
 
