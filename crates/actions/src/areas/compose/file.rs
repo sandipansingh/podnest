@@ -204,10 +204,11 @@ pub enum OpenTo {
 }
 
 impl OpenTo {
+    /// An empty address counts as a wrong one: a file that names one, perhaps with an env var that
+    /// is empty now, did not mean everyone.
     fn at(address: &str) -> Self {
         let inside = address.strip_prefix('[').and_then(|rest| rest.strip_suffix(']'));
         match inside.unwrap_or(address).parse::<IpAddr>() {
-            _ if address.is_empty() => Self::Everyone,
             Ok(ip) if ip.is_unspecified() => Self::Everyone,
             Ok(ip) if ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST => Self::Server,
             _ => Self::Other,
@@ -936,7 +937,7 @@ impl Reader<'_> {
             Some("udp") => true,
             _ => return Err(wrong()),
         };
-        let open_to = OpenTo::at(address.as_deref().unwrap_or_default());
+        let open_to = address.as_deref().map_or(OpenTo::Everyone, OpenTo::at);
         let (from, to) = range(&container)?;
         let server = server.filter(|server| !server.is_empty());
         let server = server.map(|server| range(&server)).transpose()?;

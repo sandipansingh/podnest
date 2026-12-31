@@ -461,7 +461,8 @@ impl Writer<'_> {
                 OpenTo::Other => {
                     let _ = writeln!(
                         self.about,
-                        "  - `{name}` does not open port {server} here, because its address in                          the file is not known. Add it to `ports` if you need it"
+                        "  - `{name}` does not open port {server} here, because its address in \
+                         the file is not known. Add it to `ports` if you need it"
                     );
                     continue;
                 }

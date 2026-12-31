@@ -295,7 +295,6 @@ fn the_website_is_found_only_when_it_is_clear() {
     assert_eq!(guess(both), Some(("b".into(), 4000)));
 }
 
-/// Every converted template is understood, or refused for a reason that is written here.
 #[test]
 fn a_port_keeps_the_address_in_front_of_it() {
     let read = |port: &str| {
@@ -312,7 +311,7 @@ fn a_port_keeps_the_address_in_front_of_it() {
         assert_eq!(of(port), OpenTo::Everyone, "{port}");
     }
     assert_eq!(of("{ target: 80, published: 8080 }"), OpenTo::Everyone);
-    for address in ["", "0.0.0.0", "::"] {
+    for address in ["0.0.0.0", "::"] {
         assert_eq!(of(&long(address)), OpenTo::Everyone, "{address}");
     }
     let local = ["127.0.0.1:8080:80", "127.0.0.1:8080:80/tcp", "[::1]:8080:80", "::1:8080:80"];
@@ -322,7 +321,7 @@ fn a_port_keeps_the_address_in_front_of_it() {
     for address in ["127.0.0.1", "::1", "[::1]", "${AT}"] {
         assert_eq!(of(&long(address)), OpenTo::Server, "{address}");
     }
-    for address in ["192.0.2.7", "127.0.0.2", "[2001:db8::7]", "localhost", "127.1"] {
+    for address in ["192.0.2.7", "127.0.0.2", "[2001:db8::7]", "localhost", "127.1", "${NO:-}"] {
         assert_eq!(of(&format!("'{address}:8080:80'")), OpenTo::Other, "{address}");
         assert_eq!(of(&long(address)), OpenTo::Other, "{address}");
     }
@@ -348,6 +347,7 @@ fn an_address_in_front_of_a_port_counts_once_ports_are_opened() {
     assert_eq!(stack.check().map(drop).unwrap_err().code(), "invalid");
 }
 
+/// Every converted template is understood, or refused for a reason that is written here.
 #[test]
 fn the_catalog_is_understood() {
     let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/catalog");

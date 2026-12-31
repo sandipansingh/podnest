@@ -48,7 +48,7 @@ them. UDP ports are not supported.
 
 Ports that the file keeps on the server stay there: `127.0.0.1:8080:80`, `[::1]:8080:80` or
 `host_ip: 127.0.0.1` answer only at `127.0.0.1` on the server, for example for an SSH tunnel. Any other
-address in front is refused, because Podnest cannot open a port at just one address.
+address in front, also an empty one, is refused, because Podnest cannot open a port at just one address.
 
 ## Services talk to each other
 
