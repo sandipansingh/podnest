@@ -71,11 +71,23 @@ test('an email changes with the code that was sent to it', async ({ page, podnes
 
 test('an Owner chooses which connection writes to people', async ({ page, podnest }) => {
   await setUp(page, podnest)
-  const choices = [{ id: 'ntf_1', name: 'Post office' }]
+  const connection = (server: string, mark: string) => {
+    const settings = [
+      { name: 'Server', value: server },
+      { name: 'From', value: 'Podnest <podnest@example.com>' },
+    ]
+    return { id: 'ntf_1', name: 'Post office', settings, mark }
+  }
+  let choices = [connection('mail.example.com', 'one')]
   let saved: object = { state: 'changed', target_id: 'ntf_1', choices }
   await page.route('**/api/v1/account-mail', async (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: saved })
-    const { target_id } = route.request().postDataJSON() as { target_id: string | null }
+    const body = route.request().postDataJSON() as { target_id: string | null; mark?: string }
+    const { target_id } = body
+    if (target_id && body.mark !== choices[0]?.mark) {
+      const error = { code: 'conflict', message: 'This connection was changed in the meantime.' }
+      return route.fulfill({ status: 409, json: { error } })
+    }
     saved = { state: target_id ? 'on' : 'off', target_id, choices }
     return route.fulfill({ json: { target_id, audit_event_id: 'evt_1' } })
   })
@@ -85,6 +97,13 @@ test('an Owner chooses which connection writes to people', async ({ page, podnes
   await mail.getByRole('button', { name: 'Choose' }).click()
   const form = page.getByRole('dialog')
   await expect(form.getByText('can set new passwords for the people')).toBeVisible()
+  await expect(form.getByText('mail.example.com', { exact: true })).toBeVisible()
+  // Somebody changes the connection while the Owner looks at it.
+  choices = [connection('elsewhere.example.net', 'two')]
+  saved = { ...saved, choices }
+  await form.getByRole('button', { name: 'Use it' }).click()
+  await expect(form.getByText('changed in the meantime')).toBeVisible()
+  await expect(form.getByText('elsewhere.example.net')).toBeVisible()
   await form.getByRole('button', { name: 'Use it' }).click()
   await expect(mail.getByText('Sent with Post office.')).toBeVisible()
   await mail.getByRole('button', { name: 'Switch off' }).click()

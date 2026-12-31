@@ -17,7 +17,7 @@ use podnest_actions::{
         account::{
             AccountMail, AccountMailRef, AskForNewEmail, ChangeOwnEmail, ChangeOwnName,
             NewEmailAsked, ResetForgottenPassword, SetAccountMail, account_mail,
-            account_mail_target, email_connections, is_run_by_company,
+            account_mail_target, email_connections, is_run_by_company, look_at,
         },
         password::AccountRef,
     },
@@ -113,7 +113,7 @@ async fn forgot_password(
     mail::count(&state, &email, &counted_names(&visitor, None))?;
     // Everything that depends on the account happens after the answer. So nobody can measure
     // whether it exists.
-    mail::later(async move {
+    let started = mail::later(async move {
         let user = users::Entity::find()
             .filter(users::Column::Email.eq(&email))
             .one(state.cx.db.read())
@@ -139,7 +139,12 @@ async fn forgot_password(
             }
         };
         mail::send(&state, &connection, &user.email, notice).await
-    })?;
+    });
+    if started.is_err() {
+        // Saying so would tell which accounts exist: only they keep a place until the mail server
+        // has answered.
+        tracing::warn!("too many emails at once, so one for a new password was not sent");
+    }
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -166,15 +171,15 @@ async fn new_password(
     let names = counted_names(&visitor, None);
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     state.tries.check(&names, now)?;
+    // Counted before the slow hash, also for a link that is good. Sent often at once, it would
+    // otherwise keep everybody from signing in.
+    state.tries.wrong(&names, now);
     let old = || {
         let message = "This link is too old or was used already. Ask for a new one.";
         crate::answer::error(403, "forbidden", message, Some("ticket"))
     };
     let link = ticket::open::<Link>(&state.cx, LINK, given.ticket.expose());
-    let Some(link) = link else {
-        state.tries.wrong(&names, now);
-        return Ok(old());
-    };
+    let Some(link) = link else { return Ok(old()) };
     let user = users::Entity::find_by_id(&link.user_id).one(state.cx.db.read()).await?;
     let fits = |user: &users::Model| {
         let hash = user.password_hash.as_ref().map(|hash| hash_token(hash.as_str()));
@@ -190,6 +195,7 @@ async fn new_password(
     podnest_actions::run(&state.cx, &actor, ResetForgottenPassword::new(user, hash, new)).await?;
     // Wrong tries before this were probably the person's own.
     state.tries.clear(&email);
+    names.iter().for_each(|name| state.tries.right(name));
     mail::tell(&state, email, mail::password_changed()).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -338,6 +344,17 @@ pub enum AccountMailState {
 pub struct EmailConnection {
     pub id: String,
     pub name: String,
+    /// Where it sends emails and as whom. Without the secret settings
+    pub settings: Vec<EmailConnectionSetting>,
+    /// For `PUT /account-mail`. It changes with the settings, also with the secret ones
+    pub mark: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EmailConnectionSetting {
+    /// Such as "Server"
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -358,13 +375,19 @@ async fn read_account_mail(
 ) -> Answer<AccountMailSettings> {
     let db = state.cx.db.read();
     caller.require("settings.read", &account_mail_target(db).await?)?;
+    let look = |row| {
+        let seen = look_at(&state.cx.secrets, row)?;
+        let settings = seen.settings.into_iter();
+        let settings = settings.map(|(name, value)| EmailConnectionSetting { name, value });
+        let settings = settings.collect();
+        Ok(EmailConnection { id: seen.id, name: seen.name, settings, mark: seen.mark })
+    };
+    let choices = email_connections(db).await?.into_iter().map(look).collect::<Result<_>>()?;
     let (state, target_id) = match account_mail(db).await? {
         AccountMail::Off => (AccountMailState::Off, None),
         AccountMail::Changed { target_id } => (AccountMailState::Changed, Some(target_id)),
         AccountMail::On(row) => (AccountMailState::On, Some(row.id)),
     };
-    let choices = email_connections(db).await?.into_iter();
-    let choices = choices.map(|row| EmailConnection { id: row.id, name: row.name }).collect();
     Ok(Json(AccountMailSettings { state, target_id, choices }))
 }
 
@@ -372,6 +395,9 @@ async fn read_account_mail(
 pub struct SetAccountMailTo {
     /// An email connection of the first team. Empty switches it off
     pub target_id: Option<String>,
+    /// The mark of that connection from `GET /account-mail`. If somebody changed the connection
+    /// since you looked, the answer is 409
+    pub mark: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -391,5 +417,5 @@ async fn set_account_mail(
     Query(plan): Query<PlanOnly>,
     Body(given): Body<SetAccountMailTo>,
 ) -> Result<ChangeAnswer<AccountMailRef>, ApiError> {
-    caller.change(&state, plan, SetAccountMail::new(given.target_id)).await
+    caller.change(&state, plan, SetAccountMail::new(given.target_id, given.mark)).await
 }

@@ -12,12 +12,12 @@ use podnest_db::{
     },
     values::Json,
 };
-use podnest_integrations::notifications::Notifier;
+use podnest_integrations::{notifications::Notifier, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    notifications::{notifier, read_settings},
+    notifications::{is_secret, notifier, read_settings},
     password::{AccountRef, account, find_user, needs_company_login},
 };
 use crate::{
@@ -77,6 +77,31 @@ pub async fn account_mail(db: &impl ConnectionTrait) -> Result<AccountMail> {
     })
 }
 
+/// What an Owner looks at before they trust a connection: where it sends emails, and as whom.
+#[derive(Debug, Serialize)]
+pub struct EmailConnection {
+    pub id: String,
+    pub name: String,
+    /// The settings that are not secret, with the names that people know.
+    pub settings: Vec<(String, String)>,
+    /// Changes with the settings, also with the secret ones.
+    pub mark: String,
+}
+
+pub fn look_at(secrets: &SecretBox, row: notification_targets::Model) -> Result<EmailConnection> {
+    let mut saved = read_settings(secrets, &row)?;
+    // Whom it writes to is about alerts only.
+    saved.remove("to");
+    let fields = providers::<dyn Notifier>().find(|known| known.id == row.provider);
+    let fields = fields.iter().flat_map(|known| known.fields);
+    let settings = fields.filter(|field| !is_secret(&row.provider, field.id)).filter_map(|field| {
+        let value = saved.get(field.id)?.as_ref()?.expose().to_owned();
+        Some((field.name.to_owned(), value))
+    });
+    let settings = settings.collect();
+    Ok(EmailConnection { settings, mark: mark(&row.settings_sealed), id: row.id, name: row.name })
+}
+
 /// The connection, but it writes only to this address.
 pub fn write_to(
     secrets: &SecretBox,
@@ -111,25 +136,37 @@ pub struct AccountMailRef {
 #[derive(Serialize, Deserialize)]
 pub struct SetAccountMail {
     target_id: Option<String>,
-    /// Only for undo, so that it does not trust settings that nobody has seen.
+    /// Of the settings that the Owner has seen.
     mark: Option<String>,
+    /// Takes the old mark back as it was. Then a connection that was changed since stays off.
+    undo: bool,
 }
 
 impl SetAccountMail {
-    pub fn new(target_id: Option<String>) -> Self {
-        Self { target_id, mark: None }
+    pub fn new(target_id: Option<String>, mark: Option<String>) -> Self {
+        Self { target_id, mark, undo: false }
     }
 
     async fn plan(&self, tx: &WriteTx) -> Result<Option<Chosen>> {
         let Some(id) = &self.target_id else { return Ok(None) };
-        if let Some(mark) = &self.mark {
-            return Ok(Some(Chosen { target_id: id.clone(), mark: mark.clone() }));
+        let Some(seen) = &self.mark else {
+            return Err(Error::invalid("mark", "Send the mark from GET /account-mail too."));
+        };
+        if self.undo {
+            return Ok(Some(Chosen { target_id: id.clone(), mark: seen.clone() }));
         }
         let mut all = email_connections(&**tx).await?.into_iter();
         let row = all.find(|row| row.id == *id).ok_or_else(|| {
             Error::invalid("target_id", "Choose an email connection of the first team.")
         })?;
-        Ok(Some(Chosen { target_id: row.id, mark: mark(&row.settings_sealed) }))
+        let mark = mark(&row.settings_sealed);
+        if mark != *seen {
+            return Err(Error::conflict(
+                "This connection was changed in the meantime. Look at it again before you choose \
+                 it.",
+            ));
+        }
+        Ok(Some(Chosen { target_id: row.id, mark }))
     }
 }
 
@@ -177,7 +214,7 @@ impl Action for SetAccountMail {
             .await?;
         }
         let (target_id, mark) = before.map(|old| (old.target_id, old.mark)).unzip();
-        let args = json!(Self { target_id, mark });
+        let args = json!(Self { target_id, mark, undo: true });
         let undo = Undo::Run { action: Self::NAME, args, expects: json!(after) };
         Ok((AccountMailRef { target_id: self.target_id.clone() }, undo))
     }

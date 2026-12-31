@@ -32,15 +32,15 @@ export default function ForgotPassword() {
               can set a new one there with <code className="wrap-anywhere">podnest-admin</code>.
             </p>
           ) : sentTo ? (
-            <output className="flex flex-col gap-3">
-              <span className="wrap-anywhere">
+            <>
+              <p aria-live="polite" className="wrap-anywhere">
                 If {sentTo} has an account here, an email with a link is on its way. The link works
                 once, for 30 minutes.
-              </span>
-              <span className="text-muted">
+              </p>
+              <p className="text-muted">
                 Nothing there after a few minutes? Look in the spam folder.
-              </span>
-            </output>
+              </p>
+            </>
           ) : (
             <form
               className="flex flex-col gap-4"

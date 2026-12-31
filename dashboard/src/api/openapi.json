@@ -3620,13 +3620,42 @@
           "id": {
             "type": "string"
           },
+          "mark": {
+            "description": "For `PUT /account-mail`. It changes with the settings, also with the secret ones",
+            "type": "string"
+          },
           "name": {
             "type": "string"
+          },
+          "settings": {
+            "description": "Where it sends emails and as whom. Without the secret settings",
+            "items": {
+              "$ref": "#/components/schemas/EmailConnectionSetting"
+            },
+            "type": "array"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "settings",
+          "mark"
+        ],
+        "type": "object"
+      },
+      "EmailConnectionSetting": {
+        "properties": {
+          "name": {
+            "description": "Such as \"Server\"",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
         ],
         "type": "object"
       },
@@ -12247,6 +12276,13 @@
       },
       "SetAccountMailTo": {
         "properties": {
+          "mark": {
+            "description": "The mark of that connection from `GET /account-mail`. If somebody changed the connection\nsince you looked, the answer is 409",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "target_id": {
             "description": "An email connection of the first team. Empty switches it off",
             "type": [

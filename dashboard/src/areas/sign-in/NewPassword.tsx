@@ -18,7 +18,7 @@ export default function NewPassword() {
   if (save.isSuccess)
     return (
       <SignedOutFrame key="done" title="Your password was changed" word="ALL SET">
-        <output>You were signed out everywhere. Sign in with your new password.</output>
+        <p aria-live="polite">You were signed out everywhere. Sign in with your new password.</p>
         {/* A full load, so that nothing of the time before stays in memory. */}
         <a href="/sign-in" className={`${buttonLook('main')} h-10`}>
           Sign in

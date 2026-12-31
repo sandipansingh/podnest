@@ -165,9 +165,22 @@ impl Install {
         done["id"].as_str().unwrap().to_owned()
     }
 
+    /// Chooses a connection as it is now.
     async fn choose(&self, person: &Actor, target: Value) -> Reply {
+        let seen = self.look().await["choices"].as_array().unwrap().clone();
+        let seen = seen.iter().find(|one| one["id"] == target).map(|one| one["mark"].clone());
+        self.choose_seen(person, target, seen.unwrap_or_else(|| json!("not seen"))).await
+    }
+
+    async fn choose_seen(&self, person: &Actor, target: Value, mark: Value) -> Reply {
         let session = self.web.session(person).await;
-        self.web.call(&session, "PUT /account-mail", json!({ "target_id": target })).await
+        let body = json!({ "target_id": target, "mark": mark });
+        self.web.call(&session, "PUT /account-mail", body).await
+    }
+
+    async fn look(&self) -> Value {
+        let owner = self.web.session(&self.team.owner).await;
+        self.web.call(&owner, "GET /account-mail", Value::Null).await.is(200)
     }
 
     async fn post(&self, cookie: &str, path: &str, body: Value) -> Reply {
@@ -561,6 +574,7 @@ async fn a_changed_connection_writes_to_nobody_until_the_owner_agrees() {
         role.permissions = Set(Json(json!(["notifications.*"])));
         role.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
+        let before = install.look().await["choices"][0].clone();
         let admin = install.web.session(&install.team.admin).await;
         let one = format!("PATCH /notification-targets/{}", install.target);
         install.web.call(&admin, &one, json!({ "name": "Post" })).await.is(200);
@@ -572,9 +586,17 @@ async fn a_changed_connection_writes_to_nobody_until_the_owner_agrees() {
         install.forgot(OWNER).await.fails(409, "conflict");
 
         let owner = install.web.session(&install.team.owner).await;
-        let read = install.web.call(&owner, "GET /account-mail", Value::Null).await.is(200);
+        let read = install.look().await;
         assert_eq!(read["state"], "changed");
         assert_eq!(read["choices"][0]["name"], "Post");
+        // The Owner sees where the emails would go now, and cannot agree to what they saw before.
+        let port = json!({ "name": "Port", "value": own.port.to_string() });
+        assert!(read["choices"][0]["settings"].as_array().unwrap().contains(&port), "{read}");
+        for (mark, status) in [(before["mark"].clone(), 409), (Value::Null, 400)] {
+            let target = json!(install.target);
+            install.choose_seen(&install.team.owner, target, mark).await.is(status);
+        }
+        assert!(!install.available().await);
         let off = install.choose(&install.team.owner, Value::Null).await.is(200);
         // Undo does not trust what nobody has looked at.
         let undo = format!("/audit-events/{}/undo", off["audit_event_id"].as_str().unwrap());
@@ -583,6 +605,43 @@ async fn a_changed_connection_writes_to_nobody_until_the_owner_agrees() {
         install.choose(&install.team.owner, json!(install.target)).await.is(200);
         assert!(install.available().await);
         assert_eq!((install.mail.count(), own.count()), (0, 0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_owner_sees_where_emails_go_but_no_secret() {
+    both(|db| async move {
+        let install = Install::without_mail(db).await;
+        let owner = install.web.session(&install.team.owner).await;
+        let edit = json!({ "settings": { "username": "ada", "password": "very-secret" } });
+        let one = format!("PATCH /notification-targets/{}", install.target);
+        install.web.call(&owner, &one, edit).await.is(200);
+        let choices = install.look().await["choices"].clone();
+        let shown: Vec<_> = choices[0]["settings"].as_array().unwrap().iter().collect();
+        let names: Vec<_> = shown.iter().map(|one| one["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Server", "Port", "Security", "User name", "From"]);
+        assert_eq!(shown[0]["value"], "127.0.0.1");
+        assert!(!choices.to_string().contains("very-secret"));
+    })
+    .await;
+}
+
+/// Each try is slow to hash, and only two at once are, for everybody who signs in.
+#[tokio::test]
+async fn a_good_link_sent_often_at_once_counts_too() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let ticket = install.ticket(MEMBER, 0).await;
+        let body = json!({ "ticket": ticket, "password": NEW });
+        let send = || {
+            let mut request = common::request("", "POST /sign-in/new-password", body.clone());
+            request.headers_mut().insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+            install.web.send(request)
+        };
+        let answers = futures_util::future::join_all((0..15).map(|_| send())).await;
+        let count = |status| answers.iter().filter(|answer| answer.status == status).count();
+        assert_eq!((count(204), count(429)), (1, 5));
     })
     .await;
 }
