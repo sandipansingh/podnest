@@ -38,10 +38,11 @@ export function readFile(text: string): PodnestFile {
   throw new Error('This is not a project that Podnest exported.')
 }
 
-export function fileName(project: string) {
+/** The name of a project as a folder or the start of a file name. */
+export function plainName(project: string) {
   const name = project
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
-  return `${name || 'project'}.podnest.json`
+  return name || 'project'
 }

@@ -43,6 +43,9 @@ the move.
 `/health`, and hosted sites keep running. `engine` keeps the last four copies, one every 6 hours, in
 `data/copies`. The command tries them, the newest first, and keeps the damaged file in `data/damaged-…`.
 
+`recovery-file` prints the key and where the backups are, and `install.sh --restore FILE` uses it to bring
+Podnest back on a new server. `restore-server FILE` does the same on a new install that nobody has set up.
+
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
@@ -105,6 +108,8 @@ The scripts depend on this. Change both sides together.
 - `admin copy-database` copies everything from `PODNEST_DATABASE_URL` to `PODNEST_NEW_DATABASE_URL`, an empty
   PostgreSQL database, while `web` and `engine` are stopped. It changes nothing in the old one, and fails
   unless everything arrived.
+- `admin recovery-file` prints the recovery file. `admin restore-server` reads one from standard input while
+  `web` and `engine` are stopped. It refuses an install that is set up, and changes nothing when it fails.
 - `web`, `engine` and Caddy run as one ordinary user, 10001, whatever the image says. The key and the
   sockets are open to that user only, so they need the same one. Only `engine` is in Docker's group, which
   is as powerful as root. It has no other rights: work that needs root on the server runs in a container.
@@ -122,8 +127,9 @@ install/tests/clean-system.sh                           # three systems side by 
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
+PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is

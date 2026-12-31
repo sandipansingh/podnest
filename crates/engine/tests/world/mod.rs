@@ -75,18 +75,24 @@ pub fn runs(container: &str) -> Option<bool> {
     out.status.success().then(|| out.stdout.starts_with(b"true"))
 }
 
-struct Bench(String, Arc<Builder>);
+/// A builder and the name of its container.
+pub struct Bench(pub String, pub Arc<Builder>);
 
 impl Bench {
+    /// One that no other test uses.
+    pub fn new() -> Self {
+        // A builder that was prepared by hand, for networks with their own certificate.
+        let own = std::env::var("PODNEST_TEST_BUILDER").ok();
+        let name = own.unwrap_or_else(|| new_id("podnest-test-buildkit"));
+        let builder = Builder::new(&name, IDLE).unwrap();
+        Self(name, Arc::new(builder))
+    }
+
     fn shared() -> Arc<Self> {
         static SHARED: Mutex<Weak<Bench>> = Mutex::new(Weak::new());
         let mut shared = SHARED.lock().unwrap();
         shared.upgrade().unwrap_or_else(|| {
-            // A builder that was prepared by hand, for networks with their own certificate.
-            let own = std::env::var("PODNEST_TEST_BUILDER").ok();
-            let name = own.unwrap_or_else(|| new_id("podnest-test-buildkit"));
-            let builder = Builder::new(&name, IDLE).unwrap();
-            let bench = Arc::new(Self(name, Arc::new(builder)));
+            let bench = Arc::new(Self::new());
             *shared = Arc::downgrade(&bench);
             bench
         })

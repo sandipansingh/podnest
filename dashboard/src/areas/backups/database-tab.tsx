@@ -1,5 +1,4 @@
 import { lazy } from 'react'
-import { isFile } from '../databases/data'
 import type { DatabaseTab } from '../databases/tabs'
 
 export const tab: DatabaseTab = {
@@ -8,5 +7,5 @@ export const tab: DatabaseTab = {
   order: 20,
   Component: lazy(() => import('./DatabaseBackups')),
   // The server cannot copy a database that is only a file yet.
-  fits: ({ database }) => !isFile(database.engine),
+  fits: ({ database }) => !database.is_file,
 }

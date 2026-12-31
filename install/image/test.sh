@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server]
 #
-# Without an argument it runs all three. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all four. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -142,20 +142,95 @@ to_postgres() {
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
+first_id() { grep -oE "\"id\":\"$1_[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
+app_says() { for _ in $(seq "${2:-20}"); do [ "$(app_page)" = "$1" ] && return; sleep 1; done; echo "got: $(app_page)"; call GET "/deploys?service_id=$app"; return 1; }
+app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.apps.podnest.test:443:127.0.0.1" "https://$slug.apps.podnest.test/" 2>/dev/null; }
+sql() { docker exec "$(docker ps -q --filter "label=dev.podnest.service=$database" | head -n 1)" psql -h 127.0.0.1 -U app -d app -tAc "$1"; }
+sql_says() { for _ in $(seq 90); do [ "$(sql "$1" 2>/dev/null)" = "$2" ] && return; sleep 1; done; echo "got:"; sql "$1"; return 1; }
+back_up() { # service. It waits until the backup is made
+  local id
+  id=$(call POST /backups "{\"service_id\":\"$1\",\"store_id\":\"$store\"}" | field id)
+  for _ in $(seq 120); do call GET "/backups/$id" >"$work/backup"; grep -qE '"state":"(done|failed)"' "$work/backup" && break; sleep 0.5; done
+  grep '"state":"done"' "$work/backup" || { cat "$work/backup"; return 1; }
+}
+
+lost_server() {
+  local environment place key=AKIAIOSFODNN7EXAMPLE secret=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
+  local options="--domain $domain --apps-domain apps.podnest.test --image $image --tls internal --server-ip 192.0.2.10 --yes"
+  echo; echo "== a server that is lost for good"
+  # An S3 server that stands for one far away.
+  docker run -d --name podnest-test-s3 --network host -e ROOT_ACCESS_KEY=$key -e ROOT_SECRET_KEY=$secret \
+    versity/versitygw:v1.12.0 --region eu-test-1 --port :7070 posix /tmp >/dev/null || exit 2
+  docker exec podnest-test-s3 mkdir /tmp/copies
+  place=http://$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'):7070
+  newest "$first"
+  # shellcheck disable=SC2086
+  check "installs" bash "$root/install/install.sh" $options
+  rm -f "$work/cookies"
+  code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}" >/dev/null
+  team=$(call GET /me | grep -oE '"id":"team_[^"]*"' | cut -d'"' -f4)
+  new_project one
+  check "no recovery file without a backup elsewhere" no admin recovery-file "$work/recovery"
+  check "and no empty file is left" test ! -e "$work/recovery"
+  store=$(call POST /backup-stores "{\"team_id\":\"$team\",\"kind\":\"s3\",\"name\":\"Far\",\"settings\":{\"url\":\"$place\",\"bucket\":\"copies\",\"region\":\"eu-test-1\",\"access_key\":\"$key\",\"secret_key\":\"$secret\"}}" | tee "$work/store" | field id)
+  check "a place for backups is saved" grep -q '^200$' "$work/store"
+  check "and a plan for Podnest itself" is "$(code POST /backup-plans "{\"service_id\":\"podnest\",\"store_id\":\"$store\",\"schedule\":\"0 3 * * *\"}")" 200
+
+  # An app that shows a secret env var, and a database with a row in it.
+  environment=$(call GET "/environments?project_id=$(call GET /projects | first_id prj)" | first_id env)
+  app=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"app\",\"name\":\"Shop\",\"source\":{\"kind\":\"image\",\"repo\":\"caddy:2.11.9-alpine\"},\"settings\":{\"port\":8080,\"start_command\":\"caddy respond --listen :8080 \\\"\$WORD\\\"\"}}" | first_id svc)
+  slug=$(call GET "/services/$app" | field slug)
+  code POST "/services/$app/env-vars" '{"name":"WORD","value":"open for business"}' >/dev/null
+  code POST "/services/$app/deploys" '{}' >/dev/null
+  check "an app is live, with a secret env var" app_says "open for business" 120
+  database=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"database\",\"name\":\"Orders\",\"database\":{\"engine\":\"postgres\",\"version\":\"17\"}}" | tee "$work/database" | first_id svc)
+  check "a database runs" sql_says "select 1" 1
+  sql "create table orders as select 'first order' as name" >/dev/null
+  check "a backup of the database is made" back_up "$database"
+  check "a backup of Podnest is made" back_up podnest
+  check "the recovery file is saved" admin recovery-file "$work/recovery"
+  new_project "after the backup"
+  check "the server is lost" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
+
+  # shellcheck disable=SC2086
+  check "a new server gets everything back with one command" bash "$root/install/install.sh" $options --restore "$work/recovery"
+  check "without a setup link" test ! -e /var/lib/podnest/data/setup-token
+  check "the password from before works" is "$(sign_in "$password")" 200
+  check "with the data of the backup" is "$(projects)" '"name":"one" '
+  check "the app is live again, with its secret" app_says "open for business" 180
+  check "the database has its rows" sql_says "select name from orders" "first order"
+  check "the place for backups can be opened" is "$(code POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}")" 200
+  check "not a second time" no admin restore-server "$work/recovery" --yes
+  check "and Podnest still runs" is "$(projects)" '"name":"one" '
+
+  # The disk with the backups moved here from the old server.
+  store=$(call POST /backup-stores "{\"team_id\":\"$team\",\"kind\":\"local\",\"name\":\"Here\",\"settings\":{}}" | field id)
+  new_project two
+  check "a backup in the local folder is made" back_up podnest
+  check "the server is lost, but not its backups" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  sed -E 's/"place": *"s3"/"place":"local"/; s/"settings": *\{[^}]*\}/"settings":{}/' "$work/recovery" >"$work/local"
+  # shellcheck disable=SC2086
+  check "a new server reads them from there" bash "$root/install/install.sh" $options --restore "$work/local"
+  sign_in "$password" >/dev/null
+  check "with the newest data" is "$(projects)" '"name":"one" "name":"two" '
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
+  docker rm -f -v podnest-test-s3 >/dev/null
+}
+
 under_150_mb() {
   docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' podnest-web podnest-engine podnest-caddy | tee "$work/memory"
   awk '{ n = $2 + 0; if ($2 ~ /GiB/) n *= 1024; if ($2 ~ /KiB/) n /= 1024; sum += n } END { exit !(NR == 3 && sum < 150) }' "$work/memory"
 }
 
 cleanup() {
-  docker rm -f podnest-test-registry >/dev/null 2>&1
+  docker rm -f -v podnest-test-registry podnest-test-s3 >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT
 prepare
-for part in ${1:-sqlite postgres to-postgres}; do
-  if [ "$part" = to-postgres ]; then to_postgres; else scenario "$part"; fi
+for part in ${1:-sqlite postgres to-postgres lost-server}; do
+  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; *) scenario "$part" ;; esac
 done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
