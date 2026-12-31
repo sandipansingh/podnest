@@ -22,6 +22,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        compose::DeleteCompose,
         databases::DeleteDatabase,
         environments::{self as environments_area, DeleteEnvironment, Place},
         projects::{self as projects_area, DeleteProject},
@@ -352,13 +353,15 @@ impl Action for DuplicateService {
         copy.finish(cx, tx).await?;
         limits::hold(tx, into, Some(&self.id)).await?;
         let mut expects = json!({ "name": name, "in_bin": false });
-        let action = if original.service.kind == ServiceKind::Database {
-            let (_, connection) =
-                crate::areas::databases::connection(&**tx, &self.service_id).await?;
-            expects["engine"] = json!(connection.engine);
-            DeleteDatabase::NAME
-        } else {
-            DeleteService::NAME
+        let action = match original.service.kind {
+            ServiceKind::Database => {
+                let (_, connection) =
+                    crate::areas::databases::connection(&**tx, &self.service_id).await?;
+                expects["engine"] = json!(connection.engine);
+                DeleteDatabase::NAME
+            }
+            ServiceKind::Compose => DeleteCompose::NAME,
+            _ => DeleteService::NAME,
         };
         let undo = Undo::Run { action, args: json!({ "id": self.id }), expects };
         Ok((Ref { id: self.id.clone() }, undo))

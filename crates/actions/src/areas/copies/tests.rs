@@ -555,6 +555,33 @@ async fn a_compose_project_is_copied_without_what_only_one_can_have() {
 }
 
 #[tokio::test]
+async fn every_copy_of_a_compose_project_can_be_undone() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let stack = Stack::new("services: { web: { image: wiki, ports: ['80'] } }");
+        let wiki = shop.go(CreateCompose::new(&shop.production, "wiki", stack)).await.0.id;
+        let owner = &shop.team.owner;
+
+        let (copy, event) = shop.go(DuplicateService::new(&wiki, "second")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = services::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap().unwrap();
+        assert!(row.deleted_at.is_some());
+        assert_eq!(shop.services(&shop.production).await.len(), 3);
+
+        let (copy, event) = shop.go(DuplicateEnvironment::new(&shop.production, "new")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = environments::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap();
+        assert!(row.unwrap().deleted_at.is_some());
+
+        let (copy, event) = shop.go(DuplicateProject::new(&shop.project, "new")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = projects::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap();
+        assert!(row.unwrap().deleted_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_one_click_service_is_installed_again_and_not_copied() {
     both(|db| async move {
         let shop = Shop::new(db.clone()).await;
