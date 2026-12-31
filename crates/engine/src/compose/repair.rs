@@ -45,7 +45,7 @@ inventory::submit! {
             let id = job.payload["service_id"].as_str().unwrap_or_default();
             let _lock = lock_soon(id).await?;
             engine.apply_routes(&job.server_id).await?;
-            follow(&engine, id).await
+            follow(&engine, id, true).await
         }),
     }
 }
@@ -100,11 +100,13 @@ async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
     if backups::is_restoring(engine.cx.db.read(), service_id).await? {
         return Ok(());
     }
-    follow(engine, service_id).await
+    follow(engine, service_id, false).await
 }
 
-/// Makes the containers of one project what the database says. The caller holds its lock.
-async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
+/// Makes the containers of one project what the database says. The caller holds its lock. `asked` is
+/// true after a person started or restarted it. Only then it gets the new address of a database,
+/// because a repair must not restart a project that works.
+async fn follow(engine: &Engine, service_id: &str, asked: bool) -> Result<()> {
     let found = match Found::find_active(engine.cx.db.read(), service_id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,
@@ -119,7 +121,11 @@ async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
         return stop(engine, service_id).await;
     }
     let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
-    let version = Version::open(engine, &found, &find(engine, id).await?)?;
+    let row = find(engine, id).await?;
+    let version = match asked {
+        true => Version::open_again(engine, &found, &row).await?,
+        false => Version::open(engine, &found, &row)?,
+    };
     run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await?;
     Ok(())
 }

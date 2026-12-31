@@ -533,6 +533,7 @@ impl<'a> Way<'a> {
             return Ok(());
         }
         let row = deploy::find(self.engine, live).await?;
+        let row = deploy::renew(self.engine, found, &row).await?;
         deploy::start(self.engine, found, &row, &held).await
     }
 

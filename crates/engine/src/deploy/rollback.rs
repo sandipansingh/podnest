@@ -12,7 +12,7 @@ use podnest_db::{
 };
 
 use super::{
-    check, deploy_id, find, log, start,
+    check, deploy_id, find, log, start, stores,
     switch::{Who, switch_to},
     values,
 };
@@ -37,6 +37,7 @@ pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Res
     if row.service_id == service_id && is_stack(engine, service_id).await? {
         return compose::switch_to(engine, &row, Who::Chosen).await;
     }
+    sleep_if_outdated(engine, deploy_id).await?;
     let row = wake(engine, deploy_id, "go live again").await?;
     let found = Found::find_active(engine.cx.db.read(), service_id).await?;
     spread::wake(engine, &found, &row).await?;
@@ -49,6 +50,23 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
     Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
+/// An earlier version can still run, with the password that its database had then. It must start again
+/// before visitors come to it.
+async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
+    let old = find(engine, deploy_id).await?;
+    let _held = compose::lock_soon(&old.service_id).await?;
+    let found = Found::find_active(engine.cx.db.read(), &old.service_id).await?;
+    let is_live = found.service.live_deploy_id.as_deref() == Some(deploy_id);
+    if is_live || old.state != DeployState::Ready {
+        return Ok(());
+    }
+    if stores::is_outdated(engine, &found, &old).await? {
+        engine.host(&found.service.server_id).await?.remove(deploy_id).await?;
+        spread::sleep(engine, &old).await?;
+    }
+    Ok(())
+}
+
 /// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added
 /// to its log. `goal` completes "It could not …".
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
@@ -56,7 +74,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result
     // Before the look: a backup stops the app while its files are copied, and a move takes it to
     // another server.
     let held = compose::lock_soon(&service_id).await?;
-    let row = find(engine, deploy_id).await?;
+    let mut row = find(engine, deploy_id).await?;
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
@@ -65,6 +83,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result
     let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
     let result = async {
         if !awake {
+            row = stores::renew(engine, &found, &row).await?;
             start(engine, &found, &row, &held).await?;
         }
         check::check(&*host, &row).await

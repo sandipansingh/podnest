@@ -11,7 +11,10 @@ use podnest_actions::areas::{
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::entities::deploys;
 
-use crate::{Engine, deploy::values};
+use crate::{
+    Engine,
+    deploy::{renew, values},
+};
 
 pub(super) struct Version {
     /// Of its deploy.
@@ -29,6 +32,11 @@ pub(super) struct Version {
 }
 
 impl Version {
+    /// The same as `open`, for a version that ran before and starts again.
+    pub async fn open_again(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<Self> {
+        Self::open(engine, found, &renew(engine, found, row).await?)
+    }
+
     pub fn open(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<Self> {
         let settings = StackSettings::read(&row.settings.0)?;
         let content = settings.open(&engine.cx, &found.service.id)?;

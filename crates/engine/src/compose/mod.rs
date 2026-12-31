@@ -241,7 +241,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
             Err(error) => return Err(error),
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
-        let version = Version::open(engine, &found, &find(engine, &live).await?)?;
+        let version = Version::open_again(engine, &found, &find(engine, &live).await?).await?;
         run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
         Ok(())
     };
@@ -269,7 +269,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let mut version = Version::open(engine, &found, row)?;
+        let mut version = Version::open_again(engine, &found, row).await?;
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(
@@ -378,7 +378,7 @@ pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
         return Ok(());
     }
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let version = Version::open_again(engine, found, &find(engine, live).await?).await?;
     let end = version.end();
     let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
     run::check(engine, found, &version, &beside, end).await

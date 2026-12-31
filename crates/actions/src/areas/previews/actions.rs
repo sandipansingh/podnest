@@ -596,6 +596,8 @@ async fn follow(
     let own = vars_of(tx, ScopeType::Service, &from.id).await?;
     all.retain(|var| own.iter().all(|own| own.name != var.name));
     all.extend(own);
+    // The database stays in the environment of the original, where a preview cannot reach it.
+    all.retain(|var| var.database_id.is_none());
     for var in all {
         let id = new_id("var");
         let value = env_vars::open(cx, &var)?;
@@ -611,6 +613,8 @@ async fn follow(
             build_time: Set(var.build_time),
             connection_id: Set(var.connection_id),
             store_path: Set(var.store_path),
+            database_id: Set(None),
+            database_part: Set(None),
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }
