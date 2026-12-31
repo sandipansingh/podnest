@@ -928,6 +928,13 @@
         "allOf": [
           {
             "properties": {
+              "connection_url": {
+                "description": "The address for apps with this password in it, shown only this once. If you chose the\npassword yourself, it is only here for kinds that need a token instead of it",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "id": {
                 "type": "string"
               },
@@ -1306,6 +1313,13 @@
       },
       "DatabaseConnection": {
         "properties": {
+          "certificate": {
+            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "database_name": {
             "type": [
               "string",
@@ -1337,6 +1351,14 @@
               "null"
             ]
           },
+          "tls": {
+            "description": "Whether programs on the internet can connect with TLS",
+            "type": "boolean"
+          },
+          "tls_only": {
+            "description": "False if a program outside can also connect without TLS. Then set TLS in every such program,\nor its connection is not encrypted",
+            "type": "boolean"
+          },
           "url_without_password": {
             "description": "Holds the word PASSWORD in place of the password",
             "type": "string"
@@ -1356,9 +1378,52 @@
           "version",
           "host",
           "port",
+          "tls",
+          "tls_only",
           "url_without_password"
         ],
         "type": "object"
+      },
+      "DatabaseOverview": {
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "engine_name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why the last change failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DatabaseState"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "engine_name",
+          "version",
+          "state"
+        ],
+        "type": "object"
+      },
+      "DatabaseState": {
+        "description": "How a database is",
+        "enum": [
+          "starting",
+          "downloading",
+          "running",
+          "stopped",
+          "failed"
+        ],
+        "type": "string"
       },
       "Deploy": {
         "properties": {
@@ -2168,6 +2233,59 @@
         },
         "type": "object"
       },
+      "EngineChoice": {
+        "description": "A kind of database that this install offers",
+        "properties": {
+          "experimental": {
+            "type": "boolean"
+          },
+          "has_database_name": {
+            "description": "False if this kind has no named databases",
+            "type": "boolean"
+          },
+          "has_username": {
+            "description": "False if this kind has no users",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "least_memory_mb": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tls": {
+            "description": "Whether it can encrypt connections from the internet",
+            "type": "boolean"
+          },
+          "tls_only": {
+            "description": "Whether it then refuses a program that does not use TLS",
+            "type": "boolean"
+          },
+          "versions": {
+            "description": "The default first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "versions",
+          "tls",
+          "tls_only",
+          "least_memory_mb",
+          "has_username",
+          "has_database_name",
+          "experimental"
+        ],
+        "type": "object"
+      },
       "EngineHealth": {
         "description": "How `engine` is doing.",
         "properties": {
@@ -2786,6 +2904,13 @@
       },
       "MadeService": {
         "properties": {
+          "connection_url": {
+            "description": "The address for apps with this password in it, shown only this once. If you chose the\npassword yourself, it is only here for kinds that need a token instead of it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -4811,6 +4936,77 @@
         ],
         "type": "object"
       },
+      "Page_EngineChoice": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A kind of database that this install offers",
+              "properties": {
+                "experimental": {
+                  "type": "boolean"
+                },
+                "has_database_name": {
+                  "description": "False if this kind has no named databases",
+                  "type": "boolean"
+                },
+                "has_username": {
+                  "description": "False if this kind has no users",
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "least_memory_mb": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tls": {
+                  "description": "Whether it can encrypt connections from the internet",
+                  "type": "boolean"
+                },
+                "tls_only": {
+                  "description": "Whether it then refuses a program that does not use TLS",
+                  "type": "boolean"
+                },
+                "versions": {
+                  "description": "The default first",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "versions",
+                "tls",
+                "tls_only",
+                "least_memory_mb",
+                "has_username",
+                "has_database_name",
+                "experimental"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_EnvVar": {
         "properties": {
           "items": {
@@ -5821,6 +6017,17 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "database": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DatabaseOverview",
+                      "description": "Only for a database"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "environment_id": {
                   "type": "string"
                 },
@@ -6568,6 +6775,7 @@
             "type": "boolean"
           },
           "port": {
+            "description": "From 1024 to 65535. The one it has, or a free one, by default",
             "format": "int64",
             "type": [
               "integer",
@@ -6575,6 +6783,7 @@
             ]
           },
           "tls": {
+            "description": "On by default, if this kind of database can",
             "type": [
               "boolean",
               "null"
@@ -7376,6 +7585,17 @@
           "created_at": {
             "format": "int64",
             "type": "integer"
+          },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseOverview",
+                "description": "Only for a database"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "environment_id": {
             "type": "string"
@@ -10961,6 +11181,23 @@
         "summary": "Repositories that a connection to a Git host can read, asked from the host itself"
       }
     },
+    "/databases/engines": {
+      "get": {
+        "operationId": "list_database_engines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EngineChoice"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The kinds of databases you can create"
+      }
+    },
     "/databases/{id}/connection": {
       "get": {
         "operationId": "read_connection",
@@ -11082,7 +11319,8 @@
     },
     "/databases/{id}/public-access": {
       "post": {
-        "operationId": "post_databases_id_public_access",
+        "description": "The database restarts.",
+        "operationId": "set_database_public_access",
         "parameters": [
           {
             "in": "path",
@@ -11117,26 +11355,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11184,7 +11406,8 @@
           }
         },
         "summary": "Open it to the internet, or close it",
-        "x-podnest-planned": true
+        "x-podnest-action": "databases.set_public_access",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/tunnel": {
