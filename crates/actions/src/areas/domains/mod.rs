@@ -16,8 +16,7 @@ use podnest_db::{
     kinds::ServiceKind,
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
     values::Json,
 };
