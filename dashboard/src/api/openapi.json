@@ -3200,6 +3200,38 @@
         ],
         "type": "object"
       },
+      "Hole": {
+        "description": "A known hole in one program.",
+        "properties": {
+          "fixed_in": {
+            "description": "The version that closes it, if there is one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Such as `CVE-2026-1234`.",
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "id",
+          "program",
+          "version"
+        ],
+        "type": "object"
+      },
       "Id": {
         "description": "The ID of what was created or changed.",
         "properties": {
@@ -3233,6 +3265,55 @@
           "name",
           "size_bytes",
           "in_use"
+        ],
+        "type": "object"
+      },
+      "ImageReport": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/ScannedApp"
+            },
+            "type": "array"
+          },
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "ImageScan": {
+        "properties": {
+          "problem": {
+            "description": "Why the last scan failed, for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageReport",
+                "description": "What the last scan found. Empty if there was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "working": {
+            "description": "A scan was ordered and has not ended.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "working"
         ],
         "type": "object"
       },
@@ -8918,6 +8999,73 @@
         ],
         "type": "object"
       },
+      "ScannedApp": {
+        "properties": {
+          "critical": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fixable": {
+            "description": "How many of all are closed in a newer version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "high": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known": {
+            "description": "Whether the scanner found any programs it knows. If not, no holes says nothing.",
+            "type": "boolean"
+          },
+          "medium": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "other": {
+            "description": "Low ones, and those that nobody has judged yet.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problem": {
+            "description": "Why it could not be scanned, for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "worst": {
+            "description": "The worst ones, first those that a newer version closes.",
+            "items": {
+              "$ref": "#/components/schemas/Hole"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "known",
+          "critical",
+          "high",
+          "medium",
+          "other",
+          "fixable",
+          "worst"
+        ],
+        "type": "object"
+      },
       "ScimGroup": {
         "description": "A group that the company sent.",
         "properties": {
@@ -9535,6 +9683,17 @@
           "password"
         ],
         "type": "object"
+      },
+      "Severity": {
+        "description": "From the worst to the least.",
+        "enum": [
+          "critical",
+          "high",
+          "medium",
+          "low",
+          "unknown"
+        ],
+        "type": "string"
       },
       "Shown": {
         "description": "Empty if the project comes from Git.",
@@ -20723,6 +20882,115 @@
         },
         "summary": "Change the firewall, SSH, Fail2ban or updates. A new firewall and SSH without passwords take\nthemselves back after 10 minutes unless they are kept",
         "x-podnest-action": "server_safety.change",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
+    "/servers/{id}/safety/images": {
+      "get": {
+        "operationId": "read_image_scan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageScan"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Known holes in the images of the apps on a server"
+      }
+    },
+    "/servers/{id}/safety/images/scan": {
+      "post": {
+        "operationId": "scan_images",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look for known holes in the images of the apps on a server",
+        "x-podnest-action": "server_safety.scan_images",
         "x-podnest-permission": "servers.protect"
       }
     },

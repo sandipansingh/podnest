@@ -38,7 +38,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    network, patches, repo_settings,
+    network, patches, repo_settings, server_safety,
     work::Handler,
 };
 
@@ -139,6 +139,12 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    // Before anything of it runs. Going back to an older version takes another way, so it always works.
+    let image = row.image.as_deref().unwrap_or_default();
+    let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
+    if let Some(note) = until(stop, allowed).await? {
+        log.say(&note).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;

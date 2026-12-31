@@ -33,8 +33,8 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
-    Host, MANAGED, ServerUsage, beside,
+    Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
+    Files, Health, Host, MANAGED, ServerUsage, apart, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -116,9 +116,9 @@ impl LocalHost {
             .with_context(|| format!("Docker does not answer at {}", self.socket.display()))?)
     }
 
-    /// Looks a container up by its name or whole ID, and hides it if Podnest did not make it.
-    /// Docker itself also takes the first characters of an ID.
-    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+    /// Looks a container up by its name or whole ID, whoever made it. Docker itself also takes the
+    /// first characters of an ID.
+    async fn inspect(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
         if id.is_empty() {
             return Ok(None);
         }
@@ -126,14 +126,18 @@ impl LocalHost {
             Ok(found) => {
                 let name = found.name.as_deref().map(|name| name.trim_start_matches('/'));
                 let is_meant = name == Some(id) || found.id.as_deref() == Some(id);
-                let labels = found.config.as_ref().and_then(|config| config.labels.as_ref());
-                Ok((is_meant && is_managed(labels)).then_some(found))
+                Ok(is_meant.then_some(found))
             }
             Err(error) if status(&error) == Some(404) => Ok(None),
             // Several IDs start like that, so no container has it as its name.
             Err(error) if message(&error).contains("multiple IDs found") => Ok(None),
             Err(error) => Err(explain(error, "container")),
         }
+    }
+
+    /// Looks a container up and hides it if Podnest did not make it.
+    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+        Ok(self.inspect(id).await?.filter(|found| is_managed(labels_of(found))))
     }
 
     async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
@@ -342,7 +346,9 @@ impl Host for LocalHost {
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
-        let Some(id) = self.find(id).await?.and_then(|found| found.id) else { return Ok(()) };
+        let ours = |found: &_| is_managed(labels_of(found)) || apart::is_apart(labels_of(found));
+        let found = self.inspect(id).await?.filter(ours);
+        let Some(id) = found.and_then(|found| found.id) else { return Ok(()) };
         // `v` removes only volumes without a name, which nobody could find again.
         let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
         match self.docker().await?.remove_container(&id, Some(options)).await {
@@ -397,6 +403,19 @@ impl Host for LocalHost {
         let (id, name) = self.find_id(id).await?;
         self.pull_image(beside::IMAGE).await?;
         beside::run(self.docker().await?, &id, &name, command).await
+    }
+
+    async fn run_apart(&self, wanted: &Apart) -> Result<ExecOutput> {
+        let files = match &wanted.files {
+            None => None,
+            Some(Files::OfImage(name)) => Some(name.clone()),
+            Some(Files::OfContainer(id)) => {
+                let found = self.find(id).await?.ok_or_else(|| Error::not_found("container"))?;
+                Some(found.image.context("Docker does not say which image a container has")?)
+            }
+        };
+        self.ensure_volume(&wanted.volume, apart::OWNER).await?;
+        apart::run(self.docker().await?, wanted, files).await
     }
 
     async fn exec_stream(
@@ -634,6 +653,10 @@ fn labels(environment_id: &str) -> HashMap<String, String> {
         (MANAGED.to_owned(), "true".to_owned()),
         (ENVIRONMENT.to_owned(), environment_id.to_owned()),
     ])
+}
+
+fn labels_of(found: &ContainerInspectResponse) -> Option<&HashMap<String, String>> {
+    found.config.as_ref()?.labels.as_ref()
 }
 
 fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
