@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
+import { Monitor, Smartphone } from 'lucide-react'
 import { api, client } from '../../api/client'
 import type { Session } from '../../api/schema'
 import { Button, Load, Problem } from '../../ui'
+import { Status } from '../../ui/Status'
+import { Table } from '../../ui/Table'
 import { closeUndo } from '../../ui/undo'
 import { readAll, useRefresh } from '../projects/data'
-import { List, Section, time } from '../teams/parts'
+import { Face, Named, Section, When } from '../teams/parts'
 import { deviceOf } from './device'
 
 export function Sessions() {
@@ -21,18 +24,46 @@ export function Sessions() {
     <Section title="Where you are signed in">
       <Load query={sessions}>
         {(items) => (
-          <List>
-            {items.map((session) => (
-              <Row key={session.id} session={session} />
-            ))}
-          </List>
+          <Table
+            label="Where you are signed in"
+            rows={items}
+            id={(session) => session.id}
+            empty="You are not signed in anywhere."
+            columns={[
+              {
+                title: 'Device',
+                cell: (session) => {
+                  const device = deviceOf(session.user_agent)
+                  const Icon = /iPhone|iPad|Android/.test(device) ? Smartphone : Monitor
+                  return <Named icon={<Face icon={Icon} />}>{device}</Named>
+                },
+              },
+              {
+                title: 'Address',
+                wideOnly: true,
+                cell: ({ ip }) => <span className="font-mono text-muted">{ip}</span>,
+              },
+              {
+                title: 'Last used',
+                cell: ({ current, last_seen_at }) =>
+                  current ? (
+                    <Status look="live">This browser</Status>
+                  ) : (
+                    <span className="text-muted">
+                      <When at={last_seen_at} />
+                    </span>
+                  ),
+              },
+            ]}
+            actions={(session) => <End session={session} />}
+          />
         )}
       </Load>
     </Section>
   )
 }
 
-function Row({ session }: { session: Session }) {
+function End({ session }: { session: Session }) {
   const { id, ip, current } = session
   const refresh = useRefresh()
   const end = api.useMutation('delete', '/me/sessions/{id}', {
@@ -41,29 +72,18 @@ function Row({ session }: { session: Session }) {
       await refresh()
     },
   })
-  const device = deviceOf(session.user_agent)
+  if (current) return null
   return (
-    <li className="flex flex-col gap-3 px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1 basis-48">
-          <p className="break-words">{device}</p>
-          <p className="break-words text-muted">
-            {ip && `${ip}, `}
-            {current ? 'this browser' : `last used ${time(session.last_seen_at)}`}
-          </p>
-        </div>
-        {!current && (
-          <Button
-            look="plain"
-            aria-label={`Sign out ${device}${ip ? ` at ${ip}` : ''}`}
-            disabled={end.isPending}
-            onClick={() => end.mutate({ params: { path: { id } } })}
-          >
-            Sign out
-          </Button>
-        )}
-      </div>
+    <>
       <Problem error={end.error} />
-    </li>
+      <Button
+        look="plain"
+        aria-label={`Sign out ${deviceOf(session.user_agent)}${ip ? ` at ${ip}` : ''}`}
+        disabled={end.isPending}
+        onClick={() => end.mutate({ params: { path: { id } } })}
+      >
+        Sign out
+      </Button>
+    </>
   )
 }

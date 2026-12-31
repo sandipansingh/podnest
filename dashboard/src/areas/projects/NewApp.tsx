@@ -29,7 +29,17 @@ export default function NewApp() {
               { to: `/projects/${inside.id}`, title: inside.name },
             ]}
           />
-          <Screen title="New app">
+          <Screen
+            title="New app"
+            about={
+              <>
+                Several services in one file?{' '}
+                <Link to={`/compose/new/${inside.id}`} className="underline">
+                  Make a Compose project
+                </Link>
+              </>
+            }
+          >
             <Load query={environments}>
               {(all) => {
                 const place = { team_id: inside.team_id, project_id: inside.id }

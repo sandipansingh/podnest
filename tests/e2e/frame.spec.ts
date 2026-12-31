@@ -28,3 +28,23 @@ test('on a phone, the menu opens with a button and closes after a choice', async
   await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible()
   await expect(servers).toBeHidden()
 })
+
+test('squares move behind the sign-in, but not for people who want less motion', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  const squares = () => page.locator('canvas').evaluate((it: HTMLCanvasElement) => it.toDataURL())
+
+  await page.goto(`${podnest.url}/sign-in`)
+  const first = await squares()
+  await expect.poll(squares).not.toBe(first)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+  const still = await squares()
+  await page.waitForTimeout(1500)
+  expect(await squares()).toBe(still)
+})

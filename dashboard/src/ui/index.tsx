@@ -3,6 +3,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId, useState } from 'react'
 import { ApiError, codeOf } from '../api/client'
 import { useTitle } from './branding'
+import { box } from './fields'
 import { BarActions, BarTitle } from './Trail'
 
 type Look = 'main' | 'plain' | 'quiet'
@@ -41,7 +42,7 @@ export function Field({ label, hint, error, name, ...props }: FieldProps) {
       name={name}
       aria-invalid={problem !== undefined}
       aria-describedby={note ? `${id}-note` : undefined}
-      className={`h-10 w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong focus:border-muted focus:outline-2 focus:outline-offset-0 focus:outline-text/15 ${secret ? 'pr-11' : ''}`}
+      className={`h-10 ${box} ${secret ? 'pr-11' : ''}`}
       {...props}
       {...(secret && shown && { type: 'text' })}
     />

@@ -86,7 +86,7 @@ export function GrantFields({ team_id, permission, given, error }: GrantProps) {
         error={error}
         value={chosen?.id ?? ''}
         required
-        hint={chosen && <Rights role={chosen} />}
+        hint={chosen && rightsOf(chosen)}
         onChange={(event) => setRole(event.target.value)}
       >
         <option value="" disabled>
@@ -134,9 +134,10 @@ function Environments(props: {
   )
 }
 
-export function Rights({ role }: { role: Role }) {
-  const words = role.permissions.map(inWords)
-  return <>{words.length === 0 ? 'It can do nothing.' : `${words.join(', ')}.`}</>
+function rightsOf({ permissions }: Role) {
+  return permissions.length === 0
+    ? 'It can do nothing.'
+    : `It can do this: ${permissions.map(inWords).join(', ')}.`
 }
 
 export function readGrant(form: FormData): Given {

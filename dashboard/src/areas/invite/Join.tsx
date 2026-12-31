@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api, client, codeOf } from '../../api/client'
 import type { InviteDetails } from '../../api/schema'
-import { Button, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem } from '../../ui'
 import { openLoginPage } from '../sign-in/leave'
 import { keepNext } from '../sign-in/next'
 import { SignedOutFrame } from '../../ui/SignedOutFrame'
@@ -109,7 +109,7 @@ function CompanyLogins({ token, email }: { token: string; email: string }) {
     <a
       key={id}
       href={`/api/v1/sso/${encodeURIComponent(id)}/start?invite=${encodeURIComponent(token)}`}
-      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+      className={buttonLook('plain')}
     >
       Join with {name}
     </a>
