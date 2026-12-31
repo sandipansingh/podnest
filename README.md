@@ -32,7 +32,8 @@
 ## Install
 
 You need a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, at least 1 GB of memory, and
-ports 80 and 443 open. Intel, AMD and ARM all work. Run this on the server:
+ports 80 and 443 open, with an Intel, AMD or ARM processor. So far the line was tried on Ubuntu, not
+yet on Debian. Run this on the server:
 
 ```sh
 curl -fsSL https://podnest.dev/install.sh | sh
@@ -76,10 +77,10 @@ there are guides for [updating](https://podnest.dev/docs/operate/update/) and
 
 ## What it can do
 
-Everything in this table is **experimental**: it passes its automatic tests, but most of it was not
-yet tried with real accounts and servers.
+Every feature on this page is still **experimental**: it passes its automatic tests, but most were
+not yet tried with real accounts and servers.
 
-| | |
+| Part | What you get |
 |---|---|
 | **[Deploys](https://podnest.dev/docs/apps/applications/)** | From GitHub, GitLab, Bitbucket, Gitea, Forgejo, Azure DevOps or any Git address, from a Docker image, or from a folder. Builds common frameworks without a Dockerfile |
 | **[Previews](https://podnest.dev/docs/apps/previews/)** | A separate copy of the app for every pull request or branch |
