@@ -18,7 +18,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         audit::empty_bin,
-        compose::{CreateCompose, Stack},
+        compose::{ChangeCompose, CreateCompose, Stack},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
@@ -886,6 +886,46 @@ fn a_compose_project_moves_with_its_volumes() {
         moved(&world, &id, LOCAL_SERVER).await.unwrap();
         assert_eq!(docker(&look), "hellox\nx\nx\n70:71");
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "hello");
+    });
+}
+
+/// After an update that visitors do not notice, they reach a container by a name of its own.
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_compose_project_moves_after_an_update() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let file = |text: &str| {
+            format!(
+                "services:\n  web:\n    image: busybox:1.37\n    init: true\n    command: sh -c \
+                 'mkdir /www; echo {text} > /www/index.html; httpd -f -h /www'\n    expose: [80]\n"
+            )
+        };
+        let id = world
+            .act(CreateCompose::new(&world.environment, "shop", Stack::new(file("one"))))
+            .await
+            .id;
+        world.remember_images(&id);
+        let deploy = async || {
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            let row = world.deploy(&deploy).await;
+            assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+            row
+        };
+        deploy().await;
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(file("two").into());
+        world.act(change).await;
+        let row = deploy().await;
+        assert!(row.settings.0["doors"]["web"].is_string(), "{:?}", row.settings);
+
+        moved(&world, &id, &second.id).await.unwrap();
+        assert_eq!(second.visit("shop.apps.test"), "two");
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        assert_eq!(second.visit("shop.apps.test"), "two");
     });
 }
 

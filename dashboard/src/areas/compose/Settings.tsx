@@ -143,7 +143,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                 git={repository}
                 error={error}
               />
-              <GitFields error={error} />
+              <GitFields error={error} noun="project" />
               <PathField error={error} />
             </>
           )}
@@ -163,7 +163,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                 defaultValue={source.repo ?? ''}
                 error={error}
               />
-              <GitFields source={source} error={error} />
+              <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
             </>
           )}
