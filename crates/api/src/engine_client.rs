@@ -79,14 +79,17 @@ impl EngineClient {
         })
     }
 
-    /// The log lines of a container from `since_ms` on, and new ones as they come.
+    /// The log lines of a container from `since_ms` on, and new ones as they come. With a service,
+    /// only if the container belongs to it.
     pub async fn logs(
         &self,
         server_id: &str,
         container: &str,
+        service_id: Option<&str>,
         since_ms: i64,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
-        self.read_logs(server_id, container, &format!("since_ms={since_ms}&follow=true")).await
+        let query = format!("since_ms={since_ms}&follow=true");
+        self.read_logs(server_id, container, service_id, query).await
     }
 
     /// The newest log lines of a container that are there now, oldest first.
@@ -94,9 +97,10 @@ impl EngineClient {
         &self,
         server_id: &str,
         container: &str,
+        service_id: Option<&str>,
         lines: u32,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
-        self.read_logs(server_id, container, &format!("last={lines}")).await
+        self.read_logs(server_id, container, service_id, format!("last={lines}")).await
     }
 
     /// What the containers of a Compose project do now.
@@ -136,7 +140,8 @@ impl EngineClient {
         &self,
         server_id: &str,
         container: &str,
-        query: &str,
+        service_id: Option<&str>,
+        mut query: String,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
         // They go into an address, so nothing else may be in them.
         let safe = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
@@ -146,8 +151,12 @@ impl EngineClient {
             None => ("servers", server_id.split(',')),
         };
         let is_one = kind == "swarm" || !server_id.contains(',');
-        if !safe(container) || !is_one || !servers.all(safe) {
+        let names_are_safe = safe(container) && service_id.is_none_or(safe) && servers.all(safe);
+        if !is_one || !names_are_safe {
             return Err(Error::not_found("container"));
+        }
+        if let Some(id) = service_id {
+            query.push_str(&format!("&service_id={id}"));
         }
         let server_id = server_id.trim_start_matches(ON_SWARM);
         let path = format!("/{kind}/{server_id}/containers/{container}/logs?{query}");

@@ -11,10 +11,14 @@ use podnest_db::{
     entities::{connections, jobs, sources},
     kinds::{EnvironmentKind, JobState, SourceKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter,
+    },
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     Actor, Change, Cx,
@@ -38,6 +42,30 @@ pub struct PushJob {
     /// How often it was looked for already.
     #[serde(default)]
     pub tries: usize,
+    /// The commits of pushes that this one replaced while they waited, the newest first. One of them
+    /// is deployed if the newest commit says that it is not to be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
+}
+
+impl PushJob {
+    /// Keeps the commits of a push that gives way to this one.
+    fn remember(&mut self, other: Self) {
+        for commit in other.commit.into_iter().chain(other.earlier) {
+            if self.commit.as_ref() != Some(&commit)
+                && !self.earlier.contains(&commit)
+                && self.earlier.len() < MOST_EARLIER
+            {
+                self.earlier.push(commit);
+            }
+        }
+    }
+}
+
+fn payload(push: &PushJob) -> Result<Value> {
+    let mut payload = serde_json::to_value(push).internal()?;
+    payload["handler"] = json!(HANDLER);
+    Ok(payload)
 }
 
 /// A push that a Git host told about, with its signature checked.
@@ -141,7 +169,7 @@ pub async fn received(
             branch: Some(pushed.branch.clone()),
             commit: Some(pushed.commit.clone()),
             message: pushed.message.as_deref().and_then(first_line),
-            tries: 0,
+            ..Default::default()
         };
         enqueue(&tx, server_id, &push, cx.clock.now_ms()).await?;
     }
@@ -154,26 +182,37 @@ pub(crate) fn first_line(message: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(500).collect())
 }
 
+/// Enough for a row of quick pushes.
+const MOST_EARLIER: usize = 10;
+
 /// Saves the job. Of those for the same branch only one waits. A new push replaces it. A repeated
 /// one gives way to another push, and a look without a push gives way to everything.
 pub async fn enqueue(tx: &WriteTx, server_id: &str, push: &PushJob, run_at_ms: i64) -> Result<()> {
     let branch = push.branch.as_deref().unwrap_or_default();
     let group = format!("{HANDLER}:{}:{branch}", push.service_id);
-    if push.commit.is_none() || push.tries > 0 {
-        let waits = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.eq(&group))
-            .filter(jobs::Column::State.eq(JobState::Waiting));
-        let waits = waits.one(&**tx).await?;
-        if waits.is_some_and(|job| push.commit.is_none() || !job.payload.0["commit"].is_null()) {
+    let waits = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(&group))
+        .filter(jobs::Column::State.eq(JobState::Waiting));
+    let waits = waits.one(&**tx).await?;
+    let mut push = push.clone();
+    if let Some(job) = waits {
+        let mut before: PushJob = serde_json::from_value(job.payload.0.clone()).internal()?;
+        if push.commit.is_none() {
             return Ok(());
         }
+        if push.tries > 0 && before.commit.is_some() {
+            before.remember(push);
+            let mut job: jobs::ActiveModel = job.into_active_model();
+            job.payload = Set(Json(payload(&before)?));
+            job.update(&**tx).await?;
+            return Ok(());
+        }
+        push.remember(before);
     }
     queue::cancel_waiting(tx, &group).await?;
-    let mut payload = serde_json::to_value(push).internal()?;
-    payload["handler"] = json!(HANDLER);
     let job = NewJob {
         kind: JobKind::Check,
-        payload,
+        payload: payload(&push)?,
         server_id: server_id.to_owned(),
         group_key: Some(group),
         run_at_ms,

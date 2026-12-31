@@ -11,6 +11,9 @@ export const GROUPS = [
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
 ] as const
 
+/** A place gets this only if it is named: `*` and `deploy.*` are about what goes wrong. */
+export const WORKED = 'deploy.live'
+
 export type Choice = 'all' | 'some' | 'none'
 
 export const choiceOf = (events: string[]): Choice =>
@@ -20,7 +23,10 @@ export const choiceOf = (events: string[]): Choice =>
 export const eventsToTick = (saved: string[]): { event: string; label: string }[] => [
   ...GROUPS,
   ...saved
-    .filter((event) => event !== '*' && !GROUPS.some((group) => group.event === event))
+    .filter(
+      (event) =>
+        event !== '*' && event !== WORKED && !GROUPS.some((group) => group.event === event),
+    )
     .map((event) => ({ event, label: event })),
 ]
 
@@ -29,10 +35,12 @@ export const eventsOf = (choice: Choice, ticked: string[]): string[] =>
 
 /** One line about what a place gets. */
 export function describeEvents(events: string[]): string {
-  if (events.includes('*')) return 'Gets everything'
+  const worked = events.includes(WORKED)
+  if (events.includes('*')) return `Gets everything${worked ? ', also when a deploy worked' : ''}`
   if (events.length === 0) return 'Paused, gets nothing'
   const labels = eventsToTick(events).filter(({ event }) => events.includes(event))
-  return `Gets: ${labels.map(({ label }) => label).join('; ')}`
+  const all = [...labels.map(({ label }) => label), ...(worked ? ['A deploy worked'] : [])]
+  return `Gets: ${all.join('; ')}`
 }
 
 /** What is wrong, in words. `name` is the site or server. */

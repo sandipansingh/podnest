@@ -1,4 +1,4 @@
-import type { Deploy, Preview, SourceSpec } from '../../api/schema'
+import type { Deploy, Preview, Service, SourceSpec } from '../../api/schema'
 import { type Look, statusOf } from '../deploys/words'
 
 /** The same as `MOST_OPEN` on the server. */
@@ -14,6 +14,8 @@ export const canHear = (source: SourceSpec | null | undefined) =>
 /** `newest` is the newest deploy of the copy. */
 export function stateOf(preview: Preview, newest?: Deploy): { word: string; look: Look } {
   if (preview.needs_approval) return { word: 'Needs approval', look: 'building' }
+  if (preview.data?.state === 'waiting') return { word: 'Copying data', look: 'building' }
+  if (preview.data?.state === 'failed') return { word: 'No data', look: 'failed' }
   return newest ? statusOf(newest) : { word: 'Waiting', look: 'asleep' }
 }
 
@@ -30,6 +32,18 @@ export const linesOf = (text: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
+
+const HIDEABLE = ['postgres', 'mysql', 'mariadb']
+
+/** The databases of a project whose data the previews of this app can get. */
+export const sourcesFor = (app: Service, services: Service[]) =>
+  services.filter(
+    ({ kind, database, server_id, environment_id }) =>
+      kind === 'database' &&
+      HIDEABLE.includes(database?.engine ?? '') &&
+      server_id === app.server_id &&
+      environment_id === app.environment_id,
+  )
 
 /** Whose change it is. The names come from the Git host, and not every host gives them. */
 export function originOf({ author, from_fork, from_repo }: Preview): string {

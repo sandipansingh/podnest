@@ -22,10 +22,27 @@ copy at `https://<app>-git-<branch>.<apps domain>`. This is newer than 0.1.5-pre
 - When a pull request of the branch gets a preview, it takes over the one of the branch, with what you
   set on it and at the same address.
 
+## Give previews a copy of the database
+
+Under **Data of previews**, choose **Use a copy with hidden data**. Each new preview then gets its own
+PostgreSQL, MySQL or MariaDB database, filled from the newest backup of the real one.
+
+- Personal data is hidden before the preview can read it: texts become random letters, JSON, lists
+  and files become empty, and dates become 1 January.
+- **Numbers, times and choices from a fixed list stay.** If one is personal, such as a phone number,
+  add it to **Columns to empty**.
+- If the app needs a text to work, such as a status, add it to **Columns that stay**, as
+  `orders.status`.
+- UUIDs become others, and numbers with a name such as `sms_code` become empty. Nobody can sign in to
+  the preview with a real account.
+- Only this one database is copied. If the app uses more, previews get their real login.
+- If something goes wrong, the preview gets no data and does not run. The tab says why.
+- Pull requests from forks never get a copy.
+
 ## Read this before you switch them on
 
-- **A preview can change live data.** It gets the same `DATABASE_URL` as the app. Set another
-  `DATABASE_URL` on the preview to prevent this.
+- **A preview can change live data.** It gets the same `DATABASE_URL` as the app. Give previews a
+  copy of the database first to prevent this.
 - Everyone who can push to the repository can run code with the app's env vars. This includes bots
   that open pull requests from a branch of the repository, such as Dependabot.
 - A pull request from a fork gets no env vars, and nothing of it is built until a person approves

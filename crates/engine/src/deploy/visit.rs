@@ -76,12 +76,12 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     }
     // Dropped in the middle, it is like after a crash, and the next start cleans up.
     let woken = tokio::select! {
-        woken = rollback::wake(engine, id, "wake up") => woken.map(drop),
+        woken = rollback::wake_one(engine, id, "wake up") => woken.map(drop),
         waits = person_waits(engine, &service.id) => waits,
     };
     // The way back stops every version once, and this one may have started right after that.
     if is_going_back(db, &service.id).await? {
-        return stop_version(&*host, &row).await;
+        return stop_version(&*host, &row).await.map(drop);
     }
     woken
 }
