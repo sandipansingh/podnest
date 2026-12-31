@@ -9,7 +9,8 @@ Projects, servers and API keys belong to a **team**. Only the owner of the insta
 
 ## Invite people
 
-Open your team under **Teams**, go to **People**, enter their email and choose a role. Podnest shows
+Open **Settings**, then **Teams**, and your team. Choose **Invite someone**, enter their email and
+choose a role. Podnest shows
 an invite link. Send it to them yourself. It works for 7 days.
 
 ## Roles

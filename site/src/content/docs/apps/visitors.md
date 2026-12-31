@@ -13,6 +13,8 @@ after the `?` in an address is never kept.
 
 ## Know this
 
+- Requests stay for 7 days, at most 100,000 of them. Visitor numbers stay for 90 days.
+- The country of a visitor is only there for visits that come through Cloudflare.
 - The web server writes the same shortened lines to its own log, up to 30 MB. On a quiet server that
   is months of lines, even after you switch visitors off.
 - The same browser in the same `/24` network counts as one visitor.

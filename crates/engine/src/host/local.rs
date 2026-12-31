@@ -998,7 +998,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }
-    let unknown = ["not found", "pull access denied"].iter().any(|text| reason.contains(text));
+    // Docker 28 says the last one when a private registry of one's own gets no login.
+    let unknown = ["not found", "pull access denied", "no basic auth credentials"]
+        .iter()
+        .any(|text| reason.contains(text));
     if status(&error) == Some(404) || unknown {
         return Err(refused(
             image,

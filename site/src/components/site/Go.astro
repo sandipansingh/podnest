@@ -1,0 +1,6 @@
+---
+// The small arrow of links and buttons: a chevron that grows a stem when somebody points at it.
+// It is centered on the first line of the text beside it.
+const { back = false, size = 16, class: className } = Astro.props;
+---
+<svg class:list={['arrow', { back }, className]} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="stem" d="M3 8h9" /><path class="tip" d="m6 4 4 4-4 4" /></svg>

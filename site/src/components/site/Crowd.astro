@@ -1,0 +1,7 @@
+---
+// Pods that stand on the lower edge of a part. The words decide who they are.
+import Pod from './Pod.astro';
+import { crowd } from '../../data/pods';
+const { of, count = 5, class: cls } = Astro.props;
+---
+<div class:list={['crowd', cls]} aria-hidden="true">{crowd(String(of), count).map(({ color, w, h }) => <span><Pod color={color} w={w} h={h} asleep /></span>)}</div>

@@ -5,7 +5,7 @@ sidebar:
   order: 7
 ---
 
-Every change is checked and recorded. Open **History** to search it by name, email or value, and to
+Every change is checked and recorded. Open **Settings**, then **History**, to search it by name, email or value, and to
 export it for a spreadsheet or a program. The history is kept for good.
 
 After many changes, Podnest offers **Undo**. You can also undo from a change in the history, or with
