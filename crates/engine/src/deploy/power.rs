@@ -8,7 +8,7 @@ use podnest_core::{Error, Result};
 use podnest_db::queue::JobKind;
 
 use super::{rollback, sleep::STOP};
-use crate::{Engine, work::Handler};
+use crate::{Engine, server_moves, work::Handler};
 
 inventory::submit! {
     Handler {
@@ -43,10 +43,11 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
         })?;
     }
     if stopped {
-        return Ok(());
+        return server_moves::follow(engine, service_id).await;
     }
     let woken = rollback::wake(engine, &live, "start").await;
     // Also if it does not answer: it is live, and repair goes on trying.
     engine.apply_routes(server).await?;
+    server_moves::follow(engine, service_id).await?;
     woken.map(drop)
 }

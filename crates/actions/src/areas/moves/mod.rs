@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        deploys::{RUNNING, switch_group},
+        deploys::{RUNNING, is_stopped, switch_group},
         servers::{OFFLINE, WAITING},
         services::Found,
     },
@@ -188,6 +188,13 @@ impl Action for MoveService {
             },
             "Earlier versions stay behind, so you cannot go back to them after the move.".into(),
         ];
+        if is_stopped(&**tx, &service.id).await? {
+            warnings.push(format!(
+                "It is stopped, so Podnest cannot try whether it works on {}. You see that once \
+                 someone starts it.",
+                to.name
+            ));
+        }
         let neighbors: Vec<String> = services::Entity::find()
             .filter(services::Column::EnvironmentId.eq(&service.environment_id))
             .filter(services::Column::DeletedAt.is_null())

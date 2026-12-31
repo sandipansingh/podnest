@@ -8,6 +8,7 @@ use super::*;
 use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
+        deploys::set_stopped,
         projects::CreateProject,
         servers::{DeleteServer, ONLINE},
         services::CreateService,
@@ -107,6 +108,21 @@ async fn it_only_asks_engine_to_move() {
         let mut long = shop.to("two");
         long.old_server_hours = 169;
         assert!(run(&shop.cx, &shop.team.owner, long).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopped_app_is_not_tried_first() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        for stopped in [false, true] {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            set_stopped(&tx, &shop.app, stopped).await.unwrap();
+            let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
+            assert_eq!(warnings.contains("It is stopped"), stopped, "{warnings}");
+        }
     })
     .await;
 }
