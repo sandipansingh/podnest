@@ -25,6 +25,7 @@ use crate::{
         BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, of_server,
     },
+    inspect::Inside,
     routes::Caddy,
 };
 
@@ -255,6 +256,11 @@ impl Host for SshHost {
         let output = String::from_utf8_lossy(&output.out);
         let read = output.split_once(BETWEEN).and_then(|(stat, memory)| of_server(stat, memory));
         Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
+    }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.there(self.calls.inside()).await?.docker;
+        Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

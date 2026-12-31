@@ -3,7 +3,7 @@
 
 mod beside;
 mod check;
-mod exec;
+pub(crate) mod exec;
 mod local;
 mod logs;
 mod usage;
@@ -14,6 +14,8 @@ use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
+
+use crate::inspect::Inside;
 
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
@@ -131,6 +133,10 @@ pub trait Host: Send + Sync {
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.
     async fn server_usage(&self) -> Result<ServerUsage>;
+    /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
+    async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
