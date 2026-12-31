@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-30T23:00:38.651Z",
+  "seconds": 309,
+  "reason": "not tested: it listens on IPv6, which this test machine does not have (bazarr:6767 does not answer)",
+  "log": "bazarr-1  |     sock = socket.socket(family, type)\nbazarr-1  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbazarr-1  |   File \"/usr/lib/python3.12/socket.py\", line 233, in __init__\nbazarr-1  |     _socket.socket.__init__(self, family, type, proto, fileno)\nbazarr-1  | OSError: [Errno 97] Address family not supported by protocol\nbazarr-1  | \nbazarr-1  | During handling of the above exception, another exception occurred:\nbazarr-1  | \nbazarr-1  | Traceback (most recent call last):\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/main.py\", line 43, in <module>\nbazarr-1  |     from app.server import webserver, app  # noqa E402\nbazarr-1  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/app/server.py\", line 108, in <module>\nbazarr-1  |     webserver = Server()\nbazarr-1  |                 ^^^^^^^^\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/app/server.py\", line 42, in __init__\nbazarr-1  |     self.configure_server()\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/app/server.py\", line 74, in configure_server\nbazarr-1  |     self.shutdown()\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/app/server.py\", line 100, in shutdown\nbazarr-1  |     self.close_all()\nbazarr-1  |   File \"/app/bazarr/bin/bazarr/app/server.py\", line 97, in close_all\nbazarr-1  |     self.server.close()\nbazarr-1  |     ^^^^^^^^^^^^^^^^^\nbazarr-1  | AttributeError: 'NoneType' object has no attribute 'close'\n"
+}
