@@ -9,7 +9,15 @@ import { Check, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { List } from '../../ui/Table'
 import { time, When } from '../teams/parts'
-import { backupName, type Source, mayMove, targetsOf, type useBackups, useRefresh } from './data'
+import {
+  backupName,
+  type Source,
+  mayMove,
+  only,
+  targetsOf,
+  type useBackups,
+  useRefresh,
+} from './data'
 import { More, MoreItem, SourceOptions, SourceTile } from './parts'
 import {
   canBeChecked,
@@ -90,13 +98,15 @@ function Copy(props: {
     onSettled: () => refresh('/backups'),
   })
   const own = backup.of_podnest === true
-  const source = backup.service_id ? sources.get(backup.service_id) : undefined
+  const whole = backup.service_id ? sources.get(backup.service_id) : undefined
+  const source = whole && only(whole, backup.part)
   const place = source ?? { team_id: store?.team_id ?? '' }
   const at = timeText(backup.created_at)
   const name = backupName(backup, sources)
   const status = mainStatus(backup)
   const warning = checkWarning(backup)
   const about = [
+    ofOne && backup.part && `Only the database ${backup.part}`,
     reasons[backup.reason],
     store && `kept in ${store.name}`,
     backup.expires_at && `deleted after ${time(backup.expires_at)}`,
@@ -202,7 +212,9 @@ function Copy(props: {
           backup={backup}
           name={name}
           from={at}
-          targets={targetsOf(sources, source, place.team_id).filter((one) => mayMove(can, one))}
+          targets={targetsOf(sources, source, place.team_id, backup.part).filter((one) =>
+            mayMove(can, one),
+          )}
           close={close}
         />
       )}

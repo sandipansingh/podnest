@@ -156,6 +156,17 @@ test('an app loses its files, not a database, and is offline meanwhile', () => {
   expect(warning.lines).toContain('blog is offline until its files are back.')
 })
 
+test('a database inside a project is restored while the rest runs', () => {
+  const db = { name: 'db in shop', kind: 'compose', part: 'db' } as const
+  const { title, lines } = restoreWarning(backup, db, at, true, place)
+  expect(title).toBe('Restore the database db in shop?')
+  expect(lines[0]).toMatch(/^All data in db in shop is replaced with/)
+  expect(lines.join()).not.toContain('offline')
+  expect(lines).toContain(
+    'The rest of the project keeps running. Apps that use db may fail for a moment.',
+  )
+})
+
 test('a row shows what goes on now, and otherwise the worst that is known', () => {
   const good = { ...backup, verified_at: at }
   const bad = { ...good, verify_result: 'A table is missing.' }

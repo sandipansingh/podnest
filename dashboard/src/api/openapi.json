@@ -460,6 +460,13 @@
             "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
             "type": "boolean"
           },
+          "part": {
+            "description": "The database inside a Compose project that it holds, by its name in the file. Empty means\neverything",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "plan_id": {
             "type": [
               "string",
@@ -554,6 +561,13 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -1896,6 +1910,24 @@
         },
         "required": [
           "ticket"
+        ],
+        "type": "object"
+      },
+      "ComposeDatabase": {
+        "description": "A database that a project brings itself.",
+        "properties": {
+          "engine": {
+            "description": "Such as `PostgreSQL`",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the Compose file",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "engine"
         ],
         "type": "object"
       },
@@ -5484,6 +5516,13 @@
       },
       "NewBackup": {
         "properties": {
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "service_id": {
             "description": "A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data",
             "type": "string"
@@ -5511,6 +5550,13 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -6953,6 +6999,13 @@
                   "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
                   "type": "boolean"
                 },
+                "part": {
+                  "description": "The database inside a Compose project that it holds, by its name in the file. Empty means\neverything",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "plan_id": {
                   "type": [
                     "string",
@@ -7065,6 +7118,13 @@
                   "format": "int64",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "part": {
+                  "description": "Only this database inside a Compose project, by its name in the file. Empty means everything",
+                  "type": [
+                    "string",
                     "null"
                   ]
                 },
@@ -7281,6 +7341,42 @@
                 "domains",
                 "expires_at",
                 "used"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeDatabase": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A database that a project brings itself.",
+              "properties": {
+                "engine": {
+                  "description": "Such as `PostgreSQL`",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in the Compose file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "engine"
               ],
               "type": "object"
             },
@@ -15111,7 +15207,7 @@
         "summary": "Backups, newest first"
       },
       "post": {
-        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself.",
+        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself. With `part`, the backup holds one database of\na project, and nothing goes offline.",
         "operationId": "create_backup",
         "parameters": [
           {
@@ -15303,7 +15399,7 @@
     },
     "/backups/{id}/restore": {
       "post": {
-        "description": "The data that is there now is saved first, as a backup with the reason `before_restore`.",
+        "description": "The data that is there now is saved first, as a backup with the reason `before_restore`. A backup\nof one database inside a project goes into the database with the same name, while the project runs.",
         "operationId": "restore_backup",
         "parameters": [
           {
@@ -16493,6 +16589,34 @@
         "summary": "Change a Compose project. The next deploy uses it",
         "x-podnest-action": "compose.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/databases": {
+      "get": {
+        "description": "Those of the live version with an official image of PostgreSQL, MySQL, MariaDB or MongoDB.",
+        "operationId": "list_compose_databases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeDatabase"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The databases in a Compose project that can be backed up on their own"
       }
     },
     "/compose/{id}/services": {

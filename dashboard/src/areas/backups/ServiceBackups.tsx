@@ -1,11 +1,21 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import { Button, Load } from '../../ui'
+import { Button, buttonLook, Load } from '../../ui'
 import type { Service } from '../../api/schema'
 import type { Database } from '../databases/data'
 import { Copies } from './Copies'
-import { mayPlan, type Source, useBackups, usePlans, useSources, useStores } from './data'
+import {
+  mayPlan,
+  only,
+  type Source,
+  useBackups,
+  useDatabases,
+  usePlans,
+  useSources,
+  useStores,
+} from './data'
 import { BackUpButton, BackUpNow, NextBar } from './parts'
 import { PlanForm } from './PlanForm'
 import { nextPlan } from './words'
@@ -16,45 +26,67 @@ export const DatabaseBackups = ({ database }: { database: Database }) => (
 )
 
 /** The backups of the volumes of an app, a Compose project or a one-click service. */
-export function AppBackups({ app: { id } }: { app: Service }) {
+export function AppBackups({ app }: { app: Service }) {
+  const { id } = app
+  const databases = useDatabases(app)
   const volumes = api.useQuery('get', '/services/{id}/volumes', { params: { path: { id } } })
   const none = volumes.data?.items.every(({ kind }) => kind !== 'volume')
   return (
     <ServiceBackups
       id={id}
       empty={
-        none
-          ? 'It has no volumes, so there are no files to back up.'
-          : 'There is no backup of its volumes yet.'
+        databases.length > 0
+          ? 'There is no backup of it yet.'
+          : none
+            ? 'It has no volumes, so there are no files to back up.'
+            : 'There is no backup of its volumes yet.'
       }
-      nothing={none}
+      nothing={none && databases.length === 0}
+      hasDatabases={databases.length > 0}
     />
   )
 }
 
-function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | undefined }) {
-  const { id, empty, nothing } = props
+function ServiceBackups(props: {
+  id: string
+  empty: string
+  nothing?: boolean | undefined
+  /** Databases inside, each with plans of its own. */
+  hasDatabases?: boolean
+}) {
+  const { id, empty, nothing, hasDatabases } = props
   const backups = useBackups(id)
   const plans = usePlans()
   const stores = useStores()
   const sources = useSources()
   const can = useCan()
-  const [open, setOpen] = useState<'now' | 'plan'>()
+  const [open, setOpen] = useState<'now' | 'plan' | 'edit'>()
   const own = plans.data?.filter(({ service_id }) => service_id === id) ?? []
   const plan = nextPlan(own) ?? own[0]
   const source: Source | undefined = sources.data?.get(id)
+  // One of its databases can be copied without a stop, so that takes fewer rights.
+  const part = hasDatabases && source ? only(source, 'database') : source
+  const makes = own.length === 0 || hasDatabases
   const close = () => setOpen(undefined)
   const ready = stores.data && source
   return (
     <>
       {plans.data && (!nothing || own.length > 0) && (
-        <NextBar plans={own}>
-          {ready && mayPlan(can, plan ? 'update' : 'create', source) && (
+        <NextBar plans={own} {...(hasDatabases && sources.data && { sources: sources.data })}>
+          {ready && own.length > 1 && hasDatabases && (
+            <Link to="/backups/plans" className={buttonLook('plain')}>
+              All plans
+            </Link>
+          )}
+          {ready && plan && !(own.length > 1 && hasDatabases) && (
+            <EditPlan source={only(source, plan.part)} onClick={() => setOpen('edit')} />
+          )}
+          {ready && part && makes && !nothing && mayPlan(can, 'create', part) && (
             <Button look="plain" onClick={() => setOpen('plan')}>
-              {plan ? 'Edit plan' : 'Make a plan'}
+              Make a plan
             </Button>
           )}
-          {ready && !nothing && mayPlan(can, 'create', source) && (
+          {ready && part && !nothing && mayPlan(can, 'create', part) && (
             <BackUpButton onClick={() => setOpen('now')} />
           )}
         </NextBar>
@@ -73,14 +105,24 @@ function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | 
       {ready && open === 'now' && (
         <BackUpNow only={source} sources={[]} stores={stores.data} close={close} />
       )}
-      {ready && open === 'plan' && sources.data && (
+      {ready && (open === 'plan' || open === 'edit') && sources.data && (
         <PlanForm
-          {...(plan ? { plan } : { only: source })}
+          {...(open === 'edit' && plan ? { plan } : { only: source })}
           stores={stores.data}
           sources={sources.data}
           close={close}
         />
       )}
     </>
+  )
+}
+
+function EditPlan({ source, onClick }: { source: Source; onClick: () => void }) {
+  return (
+    mayPlan(useCan(), 'update', source) && (
+      <Button look="plain" onClick={onClick}>
+        Edit plan
+      </Button>
+    )
   )
 }
