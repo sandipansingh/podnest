@@ -1,201 +1,186 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ExternalLink, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Problem } from '../../ui'
-import { Confirm, offerUndo } from '../../ui/changes'
-import { type Domain, stateOf } from './domain'
-import { AddDomain, ChangeDomain } from './DomainForms'
-import { DomainHelp, ProofRecord } from './DomainHelp'
+import { Button, buttonLook, Load, Problem } from '../../ui'
+import { Section } from '../../ui/Card'
+import { type Column, List, Row, Table } from '../../ui/Table'
+import { DOMAINS, domainsOf, placeOf } from './data'
+import { certificateOf, detailsOf, type Domain, problemOf } from './domain'
+import { AddDomain } from './DomainForms'
+import { DomainWindow, type Opened } from './DomainWindow'
 import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
+import { Address, Certificate, RowButtons, State } from './parts'
 import { useTunnel } from './tunnel'
 
 /** The domains of one app, inside the app's page. */
 export default function AppDomains({ app, project }: { app: Service; project: Project }) {
   const [adding, setAdding] = useState(false)
-  const domains = api.useQuery(
-    'get',
-    '/services/{id}/domains',
-    { params: { path: { id: app.id }, query: { limit: 100 } } },
-    {
-      // Until each one is live, look again so that the state changes without a reload.
-      refetchInterval: ({ state }) =>
-        state.data?.items.some(({ status }) => stateOf(status).step !== 'done') ? 10_000 : false,
-    },
-  )
-  const can = useCan()
-  const place = {
-    team_id: project.team_id,
-    project_id: app.project_id,
-    environment_id: app.environment_id,
-  }
-  const may = (verb: 'create' | 'update' | 'delete') => can(`domains.${verb}`, place)
-
-  return (
-    <div className="flex flex-col gap-8">
-      <section className="flex flex-col gap-3">
-        <h2 className="font-medium">Address from Podnest</h2>
-        {app.url ? (
-          <a href={app.url} target="_blank" rel="noreferrer" className="self-start underline">
-            {app.url}
-          </a>
-        ) : (
-          <p className="text-muted">
-            This install has no domain for apps, so this app has no address of its own.
-          </p>
-        )}
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex min-h-9 items-center justify-between gap-4">
-          <h2 className="font-medium">Your domains</h2>
-          {domains.data && may('create') && !adding && (
-            <Button onClick={() => setAdding(true)}>Add domain</Button>
-          )}
-        </div>
-        {adding && domains.data && (
-          <AddDomain serviceId={app.id} taken={domains.data.items} close={() => setAdding(false)} />
-        )}
-        <Load query={domains}>
-          {({ items }) =>
-            items.length === 0 ? (
-              !adding && <Empty>This app has no domain of its own yet.</Empty>
-            ) : (
-              <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-                {items.map((domain) => (
-                  <Row
-                    key={domain.id}
-                    app={app}
-                    domain={domain}
-                    all={items}
-                    mayAdd={may('create')}
-                    mayChange={may('update')}
-                    mayRemove={may('delete')}
-                  />
-                ))}
-              </ul>
-            )
-          }
-        </Load>
-      </section>
-
-      <LoginGate app={app} mayChange={can('services.update', place)} />
-    </div>
-  )
-}
-
-type RowProps = {
-  app: Service
-  domain: Domain
-  all: Domain[]
-  mayAdd: boolean
-  mayChange: boolean
-  mayRemove: boolean
-}
-
-function Row({ app, domain, all, mayAdd, mayChange, mayRemove }: RowProps) {
-  const queries = useQueryClient()
-  const [open, setOpen] = useState<'change' | 'remove'>()
+  const [opened, setOpened] = useState<Opened>()
+  const domains = useQuery(domainsOf(app.id))
   const tunnel = useTunnel(app.server_id)
-  const reload = () => queries.invalidateQueries({ queryKey: ['get', '/services/{id}/domains'] })
-  const remove = api.useMutation('delete', '/services/{id}/domains/{item}', {
-    onSuccess: async (answer) => {
-      setOpen(undefined)
-      offerUndo(`${domain.host} was removed.`, answer)
-      await reload()
-    },
-  })
-  const add = api.useMutation('post', '/services/{id}/domains', { onSuccess: reload })
-  const state = stateOf(domain.status)
-  const twin = domain.redirect_to ? undefined : otherWww(domain.host)
-  const offerTwin = mayAdd && twin && !all.some(({ host }) => host === twin)
-  const goesTo = [
-    domain.redirect_to && `Leads visitors to ${domain.redirect_to}`,
-    domain.path !== '/' && `Only ${domain.path}`,
-    domain.port && `Port ${domain.port}`,
-    domain.certificate_id && 'Own certificate',
-  ].filter(Boolean)
+  const can = useCan()
+  const place = placeOf(app, project.team_id)
+  const mayAdd = can('domains.create', place)
+  const mayChange = can('domains.update', place)
+  const mayRemove = can('domains.delete', place)
+  const chosen = domains.data?.items.find(({ id }) => id === opened?.domain)
 
   return (
-    <li className="flex flex-col gap-4 px-4 py-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <a
-          href={`https://${domain.host}${domain.path}`}
-          target="_blank"
-          rel="noreferrer"
-          className="font-medium break-all underline"
-        >
-          {domain.host}
-        </a>
-        <span className={`rounded-sm px-2 py-0.5 ${state.look}`}>{state.word}</span>
-        <span className="text-muted">{goesTo.join(' · ')}</span>
-        <span className="ml-auto flex gap-2">
-          {mayChange && (
-            <Button
-              look="plain"
-              aria-label={`Change ${domain.host}`}
-              aria-expanded={open === 'change'}
-              onClick={() => setOpen(open === 'change' ? undefined : 'change')}
-            >
-              Change
+    <>
+      <Section
+        title="Your domains"
+        about={`Visitors reach ${app.name} at these addresses.`}
+        actions={
+          domains.data &&
+          mayAdd && (
+            <Button look="plain" onClick={() => setAdding(true)}>
+              <Plus size={16} />
+              Add domain
             </Button>
+          )
+        }
+      >
+        <Load query={domains}>
+          {({ items }) => (
+            <>
+              <Table
+                label="Your domains"
+                rows={items}
+                id={({ id }) => id}
+                empty="This app has no domain of its own yet."
+                {...partsOf({ tunnel: Boolean(tunnel), mayChange, mayRemove, setOpened })}
+              />
+              {mayAdd && <Twins app={app} all={items} />}
+            </>
           )}
-          {mayRemove && (
-            <Button
-              look="plain"
-              aria-label={`Remove ${domain.host}`}
-              onClick={() => setOpen('remove')}
-            >
-              Remove
-            </Button>
-          )}
-        </span>
-      </div>
-      {open === 'change' && (
-        <ChangeDomain serviceId={app.id} domain={domain} close={() => setOpen(undefined)} />
-      )}
-      {open === 'remove' && (
-        <Confirm
-          title={`Remove ${domain.host}?`}
-          action="Remove domain"
-          pending={remove.isPending}
-          error={remove.error}
-          onConfirm={() => remove.mutate({ params: { path: { id: app.id, item: domain.id } } })}
-          close={() => setOpen(undefined)}
-        >
-          <p>
-            Visitors of {domain.host} no longer reach this app. The DNS record stays at your
-            provider until you delete it there.
-          </p>
-        </Confirm>
-      )}
-      {domain.problem && (
-        <p className="rounded-sm bg-failed-bg px-3 py-2 break-words text-failed">
-          {domain.problem}
-        </p>
-      )}
-      {domain.proof_record && <ProofRecord host={domain.host} text={domain.proof_record} />}
-      {state.step !== 'done' && <DomainHelp domain={domain} step={state.step} tunnel={tunnel} />}
-      {offerTwin && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-muted">{twin} does not lead here yet.</p>
-          <Button
-            look="plain"
-            disabled={add.isPending}
-            onClick={() =>
-              add.mutate({
-                params: { path: { id: app.id } },
-                body: { host: twin, redirect_to: domain.host },
-              })
+        </Load>
+      </Section>
+
+      <Section title="Address from Podnest">
+        <List>
+          <Row
+            title={app.url ?? 'This app has no address of its own'}
+            about={
+              app.url
+                ? 'It always shows the live deploy, also without a domain of your own.'
+                : 'This install has no domain for apps.'
             }
           >
-            Lead {twin} to {domain.host}
-          </Button>
-          <Problem error={add.error} />
-        </div>
+            {app.url && (
+              <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
+                <ExternalLink size={16} />
+                Open
+              </a>
+            )}
+          </Row>
+        </List>
+      </Section>
+
+      <LoginGate app={app} mayChange={can('services.update', place)} />
+
+      {adding && domains.data && (
+        <AddDomain
+          apps={[app]}
+          taken={() => domains.data.items}
+          added={(domain) => setOpened({ what: 'set-up', domain })}
+          close={() => setAdding(false)}
+        />
       )}
-    </li>
+      {opened && chosen && (
+        <DomainWindow
+          app={app}
+          domain={chosen}
+          what={opened.what}
+          close={() => setOpened(undefined)}
+        />
+      )}
+    </>
+  )
+}
+
+type PartsProps = {
+  tunnel: boolean
+  mayChange: boolean
+  mayRemove: boolean
+  setOpened: (opened: Opened) => void
+}
+
+function partsOf({ tunnel, mayChange, mayRemove, setOpened }: PartsProps) {
+  const state = (domain: Domain) => (
+    <State domain={domain} open={() => setOpened({ what: 'set-up', domain: domain.id })} />
+  )
+  const columns: Column<Domain>[] = [
+    {
+      title: 'Domain',
+      cell: (domain) => (
+        <Address
+          href={`https://${domain.host}${domain.path}`}
+          name={domain.host}
+          problem={problemOf(domain)}
+        >
+          {state(domain)}
+        </Address>
+      ),
+    },
+    {
+      title: 'Goes to',
+      cell: (domain) => detailsOf(domain).join(' · ') || 'This app',
+      wideOnly: true,
+    },
+    {
+      title: 'Certificate',
+      cell: (domain) => <Certificate>{certificateOf(domain, tunnel)}</Certificate>,
+      wideOnly: true,
+    },
+    { title: 'Status', cell: state, wideOnly: true },
+  ]
+  if (!mayChange && !mayRemove) return { columns }
+  const actions = ({ id, host }: Domain) => (
+    <RowButtons
+      host={host}
+      change={mayChange ? () => setOpened({ what: 'change', domain: id }) : undefined}
+      remove={mayRemove ? () => setOpened({ what: 'remove', domain: id }) : undefined}
+    />
+  )
+  return { columns, actions }
+}
+
+/** Offers `www.shop.com` for `shop.com`, and the other way round. */
+function Twins({ app, all }: { app: Service; all: Domain[] }) {
+  const queries = useQueryClient()
+  const add = api.useMutation('post', '/services/{id}/domains', {
+    onSuccess: () => queries.invalidateQueries(DOMAINS),
+  })
+  const missing = all.flatMap(({ host, redirect_to }) => {
+    const twin = redirect_to ? undefined : otherWww(host)
+    return twin && !all.some((other) => other.host === twin) ? [{ host, twin }] : []
+  })
+  if (missing.length === 0) return null
+  return (
+    <>
+      <List label="Missing names">
+        {missing.map(({ host, twin }) => (
+          <Row key={twin} title={`${twin} does not lead here yet`} about="Some visitors type it.">
+            <Button
+              look="plain"
+              disabled={add.isPending}
+              onClick={() =>
+                add.mutate({
+                  params: { path: { id: app.id } },
+                  body: { host: twin, redirect_to: host },
+                })
+              }
+            >
+              Lead {twin} to {host}
+            </Button>
+          </Row>
+        ))}
+      </List>
+      <Problem error={add.error} />
+    </>
   )
 }

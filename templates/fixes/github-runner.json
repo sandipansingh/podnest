@@ -1,0 +1,18 @@
+{
+  "variables": [
+    {
+      "name": "RUNNER_NAME_PREFIX",
+      "make": "input",
+      "value": "runner"
+    }
+  ],
+  "compose": {
+    "services": {
+      "runner": {
+        "environment": {
+          "RUNNER_NAME_PREFIX": "${RUNNER_NAME_PREFIX:-runner}"
+        }
+      }
+    }
+  }
+}

@@ -91,6 +91,13 @@ function Steps({ teams }: { teams: Teams }) {
         }}
       >
         <p className="text-muted">
+          Do you have a file from another Podnest?{' '}
+          <Link to="/import/podnest" className="text-text underline">
+            Import it here
+          </Link>
+          .
+        </p>
+        <p className="text-muted">
           Bring your projects over from another platform. You first see what comes over. Nothing
           changes on the old side, and nothing is deployed.
         </p>

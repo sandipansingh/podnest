@@ -7,7 +7,7 @@
     "analytics",
     "developer-tools"
   ],
-  "docs": "https://github.com/grovs-io/self-host/blob/main/deploy/catalogs/dokploy/README.md",
+  "docs": "https://github.com/grovs-io/self-host",
   "version": "2.3.1",
   "source": {
     "collection": "dokploy",
@@ -240,5 +240,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

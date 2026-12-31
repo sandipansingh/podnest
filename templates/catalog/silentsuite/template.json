@@ -10,7 +10,7 @@
     "self-hosted",
     "productivity"
   ],
-  "docs": "https://github.com/silentsuite-io/silentsuite/blob/main/self-host/dokploy/README.md",
+  "docs": "https://github.com/silentsuite-io/silentsuite",
   "version": "v0.5.26-beta",
   "source": {
     "collection": "dokploy",
@@ -73,5 +73,6 @@
       "path": "silentsuite/server-start.sh",
       "content": "#!/bin/sh\n# SilentSuite Umbrel package startup wrapper.\n#\n# Runs the same server lifecycle as the shared image entrypoint — collectstatic,\n# database migrations, then uvicorn with two workers — with two package-runtime\n# guarantees the image entrypoint does not provide:\n#   1. HTTP access logging and WebSocket connection INFO records are disabled.\n#      Explicit startup messages and Uvicorn warnings/errors remain available.\n#   2. umask 077, so files the server creates under /data start private and the\n#      first-boot secret is never group/world-readable, even briefly.\n#\n# No Django superuser step exists here: the package never configures one.\nset -eu\n\numask 077\ncd /app\n\n# Parity with the image entrypoint: explicit arguments run directly.\nif [ \"$#\" -gt 0 ]; then\n  exec \"$@\"\nfi\n\necho \"[package-start] collecting static assets...\"\npython manage.py collectstatic --noinput --verbosity 0\n\necho \"[package-start] applying database migrations...\"\npython manage.py migrate --noinput\n\necho \"[package-start] starting uvicorn (access and connection logs disabled)...\"\nTRUSTED_PROXY_IPS=\"${TRUSTED_PROXY_IPS:-127.0.0.1}\"\nexec uvicorn etebase_server.asgi:application \\\n    --host 0.0.0.0 --port 3735 \\\n    --workers 2 --proxy-headers --no-access-log --log-level warning \\\n    --forwarded-allow-ips \"$TRUSTED_PROXY_IPS\"\n"
     }
-  ]
+  ],
+  "fixed": true
 }

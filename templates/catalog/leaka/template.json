@@ -71,6 +71,11 @@
     {
       "name": "LEAKA_SEED_DEMO",
       "make": "input"
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

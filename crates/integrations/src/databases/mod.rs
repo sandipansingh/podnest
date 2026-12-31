@@ -64,6 +64,13 @@ pub trait DatabaseEngine: Send + Sync {
     /// Works only if all data can be read. Run on a restored copy to prove that a backup is good.
     fn check(&self, db: &DbSpec) -> ContainerCommand;
 
+    /// Prints the structure of the database, such as its tables and their columns, without any data.
+    /// The text must be the same every time, as long as the structure is. Empty if this kind of
+    /// database has no structure.
+    fn structure(&self, _db: &DbSpec) -> Option<ContainerCommand> {
+        None
+    }
+
     /// Changes the password from `db.password` to `new`.
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand;
 

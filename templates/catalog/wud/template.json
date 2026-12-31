@@ -43,7 +43,7 @@
     },
     {
       "name": "WUD_WATCHER_DOCKER_LOCAL_EXCLUDE",
-      "value": "^dokploy([._-]|$)"
+      "value": "^podnest([._-]|$)"
     },
     {
       "name": "WUD_WATCHER_DOCKER_LOCAL_WATCHALL",
@@ -70,5 +70,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }
