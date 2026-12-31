@@ -147,7 +147,13 @@ mod tests {
         assert_eq!(command.unwrap(), "echo 'a'");
 
         let own = |name: &str, build_time| {
-            let value = EnvValue { value: "x".into(), build_time, secret: false, store: None };
+            let value = EnvValue {
+                value: "x".into(),
+                build_time,
+                secret: false,
+                store: None,
+                database: None,
+            };
             [(name.to_owned(), value)].into()
         };
         let (names, unused, _) = with(BuildMethod::Auto, own("RAILPACK_BUILD_CMD", true));
