@@ -11,6 +11,8 @@ import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { type Column, Table } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
+import { Note } from '../notes/Note'
 import { useStartDeploy } from '../deploys/parts'
 import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
 import { PartLogs } from '../logs/PartLogs'
@@ -127,11 +129,12 @@ function Page({ service, project }: { service: Service; project: Project }) {
       />
       <Screen
         title={service.name}
-        icon={<Tile size="large" of={['compose']} />}
+        icon={<AppTile id={service.id} size="large" of={['compose']} />}
         status={<Status look={look}>{word}</Status>}
         about={<About service={service} />}
         actions={<Actions {...props} />}
       >
+        <Note app={service} team_id={project.team_id} />
         <TabLinks base={`/compose/${service.id}`} first="Overview" tabs={tabs} />
         <PendingChanges app={service} project={project} base={`/compose/${service.id}`} />
         {tab === undefined ? (

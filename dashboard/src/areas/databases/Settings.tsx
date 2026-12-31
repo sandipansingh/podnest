@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
+import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
 import { editFrom, limitsOf } from './form'
@@ -19,6 +20,13 @@ export function Settings({ database, place }: { database: Database; place: Place
   return (
     <>
       {mayUpdate && <Change database={database} />}
+      {mayUpdate && (
+        <NoteAndIcon
+          app={database}
+          team_id={place && targetOf(place).team_id}
+          tile={{ of: [database.database.engine, 'database'] }}
+        />
+      )}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
     </>

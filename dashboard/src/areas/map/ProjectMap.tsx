@@ -5,7 +5,7 @@ import { Empty } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Status } from '../../ui/Status'
 import { type Column, Table, Tools } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { Activity } from './Activity'
 import { Drawing } from './Drawing'
 import { filter, type Item, type Place } from './facts'
@@ -73,7 +73,7 @@ const columns = (more: (id: string) => More): Column<Item>[] => [
     title: 'Service',
     cell: (item) => (
       <span className="flex items-center gap-3">
-        <Tile size="small" of={markOf(item, more(item.id))} />
+        <AppTile id={item.id} size="small" of={markOf(item, more(item.id))} />
         {item.to ? (
           <Link to={item.to} className="font-semibold hover:underline">
             {item.name}

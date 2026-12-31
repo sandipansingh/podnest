@@ -5,9 +5,9 @@ import { CornerDownLeft, Search } from 'lucide-react'
 import { type KeyboardEvent, useId, useState } from 'react'
 import { areas } from '../areas'
 import { screenOf } from '../areas/map/facts'
+import { AppTile } from '../areas/notes/AppTile'
 import { useProjects, useServices } from '../areas/projects/data'
 import { useModal } from './modal'
-import { Tile } from './Tile'
 
 type Place = { key: string; title: string; about: string; to: string; of?: string[] }
 const MOST = 8
@@ -105,7 +105,12 @@ export function Jump({ close }: { close: () => void }) {
             onClick={() => go(place)}
             onKeyDown={onKey}
           >
-            <Tile size="small" name={place.title} {...(place.of && { of: place.of })} />
+            <AppTile
+              id={place.key}
+              size="small"
+              name={place.title}
+              {...(place.of && { of: place.of })}
+            />
             <span className="min-w-0 truncate font-medium">{place.title}</span>
             <span className="truncate text-muted">{place.about}</span>
             {place === chosen && <CornerDownLeft size={14} className="ml-auto text-muted" />}

@@ -17,7 +17,8 @@ import { api } from '../../api/client'
 import type { AppSettings, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
+import { Note } from '../notes/Note'
 import { AppPower } from '../deploys/AppPower'
 import { useStartDeploy } from '../deploys/parts'
 import { isRunning } from '../deploys/words'
@@ -102,7 +103,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
       />
       <Screen
         title={app.name}
-        icon={<Tile size="large" of={marksOf(app)} />}
+        icon={<AppTile id={app.id} size="large" of={marksOf(app)} />}
         status={deploys.data && <Status look={state.look}>{state.word}</Status>}
         about={<About app={app} />}
         actions={
@@ -128,6 +129,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
         }
       >
         <Problem error={start.error} />
+        <Note app={app} team_id={project.team_id} />
         <TabLinks base={base} first="Overview" tabs={appTabs} />
         <PendingChanges app={app} project={project} base={base} />
         {path === undefined ? (
