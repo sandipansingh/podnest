@@ -58,7 +58,7 @@ Integrator has already joined it and is testing it.
 |---|---|---|
 | `batch/work-20` (PR 350, "batch 17") | 295, 316, 339, 343, 348, 349 | Full check runs at 06bba6bb. **Next to land** |
 | `batch/core-39` | Batch 17 joined with Core batch 38, which is in `main` | Full check runs at 80ce786f. If both are green, batch 17 can join `main` and land without another run |
-| Batch 18, not on GitHub yet | 335 and the last commit of 332. 341 and 342 were in it too, but are in `main` now | Being joined by the Engine Integrator |
+| `batch/work-21` (PR 353, "batch 18") | 335 and the last commit of 332, on top of batch 17 | Full check runs at f347a92c |
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ Integrator has already joined it and is testing it.
 | 328 | `cjsa4q` | Connect a database to an app in one step (database step 0008) | Cleared at 1eb1a4bd | After batch 17: it must be joined with 343 |
 | 332 | `2ihsew` | One more commit for Podnest's own domains, about ending sessions. The rest is in `main` | The rest was cleared | In batch 18 |
 | 333 | `16sz8b` | Apps without a web page, and private apps | Cleared, but it needs one warning about server ports after joining `main` | The end of its full test run |
-| 335 | `bm92wu` | Load a database from a file, download a backup | Changes were asked for. A newer commit is pushed, its second look is not done | In batch 18, when cleared |
+| 335 | `bm92wu` | Load a database from a file, download a backup | Changes were asked for. A newer commit is pushed, its second look is not done | In batch 18. The second look comes before the merge |
 | 339 | `5gd05n` | The firewall follows a Docker Swarm. Swarm stays switched off | Cleared | In batch 17 |
 | 343 | `mgfeyu` | A preview can have a copy of the database with personal data hidden | Cleared | In batch 17 |
 | 344 | `rpdila` | A separate build server. Draft | Cleared at 7b2f4119, `main` was joined later | `make check` runs |
@@ -76,6 +76,7 @@ Integrator has already joined it and is testing it.
 | 347 | `jnp2t6` | Back up a database inside a Compose project while it runs. Draft | Five fixes were asked for | After 345. It and 335 must know each other |
 | 348 | `z39max` | Live logs of databases | Cleared | In batch 17 |
 | 349 | `otjes7` | Lead a path of a site to another place | Cleared | In batch 17 |
+| 354 | `dhz3hp` | A connection's form never opens again with old values | Screens | Open |
 
 ## What is left
 
@@ -123,9 +124,9 @@ evening of 3 January.
 - GitHub's full run takes about 24 minutes. The label `full check` on a pull
   request runs it there. Read each failure, it can be real.
 - The newest public preview is **0.1.5-preview.2**, made from 23e403bc on 31 December for Intel and ARM.
-  It takes about 138 MB after some use on Intel. The downloads of the command line have the same number.
-  **0.1.5-preview.3** is being built from 2e718dbb and publishes itself only if all its tests pass. The
-  Git tag and the downloads of the command line come from af3d2c82, a little newer.
+  It takes about 138 MB after some use on Intel. **0.1.5-preview.3** is being built from
+  2e718dbb and publishes itself only if all its tests pass. Its Git tag and downloads of the command line
+  are out already, from af3d2c82, a little newer.
 - The owner said yes to previews until the beta. The beta release itself needs its own yes.
 - "Forgot password" was not tried with a real mail provider, and Podnest's own domains in the dashboard
   not with Let's Encrypt.
@@ -135,8 +136,10 @@ evening of 3 January.
 
 1. See if 0.1.5-preview.3 is published. Then install it with the line on fresh servers, and update the test
    server to it.
-2. Land batch 17 (PR 350) when its full check and the one of `batch/core-39` are green, then batch 18.
-3. Land 328 joined with 343, then 333, 344, 345 and 346 when they are cleared and their tests are over. 347 follows 345.
+2. Land batch 17 (PR 350) when its full check and the one of `batch/core-39` are green, then batch 18
+   (PR 353).
+3. Land 328 joined with 343, then 333, 344, 345 and 346 when they are cleared and their tests are over.
+   347 follows 345.
 4. Open the pull requests that wait: see the table above. Each needs its review.
 5. Finish the tests on real domains: the wildcard waits for a token from the owner, the tunnel comes after
    it. Try the build on GitHub's machines again from 1 January.
