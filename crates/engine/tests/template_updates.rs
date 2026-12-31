@@ -218,7 +218,7 @@ fn an_image_of_somebody_else_is_never_used() {
         let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
         world.finish().await;
         let first = blog.last().await.id;
-        assert_eq!(blog.images(), [first.clone()]);
+        assert_eq!(blog.images(), std::slice::from_ref(&first));
 
         let private = format!("private-{}:1", blog.id.to_lowercase().replace('_', "-"));
         docker(&["tag", "busybox:1.37", &private]);
@@ -230,7 +230,7 @@ fn an_image_of_somebody_else_is_never_used() {
         assert_eq!(blog.last().await.state, DeployState::Failed);
         // It was noticed before the old version stopped.
         assert_eq!(blog.page().await, "1");
-        assert_eq!(blog.images(), [first.clone()]);
+        assert_eq!(blog.images(), std::slice::from_ref(&first));
 
         blog.update(&self::blog("3", &format!("{WORKS}; exit 1"), DATA)).await;
         world.finish().await;
