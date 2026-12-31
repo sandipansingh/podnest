@@ -203,7 +203,7 @@ async fn people_see_the_own_pages(shop: &Shop<'_>) {
     for path in ["/", "/403"] {
         assert!(shop.open("GET", path).await.1.contains("\"path\""), "{path}");
     }
-    assert_eq!(shop.get(OPEN[0], "/404").await.headers()["x-odd"].is_empty(), false);
+    assert!(!shop.get(OPEN[0], "/404").await.headers()["x-odd"].is_empty());
 }
 
 async fn maintenance_hides_the_app(shop: &Shop<'_>) {
