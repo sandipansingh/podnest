@@ -115,7 +115,8 @@ async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
     }
     let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
     let version = Version::open(engine, &found, &find(engine, id).await?)?;
-    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await
+    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await?;
+    Ok(())
 }
 
 /// Containers of a project that is in the bin, gone, or has no live version.

@@ -16,10 +16,14 @@ use super::{
     prepare::own_image,
     version::Version,
 };
-use crate::deploy::SERVICE;
+use crate::{deploy::SERVICE, host::ContainerState};
 
 /// The label with a fingerprint of everything a container was made from.
 pub(super) const MADE_FROM: &str = "dev.podnest.made-from";
+/// The label with a fingerprint of the project's files that a container sees.
+pub(super) const FILES: &str = "dev.podnest.files";
+/// The label with the network name of one container, if visitors reach it by that.
+pub(super) const DOOR: &str = "dev.podnest.door";
 /// The longest name that Caddy can look up.
 const LONGEST_NAME: usize = 63;
 
@@ -29,6 +33,8 @@ pub(super) struct Planned {
     pub spec: ContainerSpec,
     pub after: BTreeMap<String, After>,
     pub restart: Restart,
+    /// A page that keeps no data, so two of it can run while visitors move over.
+    pub can_overlap: bool,
 }
 
 /// The name of a container in Docker. It has no dot, and it is the same in every version.
@@ -40,6 +46,21 @@ pub(crate) fn container_name(service_id: &str, name: &str) -> String {
     let hash = hex(&Sha256::digest(name))[..12].to_owned();
     let room = LONGEST_NAME.saturating_sub(service_id.len() + hash.len() + 2);
     format!("{service_id}-{}-{hash}", &name[..name.len().min(room)])
+}
+
+/// The name of a container that starts while the one before still runs.
+pub(super) fn next_name(service_id: &str, name: &str) -> String {
+    format!("next-{}", container_name(service_id, name))
+}
+
+/// The name of the one before, from when the next takes over until it is gone.
+pub(super) fn last_name(service_id: &str, name: &str) -> String {
+    format!("last-{}", container_name(service_id, name))
+}
+
+/// Whether it is there only during an update, next to the one with the usual name.
+pub(super) fn is_beside(state: &ContainerState) -> bool {
+    ["next-", "last-"].iter().any(|start| state.name.starts_with(start))
 }
 
 /// The containers of a version, in the order in which they start.
@@ -119,12 +140,47 @@ fn planned(
     let image = settings.image_ids.get(name).unwrap_or(&spec.image);
     let made_from = fingerprint(&spec, image, service, version);
     spec.labels.insert(MADE_FROM.to_owned(), made_from);
+    spec.labels.insert(FILES.to_owned(), files_seen(service, version));
+    if let Some(door) = settings.doors.get(name) {
+        open_door(&mut spec, door);
+    }
+    let is_page = settings.web.iter().any(|web| web.service == name);
+    let keeps_nothing = service.mounts.iter().all(|mount| match &mount.from {
+        From::Project(path) => mount.read_only || version.files.contains_key(path),
+        From::Volume(_) | From::Server(_) => false,
+    });
+    let can_overlap = is_page && keeps_nothing && spec.ports.is_empty() && !service.stop_first;
     Ok(Planned {
         name: name.to_owned(),
         spec,
         after: service.after.clone(),
         restart: service.restart,
+        can_overlap,
     })
+}
+
+/// Gives a container a network name that no other one has.
+pub(super) fn open_door(spec: &mut ContainerSpec, door: &str) {
+    if let Some(old) = spec.labels.insert(DOOR.to_owned(), door.to_owned()) {
+        spec.aliases.retain(|alias| *alias != old);
+    }
+    spec.aliases.push(door.to_owned());
+}
+
+fn files_seen(service: &Service, version: &Version) -> String {
+    let mut hash = Fingerprint::default();
+    add_files(&mut hash, service, version);
+    hex(&hash.0.finalize())
+}
+
+fn add_files(hash: &mut Fingerprint, service: &Service, version: &Version) {
+    for mount in &service.mounts {
+        if let From::Project(path) = &mount.from {
+            for file in content(&version.files, path) {
+                hash.add(&file);
+            }
+        }
+    }
 }
 
 /// The names that this service uses for the others, and for itself.
@@ -208,13 +264,7 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
     for port in ports {
         hash.add(&(port.container, port.server));
     }
-    for mount in &service.mounts {
-        if let From::Project(path) = &mount.from {
-            for file in content(&version.files, path) {
-                hash.add(&file);
-            }
-        }
-    }
+    add_files(&mut hash, service, version);
     if let Some(at) = version.restarted_at {
         hash.add(&at);
     }

@@ -784,3 +784,102 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
     });
 }
+
+#[test]
+fn visitors_notice_nothing_of_an_update() {
+    run(async {
+        let world = World::new().await;
+        // The new one is slow, as many are.
+        let file = |text: &str, db: &str| {
+            format!(
+                "{}  db: {{ image: 'busybox:1.37', init: true, command: 'sleep {db}', volumes: \
+                 ['data:/data'] }}\nvolumes: {{ data: }}\n",
+                site(text).replace("mkdir /www", "sleep 2; mkdir /www")
+            )
+        };
+        let shop = Shop::new(&world, "shop", Stack::new(file("one", "1000"))).await;
+        shop.works().await;
+        let old = shop.docker_id("web");
+
+        // Asks again and again, and says what it saw, without repeating.
+        let watch = async |stop: &std::cell::Cell<bool>| {
+            let mut seen: Vec<(u16, String)> = Vec::new();
+            while !stop.get() {
+                let host = "shop.apps.test";
+                let answer = match world.visit(host, "/").await {
+                    Ok((status, text)) => (status, text.trim().to_owned()),
+                    Err(error) => (0, error.to_string()),
+                };
+                if seen.last() != Some(&answer) {
+                    seen.push(answer);
+                }
+            }
+            seen
+        };
+        let during = async |work: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
+            let stop = std::cell::Cell::new(false);
+            let done = async {
+                work.await;
+                stop.set(true);
+            };
+            tokio::join!(watch(&stop), done).0
+        };
+        let update = async |file: String, works: bool| {
+            shop.change(|change| change.compose = Some(file.into())).await;
+            during(Box::pin(async {
+                if works {
+                    shop.works().await;
+                } else {
+                    assert_eq!(shop.deploy().await.state, DeployState::Failed);
+                }
+            }))
+            .await
+        };
+
+        // Also when the part with the data changes, which stops before its next one starts.
+        assert_eq!(update(file("two", "1001"), true).await, [ok("one"), ok("two")]);
+        let new = shop.docker_id("web");
+        assert_ne!(new, old);
+        assert_eq!(runs(&old), None);
+        assert_eq!(shop.sh("db", "wget -qO- http://web/"), "two");
+        assert_eq!(shop.states().await.len(), 2);
+
+        // One that does not work was never seen.
+        shop.change(|change| change.timeout_seconds = Some(6)).await;
+        let broken = file("three", "1001").replace("httpd -f", "httpd -f -p 81");
+        assert_eq!(update(broken, false).await, [ok("two")]);
+        assert_eq!(shop.docker_id("web"), new);
+        assert_eq!(runs(&format!("next-{}", shop.container("web"))), None);
+
+        // The file can say that two of it must never run.
+        let alone = file("alone", "1001").replace(
+            "    init: true\n",
+            "    init: true\n    deploy: { update_config: { order: stop-first } }\n",
+        );
+        let seen = update(alone, true).await;
+        assert!(seen.iter().any(|(status, _)| *status >= 500), "{seen:?}");
+
+        assert_eq!(update(file("four", "1001"), true).await, [ok("alone"), ok("four")]);
+        let first = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&shop.id))
+            .filter(deploys::Column::Number.eq(1))
+            .one(world.cx.db.read())
+            .await;
+        let first = first.unwrap().unwrap().id;
+        let back = during(Box::pin(async {
+            world.act(Rollback { deploy_id: first }).await;
+            world.finish().await;
+        }));
+        assert_eq!(back.await, [ok("four"), ok("one")]);
+
+        // It comes back at the name that visitors are led to.
+        docker(&["rm", "-f", &shop.container("web")]);
+        compose::repair(&world.engine).await.unwrap();
+        while shop.visit("/").await != ok("one") {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let kept = shop.docker_id("web");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("web"), kept);
+    });
+}

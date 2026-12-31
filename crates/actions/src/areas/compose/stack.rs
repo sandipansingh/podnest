@@ -265,6 +265,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// The network name by which visitors reach a service that replaced another without a stop.
+    /// The others have the name of their container.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub doors: BTreeMap<String, String>,
 }
 
 impl Default for StackSettings {
@@ -285,6 +289,7 @@ impl Default for StackSettings {
             restarted_at: None,
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            doors: BTreeMap::new(),
         }
     }
 }

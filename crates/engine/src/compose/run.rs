@@ -1,7 +1,7 @@
 //! Changes the containers of a project, and finds out whether they work.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
 };
 
@@ -10,12 +10,14 @@ use podnest_actions::areas::{
     compose::{After, Restart, Web},
     services::Found,
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, new_id};
 use tokio::time::{Instant, sleep};
 
 use super::{
     COMPOSE, files,
-    plan::{MADE_FROM, Planned, container_name, plan},
+    plan::{
+        DOOR, FILES, MADE_FROM, Planned, container_name, last_name, next_name, open_door, plan,
+    },
     version::Version,
 };
 use crate::{
@@ -36,9 +38,14 @@ const CRASHES_ALLOWED: u32 = 10;
 /// How long everything must work without a crash.
 const STEADY: Duration = Duration::from_secs(2);
 const STOP_SECONDS: u32 = 10;
+/// How long the page before may finish its requests after the last visitor was led to it.
+const LAST_REQUESTS: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
+    /// Like `Deploy`, but pages that keep no data start next to the ones that run. The caller
+    /// leads visitors to them and calls `take_over`.
+    Update,
     /// Tasks that ended run again, like with `docker compose up`.
     Deploy,
     /// Only what is missing or wrong is started.
@@ -64,6 +71,17 @@ async fn say(log: Option<&log::Writer>, text: impl AsRef<str>) {
     }
 }
 
+/// The services whose next container runs next to the one that visitors see.
+pub(super) type Beside = BTreeSet<String>;
+
+fn now_at(found: &Found, beside: &Beside, name: &str) -> String {
+    if beside.contains(name) {
+        next_name(&found.service.id, name)
+    } else {
+        container_name(&found.service.id, name)
+    }
+}
+
 /// Makes the containers what the version says. What is right already keeps running.
 pub(super) async fn apply(
     engine: &Engine,
@@ -72,7 +90,7 @@ pub(super) async fn apply(
     mode: Mode,
     end: Instant,
     log: Option<&log::Writer>,
-) -> Result<()> {
+) -> Result<Beside> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
     let volumes = files::ensure_volumes(engine, found, version).await?;
@@ -82,9 +100,25 @@ pub(super) async fn apply(
         there.iter().any(|state| state.name == plan.spec.name && is_right(state, plan, mode))
     };
     let start: Vec<bool> = planned.iter().map(|plan| !right(plan)).collect();
-    let keep = |state: &ContainerState| {
-        planned.iter().zip(&start).any(|(plan, start)| !start && plan.spec.name == state.name)
-    };
+    let kept = planned.iter().zip(&start).filter(|(_, start)| !**start);
+    let mut stay: BTreeSet<String> = kept.map(|(plan, _)| plan.spec.name.clone()).collect();
+
+    let mut beside = Beside::new();
+    for (plan, start) in planned.iter_mut().zip(&start) {
+        let old = there.iter().find(|state| state.name == plan.spec.name && state.running);
+        let Some(old) = old.filter(|_| *start && mode == Mode::Update && plan.can_overlap) else {
+            continue;
+        };
+        // The files are in one place, so the old one would see the new ones.
+        let reads_files = !plan.spec.mounts.is_empty() || !plan.spec.extras.parts.is_empty();
+        if reads_files && old.labels.get(FILES) != plan.spec.labels.get(FILES) {
+            continue;
+        }
+        open_door(&mut plan.spec, &new_id("door"));
+        stay.insert(old.name.clone());
+        plan.spec.name = next_name(&found.service.id, &plan.name);
+        beside.insert(plan.name.clone());
+    }
 
     // Everything that can fail comes before the first container is stopped.
     if start.contains(&true) {
@@ -115,7 +149,7 @@ pub(super) async fn apply(
         let after = plan.into_iter().flat_map(|plan| plan.after.keys());
         after.map(|name| container_name(&found.service.id, name)).collect()
     };
-    let old = there.iter().filter(|state| !keep(state));
+    let old = there.iter().filter(|state| !stay.contains(&state.name));
     let old = old.map(|state| (state.name.clone(), after(state))).collect();
     remove(&*host, old, log).await?;
 
@@ -129,16 +163,54 @@ pub(super) async fn apply(
             continue;
         }
         for (name, after) in &plan.after {
-            wait_for(&*host, found, version, name, *after, end).await?;
+            wait_for(&*host, (found, &beside), version, name, *after, end).await?;
         }
         say(log, format!("Starting {}", plan.name)).await;
         host.start(&plan.spec).await.map_err(|error| about(&plan.name, error))?;
     }
-    Ok(())
+    Ok(beside)
+}
+
+/// How visitors reach the services of a project now, where it is not by the usual name.
+pub(super) async fn doors(
+    host: &dyn Host,
+    found: &Found,
+    version: &Version,
+    beside: &Beside,
+) -> Result<BTreeMap<String, String>> {
+    let mut doors = BTreeMap::new();
+    for name in version.project.services.keys() {
+        let state = host.state(&now_at(found, beside, name)).await?;
+        if let Some(door) = state.and_then(|state| state.labels.get(DOOR).cloned()) {
+            doors.insert(name.clone(), door);
+        }
+    }
+    Ok(doors)
+}
+
+/// Ends an update: the new containers get the usual names, and the ones before go away. Visitors
+/// are led to the new ones already.
+pub(super) async fn take_over(host: &dyn Host, found: &Found, beside: &Beside) -> Result<()> {
+    if beside.is_empty() {
+        return Ok(());
+    }
+    let id = &found.service.id;
+    for name in beside {
+        let usual = container_name(id, name);
+        host.rename(&usual, &last_name(id, name)).await?;
+        host.rename(&next_name(id, name), &usual).await?;
+    }
+    sleep(LAST_REQUESTS).await;
+    let last = beside.iter().map(|name| (last_name(id, name), Vec::new())).collect();
+    remove(host, last, None).await
 }
 
 fn is_right(state: &ContainerState, plan: &Planned, mode: Mode) -> bool {
     if state.labels.get(MADE_FROM) != plan.spec.labels.get(MADE_FROM) {
+        return false;
+    }
+    // Visitors are led to the name that is saved with the live version.
+    if mode != Mode::Update && state.labels.get(DOOR) != plan.spec.labels.get(DOOR) {
         return false;
     }
     if state.running || state.restarting {
@@ -192,13 +264,13 @@ fn about(name: &str, error: Error) -> Error {
 
 async fn wait_for(
     host: &dyn Host,
-    found: &Found,
+    (found, beside): (&Found, &Beside),
     version: &Version,
     name: &str,
     after: After,
     end: Instant,
 ) -> Result<()> {
-    let container = container_name(&found.service.id, name);
+    let container = now_at(found, beside, name);
     loop {
         let now = look(host, version, name, &container).await?;
         let reached = match after {
@@ -266,17 +338,23 @@ pub(super) async fn check(
     engine: &Engine,
     found: &Found,
     version: &Version,
+    beside: &Beside,
     end: Instant,
 ) -> Result<()> {
     let host = engine.host(&found.service.server_id).await?;
-    settle(&*host, found, version, end).await?;
+    settle(&*host, (found, beside), version, end).await?;
     for web in &version.settings.web {
-        page(&*host, found, version, web, end).await?;
+        page(&*host, (found, beside), version, web, end).await?;
     }
     Ok(())
 }
 
-async fn settle(host: &dyn Host, found: &Found, version: &Version, end: Instant) -> Result<()> {
+async fn settle(
+    host: &dyn Host,
+    (found, beside): (&Found, &Beside),
+    version: &Version,
+    end: Instant,
+) -> Result<()> {
     let mut good_since: Option<Instant> = None;
     let mut before: BTreeMap<&String, u32> = BTreeMap::new();
     // One that crashes again and again may be running just when the time is over.
@@ -285,7 +363,7 @@ async fn settle(host: &dyn Host, found: &Found, version: &Version, end: Instant)
         let mut unhealthy = None;
         let mut steady = !before.is_empty();
         for name in version.project.services.keys() {
-            let container = container_name(&found.service.id, name);
+            let container = now_at(found, beside, name);
             let now = look(host, version, name, &container).await?;
             let state = host.state(&container).await?;
             let restarts = state.map(|state| state.restarts).unwrap_or_default();
@@ -328,13 +406,13 @@ async fn settle(host: &dyn Host, found: &Found, version: &Version, end: Instant)
 /// Asks for a page the way Caddy does.
 async fn page(
     host: &dyn Host,
-    found: &Found,
+    (found, beside): (&Found, &Beside),
     version: &Version,
     web: &Web,
     end: Instant,
 ) -> Result<()> {
     let Web { service: name, port, path, .. } = web;
-    let container = container_name(&found.service.id, name);
+    let container = now_at(found, beside, name);
     let seconds = version.settings.timeout_seconds;
     loop {
         let left = end.saturating_duration_since(Instant::now()).as_secs();

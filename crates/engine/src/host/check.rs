@@ -179,7 +179,7 @@ fn is_plain(name: &str, also: &[char]) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || also.contains(&c))
 }
 
-fn check_name(field: &str, name: &str) -> Result<()> {
+pub(super) fn check_name(field: &str, name: &str) -> Result<()> {
     if !is_plain(name, &['-', '_']) {
         return Err(Error::invalid(
             field,

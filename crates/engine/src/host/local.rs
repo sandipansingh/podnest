@@ -23,7 +23,8 @@ use bollard::{
         ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
         ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
+        RenameContainerOptionsBuilder, StatsOptionsBuilder, StopContainerOptionsBuilder,
+        TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -38,7 +39,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
     Files, Health, Host, MANAGED, ServerUsage, apart, beside,
-    check::{check, check_labels},
+    check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
     on_server,
@@ -355,6 +356,14 @@ impl Host for LocalHost {
         let docker = self.docker().await?.clone().with_timeout(grace.saturating_add(TIMEOUT));
         docker.stop_container(&id, Some(options)).await.map_err(|e| explain(e, "container"))?;
         Ok(())
+    }
+
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        check_name("name", name)?;
+        let (id, _) = self.find_id(id).await?;
+        let options = RenameContainerOptionsBuilder::default().name(name).build();
+        let docker = self.docker().await?;
+        docker.rename_container(&id, options).await.map_err(|e| explain(e, "container"))
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
