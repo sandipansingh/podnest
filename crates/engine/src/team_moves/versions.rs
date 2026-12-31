@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use podnest_actions::areas::{
     moves::left,
-    team_moves::{forget_version, versions_to_remove},
+    team_moves::{forget_version, is_version_to_remove},
 };
 use podnest_core::Result;
 use podnest_db::{
@@ -14,18 +14,12 @@ use podnest_db::{
 
 use crate::{Engine, compose, deploy::DEPLOY};
 
-pub(super) async fn remove(
-    engine: &Engine,
-    project_id: &str,
-    version: &deploys::Model,
-) -> Result<()> {
-    let _held = compose::lock_soon(&version.service_id).await?;
+pub(super) async fn remove(engine: &Engine, id: &str) -> Result<()> {
     let db = engine.cx.db.read();
+    let Some(version) = deploys::Entity::find_by_id(id).one(db).await? else { return Ok(()) };
+    let _held = compose::lock_soon(&version.service_id).await?;
     // It may have gone live while this waited.
-    let now = versions_to_remove(&engine.cx, db, project_id).await?;
-    if !now.iter().any(|one| one.id == version.id) {
-        return Ok(());
-    }
+    let Some(version) = is_version_to_remove(&engine.cx, db, id).await? else { return Ok(()) };
     for server in servers_of(engine, &version.service_id).await? {
         let host = engine.host(&server).await?;
         for container in host.list().await? {

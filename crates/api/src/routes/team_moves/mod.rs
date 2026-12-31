@@ -62,7 +62,11 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<MoveToTeam>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, MoveProject { project_id: id, team_id: new.team_id }).await
+    let action = MoveProject { project_id: id, team_id: new.team_id };
+    // It reads large files of earlier versions, which the move itself then skips. Nobody else can
+    // change anything during the move, so that has to be short.
+    look(&state.cx, &caller.actor, &action).await?;
+    caller.change(&state, plan, action).await
 }
 
 /// Remove what a project must not take along to another team, such as earlier versions with shared

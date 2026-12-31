@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, jobs, projects, teams, volumes},
+    entities::{backup_plans, crons, domains, jobs, projects, settings, teams, volumes},
     kinds::{JobState, ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -33,14 +33,16 @@ use utoipa::ToSchema;
 
 use crate::{
     Access, Action, Actor, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{projects as projects_area, teams::limits},
+    areas::{crons as crons_area, projects as projects_area, teams::limits},
     audit::record_at,
     register_action,
     run::{Stop, require},
 };
 use found::Found;
 pub use found::{is_private, networks_to_renew};
-pub use versions::{forget as forget_version, to_remove as versions_to_remove};
+pub use versions::{
+    forget as forget_version, is_to_remove as is_version_to_remove, to_remove as versions_to_remove,
+};
 
 /// The group of the job that prepares a project, so that it never runs twice at once.
 fn group(project_id: &str) -> String {
@@ -83,6 +85,17 @@ impl Prepare {
 /// Shows what stands in the way and what stays behind. It takes the same rights as the move, and
 /// changes nothing.
 pub async fn look(cx: &Cx, actor: &Actor, action: &MoveProject) -> Result<Look> {
+    let found = {
+        let tx = cx.db.begin_write().await?;
+        allowed(cx, &tx, actor, action).await?;
+        Found::all(&tx, &action.project(&tx).await?, &action.team_id).await?
+    };
+    // There can be thousands of versions, and nobody else can change anything during a write.
+    let db = cx.db.read();
+    let mut in_versions = versions::blockers(db, &found).await?;
+    in_versions.extend(versions::problems(cx, db, &found).await?);
+    let to_remove = versions::to_remove(cx, db, &action.project_id).await?.len();
+
     // Never saved. The limits can only be asked after the change.
     let tx = cx.db.begin_write().await?;
     allowed(cx, &tx, actor, action).await?;
@@ -90,16 +103,17 @@ pub async fn look(cx: &Cx, actor: &Actor, action: &MoveProject) -> Result<Look> 
     let found = Found::all(&tx, &project, &action.team_id).await?;
     let mut look = Look {
         blockers: found.blockers(&tx).await?,
-        prepare: Prepare::new(
-            versions::to_remove(cx, &*tx, &project.id).await?.len(),
-            found.networks_to_renew(&tx).await?.len(),
-        ),
+        prepare: Prepare::new(to_remove, found.networks_to_renew(&tx).await?.len()),
         preparing: is_preparing(&*tx, &project.id).await?,
         stays: found.stays(&tx).await?,
         warnings: found.warnings(&tx).await?,
         problem: None,
     };
-    look.blockers.extend(versions::problems(cx, &tx, &found).await?);
+    for blocker in in_versions {
+        if !look.blockers.contains(&blocker) {
+            look.blockers.push(blocker);
+        }
+    }
     if look.prepare.is_some() && !look.preparing {
         look.problem = last_problem(&*tx, &project.id).await?;
     }
@@ -150,15 +164,20 @@ macro_rules! place {
             async fn both_sides(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
                 let project = self.project(tx).await?;
                 let (from, to) = (projects_area::target(project), whole_team(&self.team_id));
-                let Kinds { database, file, plan } = kinds_in(tx, &self.project_id).await?;
+                let has = kinds_in(tx, &self.project_id).await?;
                 let old = ["services.update", "env_vars.update"]
                     .into_iter()
-                    .chain(database.then_some("databases.update"))
-                    .chain(file.then_some("volumes.update"))
-                    .chain(plan.then_some("backups.delete"));
+                    .chain(has.database.then_some("databases.update"))
+                    .chain(has.file.then_some("volumes.update"))
+                    .chain(has.plan.then_some("backups.delete"));
                 let new = ["projects.create", "services.create", "env_vars.create"]
                     .into_iter()
-                    .chain(database.then_some("databases.create"));
+                    .chain(has.database.then_some("databases.create"))
+                    .chain(has.domain.then_some("domains.create"))
+                    .chain(has.volume.then_some("volumes.create"))
+                    // The same as for making these in a service.
+                    .chain((has.cron || has.rules).then_some(crons_area::IN_SERVICE))
+                    .chain(has.database_cron.then_some(crons_area::IN_DATABASE));
                 Ok(new
                     .map(|name| (name.to_owned(), to.clone()))
                     .chain(old.map(|name| (name.to_owned(), from.clone())))
@@ -179,8 +198,18 @@ fn whole_team(team_id: &str) -> Target {
 }
 
 /// What there is that takes a right of its own. What is in the bin comes along, so it counts.
+#[derive(Default)]
 struct Kinds {
     database: bool,
+    domain: bool,
+    /// Files that an app keeps, a config file too.
+    volume: bool,
+    /// A command that runs at set times.
+    cron: bool,
+    /// One that runs in a database.
+    database_cron: bool,
+    /// A password or another rule for the visitors of a site.
+    rules: bool,
     /// A config file.
     file: bool,
     /// A backup plan, which the move deletes.
@@ -188,17 +217,35 @@ struct Kinds {
 }
 
 async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
-    let services = found::services_of(&**tx, project_id).await?;
+    let db = &**tx;
+    let services = found::services_of(db, project_id).await?;
     let ids = || services.iter().map(|one| &one.id);
-    let files = volumes::Entity::find()
-        .filter(volumes::Column::ServiceId.is_in(ids()))
-        .filter(volumes::Column::Kind.eq(VolumeKind::File));
-    let plans = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids()));
-    Ok(Kinds {
+    let is_database =
+        |id: &str| services.iter().any(|one| one.id == id && one.kind == ServiceKind::Database);
+    let mut has = Kinds {
         database: services.iter().any(|one| one.kind == ServiceKind::Database),
-        file: files.one(&**tx).await?.is_some(),
-        plan: plans.one(&**tx).await?.is_some(),
-    })
+        ..Default::default()
+    };
+    // The folder of a database is a volume of its own, which nobody made as one.
+    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.is_in(ids()));
+    for volume in volumes.all(db).await? {
+        has.volume |= !is_database(&volume.service_id);
+        has.file |= volume.kind == VolumeKind::File;
+    }
+    let crons = crons::Entity::find().filter(crons::Column::ServiceId.is_in(ids()));
+    for cron in crons.all(db).await? {
+        let database = cron.service_id.as_deref().is_some_and(is_database);
+        has.database_cron |= database;
+        has.cron |= !database;
+    }
+    let domain = domains::Entity::find().filter(domains::Column::ServiceId.is_in(ids()));
+    has.domain = domain.one(db).await?.is_some();
+    let plan = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids()));
+    has.plan = plan.one(db).await?.is_some();
+    let rules = settings::Entity::find()
+        .filter(settings::Column::Key.is_in(ids().map(|id| format!("site_rules:{id}"))));
+    has.rules = rules.one(db).await?.is_some();
+    Ok(has)
 }
 
 /// Gives a project to another team, with everything in it. Nothing stops running.
@@ -274,7 +321,8 @@ impl Action for MoveProject {
                 "The project is being prepared for the move. Wait until that is done.",
             ));
         }
-        let blockers = found.blockers(tx).await?;
+        let mut blockers = found.blockers(tx).await?;
+        blockers.extend(versions::blockers(&**tx, &found).await?);
         if !blockers.is_empty() {
             return Err(Error::conflict(blockers.join(" ")));
         }
@@ -293,7 +341,7 @@ impl Action for MoveProject {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = self.project(tx).await?;
         let found = Found::all(tx, &project, &self.team_id).await?;
-        let problems = versions::problems(cx, tx, &found).await?;
+        let problems = versions::problems(cx, &**tx, &found).await?;
         if !problems.is_empty() {
             return Err(Error::conflict(problems.join(" ")));
         }
@@ -362,7 +410,8 @@ impl Action for PrepareMove {
             return Err(Error::conflict("The project is already being prepared."));
         }
         let found = Found::all(tx, &project, &self.team_id).await?;
-        let blockers = found.blockers(tx).await?;
+        let mut blockers = found.blockers(tx).await?;
+        blockers.extend(versions::blockers(&**tx, &found).await?);
         if !blockers.is_empty() {
             return Err(Error::conflict(blockers.join(" ")));
         }

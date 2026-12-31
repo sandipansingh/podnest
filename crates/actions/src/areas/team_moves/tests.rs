@@ -458,7 +458,7 @@ async fn earlier_versions_with_a_shared_value_go_first() {
         assert!(all.refused(&all.boss).await.1.contains("prepared"));
 
         let rows = versions_to_remove(&all.cx, db.read(), &all.project).await.unwrap();
-        assert_eq!(rows.iter().map(|row| &row.id).collect::<Vec<_>>(), [&old]);
+        assert_eq!(rows, [old.clone()]);
         all.save(async |tx| forget_version(tx, &old).await.unwrap()).await;
         all.finish_jobs().await;
         all.free().await;
@@ -1297,6 +1297,110 @@ async fn the_address_of_a_database_that_comes_along_is_its_own() {
             .await;
             assert_eq!(!all.look().await.blockers.is_empty(), stops);
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_new_team_is_asked_what_making_each_part_there_takes() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let cron = |service: &str| crons::ActiveModel {
+            id: Set(new_id("cron")),
+            service_id: Set(Some(service.to_owned())),
+            name: Set("nightly".into()),
+            schedule: Set("0 3 * * *".into()),
+            time_zone: Set("UTC".into()),
+            command: Set("true".into()),
+            enabled: Set(true),
+            run_if_missed: Set(false),
+            overlap: Set(false),
+            limit_minutes: Set(60),
+            ..Default::default()
+        };
+        // A role in the new team that may do everything that this project takes, but one.
+        let without = async |missing: &str| {
+            let tx = db.begin_write().await.unwrap();
+            let needs = all.away().needs(&tx).await.unwrap();
+            drop(tx);
+            let names = needs.into_iter().filter(|(_, target)| target.team_id == all.client.id);
+            let names: Vec<_> = names.map(|(name, _)| name).collect();
+            assert_eq!(names.iter().any(|one| one == missing), !missing.is_empty(), "{missing}");
+            let id = new_id("role");
+            all.insert(roles::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(Some(all.client.id.clone())),
+                name: Set(id.clone()),
+                permissions: Set(Json(json!(
+                    names.iter().filter(|one| *one != missing).collect::<Vec<_>>()
+                ))),
+                built_in: Set(false),
+            })
+            .await;
+            all.join(&all.client.id, &id).await;
+        };
+        without("").await;
+        all.free().await;
+
+        all.insert(domains::ActiveModel {
+            id: Set(new_id("dom")),
+            service_id: Set(all.app.clone()),
+            host: Set("shop.example.com".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set("active".into()),
+            ..Default::default()
+        })
+        .await;
+        all.insert(volumes::ActiveModel {
+            id: Set(new_id("vol")),
+            service_id: Set(all.app.clone()),
+            name: Set("files".into()),
+            mount_path: Set("/data".into()),
+            kind: Set(VolumeKind::Volume),
+            ..Default::default()
+        })
+        .await;
+        all.insert(cron(&all.app)).await;
+        all.insert(cron(&all.database)).await;
+        for missing in ["domains.create", "volumes.create", "services.update", "databases.update"] {
+            without(missing).await;
+            assert_eq!(all.refused(&all.boss).await.0, "forbidden", "{missing}");
+            let prepare =
+                PrepareMove { project_id: all.project.clone(), team_id: all.client.id.clone() };
+            let refused = run(&all.cx, &all.boss, prepare).await.err().unwrap();
+            assert_eq!(refused.code(), "forbidden", "{missing}");
+        }
+        without("").await;
+        all.free().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_star_with_a_certificate_through_the_old_team_stops_the_move() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let domain = new_id("dom");
+        all.insert(domains::ActiveModel {
+            id: Set(domain.clone()),
+            service_id: Set(all.app.clone()),
+            host: Set("*.shop.example.com".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set("active".into()),
+            ..Default::default()
+        })
+        .await;
+        all.free().await;
+        let account = all.connection(&all.team.id, ConnectionKind::Dns).await;
+        let chosen = json!({ "team_id": all.team.id, "account": { "connection_id": account } });
+        all.setting(format!("domain_star:{domain}"), chosen).await;
+        all.setting(format!("domain_star_state:{domain}"), json!({})).await;
+        all.blocked("through a DNS account of this team").await;
+        assert_eq!(all.look().await.blockers.len(), 1);
     })
     .await;
 }

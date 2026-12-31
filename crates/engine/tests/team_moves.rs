@@ -23,7 +23,7 @@ use podnest_core::{Secret, new_id};
 use podnest_db::{
     entities::{environments, members, servers, service_servers, settings},
     kinds::{DeployState, ScopeType, ServerKind},
-    sea_orm::{ActiveValue::Set, EntityTrait},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
 use podnest_engine::{
@@ -81,6 +81,29 @@ impl Client {
 async fn environment(world: &World) -> environments::Model {
     let row = environments::Entity::find_by_id(&world.environment).one(world.cx.db.read());
     row.await.unwrap().unwrap()
+}
+
+/// A server that never answers.
+async fn far_server(world: &World, status: &str, team: Option<&str>) -> String {
+    let (server, tx) = (new_id("srv"), world.cx.db.begin_write().await.unwrap());
+    servers::Entity::insert(servers::ActiveModel {
+        id: Set(server.clone()),
+        team_id: Set(team.map(str::to_owned)),
+        name: Set("away".into()),
+        kind: Set(ServerKind::Ssh),
+        status: Set(status.into()),
+        host: Set(Some("192.0.2.1".into())),
+        port: Set(Some(22)),
+        username: Set(Some("root".into())),
+        roles: Set(Json(json!(["apps"]))),
+        builds_at_once: Set(1),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    server
 }
 
 fn range(world: &World) -> String {
@@ -282,22 +305,8 @@ fn a_project_with_something_on_a_server_that_is_away_keeps_its_range() {
         world.finish().await;
 
         // A second copy, on a server where the old network cannot be removed.
-        let (server, tx) = (new_id("srv"), world.cx.db.begin_write().await.unwrap());
-        servers::Entity::insert(servers::ActiveModel {
-            id: Set(server.clone()),
-            name: Set("away".into()),
-            kind: Set(ServerKind::Ssh),
-            status: Set("offline".into()),
-            host: Set(Some("192.0.2.1".into())),
-            port: Set(Some(22)),
-            username: Set(Some("root".into())),
-            roles: Set(Json(json!(["apps"]))),
-            builds_at_once: Set(1),
-            ..Default::default()
-        })
-        .exec_without_returning(&*tx)
-        .await
-        .unwrap();
+        let server = far_server(&world, "offline", None).await;
+        let tx = world.cx.db.begin_write().await.unwrap();
         service_servers::Entity::insert(service_servers::ActiveModel {
             id: Set(new_id("ssv")),
             service_id: Set(app.id.clone()),
@@ -315,6 +324,135 @@ fn a_project_with_something_on_a_server_that_is_away_keeps_its_range() {
         assert!(result.is_err());
         assert_eq!((range(&world), environment(&world).await.network_subnet), before);
         assert!(act(&world.cx, &client.boss, client.away()).await.is_err());
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    });
+}
+
+#[test]
+fn a_server_of_another_team_is_never_asked() {
+    run(async {
+        let world = World::new().await;
+        let client = Client::new(&world).await;
+        let third = Team::add(&world.cx, "third").await;
+        far_server(&world, "online", Some(&third.id)).await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        client.prepare(&world).await;
+        assert!(!is_private(&range(&world)));
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    });
+}
+
+/// Work that knows nothing of the locks: it makes the old network again, or joins it.
+fn disturb(network: &str, more: &'static AtomicBool, stranger: &str, subnet: &str) {
+    let quiet = |args: &[&str]| {
+        std::process::Command::new("docker").args(args).output().unwrap();
+    };
+    while !more.load(Ordering::Relaxed) {
+        quiet(&["network", "create", "--subnet", subnet, network]);
+        quiet(&["network", "connect", network, stranger]);
+    }
+}
+
+#[test]
+fn the_app_answers_afterwards_whatever_happens_in_between() {
+    static CALM: AtomicBool = AtomicBool::new(false);
+    run(async {
+        let world = World::new().await;
+        let client = Client::new(&world).await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+
+        let (network, old) = (format!("podnest-{}", world.environment), range(&world));
+        let stranger = docker(&["run", "-d", "busybox:stable", "sleep", "600"]);
+        let work = {
+            let (network, stranger, old) = (network.clone(), stranger.clone(), old.clone());
+            std::thread::spawn(move || disturb(&network, &CALM, &stranger, &old))
+        };
+        let stop = CancellationToken::new();
+        let first = prepare(&world.engine, &client.project, &client.team.id, &stop).await;
+        eprintln!("while others disturb it: {first:?}");
+        CALM.store(true, Ordering::Relaxed);
+        work.join().unwrap();
+        let answer = app.visit("/").await;
+        let ranges = (range(&world), environment(&world).await.network_subnet.unwrap());
+        // When nobody disturbs it, the same button finishes the work.
+        let second = prepare(&world.engine, &client.project, &client.team.id, &stop).await;
+        docker(&["rm", "-f", &stranger]);
+        assert_eq!(answer, (200, "one".into()));
+        if first.is_ok() {
+            assert_eq!(ranges.0, ranges.1);
+        }
+        second.unwrap();
+        assert!(!is_private(&range(&world)));
+        assert_eq!(environment(&world).await.network_subnet, Some(range(&world)));
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    });
+}
+
+#[test]
+fn everything_is_back_in_the_old_range_after_a_failure() {
+    static CALM: AtomicBool = AtomicBool::new(false);
+    run(async {
+        let world = World::new().await;
+        let client = Client::new(&world).await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        // Another environment takes each range as soon as this one uses it, so it can't be saved.
+        let old = range(&world);
+        let thief = new_id("env");
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let mut row = environment(&world).await;
+        row.id = thief.clone();
+        row.name = "thief".into();
+        row.network_subnet = None;
+        environments::Entity::insert(row.into_active_model())
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let steal = async {
+            while !CALM.load(Ordering::Relaxed) {
+                let network = format!("podnest-{}", world.environment);
+                let now = std::process::Command::new("docker")
+                    .args(["network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}"])
+                    .arg(network)
+                    .output()
+                    .unwrap();
+                let now = String::from_utf8(now.stdout).unwrap().trim().to_owned();
+                if !now.is_empty() && now != old {
+                    let tx = world.cx.db.begin_write().await.unwrap();
+                    let row = environments::ActiveModel {
+                        id: Set(thief.clone()),
+                        network_subnet: Set(Some(now)),
+                        ..Default::default()
+                    };
+                    row.update(&*tx).await.unwrap();
+                    tx.commit().await.unwrap();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let stop = CancellationToken::new();
+        let work = async {
+            let result = prepare(&world.engine, &client.project, &client.team.id, &stop).await;
+            CALM.store(true, Ordering::Relaxed);
+            result
+        };
+        let (result, ()) = tokio::join!(work, steal);
+        assert!(result.is_err());
+        assert_eq!(environment(&world).await.network_subnet, Some(old.clone()));
+        assert_eq!(range(&world), old);
         assert_eq!(app.visit("/").await, (200, "one".into()));
     });
 }

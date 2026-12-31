@@ -34,7 +34,8 @@ pub(super) const CUT_SETTINGS: [&str; 3] = ["log_export", "domain_records", IMAG
 const IMAGE_UPDATES: &str = "image_updates";
 
 /// Sealed settings that hold only what the project has itself. Nobody can look into another one
-/// here, so that stops the move.
+/// here, so that stops the move. One whose key does not end with an ID of the project is not seen at
+/// all: never hide IDs of projects or services in such a one.
 const OWN_SEALED: [&str; 4] = ["site_rules", "file", "previews_data", "preview_data"];
 
 /// The keys in the settings of a service that name connections, which `cut` takes away.
@@ -116,6 +117,27 @@ fn held<'a>(value: &Value, ids: &'a HashSet<String>) -> Option<&'a String> {
 
 fn has_folders(settings: &Value) -> bool {
     settings["server_folders"].as_array().is_some_and(|all| !all.is_empty())
+}
+
+fn uses_folder(name: &str) -> String {
+    format!(
+        "\"{name}\" uses a folder of the server, or did in an earlier version. Only the team that \
+         runs Podnest may do that."
+    )
+}
+
+/// What these settings of a service or of a version of it ask for, that only the team of the
+/// install may have.
+pub(super) fn only_there(name: &str, settings: &Value) -> Vec<String> {
+    let folder = has_folders(settings).then(|| uses_folder(name));
+    // Also one that only its next deploy takes off.
+    let swarm = (settings["swarm"] == true).then(|| {
+        format!(
+            "\"{name}\" runs on a Docker Swarm, or did in an earlier version. Only the team that \
+             runs Podnest may do that."
+        )
+    });
+    folder.into_iter().chain(swarm).collect()
 }
 
 impl Found {
@@ -237,8 +259,8 @@ impl Found {
         server.team_id.as_ref().or(self.first_team.as_ref()) == Some(&self.new_team)
     }
 
-    /// What a person has to change first, as sentences. Without the values of env vars, which take
-    /// a key to compare.
+    /// What a person has to change first, as sentences. Without what is only in the versions, which
+    /// are read one after another.
     pub async fn blockers(&self, tx: &WriteTx) -> Result<Vec<String>> {
         let mut all = Vec::new();
         self.going_on(tx, &mut all).await?;
@@ -375,41 +397,13 @@ impl Found {
     /// What was only allowed because of the team that the project is in.
     async fn only_for_the_old_team(&self, tx: &WriteTx, all: &mut Vec<String>) -> Result<()> {
         let db = &**tx;
-        let ids = self.services.iter().map(|one| &one.id);
-        // What runs, and what somebody could go back to.
-        let versions: Vec<deploys::Model> = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.is_in(ids))
-            .filter(deploys::Column::EnvSealed.is_not_null())
-            .all(db)
-            .await?;
         for service in &self.services {
             let name = &service.name;
-            let folder = self
-                .volumes
-                .iter()
-                .any(|one| one.service_id == service.id && one.kind == VolumeKind::Folder)
-                || has_folders(&service.settings.0)
-                || versions
-                    .iter()
-                    .any(|one| one.service_id == service.id && has_folders(&one.settings.0));
-            if folder {
-                all.push(format!(
-                    "\"{name}\" uses a folder of the server, or did in an earlier version. Only the \
-                     team that runs Podnest may do that."
-                ));
+            let mut volumes = self.volumes.iter().filter(|one| one.service_id == service.id);
+            if volumes.any(|one| one.kind == VolumeKind::Folder) {
+                all.push(uses_folder(name));
             }
-            // Also one that only its next deploy takes off.
-            let on_swarm = |settings: &Value| settings["swarm"] == true;
-            if on_swarm(&service.settings.0)
-                || versions
-                    .iter()
-                    .any(|one| one.service_id == service.id && on_swarm(&one.settings.0))
-            {
-                all.push(format!(
-                    "\"{name}\" runs on a Docker Swarm, or did in an earlier version. Only the team \
-                     that runs Podnest may do that."
-                ));
-            }
+            all.extend(only_there(name, &service.settings.0));
             if !self.owns(&service.server_id) {
                 if gpu::wanted(db, &service.id).await? > 0 {
                     all.push(format!(
@@ -435,6 +429,15 @@ impl Found {
                 continue;
             }
             let of = self.name_of(id);
+            // It also signs with the key that the old team's account got.
+            if name == "domain_star" || name == "domain_star_state" {
+                all.push(format!(
+                    "Podnest gets the certificate of {of} through a DNS account of this team. Stop \
+                     that in its settings first, and wait a minute. The new team can turn it on \
+                     again with its own account."
+                ));
+                continue;
+            }
             if name == "swarm" {
                 all.push(format!("{of} runs on a Docker Swarm. Take it off the Swarm first."));
                 continue;
