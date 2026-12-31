@@ -16,7 +16,7 @@ It only installs a higher version number. Newer code with the same number change
 
 Hosted sites keep running. Podnest copies its database first. If the new version does not start, the
 old one comes back by itself. You can also update in the dashboard: **Settings**,
-then **Settings** again, on the **Updates** tab.
+then **General**, on the **Updates** tab.
 
 A newer Caddy is not installed by itself, because it pauses all sites for some seconds:
 

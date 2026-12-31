@@ -17,6 +17,7 @@ The first version in each row is the one Podnest recommends.
 | Dragonfly | v2.2.1, v1.40.0 | 6379 | Not possible |
 | ClickHouse | 26.8, 26.3, 25.8 | 8123 (HTTP) | Required when on |
 | libSQL | v0.24.33, v0.24.32 | 8080 (HTTP) | Not possible |
+| [SQLite](/docs/databases/sqlite/) | 3 | A file, no port | Not possible |
 
 **Offered** means that encrypted connections work, and plain ones are still let in. See
 [access from the internet](/docs/databases/access/).

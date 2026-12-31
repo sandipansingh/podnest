@@ -323,6 +323,35 @@ async fn a_change_that_waits_comes_first() {
 }
 
 #[tokio::test]
+async fn crowdsec_is_switched_on_only_where_nobody_else_uses_it() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let mut now = report();
+        found(&cx, &now).await;
+        let to = |on| change(Step::CrowdSec { on });
+        let shown = preview(&cx, &team.owner, to(true)).await.unwrap();
+        assert!(shown.warnings[0].contains("also you"), "{:?}", shown.warnings);
+        assert!(shown.warnings[1].contains("sends nothing"), "{:?}", shown.warnings);
+        assert!(refused(preview(&cx, &team.owner, to(false)).await).contains("did not switch"));
+
+        now.crowdsec.on = true;
+        found(&cx, &now).await;
+        run(&cx, &team.owner, to(false)).await.unwrap();
+
+        now.crowdsec = CrowdSec { other: true, ..Default::default() };
+        found(&cx, &now).await;
+        for on in [true, false] {
+            assert!(refused(preview(&cx, &team.owner, to(on)).await).contains("leaves it alone"));
+        }
+        now.crowdsec.other = false;
+        now.can_update = false;
+        found(&cx, &now).await;
+        assert!(refused(preview(&cx, &team.owner, to(true)).await).contains("only on Ubuntu"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn automatic_updates_leave_docker_out_and_say_so() {
     both(|db| async move {
         let (cx, team) = install(db).await;

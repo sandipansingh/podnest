@@ -31,6 +31,7 @@ use crate::{
         deploys::{RUNNING, switch_group},
         moves::{is_moving, left},
         services::Found,
+        spread::{copies_of, is_leaving},
         teams::limits,
     },
     register_action,
@@ -450,7 +451,7 @@ impl Action for GoBackWithDatabase {
             ));
         }
         let Way { app, database, copy, .. } = self.find(tx).await?;
-        database.check_running()?;
+        database.check_ready(&**tx).await?;
         // A new version that starts meanwhile could change the restored database again.
         let running = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.eq(&app.service.id))
@@ -465,11 +466,20 @@ impl Action for GoBackWithDatabase {
         refuse_while_going_back(&**tx, &app.service.id).await?;
         // Its version there would go on writing to the database, and only one server is stopped.
         if is_moving(&**tx, &app.service.id).await?
-            || !left(&**tx, &app.service.id).await?.is_empty()
+            || left(&**tx, &app.service.id).await?.iter().any(|left| !left.data)
         {
             return Err(Error::conflict(
                 "This app is moving to another server, or still runs on the one it left. Wait until \
                  it runs on one server only.",
+            ));
+        }
+        // Each copy would go on writing to the database too.
+        if !copies_of(&**tx, &app.service.id).await?.is_empty()
+            || is_leaving(&**tx, &app.service.id).await?
+        {
+            return Err(Error::conflict(
+                "This app runs on several servers, or still leaves some of them. Take it back to \
+                 one server first, and wait until it has left the others.",
             ));
         }
         self.check_switches(tx, &app).await?;

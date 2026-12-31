@@ -9,7 +9,6 @@ services:
       - mkdir -p /var/lib/mysql && chown -R 1001:1001 /var/lib/mysql
     volumes:
       - huginn-mysql:/var/lib/mysql
-    restart: unless-stopped
   huginn:
     image: ghcr.io/huginn/huginn:v2026.11.30
     restart: unless-stopped

@@ -80,6 +80,23 @@ passwords_allowed() { # exit code 0 if anybody who can sign in may use a passwor
   return 1
 }
 
+CROWDSEC=/etc/crowdsec
+# Podnest writes this file before it installs CrowdSec. It goes when somebody purges the package.
+CROWDSEC_OURS=$CROWDSEC/podnest.yaml
+own_crowdsec() { has cscli && [ -f "$CROWDSEC_OURS" ]; }
+
+# Any part of one that somebody else installed: also only the part that blocks, which may ask a
+# CrowdSec on another server, or settings that a removed one left, with an account in them.
+other_crowdsec() {
+  [ ! -f "$CROWDSEC_OURS" ] && { has cscli || has crowdsec-firewall-bouncer || [ -e "$CROWDSEC" ]; }
+}
+
+# The addresses that it blocks now.
+crowdsec_blocks() {
+  timeout 30 cscli decisions list -o raw 2>/dev/null | awk -F, '$3 ~ /^Ip:/ { print substr($3, 4) }' |
+    sort -u
+}
+
 # Another program that looks after the firewall.
 other_firewall() {
   if has ufw && ufw status 2>/dev/null | grep -q '^Status: active'; then echo ufw; fi

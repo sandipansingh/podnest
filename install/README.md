@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sudo bash`. Checks the server, installs Docker, asks for the two domains, starts Podnest |
+| `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sh`. Checks the server, installs Docker, starts Podnest on a free address from sslip.io, or on `--domain` and `--apps-domain` |
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
 | `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor`, `change-email` and `tunnel-off` on to `podnest-server admin` |
 | `server/podnest-firewall` | Keeps apps out of the server's private network. See below |
@@ -45,6 +45,10 @@ the move.
 
 `recovery-file` prints the key and where the backups are, and `install.sh --restore FILE` uses it to bring
 Podnest back on a new server. `restore-server FILE` does the same on a new install that nobody has set up.
+
+`change-domain` gives Podnest other domains. It keeps the old ones in `/opt/podnest/domains-before`, and
+`change-domain --back` uses them again. It refuses names that an app has as its own domain. If Podnest does not
+start with the new ones, it goes back by itself.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
@@ -110,6 +114,7 @@ The scripts depend on this. Change both sides together.
   unless everything arrived.
 - `admin recovery-file` prints the recovery file. `admin restore-server` reads one from standard input while
   `web` and `engine` are stopped. It refuses an install that is set up, and changes nothing when it fails.
+- `admin check-domains DASHBOARD APPS` fails if an app has a domain of its own that would clash with these.
 - `web`, `engine` and Caddy run as one ordinary user, 10001, whatever the image says. The key and the
   sockets are open to that user only, so they need the same one. Only `engine` is in Docker's group, which
   is as powerful as root. It has no other rights: work that needs root on the server runs in a container.
@@ -127,7 +132,7 @@ install/tests/clean-system.sh                           # three systems side by 
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 ```

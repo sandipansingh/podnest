@@ -9,7 +9,7 @@ async fn sign_in_is_kept_until_sign_out() {
     server.on(
         "GET /system/version",
         200,
-        json!({ "version": "0.1.0", "engine": { "status": "ok" } }),
+        json!({ "version": env!("CARGO_PKG_VERSION"), "engine": { "status": "ok" } }),
     );
     server.list("GET /services", json!([common::app("svc_1", "shop")]));
     let folder = tempfile::tempdir().unwrap();

@@ -29,8 +29,27 @@ use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{interval, sleep, timeout};
 
+/// The container `podnest-web`, which passes everything on to the program of this test.
+const WEB: &str = "podnest-test-web";
+const PASS_ON: &str = r#"
+import socket, sys, threading
+def copy(a, b):
+    try:
+        while data := a.recv(65536): b.sendall(data)
+        b.shutdown(socket.SHUT_WR)
+    except OSError: pass
+server = socket.create_server(("0.0.0.0", 3000))
+while True:
+    a, _ = server.accept()
+    try: b = socket.create_connection(("host.docker.internal", int(sys.argv[1])))
+    except OSError:
+        a.close()
+        continue
+    for pair in ((a, b), (b, a)): threading.Thread(target=copy, args=pair, daemon=True).start()
+"#;
 const CADDY: &str = "podnest-caddy";
 const SITE_HOST: &str = "my-shop.apps.test";
+const OTHER_HOST: &str = "other.apps.test";
 const SECRET: &str = "hunter2";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -68,16 +87,7 @@ async fn from_git_to_live_and_back() {
 
         let one = podnest.deploy(&app).await;
         assert_eq!(one["commit_sha"], *first);
-        // A new address goes to Caddy about a second later, see `Caddy::apply`.
-        let mut seen = podnest.visit().await;
-        for _ in 0..100 {
-            if seen.is_ok() {
-                break;
-            }
-            sleep(Duration::from_millis(100)).await;
-            seen = podnest.visit().await;
-        }
-        assert_eq!(seen.unwrap(), "version one");
+        podnest.shows(&podnest.site, "version one").await;
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
@@ -106,6 +116,7 @@ async fn from_git_to_live_and_back() {
         // Live before the visitors come: a new site replaces Caddy's whole config, which can drop a
         // request of any site (see `Caddy::apply`). This step is about the kill, not about that.
         podnest.deploy(&other).await;
+        podnest.shows(&podnest.site.replace(SITE_HOST, OTHER_HOST), "version two").await;
 
         // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
         // and both deploys go on by themselves.
@@ -154,6 +165,27 @@ async fn from_git_to_live_and_back() {
         assert_eq!(podnest.get(&line).await, before);
         assert_eq!(text(&podnest.get(&format!("/deploys/{two}")).await["state"]), "ready");
         assert_eq!(podnest.visit().await.unwrap(), "version one");
+
+        // An old version sleeps until someone opens its own address.
+        docker(&["stop", "-t", "1", &two]);
+        let url = text(&podnest.get(&format!("/deploys/{two}")).await["url"]);
+        let visitors = Visitors::start(&podnest);
+        let (status, page, robots) = podnest.open(&url).await;
+        assert_eq!((status, &*robots), (503, "noindex"), "{page}");
+        assert!(page.contains("Waking up"), "{page}");
+        let start = Instant::now();
+        while podnest.open(&url).await != (200, "version two".into(), "noindex".into()) {
+            assert!(start.elapsed() < Duration::from_secs(15), "{}", podnest.log());
+            sleep(Duration::from_millis(100)).await;
+        }
+        eprintln!("awake after {} ms", start.elapsed().as_millis());
+        sleep(Duration::from_secs(1)).await;
+        visitors.stop("version one").await;
+        let url = text(&podnest.get(&format!("/deploys/{one}")).await["url"]);
+        assert_eq!(podnest.open(&url).await.1, "version one");
+        let (status, page, _) = podnest.open("https://my-shop-aaaaaaaaaa.apps.test").await;
+        assert_eq!(status, 404);
+        assert!(page.contains("Nothing here"), "{page}");
 
         // Everything is on record, and the secret nowhere.
         let audit = podnest.get("/audit-events").await;
@@ -226,6 +258,7 @@ impl Podnest {
         let browser = Client::builder()
             .no_proxy()
             .resolve(SITE_HOST, site)
+            .resolve(OTHER_HOST, site)
             .danger_accept_invalid_certs(true)
             // The version of HTTP that loses requests most easily.
             .http1_only()
@@ -254,7 +287,7 @@ impl Podnest {
                 .arg(mode)
                 .env("PODNEST_DATA_DIR", self.folder.join("data"))
                 .env("PODNEST_DATABASE_URL", &self.database)
-                .env("PODNEST_WEB_ADDR", format!("127.0.0.1:{port}"))
+                .env("PODNEST_WEB_ADDR", format!("0.0.0.0:{port}"))
                 .env("PODNEST_ENGINE_SOCKET", self.folder.join("run/engine.sock"))
                 .env("PODNEST_CADDY_SOCKET", self.folder.join("run/caddy/admin.sock"))
                 .env("PODNEST_APPS_DOMAIN", "apps.test")
@@ -266,6 +299,13 @@ impl Podnest {
             self.programs.push(program);
         }
         self.api = format!("http://127.0.0.1:{port}/api/v1");
+        Command::new("docker").args(["rm", "-f", WEB]).output().unwrap();
+        #[rustfmt::skip]
+        docker(&[
+            "run", "-d", "--name", WEB, "--network", "podnest", "--network-alias", "podnest-web",
+            "--add-host", "host.docker.internal:host-gateway",
+            "python:3.14-alpine", "python", "-c", PASS_ON, &port.to_string(),
+        ]);
         for _ in 0..100 {
             if self.browser.get(format!("{}/health", self.api)).send().await.is_ok() {
                 return;
@@ -336,6 +376,24 @@ impl Podnest {
         seen
     }
 
+    /// What a visitor gets at an address of an app: status, text and the word for search engines.
+    async fn open(&self, url: &str) -> (u16, String, String) {
+        let site = self.site.trim_end_matches('/').rsplit_once(':').unwrap().1;
+        let host = url.strip_prefix("https://").unwrap();
+        let caddy = format!("127.0.0.1:{site}").parse().unwrap();
+        let browser = Client::builder()
+            .no_proxy()
+            .resolve(host, caddy)
+            .danger_accept_invalid_certs(true)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let answer = browser.get(format!("{url}:{site}/")).send().await.unwrap();
+        let robots = answer.headers().get("x-robots-tag").map(|robots| robots.to_str().unwrap());
+        let robots = robots.unwrap_or_default().to_owned();
+        (answer.status().as_u16(), answer.text().await.unwrap(), robots)
+    }
+
     /// Deploys the newest commit and waits until it is live.
     async fn deploy(&self, app: &str) -> Value {
         let id = self.start_deploy(app).await;
@@ -367,6 +425,19 @@ impl Podnest {
 
     async fn visit(&self) -> Result<String, String> {
         visit(&self.browser, &self.site).await
+    }
+
+    /// Waits for a new address, which goes to Caddy about a second later, see `Caddy::apply`.
+    async fn shows(&self, site: &str, page: &str) {
+        let start = Instant::now();
+        loop {
+            let seen = visit(&self.browser, site).await;
+            if seen.as_deref() == Ok(page) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{site}: {seen:?}");
+            sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn log_lines(&self) -> usize {
@@ -404,6 +475,7 @@ impl Drop for Podnest {
             String::from_utf8_lossy(&out.stdout).split_whitespace().map(str::to_owned).collect()
         };
         docker(&["rm", "-f", "-v", CADDY]);
+        Command::new("docker").args(["rm", "-f", WEB]).output().ok();
         let apps: Vec<String> = docker(&["ps", "-aq", "--filter", "label=dev.podnest.deploy"]);
         for id in apps {
             docker(&["rm", "-f", "-v", &id]);
@@ -422,6 +494,7 @@ impl Drop for Podnest {
 /// People who open the site 50 times a second.
 struct Visitors {
     stop: Arc<AtomicBool>,
+    configs: usize,
     seen: tokio::task::JoinHandle<Vec<Result<String, String>>>,
 }
 
@@ -444,7 +517,7 @@ impl Visitors {
             }
             seen
         });
-        Self { stop, seen }
+        Self { stop, configs: configs(), seen }
     }
 
     /// Everybody got a page, and the last ones got this one.
@@ -454,9 +527,19 @@ impl Visitors {
         let failed: Vec<_> = seen.iter().filter(|page| page.is_err()).collect();
         eprintln!("{} visits, {} failed", seen.len(), failed.len());
         assert!(failed.is_empty(), "{failed:?}");
+        // Each new config can cost a request, even if it did not this time.
+        assert_eq!(configs(), self.configs, "Caddy got a new config meanwhile");
         assert!(seen.len() > 50, "only {} visits", seen.len());
         assert_eq!(seen.last().unwrap().as_deref(), Ok(last));
     }
+}
+
+/// How many configs Caddy has taken so far.
+fn configs() -> usize {
+    let out = Command::new("docker").args(["logs", CADDY]).output().unwrap();
+    assert!(out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    log.lines().filter(|line| line.contains("load complete")).count()
 }
 
 async fn visit(browser: &Client, site: &str) -> Result<String, String> {

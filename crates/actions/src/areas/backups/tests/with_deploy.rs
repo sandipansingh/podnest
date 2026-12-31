@@ -2,8 +2,8 @@
 
 use podnest_core::created_at_ms;
 use podnest_db::{
-    entities::limits,
-    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    entities::{limits, servers},
+    kinds::{DeployState, DeployTrigger, ScopeType, ServerKind, ServiceKind, SourceKind},
 };
 
 use super::*;
@@ -12,7 +12,9 @@ use crate::{
         databases::ConnectApp,
         deploys::{CreateDeploy, ResumeDeploys, Rollback},
         moves::{Left, MoveService, save_left},
+        servers::ONLINE,
         services::{CreateService, SourceSpec},
+        spread::Spread,
         volumes::DeleteVolume,
     },
     preview,
@@ -223,9 +225,11 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
             server_id: "srv_2".into(),
             deploy_id: one.clone(),
             until_ms: i64::MAX,
-            earlier: Vec::new(),
+            ..Left::default()
         };
-        for (left, may) in [(vec![old], false), (Vec::new(), true)] {
+        // Nothing runs there if it only has a copy of the data.
+        let copy = Left { data: true, ..old.clone() };
+        for (left, may) in [(vec![old], false), (vec![copy], true), (Vec::new(), true)] {
             let tx = shop.cx.db.begin_write().await.unwrap();
             save_left(&tx, &site.id, &left).await.unwrap();
             tx.commit().await.unwrap();
@@ -251,6 +255,46 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
         tx.commit().await.unwrap();
         let error = site.chosen(&one).await.unwrap_err();
         assert!(error.public_message().contains("does not know which database"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_copies_on_other_servers_does_not_go_back_with_its_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "a", Some(&copy)).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_b".into()),
+            name: Set("Server b".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("b.example.com".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Each copy would go on writing to the database.
+        shop.run(Spread::new(&site.id, ["srv_b"])).await;
+        shop.finish_jobs().await;
+        let error = site.chosen(&one).await.unwrap_err();
+        assert!(error.public_message().contains("one server first"), "{error}");
+        // The one that leaves still runs for a moment.
+        shop.run(Spread::new(&site.id, Vec::<String>::new())).await;
+        assert!(site.chosen(&one).await.is_err());
+        shop.finish_jobs().await;
+        assert_eq!(site.chosen(&one).await.unwrap(), copy);
+
+        shop.run(GoBackWithDatabase::new(&one)).await;
+        let error = shop.fails(Spread::new(&site.id, ["srv_b"])).await;
+        assert!(error.public_message().contains("being taken back"), "{error}");
     })
     .await;
 }
@@ -433,13 +477,35 @@ async fn a_larger_version_needs_room_in_the_limits() {
             .unwrap();
             tx.commit().await.unwrap();
         };
-        // The database may use its 512 MB as well.
-        set(true, Some(612)).await;
+        // The database may use its 1024 MB as well.
+        set(true, Some(1124)).await;
         let error = shop.fails(GoBackWithDatabase::new(&one)).await;
         assert!(error.public_message().contains("MB"), "{error}");
         assert!(!is_going_back(shop.cx.db.read(), &site.id).await.unwrap());
         set(false, Some(2000)).await;
         shop.run(GoBackWithDatabase::new(&one)).await;
+
+        // Until it is over, the larger version counts for everything else.
+        set(false, Some(1600)).await;
+        let app = services::Entity::find_by_id(&site.id).one(shop.cx.db.read()).await;
+        let environment = app.unwrap().unwrap().environment_id;
+        let another = || CreateService::new(&environment, ServiceKind::App, "Another");
+        assert_eq!(shop.fails(another()).await.code(), "conflict");
+        let end = async |ended: bool| {
+            let job = shop.job().await;
+            let mut payload = job.payload.clone();
+            payload.0["ended"] = json!(ended);
+            let mut job = job.into_active_model();
+            (job.state, job.payload) = (Set(JobState::Failed), Set(payload));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        // engine has not decided yet which version runs.
+        end(false).await;
+        assert_eq!(shop.fails(another()).await.code(), "conflict");
+        end(true).await;
+        shop.run(another()).await;
     })
     .await;
 }

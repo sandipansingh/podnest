@@ -3,7 +3,7 @@
 mod monitoring_common;
 mod world;
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -35,7 +35,12 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, compose, host::Host, monitoring::Hosts, repair::repair, routes::Caddy, sites,
+    Engine, compose,
+    host::Host,
+    monitoring::Hosts,
+    repair::repair,
+    routes::{Caddy, Site},
+    sites,
     work::Work,
 };
 use serde_json::json;
@@ -93,6 +98,8 @@ struct Shop<'a> {
     world: &'a World,
     id: String,
     slug: String,
+    /// The site has answered a visitor before.
+    answered: Cell<bool>,
 }
 
 impl<'a> Shop<'a> {
@@ -102,7 +109,7 @@ impl<'a> Shop<'a> {
 
     async fn from(world: &'a World, new: CreateCompose) -> Self {
         let slug = new.name.clone();
-        Self { world, id: world.act(new).await.id, slug }
+        Self { world, id: world.act(new).await.id, slug, answered: Cell::new(false) }
     }
 
     async fn deploy(&self) -> deploys::Model {
@@ -132,7 +139,17 @@ impl<'a> Shop<'a> {
 
     async fn visit(&self, path: &str) -> (u16, String) {
         let host = format!("{}.apps.test", self.slug);
-        let (status, text) = self.world.visit(&host, path).await.unwrap();
+        let mut answer = self.world.visit(&host, path).await;
+        // Caddy makes the certificate of a new site just after it has the site.
+        for _ in 0..50 {
+            if self.answered.get() || !answer.as_ref().is_err_and(|error| error.is_connect()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            answer = self.world.visit(&host, path).await;
+        }
+        let (status, text) = answer.unwrap();
+        self.answered.set(true);
         (status, text.trim().to_owned())
     }
 
@@ -418,7 +435,9 @@ fn repair_follows_the_database() {
         // The login gate is in front of every address of the project, and only while it is on.
         let gates = async || {
             let sites = sites::of(&world.engine, LOCAL_SERVER).await.unwrap();
-            let sites = sites.into_iter().filter(|site| site.host != "deploy.example.com");
+            // `web` finds the gate of single deploys at each request.
+            let own = |site: &Site| !["deploy.example.com", "*.apps.test"].contains(&&*site.host);
+            let sites = sites.into_iter().filter(own);
             sites.map(|site| site.gate).collect::<Vec<_>>()
         };
         assert_eq!(gates().await, vec![None; 4]);
@@ -726,7 +745,7 @@ fn a_copy_runs_next_to_its_original_with_data_of_its_own() {
         assert_eq!(shop.visit("/starts").await, ok("2"));
 
         let id = world.act(DuplicateService::new(&shop.id, "second")).await.id;
-        let copy = Shop { world: &world, id, slug: "shop-2".into() };
+        let copy = Shop { world: &world, id, slug: "shop-2".into(), answered: Cell::new(false) };
         copy.works().await;
         assert_eq!(copy.visit("/").await, ok("the shop"));
         assert_eq!(copy.visit("/starts").await, ok("1"));

@@ -21,6 +21,7 @@ getrandom = "0.4"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "rcgen"] }
 inventory = "0.3"
 hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }
@@ -43,6 +44,7 @@ tracing = "0.1"
 ulid = "3"
 url = "2"
 uuid = { version = "1", features = ["serde"] }
+x509-parser = "0.18"
 aes-gcm = "0.11"
 
 [build-dependencies]

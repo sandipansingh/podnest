@@ -59,6 +59,18 @@ pub enum BuildMethod {
         dir: String,
     },
     Railpack,
+    Nixpacks,
+    /// Heroku's buildpacks.
+    Heroku,
+    /// Paketo's buildpacks.
+    Paketo,
+}
+
+impl BuildMethod {
+    /// Whether only the server can build this way, and not GitHub.
+    pub fn only_here(&self) -> bool {
+        matches!(self, Self::Nixpacks | Self::Heroku | Self::Paketo)
+    }
 }
 
 impl Default for AppSettings {
@@ -128,10 +140,35 @@ impl AppSettings {
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
+        if self.build_on == BuildPlace::Github && self.build.only_here() {
+            return Err(wrong(
+                "build_on",
+                "Nixpacks and buildpacks work only on this server. Build there, or use Railpack.",
+            ));
+        }
         Ok(())
     }
 }
 
 fn wrong(name: &str, why: &str) -> Error {
     Error::invalid(name, format!("The setting {name} cannot be used. {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn nixpacks_and_buildpacks_build_only_on_the_server() {
+        for method in ["nixpacks", "heroku", "paketo"] {
+            let on = |place| {
+                AppSettings::read(&json!({ "build": { "method": method }, "build_on": place }))
+            };
+            assert!(on("server").is_ok(), "{method}");
+            assert!(on("github").unwrap_err().public_message().contains("only on this server"));
+        }
+        assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
 }
