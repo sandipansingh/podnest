@@ -67,6 +67,7 @@ pub struct Serves {
 
 impl Host {
     pub async fn start(app: &App<'_>) -> Self {
+        podnest_integrations::network::allow_this_machine();
         let down = Arc::new(AtomicBool::new(false));
         let root = app.folder.parent().unwrap().to_owned();
         let router = Router::new().fallback(answer).with_state(Serves { root, down: down.clone() });

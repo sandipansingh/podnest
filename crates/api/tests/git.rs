@@ -42,6 +42,7 @@ static KEY: LazyLock<String> = LazyLock::new(|| {
 
 /// Saves a connection without the action, because that refuses the address of this machine.
 async fn connect(web: &Web, team: &Team, provider: &str, settings: Value) -> String {
+    podnest_integrations::network::allow_this_machine();
     let id = new_id("con");
     let place = format!("connections:{id}");
     let sealed = web.cx.secrets.seal(settings.to_string().as_bytes(), &place).unwrap();
