@@ -1,0 +1,26 @@
+import type { Deploy, Preview, SourceSpec } from '../../api/schema'
+import { type Look, statusOf } from '../deploys/words'
+
+/** The same as `MOST_OPEN` on the server. */
+export const MOST = 10
+
+/**
+ * Whether a Git host can tell Podnest about pull requests of this code. A public repo on GitHub needs
+ * no connection of its own, because any GitHub connection of the team hears about it.
+ */
+export const canHear = (source: SourceSpec | null | undefined) =>
+  source?.kind === 'github' || (source?.kind === 'git' && Boolean(source.connection_id))
+
+/** `newest` is the newest deploy of the copy. */
+export function stateOf(preview: Preview, newest?: Deploy): { word: string; look: Look } {
+  if (preview.needs_approval) return { word: 'Needs approval', look: 'building' }
+  return newest ? statusOf(newest) : { word: 'Waiting', look: 'asleep' }
+}
+
+/** Whose change it is. The names come from the Git host, and not every host gives them. */
+export function originOf({ author, from_fork, from_repo }: Preview): string {
+  const by = author ? `By ${author}` : undefined
+  const from = from_fork ? `from ${from_repo ?? 'another repository'}` : undefined
+  const text = [by, from].filter(Boolean).join(', ')
+  return text && text[0]!.toUpperCase() + text.slice(1)
+}

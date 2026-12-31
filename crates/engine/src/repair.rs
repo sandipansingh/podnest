@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
-    deploys::RUNNING,
+    deploys::{RUNNING, is_stopped},
     servers::{OFFLINE, WAITING},
     services::Found,
 };
@@ -137,7 +137,9 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         }
         // A person may have switched since the list was made.
         let found = Found::find_active(db, &service.id).await?;
-        if found.service.live_deploy_id.as_ref() != Some(&row.id) {
+        if found.service.live_deploy_id.as_ref() != Some(&row.id)
+            || is_stopped(db, &service.id).await?
+        {
             continue;
         }
         match deploy::start(engine, &found, row).await {
@@ -204,7 +206,9 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
         .any(|job| job.payload.0["deploy_id"] == *row.id);
     let service = services::Entity::find_by_id(&row.service_id).one(&*tx).await?;
     let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
-    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
+    let live = service.live_deploy_id.as_ref() == Some(&row.id)
+        && service.deleted_at.is_none()
+        && !is_stopped(&*tx, &service.id).await?;
     if live {
         return Ok(false);
     }

@@ -129,7 +129,7 @@ async fn go_live(
         bring_back(engine, &row.service_id).await;
     }
     if result? {
-        now_live(engine, &row.service_id).await?;
+        now_live(engine, &row.service_id).await;
         if was_stopped {
             started(engine, &row.service_id).await?;
         }
@@ -225,7 +225,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         run::check(engine, &found, &version, end).await?;
         let live = switch::change(engine, row, who).await?;
         if live {
-            now_live(engine, &row.service_id).await?;
+            now_live(engine, &row.service_id).await;
         }
         if live && now.stopped {
             started(engine, &row.service_id).await?;
@@ -307,7 +307,7 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     let row = version_of(engine, service_id, version_id).await?;
     let was_stopped = is_stopped(engine, service_id).await?;
     switch::change(engine, &row, Who::Chosen).await?;
-    now_live(engine, service_id).await?;
+    now_live(engine, service_id).await;
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
 }
 
@@ -344,10 +344,16 @@ async fn count(engine: &Engine, service_id: &str, settings: &StackSettings) -> R
 }
 
 /// The version before does not count in the limits any more.
-async fn now_live(engine: &Engine, service_id: &str) -> Result<()> {
-    let tx = engine.cx.db.begin_write().await?;
-    count_live(&tx, service_id).await?;
-    tx.commit().await
+async fn now_live(engine: &Engine, service_id: &str) {
+    let saved = async {
+        let tx = engine.cx.db.begin_write().await?;
+        count_live(&tx, service_id).await?;
+        tx.commit().await
+    };
+    // The new version is live all the same. Until the next deploy, too much counts.
+    if let Err(error) = saved.await {
+        tracing::warn!("the limits of {service_id} still count the version before: {error}");
+    }
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {

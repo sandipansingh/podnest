@@ -3,8 +3,8 @@
 Deploy your apps to your own server. Push to Git, and Podnest builds the app, gives it HTTPS, and
 switches to the new version without dropping a request.
 
-**Status: planning is done, building starts on 31 December 2026.** There is nothing to install yet.
-A public beta is planned for 4 January 2027.
+**Status: being built.** There is no release to install yet. A public beta is planned for 4 January
+2027. Until then, do not use it for anything important.
 
 ![How the parts of Podnest fit together](docs/diagrams/1-the-parts.jpg)
 
@@ -28,6 +28,10 @@ A public beta is planned for 4 January 2027.
 | [Areas](docs/areas.md) | Who builds what, and in which folder |
 | [Foundation plan](docs/plans/foundation.md) | The first thing to build |
 | [Project kit](docs/project-kit.md) | Text to paste into the Claude Code project |
+
+## Security
+
+Found a security problem? Please report it in private, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 

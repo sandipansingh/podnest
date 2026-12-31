@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import { client } from '../../api/client'
+import { allows } from '../../api/access'
+import { api, client } from '../../api/client'
 
 type Part<T> = { items: T[]; next?: string | null }
 
@@ -58,4 +59,13 @@ export const useServices = (project_id: string) =>
 export function useRefresh() {
   const queries = useQueryClient()
   return useCallback(() => queries.invalidateQueries(), [queries])
+}
+
+/** The teams in which this person may create projects, each once. */
+export function useTeamsForNew() {
+  const roles = api.useQuery('get', '/me').data?.teams ?? []
+  const names = new Map(roles.map(({ id, name }) => [id, name]))
+  return [...names]
+    .filter(([team_id]) => allows(roles, 'projects.create', { team_id }))
+    .map(([id, name]) => ({ id, name }))
 }

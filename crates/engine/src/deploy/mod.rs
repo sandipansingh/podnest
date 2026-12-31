@@ -6,25 +6,30 @@
 mod before;
 pub mod check;
 pub(crate) mod log;
+mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
 mod upload;
 
+#[doc(hidden)]
+pub use source::take_with_builder;
+
 use std::collections::BTreeMap;
 
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::{DeployEnv, RUNNING, open_env},
+        deploys::{DeployEnv, RUNNING, is_stopped, open_env},
         services::{AppSettings, BuildMethod, Found, SourceSpec},
+        volumes,
     },
 };
-use podnest_core::{ContainerSpec, Error, Result, Secret};
+use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::{DeployState, ServiceKind, SourceKind},
+    kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -38,7 +43,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    network, patches, repo_settings,
+    network, patches, repo_settings, server_safety,
     work::Handler,
 };
 
@@ -126,7 +131,7 @@ async fn steps(
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
-        until(stop, source::take(&*host, &source, commit, &image)).await?
+        until(stop, source::take(engine, found, &*host, &source, commit, &image)).await?
     } else {
         build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
@@ -139,6 +144,12 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    // Before anything of it runs. Going back to an older version takes another way, so it always works.
+    let image = row.image.as_deref().unwrap_or_default();
+    let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
+    if let Some(note) = until(stop, allowed).await? {
+        log.say(&note).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
@@ -150,7 +161,9 @@ async fn steps(
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
     }
-    if live {
+    if live && is_stopped(engine.cx.db.read(), &found.service.id).await? {
+        log.say("This version is ready, but the app is stopped. Start the app to see it").await;
+    } else if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
@@ -246,14 +259,25 @@ pub(crate) async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<
     Ok(found.is_some())
 }
 
-/// The container of a deploy, made from its own image, env vars and settings.
-pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<ContainerSpec> {
+/// The container of a deploy, made from its own image, env vars and settings. The volumes are those
+/// the app has now, because their files belong to all its versions.
+pub(crate) async fn spec(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<ContainerSpec> {
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
     let mut env = values(&open_env(&engine.cx, row)?);
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
+    let volumes = volumes::of(engine.cx.db.read(), &found.service.id).await?.into_iter();
+    let mounts = volumes.filter(|volume| volume.kind == VolumeKind::Volume).map(|volume| Mount {
+        source: volume.id,
+        target: volume.mount_path,
+        read_only: false,
+    });
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -262,6 +286,7 @@ pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Resu
         command: command.map(|command| vec![command]),
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
+        mounts: mounts.collect(),
         memory_mb: settings.memory_mb,
         cpu_milli: settings.cpu_milli,
         labels: BTreeMap::from([
@@ -277,7 +302,7 @@ pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Resu
 pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let spec = spec(engine, found, row)?;
+    let spec = spec(engine, found, row).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
     host.remove(&spec.name).await?;
