@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import { api } from '../../api/client'
 import type { DatabaseVariable, Service } from '../../api/schema'
-import { Button, Load, Problem } from '../../ui'
+import { Button, Load, Problem, Submit } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { box, Check, Select } from '../../ui/fields'
 import { Window } from '../../ui/Window'
@@ -77,6 +77,7 @@ function Form({ from, others, done, close }: FormProps) {
   const refresh = useRefresh()
   const [otherId, setOtherId] = useState(others[0]!.id)
   const [nothing, setNothing] = useState(false)
+  const [connected, setConnected] = useState(false)
   const other = others.find(({ id }) => id === otherId) ?? others[0]!
   const [app, database] = fromApp ? [from, other] : [other, from]
   const connection = useConnection(database.id)
@@ -85,6 +86,7 @@ function Form({ from, others, done, close }: FormProps) {
       const waits = !('id' in answer)
       if (!waits) offerUndo(`${database.name} is connected to ${app.name}.`, answer)
       done?.(waits)
+      setConnected(true)
       await refresh()
       close()
     },
@@ -95,7 +97,8 @@ function Form({ from, others, done, close }: FormProps) {
       onSubmit={(event) => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
-        const variables = chosen(form, connection.data?.variables ?? [])
+        if (!connection.data) return
+        const variables = chosen(form, connection.data.variables)
         setNothing(variables.length === 0)
         if (variables.length === 0) return
         const build_time = form.get('build_time') === 'on'
@@ -120,13 +123,16 @@ function Form({ from, others, done, close }: FormProps) {
           </option>
         ))}
       </Select>
+      <p>The app can then read, change and delete everything in this database.</p>
       <Load query={connection}>
         {({ variables }) => (
-          <fieldset key={database.id} className="flex min-w-0 flex-col gap-2">
+          <fieldset key={database.id} className="min-w-0">
             <legend className="mb-2 font-medium">What the app gets, as env vars</legend>
-            {variables.map((variable) => (
-              <Variable key={variable.part} variable={variable} on={variable.part === 'url'} />
-            ))}
+            <div className="divide-y divide-line overflow-hidden rounded-md border border-line">
+              {variables.map((variable) => (
+                <Variable key={variable.part} variable={variable} on={variable.part === 'url'} />
+              ))}
+            </div>
           </fieldset>
         )}
       </Load>
@@ -136,18 +142,17 @@ function Form({ from, others, done, close }: FormProps) {
         hint="Only if the app needs them while it is built. A build cannot reach the database."
       />
       <p className="text-muted">
-        The app can then read, change and delete everything in this database. It is connected with
-        its next deploy. If somebody changes the password, the next deploy or restart uses the new
-        one.
+        It is connected with its next deploy. If somebody changes the password, the next deploy or
+        restart uses the new one.
       </p>
       <Problem error={nothing ? new Error('Tick at least one.') : connect.error} />
       <div className="flex justify-end gap-2">
         <Button look="quiet" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" disabled={connect.isPending || !connection.data}>
+        <Submit pending={connect.isPending || connection.isPending} done={connected}>
           Connect
-        </Button>
+        </Submit>
       </div>
     </form>
   )
@@ -159,7 +164,7 @@ function Variable({ variable, on }: { variable: DatabaseVariable; on: boolean })
   const id = useId()
   const { part, name } = variable
   return (
-    <div className="grid items-center gap-x-4 gap-y-1 rounded-md border border-line px-3 py-2 transition-colors has-checked:border-line-strong has-checked:bg-raised sm:grid-cols-[10rem_minmax(0,1fr)]">
+    <div className="grid min-h-11 items-center gap-x-4 gap-y-1 px-3 py-2 transition-colors has-checked:bg-raised sm:grid-cols-[10rem_minmax(0,1fr)]">
       <div className="flex items-center gap-2">
         <input
           id={id}
@@ -180,7 +185,8 @@ function Variable({ variable, on }: { variable: DatabaseVariable; on: boolean })
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
-        className={`h-10 font-mono disabled:opacity-50 ${box}`}
+        className={`h-10 font-mono ${box}`}
+        hidden={!ticked}
       />
     </div>
   )

@@ -18,8 +18,8 @@ export function Connect({ database, place }: { database: Database; place: Place 
     <>
       {place && <ConnectedApps database={database} place={place} />}
       <Section
-        title="Address"
-        about={`For anything that you set up by hand. Apps ${place ? `in ${nameOf(place)}` : 'in the same environment'} can use this address.`}
+        title="Connect by hand"
+        about={`Apps ${place ? `in ${nameOf(place)}` : 'in the same environment'} can use this address.`}
       >
         <Load query={connection}>
           {(found) => (
