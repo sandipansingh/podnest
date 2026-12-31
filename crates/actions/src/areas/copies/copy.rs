@@ -26,6 +26,7 @@ use crate::{
     areas::{
         compose::{Content, Project, StackSettings, Web},
         databases::{APPLY, password_place},
+        deploy_waits,
         env_vars::{open, place},
         gate, ports,
         services::free_slug,
@@ -238,6 +239,7 @@ impl Copy {
         // Without these, everyone could open the copy of an app that keeps people out.
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
+        deploy_waits::copy(tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;
