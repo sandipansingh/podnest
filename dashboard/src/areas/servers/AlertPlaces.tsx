@@ -1,5 +1,5 @@
 import {
-  ArrowLeft,
+  ChevronLeft,
   Bell,
   type LucideIcon,
   Plus,
@@ -136,7 +136,7 @@ export default function AlertPlaces() {
                     className="mb-4 -ml-3 md:hidden"
                     onClick={() => pick(undefined)}
                   >
-                    <ArrowLeft size={16} />
+                    <ChevronLeft size={16} />
                     All places
                   </Button>
                 )}
