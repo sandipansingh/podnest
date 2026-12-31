@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { expect, setUp, test } from './podnest.ts'
 
@@ -71,4 +73,44 @@ test('a person closes a site, opens it again, and gives it own pages', async ({
   await page.getByLabel('HTML').fill('<h1>Gone</h1>')
   await page.getByRole('button', { name: 'Save page' }).click()
   await expect.poll(async () => (await rules()).pages).toEqual({ '404': '<h1>Gone</h1>' })
+})
+
+test('a person adds an own certificate and a domain uses it', async ({ page, podnest }, info) => {
+  await setUp(page, podnest)
+  const me = await call(page, 'GET', '/me')
+  const team_id = me.teams[0].id
+  const project = await call(page, 'POST', '/projects', { team_id, name: 'Shop' })
+  const environments = await call(page, 'GET', `/environments?project_id=${project.id}`)
+  const environment_id = environments.items[0].id
+  const app = await call(page, 'POST', '/services', { environment_id, kind: 'app', name: 'my-shop' })
+  await call(page, 'POST', `/services/${app.id}/domains`, { host: 'www.shop.test' })
+  const chosen = async () =>
+    (await call(page, 'GET', `/services/${app.id}/domains`)).items[0].certificate_id
+  await page.goto(`${new URL(page.url()).origin}/projects/${project.id}/apps/${app.id}/rules`)
+
+  const file = (name: string) => info.outputPath(name)
+  const [chain, key] = [file('chain.pem'), file('key.pem')]
+  const kind = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes']
+  const names = ['-subj', '/CN=shop', '-addext', 'subjectAltName=DNS:*.shop.test']
+  const files = ['-keyout', key, '-out', chain, '-days', '90']
+  execFileSync('openssl', ['req', '-x509', ...kind, ...names, ...files], { stdio: 'ignore' })
+
+  await page.getByRole('button', { name: 'Add certificate' }).click()
+  await page.getByLabel('Name of the certificate').fill('Company')
+  await page.getByLabel('Certificate', { exact: true }).fill(readFileSync(chain, 'utf8'))
+  await page.getByLabel('Private key').fill('nonsense')
+  await page.getByRole('button', { name: 'Save certificate' }).click()
+  await expect(page.getByText('This is not a private key.')).toBeVisible()
+  await page.getByLabel('Private key').fill(readFileSync(key, 'utf8'))
+  await page.getByRole('button', { name: 'Save certificate' }).click()
+  await expect(page.getByText('For *.shop.test. Ends on')).toBeVisible()
+
+  await page.getByLabel('Certificate of www.shop.test').selectOption('Company')
+  await expect.poll(chosen).toMatch(/^crt_/)
+  await expect(page.getByRole('button', { name: 'Remove Company' })).toBeHidden()
+  await page.getByLabel('Certificate of www.shop.test').selectOption('From Podnest')
+  await expect.poll(chosen).toBeNull()
+  await page.getByRole('button', { name: 'Remove Company' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove certificate' }).click()
+  await expect(page.getByText('For *.shop.test. Ends on')).toBeHidden()
 })
