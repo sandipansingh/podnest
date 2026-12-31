@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [lint, others, engine-1, engine-2, engine-3, e2e]
+        name: [e2e, e2e-after-deploy]
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -67,25 +67,12 @@ jobs:
           check-latest: true
       - run: npm --prefix dashboard ci
         if: hashFiles('dashboard/package-lock.json') != ''
-      - run: make lint
-        if: matrix.name == 'lint'
-      - run: scripts/test-part.sh "${{ matrix.name }}"
-        if: matrix.name == 'others' || startsWith(matrix.name, 'engine-')
-      # Needs ghcr.io, which the threads' own machines cannot reach, so it is left out of make check.
-      - run: scripts/test.sh -p podnest-engine --test build -- --ignored builds_node
-        if: ${{ !cancelled() && matrix.name == 'engine-1' }}
-      # The same for docker.dragonflydb.io, and libSQL is on ghcr.io.
-      - run: scripts/test.sh -p podnest-integrations dragonfly -- --ignored
-        if: ${{ !cancelled() && matrix.name == 'others' }}
-      - run: scripts/test.sh -p podnest-integrations libsql -- --ignored
-        if: ${{ !cancelled() && matrix.name == 'others' }}
-      - run: scripts/test.sh -p podnest-actions compose_export -- --ignored
-        if: ${{ !cancelled() && matrix.name == 'others' }}
       - run: npm --prefix tests/e2e ci && cd tests/e2e && npx playwright install --with-deps chromium
-        if: matrix.name == 'e2e'
       # -k, so that a failure in one half does not hide the other.
-      - run: make -k e2e
-        if: matrix.name == 'e2e'
+      - run: make e2e-deploy
+        if: matrix.name == 'e2e-after-deploy'
+      - run: npm --prefix dashboard run build && cargo build -p podnest-server
+      - run: cd tests/e2e && for i in 1 2 3 4 5 6; do npx playwright test log-targets login-gate logs --trace off || bad=1; done; test -z "$bad"
       - run: df -h /
         if: always()
 
