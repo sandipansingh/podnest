@@ -23,6 +23,7 @@ pub struct Report {
     pub open: Vec<OpenPort>,
     pub firewall: Firewall,
     pub guard: Guard,
+    pub crowdsec: CrowdSec,
     pub updates: Updates,
     pub pending: Option<Pending>,
 }
@@ -83,6 +84,18 @@ pub struct Firewall {
 #[schema(as = Fail2ban)]
 pub struct Guard {
     pub on: bool,
+    /// Addresses that are blocked now.
+    #[schema(value_type = Vec<String>)]
+    pub blocked: Vec<IpAddr>,
+}
+
+/// CrowdSec looks for attacks in the log of SSH and blocks who makes them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = CrowdSec)]
+pub struct CrowdSec {
+    pub on: bool,
+    /// Somebody else installed it, so Podnest leaves it alone.
+    pub other: bool,
     /// Addresses that are blocked now.
     #[schema(value_type = Vec<String>)]
     pub blocked: Vec<IpAddr>,

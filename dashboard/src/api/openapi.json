@@ -2154,6 +2154,31 @@
         ],
         "type": "string"
       },
+      "CrowdSec": {
+        "description": "CrowdSec looks for attacks in the log of SSH and blocks who makes them.",
+        "properties": {
+          "blocked": {
+            "description": "Addresses that are blocked now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "other": {
+            "description": "Somebody else installed it, so Podnest leaves it alone.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "other",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "DatabaseChoice": {
         "description": "What to run, for a new service of the kind `database`",
         "properties": {
@@ -10414,6 +10439,26 @@
             "type": "object"
           },
           {
+            "description": "CrowdSec also finds attackers that are slow or try many names. It sends nothing out.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "crowd_sec"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Lets an address in again that Fail2ban or CrowdSec blocked.",
             "properties": {
               "address": {
                 "type": "string"
@@ -10567,6 +10612,9 @@
             "description": "Whether it can look after the installed programs. That needs apt.",
             "type": "boolean"
           },
+          "crowdsec": {
+            "$ref": "#/components/schemas/CrowdSec"
+          },
           "firewall": {
             "$ref": "#/components/schemas/ServerFirewall"
           },
@@ -10609,6 +10657,7 @@
           "open",
           "firewall",
           "guard",
+          "crowdsec",
           "updates"
         ],
         "type": "object"
@@ -22922,7 +22971,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Run a command on the server itself at fixed times, as root. Planned: it answers 501",
+        "summary": "Run a command on the server itself at fixed times, as root",
         "x-podnest-action": "servers.crons.create",
         "x-podnest-permission": "servers.run"
       }
