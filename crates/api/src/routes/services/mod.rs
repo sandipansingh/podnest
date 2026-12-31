@@ -257,7 +257,9 @@ pub fn routes() -> Routes {
         .change::<DeleteEnvVar>(routes!(delete_env_var))
         .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
         // `inspect` has the list.
-        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes").split_off(1))
+        .planned(
+            later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes").split_off(1),
+        )
         .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([
             later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),

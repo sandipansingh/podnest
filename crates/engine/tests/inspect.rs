@@ -272,11 +272,9 @@ async fn only_what_podnest_made_for_apps_is_listed() {
 async fn files_are_listed_and_read_whatever_their_name() {
     let shop = Shop::new().await;
     assert!(shop.list("").await.is_empty());
-    shop.sh(
-        r#"cd /data; mkdir -p 'a b/c' -- -rf; printf hi > '$(reboot)'; printf new > 'one
+    shop.sh(r#"cd /data; mkdir -p 'a b/c' -- -rf; printf hi > '$(reboot)'; printf new > 'one
 81a4 5 1 .two'; ln -s /etc/passwd link; mkfifo pipe; printf x > .env; chmod 0 .env
-        printf 'x\0\377\n' > -rf/binary; printf ü > 'a b/c/ü'"#,
-    );
+        printf 'x\0\377\n' > -rf/binary; printf ü > 'a b/c/ü'"#);
     let list = shop.list("").await;
     let short: Vec<_> = list.iter().map(|it| (&*it.name, &*it.kind)).collect();
     for wanted in [
@@ -327,11 +325,9 @@ async fn a_large_file_comes_whole_and_leaves_no_helper() {
 #[tokio::test(flavor = "multi_thread")]
 async fn links_lead_nowhere() {
     let shop = Shop::new().await;
-    shop.sh(
-        "cd /data; echo secret > /etc/mine; mkdir in; echo ok > in/file; ln -s / root
+    shop.sh("cd /data; echo secret > /etc/mine; mkdir in; echo ok > in/file; ln -s / root
          ln -s /etc etc; ln -s /etc/passwd passwd; ln -s ../../../../etc up; ln -s in short
-         ln -s /volume/in full; ln -s loop loop; ln -s /proc/1/root proc",
-    );
+         ln -s /volume/in full; ln -s loop loop; ln -s /proc/1/root proc");
     for folder in ["root", "etc", "up", "loop", "proc", "root/etc", "up/ssl"] {
         let (status, body) = shop.files("files", folder).await;
         assert!([404, 409].contains(&status.as_u16()), "{folder}: {status} {body:?}");
@@ -362,8 +358,11 @@ async fn a_folder_that_is_swapped_all_the_time_gives_nothing_away() {
         "cd /data; while :; do mv here a; mv bad here; mv here bad; mv a here; done",
     ]);
     let client = Client::builder().no_proxy().build().unwrap();
-    let query =
-        [("volume", &shop.volume), ("environment_id", &shop.environment), ("path", &"here/passwd".into())];
+    let query = [
+        ("volume", &shop.volume),
+        ("environment_id", &shop.environment),
+        ("path", &"here/passwd".into()),
+    ];
     let mut read = 0;
     for _ in 0..40 {
         let ask = client.get(format!("{}/files/content", shop.at)).query(&query);
@@ -425,9 +424,7 @@ fn files_are_written_and_deleted_by_jobs() {
         tx.commit().await.unwrap();
         volume(&volume_id, &world.environment, &[]);
         let mount = format!("{volume_id}:/data");
-        let sh = |script: &str| {
-            docker(&["run", "--rm", "-v", &mount, IMAGE, "sh", "-ec", script])
-        };
+        let sh = |script: &str| docker(&["run", "--rm", "-v", &mount, IMAGE, "sh", "-ec", script]);
         sh("cd /data; mkdir own; chown 33:44 own; echo old > own/file; chown 55:66 own/file
             chmod 4750 own/file; ln -s /etc/passwd link; ln -s /tmp out; mkdir keep; echo x > keep/x
             ln -s ../keep own/keep; mkfifo pipe");
@@ -586,7 +583,9 @@ async fn a_terminal_opens_only_in_the_right_container() {
     assert_eq!(refused(&stopped, service, environment).await, 409);
     let (bare, image) = (new_id("app"), new_id("podnest-test-no-shell"));
     let folder = tempfile::tempdir().unwrap();
-    let file = format!("FROM {IMAGE} AS it\nFROM scratch\nCOPY --from=it /lib /lib\nCOPY --from=it /lib /lib64\nCOPY --from=it /bin/busybox /sleep\n");
+    let file = format!(
+        "FROM {IMAGE} AS it\nFROM scratch\nCOPY --from=it /lib /lib\nCOPY --from=it /lib /lib64\nCOPY --from=it /bin/busybox /sleep\n"
+    );
     std::fs::write(folder.path().join("Dockerfile"), file).unwrap();
     docker(&["build", "-q", "-t", &image, folder.path().to_str().unwrap()]);
     shop.start(&bare, service, &[&image], &["/sleep", "600"]);

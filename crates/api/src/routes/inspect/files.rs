@@ -88,8 +88,11 @@ async fn find(
 
 fn address(found: &FoundVolume, what: &str, path: &str) -> CoreResult<String> {
     let service = &found.service.service;
-    let query =
-        [("volume", &*found.volume.id), ("environment_id", &service.environment_id), ("path", path)];
+    let query = [
+        ("volume", &*found.volume.id),
+        ("environment_id", &service.environment_id),
+        ("path", path),
+    ];
     engine::address(&service.server_id, what, &query)
 }
 

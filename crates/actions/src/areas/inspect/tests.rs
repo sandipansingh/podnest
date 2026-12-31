@@ -14,7 +14,7 @@ const TEXT: &str = "password=hunter2";
 
 /// The service and its volume.
 async fn app(cx: &Cx, team: &Team, kind: ServiceKind, volume: VolumeKind) -> (String, String) {
-    let project = CreateProject::new(&team.id, &new_id("Shop"));
+    let project = CreateProject::new(&team.id, new_id("Shop"));
     let Outcome::Done { value: project, .. } = run(cx, &team.owner, project).await.unwrap() else {
         panic!("it waits for approval");
     };
@@ -107,10 +107,7 @@ async fn a_change_is_a_job_that_hides_the_content() {
         let jobs = all_jobs(&cx).await;
         assert_eq!((jobs.len(), &jobs[0].id), (1, &value.job_id));
         let payload = &jobs[0].payload.0;
-        assert_eq!(
-            (&payload["handler"], &payload["path"]),
-            (&json!(WRITE), &json!("conf/.env"))
-        );
+        assert_eq!((&payload["handler"], &payload["path"]), (&json!(WRITE), &json!("conf/.env")));
         assert_eq!(jobs[0].group_key.as_deref(), Some(&*format!("files:{}", at.1)));
         let (id, sealed) = (&payload["write_id"], &payload["content_sealed"]);
         let (id, sealed) = (id.as_str().unwrap(), sealed.as_str().unwrap());

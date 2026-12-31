@@ -83,7 +83,8 @@ async fn refusal(answer: Response<Incoming>) -> Error {
     match status {
         400 => Error::invalid(error["field"].as_str().unwrap_or_default(), message),
         404 => {
-            let what = message.strip_prefix("This ").and_then(|it| it.strip_suffix(" was not found."));
+            let what =
+                message.strip_prefix("This ").and_then(|it| it.strip_suffix(" was not found."));
             Error::not_found(what.unwrap_or("address"))
         }
         409 => Error::conflict(message),

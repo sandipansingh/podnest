@@ -228,7 +228,10 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
         let containers = format!("/servers/{LOCAL_SERVER}/containers");
         let list = get(&member, containers.clone()).await.is(200)["items"].clone();
         assert_eq!(list.as_array().unwrap().len(), 1);
-        assert_eq!((&list[0]["service_id"], &list[0]["service_name"]), (&json!(own.id), &json!("Shop")));
+        assert_eq!(
+            (&list[0]["service_id"], &list[0]["service_name"]),
+            (&json!(own.id), &json!("Shop"))
+        );
         let list = get(&stranger, containers).await.is(200)["items"].clone();
         assert_eq!((list.as_array().unwrap().len(), &list[0]["service_id"]), (1, &json!(other.id)));
 
@@ -426,8 +429,7 @@ async fn a_terminal_carries_what_is_typed_and_the_size() {
         let app = App::new(&web, &team, ServiceKind::App).await;
         let stand = stand_in(&web, 200, vec![]);
         let admin = by(&web, &team.admin).await;
-        let mut socket =
-            terminal(&web, &app.id, &[("cookie", &admin)], Some("own")).await.unwrap();
+        let mut socket = terminal(&web, &app.id, &[("cookie", &admin)], Some("own")).await.unwrap();
         socket.send(Message::binary("top-secret\n")).await.unwrap();
         socket.send(Message::text(r#"{"columns":120,"rows":40}"#)).await.unwrap();
         let mut back = Vec::new();
@@ -495,8 +497,7 @@ async fn a_terminal_says_why_it_cannot_open() {
         let app = App::new(&web, &team, ServiceKind::App).await;
         stand_in(&web, 409, vec![]);
         let owner = by(&web, &team.owner).await;
-        let mut socket =
-            terminal(&web, &app.id, &[("cookie", &owner)], Some("own")).await.unwrap();
+        let mut socket = terminal(&web, &app.id, &[("cookie", &owner)], Some("own")).await.unwrap();
         let first = socket.next().await.unwrap().unwrap();
         assert_eq!(first, Message::text(r#"{"error":"This container is not running."}"#));
         assert!(socket.next().await.unwrap().unwrap().is_close());

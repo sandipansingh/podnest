@@ -27,6 +27,12 @@ export function OnServer({ serverId }: { serverId: string }) {
   )
 }
 
+/** The names that people gave an image. Podnest adds one of its own for each version of an app. */
+function namesOf(names: string[]) {
+  const known = names.filter((name) => !name.startsWith('podnest-app/'))
+  return known.length > 0 ? known.map(clean).join(', ') : 'Built for an app'
+}
+
 const list = 'divide-y divide-line rounded-md border border-line bg-panel contain-inline-size'
 
 function Containers({ serverId }: { serverId: string }) {
@@ -46,7 +52,7 @@ function Containers({ serverId }: { serverId: string }) {
                 {container.service_name && (
                   <span className="wrap-anywhere">{container.service_name}</span>
                 )}
-                <span className="text-muted wrap-anywhere">{clean(container.image)}</span>
+                <span className="text-muted wrap-anywhere">{namesOf([container.image])}</span>
                 <span className="ml-auto text-muted">{container.status}</span>
               </li>
             ))}
@@ -70,9 +76,7 @@ function Images({ serverId }: { serverId: string }) {
           <ul aria-label="Images" className={list}>
             {items.map(({ id, names, in_use, size_bytes }) => (
               <li key={id} className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2">
-                <span className="font-mono wrap-anywhere">
-                  {names.map(clean).join(', ') || id.slice(0, 19)}
-                </span>
+                <span className="font-mono wrap-anywhere">{namesOf(names)}</span>
                 <span className="ml-auto text-muted">
                   {size(size_bytes)} · {in_use ? 'In use' : 'Not in use'}
                 </span>

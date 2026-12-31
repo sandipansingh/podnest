@@ -184,8 +184,7 @@ where
                 },
                 () = sleep(ASK_EVERY) => Message::Ping(Default::default()),
             };
-            if last_heard.borrow().elapsed() > SILENT_FOR
-                || to_person.send(message).await.is_err()
+            if last_heard.borrow().elapsed() > SILENT_FOR || to_person.send(message).await.is_err()
             {
                 break;
             }
