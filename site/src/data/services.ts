@@ -37,6 +37,12 @@ export const services: Service[] = readdirSync(join(root, 'checks'))
   })
   .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 
+// Both collections have some services, and some come in several versions.
+const names = services.map(({ name }) => name.toLowerCase());
+for (const [i, service] of services.entries()) {
+  if (names.filter((name) => name === names[i]).length > 1) service.name += ` (${service.slug})`;
+}
+
 const count = new Map<string, number>();
 for (const { kind } of services) count.set(kind, (count.get(kind) ?? 0) + 1);
 /** The kinds with at least four services, the largest first. */

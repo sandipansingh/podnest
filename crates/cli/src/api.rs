@@ -109,6 +109,9 @@ pub struct Service {
     pub settings: Value,
     pub source: Option<Source>,
     pub auto_deploy_paused_at: Option<i64>,
+    /// A person stopped it.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +143,19 @@ pub struct Deploy {
 pub struct Connection {
     pub host: String,
     pub port: u16,
+    /// Such as SQLite. `host` is empty then.
+    #[serde(default)]
+    pub is_file: bool,
+    #[serde(default)]
+    pub folders: Vec<DatabaseFolder>,
+}
+
+/// An app that has the folder of a database that is a file.
+#[derive(Deserialize)]
+pub struct DatabaseFolder {
+    pub service_id: String,
+    /// As the app sees it.
+    pub file: String,
 }
 
 #[derive(Deserialize)]
