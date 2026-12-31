@@ -112,9 +112,10 @@ review.
 | GPU apps | 183, a second review |
 
 **Being built:** moving databases, Compose projects and apps with volumes between servers (after 198),
-one app on several servers (`vrlxez`), sandboxes (`cjsa4q`, waits for a review), buildpacks (Nixpacks, Heroku, Paketo), Docker Swarm,
-connections to image registries and AI providers, firewall and SSH settings for Podnest's own server,
-CrowdSec, scheduled jobs and a terminal on a server, the docs, the new sign-in page.
+one app on several servers (`vrlxez`), sandboxes (`cjsa4q`, waits for a review), buildpacks (Nixpacks,
+Heroku, Paketo), Docker Swarm, connections to image registries and AI providers, firewall and SSH
+settings for Podnest's own server, CrowdSec, scheduled jobs and a terminal on a server, the docs, the
+new sign-in page.
 
 **Not started, or no owner seen:**
 
