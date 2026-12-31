@@ -48,12 +48,12 @@ export function Measuring({ on, some }: { on: boolean; some: boolean }) {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <Gauge size={18} className="shrink-0 text-muted" />
         <div className="min-w-0 flex-1 basis-60">
-          <p className="font-medium">{on ? 'No numbers yet' : 'Usage is not measured'}</p>
+          <p className="font-medium">{on ? 'Measuring' : 'Usage is not measured'}</p>
           <p className="text-muted">
             {on
-              ? 'Podnest measures once a minute, while it runs. The first numbers need two minutes.'
+              ? 'The first numbers come in about two minutes, if it runs.'
               : turnOn
-                ? 'It is switched off for all of Podnest, because it costs a little work. The same switch also checks your sites.'
+                ? 'It is switched off for all of Podnest, to save work on the server. Switching it on also starts the checks of your sites.'
                 : 'It is switched off for all of Podnest. Somebody who manages Podnest can switch it on.'}
           </p>
         </div>

@@ -11,7 +11,7 @@ import { Tile } from '../../ui/Tile'
 import { useTeams } from '../connections/data'
 import { ago } from '../deploys/words'
 import { useServices } from '../projects/data'
-import { Chart } from '../usage/Chart'
+import { Chart, Span } from '../usage/Chart'
 import { useServerHistory } from '../usage/data'
 import { Measuring, Pick, PickTime } from '../usage/parts'
 import type { Hours } from '../usage/usage'
@@ -223,13 +223,16 @@ function History({ server }: { server: ServerDetails }) {
       actions={<Pick label="What the chart shows" choices={SHOWN} chosen={kind} choose={setKind} />}
     >
       <div className="flex flex-col gap-5">
-        <PickTime hours={hours} choose={setHours} />
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <PickTime hours={hours} choose={setHours} />
+          {history.data && history.data.items.length > 0 && <Span history={history.data} />}
+        </div>
         <Load query={history}>
           {(found) =>
             found.items.length > 0 ? (
               <Chart history={found} kind={kind} />
             ) : (
-              <p className="text-muted">Nothing was measured in this time.</p>
+              <p className="min-h-58 text-muted">Nothing was measured in this time.</p>
             )
           }
         </Load>

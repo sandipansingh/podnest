@@ -1,40 +1,65 @@
 import { useState } from 'react'
 import type { UsageHistory } from '../../api/schema'
-import { type Kind, KINDS, lineOf, piecesOf, type Point } from './usage'
+import { axisOf, isGap, type Kind, KINDS, lineOf, piecesOf, type Point, spanOf } from './usage'
 
 const WIDTH = 1000
 const HEIGHT = 200
-const LINES = [0, 0.25, 0.5, 0.75, 1]
 
 /** The time, and the day too if the chart is longer than one. */
-const clockFor = (days: boolean) => (at: number) =>
+const clockFor = (length: number) => (at: number) =>
   new Date(at).toLocaleString(undefined, {
-    ...(days && { day: 'numeric', month: 'short' }),
+    ...(length > 20 * 60 * 60_000 && { day: 'numeric', month: 'short' }),
     hour: '2-digit',
     minute: '2-digit',
   })
 
+/** From when to when the charts go. It stands once, beside the choice of time. */
+export function Span({ history }: { history: UsageHistory }) {
+  const { start, end } = spanOf(history)
+  const clock = clockFor(end - start)
+  return (
+    <p className="text-muted tabular-nums">
+      {clock(start)} to {clock(end)}
+    </p>
+  )
+}
+
+type Props = {
+  history: UsageHistory
+  kind: Kind
+  /** What it may use at most, in the unit of the kind. */
+  limit?: number
+}
+
 /** One line over time. A person points at it, or uses the arrow keys, to read one step. */
-export function Chart({ history, kind }: { history: UsageHistory; kind: Kind }) {
-  const [at, setAt] = useState<number>()
+export function Chart({ history, kind, limit }: Props) {
+  // A point of the line by its place in it, or a time at which nothing was measured.
+  const [at, setAt] = useState<{ index: number } | { gap: number }>()
   const { title, word } = KINDS[kind]
-  const { points, top } = lineOf(history, kind)
-  const [first, last] = [points[0], points.at(-1)]
-  if (!first || !last) return null
-  const clock = clockFor(last.at - first.at > 20 * 60 * 60_000)
-  const length = Math.max(1, last.at - first.at)
-  const x = (point: Point) => ((point.at - first.at) / length) * WIDTH
-  const y = (point: Point) => HEIGHT - Math.min(1, point.count / top) * HEIGHT
+  const points = lineOf(history, kind)
+  const last = points.at(-1)
+  if (!last) return null
+  const { start, end } = spanOf(history)
+  const { ticks, top, limit: most } = axisOf(history, kind, limit)
+  const clock = clockFor(end - start)
+  const x = (time: number) => (time - start) / (end - start)
+  const y = (count: number) => 1 - Math.min(1, count / top)
   const highest = points.reduce((a, b) => (b.highest > a.highest ? b : a))
   // The line shows averages, so the highest minute can be above it.
   const perMinute = history.step_ms > 60_000 && (kind === 'cpu' || kind === 'memory')
-  const shown = at === undefined ? undefined : points[Math.min(at, points.length - 1)]
-  const near = (part: number) => {
-    const wanted = first.at + part * length
-    return points.reduce(
-      (best, point, index) =>
-        Math.abs(point.at - wanted) < Math.abs((points[best]?.at ?? 0) - wanted) ? index : best,
-      0,
+  const shown = at && 'index' in at ? points[Math.min(at.index, points.length - 1)] : undefined
+  const point = (event: React.PointerEvent) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const part = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))
+    const wanted = start + part * (end - start)
+    const away = (one: Point) => Math.abs(one.at - wanted)
+    const nearest = points.reduce((a, b) => (away(b) < away(a) ? b : a))
+    // Close to a point on the screen counts too, or a short line is hard to hit.
+    const hit = (away(nearest) / (end - start)) * box.width < 6
+    setAt(
+      !hit && isGap(away(nearest), history.step_ms)
+        ? { gap: wanted }
+        : { index: points.indexOf(nearest) },
     )
   }
   return (
@@ -42,65 +67,55 @@ export function Chart({ history, kind }: { history: UsageHistory; kind: Kind }) 
       <div className="flex gap-3">
         <div
           aria-hidden="true"
-          className="flex h-50 shrink-0 flex-col-reverse justify-between text-right text-[13px] leading-0 text-muted tabular-nums"
+          className="relative h-50 shrink-0 text-right text-[13px] leading-0 text-muted tabular-nums"
         >
-          {LINES.map((part) => (
-            <span key={part} className={part % 0.5 === 0 ? '' : 'invisible'}>
-              {word(top * part)}
+          {ticks.map(({ count, name }) => (
+            <span key={count} className="absolute right-0" style={{ top: `${y(count) * 100}%` }}>
+              {name}
+            </span>
+          ))}
+          {/* Makes the column as wide as its longest name. */}
+          {ticks.map(({ count, name }) => (
+            <span key={count} className="invisible block h-0">
+              {name}
             </span>
           ))}
         </div>
         <div className="relative h-50 min-w-0 flex-1">
           <svg
+            // Another choice of time is another picture, which fades in.
+            key={history.step_ms}
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             preserveAspectRatio="none"
             aria-hidden="true"
-            className="absolute inset-0 size-full overflow-visible"
+            className="absolute inset-0 size-full overflow-visible duration-200 motion-safe:transition-opacity motion-safe:starting:opacity-0"
           >
-            {LINES.map((part) => (
-              <line
-                key={part}
-                x2={WIDTH}
-                y1={HEIGHT * part}
-                y2={HEIGHT * part}
-                vectorEffect="non-scaling-stroke"
-                className="stroke-line"
+            {ticks
+              .filter(({ count }) => count !== most)
+              .map(({ count }) => (
+                <Line key={count} y={y(count)} className="stroke-line" />
+              ))}
+            {most !== undefined && (
+              <Line y={y(most)} strokeDasharray="4 4" className="stroke-muted" />
+            )}
+            {piecesOf(points, history.step_ms).map((piece) => (
+              <Piece
+                key={piece[0]?.at}
+                spots={piece.map((one) => [x(one.at) * WIDTH, y(one.count) * HEIGHT] as const)}
               />
             ))}
-            {piecesOf(points, history.step_ms).map((piece) => {
-              const line = piece.map((point) => `${x(point)},${y(point)}`).join(' L')
-              const [start, end] = [piece[0], piece.at(-1)]
-              return (
-                start &&
-                end && (
-                  <g key={start.at}>
-                    <path
-                      d={`M${x(start)},${HEIGHT} L${line} L${x(end)},${HEIGHT} Z`}
-                      className="fill-text/10"
-                    />
-                    <path
-                      // A single step is drawn as a dot, by the round end of its line.
-                      d={`M${line} L${x(end)},${y(end)}`}
-                      fill="none"
-                      strokeWidth={2}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
-                      className="stroke-text"
-                    />
-                  </g>
-                )
-              )
-            })}
           </svg>
           {shown && (
-            <Mark
-              x={x(shown) / WIDTH}
-              y={y(shown) / HEIGHT}
-              point={shown}
-              word={word}
-              clock={clock}
-            />
+            <Mark x={x(shown.at)} y={y(shown.count)}>
+              <span className="font-semibold">{word(shown.count)}</span>{' '}
+              <span className="text-muted">{clock(shown.at)}</span>
+            </Mark>
+          )}
+          {at && 'gap' in at && (
+            <Mark x={x(at.gap)}>
+              <span className="font-semibold">Not measured</span>{' '}
+              <span className="text-muted">{clock(at.gap)}</span>
+            </Mark>
           )}
           <input
             type="range"
@@ -108,54 +123,74 @@ export function Chart({ history, kind }: { history: UsageHistory; kind: Kind }) 
             aria-valuetext={`${word((shown ?? last).count)} at ${clock((shown ?? last).at)}`}
             min={0}
             max={points.length - 1}
-            value={at ?? points.length - 1}
-            className="absolute inset-0 size-full cursor-crosshair opacity-0"
-            onChange={(event) => setAt(Number(event.target.value))}
-            onFocus={(event) => setAt(Number(event.target.value))}
+            value={shown ? points.indexOf(shown) : points.length - 1}
+            className="absolute inset-0 size-full cursor-crosshair touch-pan-y opacity-0"
+            // The mouse would move it by number, and the chart is by time: see `point`.
+            onMouseDown={(event) => event.preventDefault()}
+            onChange={(event) => setAt({ index: Number(event.target.value) })}
+            onFocus={(event) => setAt({ index: Number(event.target.value) })}
             onBlur={() => setAt(undefined)}
-            onPointerMove={(event) => {
-              const box = event.currentTarget.getBoundingClientRect()
-              setAt(near((event.clientX - box.left) / box.width))
-            }}
-            onPointerLeave={() => setAt(undefined)}
+            onPointerDown={point}
+            onPointerMove={point}
+            // After a tap it stays, so that a person can read it.
+            onPointerLeave={(event) => event.pointerType === 'mouse' && setAt(undefined)}
           />
         </div>
       </div>
-      <figcaption className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-muted">
-        <span>
-          {clock(first.at)} to {clock(last.at)}
-        </span>
-        <span>
-          {perMinute ? 'Busiest minute' : 'Highest'}:{' '}
-          <span className="text-text">{word(highest.highest)}</span> at {clock(highest.at)}
-        </span>
+      <figcaption className="text-muted">
+        {perMinute ? 'Busiest minute' : 'Highest'}:{' '}
+        <span className="text-text">{word(highest.highest)}</span> at {clock(highest.at)}
       </figcaption>
     </figure>
   )
 }
 
-type MarkProps = {
-  x: number
-  y: number
-  point: Point
-  word: (count: number) => string
-  clock: (at: number) => string
+function Line({ y, ...more }: { y: number } & Omit<React.SVGProps<SVGLineElement>, 'y'>) {
+  return (
+    <line x2={WIDTH} y1={y * HEIGHT} y2={y * HEIGHT} vectorEffect="non-scaling-stroke" {...more} />
+  )
 }
 
-function Mark({ x, y, point, word, clock }: MarkProps) {
+function Piece({ spots }: { spots: (readonly [number, number])[] }) {
+  const [first, last] = [spots[0], spots.at(-1)]
+  if (!first || !last) return null
+  const line = spots.map((spot) => spot.join(',')).join(' L')
+  return (
+    <g>
+      <path
+        d={`M${first[0]},${HEIGHT} L${line} L${last[0]},${HEIGHT} Z`}
+        className="fill-text/10"
+      />
+      <path
+        // A single step is drawn as a dot, by the round end of its line.
+        d={`M${line} L${last.join(',')}`}
+        fill="none"
+        strokeWidth={spots.length === 1 ? 6 : 2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        className="stroke-text"
+      />
+    </g>
+  )
+}
+
+/** Where a person points. Without `y` there is nothing to mark on the line. */
+function Mark({ x, y, children }: { x: number; y?: number; children: React.ReactNode }) {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <span className="absolute inset-y-0 w-px bg-line-strong" style={{ left: `${x * 100}%` }} />
-      <span
-        className="absolute size-2.5 -translate-1/2 rounded-full bg-text ring-2 ring-panel"
-        style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-      />
+      {y !== undefined && (
+        <span
+          className="absolute size-2.5 -translate-1/2 rounded-full bg-text ring-2 ring-panel"
+          style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+        />
+      )}
       <span
         className={`absolute top-1 rounded-md border border-line-strong bg-raised px-2.5 py-1 whitespace-nowrap shadow-over ${x > 0.5 ? '-translate-x-[calc(100%+0.75rem)]' : 'translate-x-3'}`}
         style={{ left: `${x * 100}%` }}
       >
-        <span className="font-semibold">{word(point.count)}</span>{' '}
-        <span className="text-muted">{clock(point.at)}</span>
+        {children}
       </span>
     </div>
   )

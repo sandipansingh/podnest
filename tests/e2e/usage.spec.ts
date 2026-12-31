@@ -37,7 +37,7 @@ test('every kind of service shows what it used, and where to switch that on', as
   await parts.getByRole('link', { name: 'Usage' }).click()
   await expect(page.getByText('Usage is not measured')).toBeVisible()
   await page.getByRole('button', { name: 'Switch on' }).click()
-  await expect(page.getByText('No numbers yet')).toBeVisible()
+  await expect(page.getByText('The first numbers come in about two minutes')).toBeVisible()
 
   // Installing a one-click service and measuring are the work of `engine`, which does not run here.
   const blog = {
@@ -89,6 +89,10 @@ test('every kind of service shows what it used, and where to switch that on', as
   const line = page.getByRole('slider', { name: 'Received over time' })
   await expect(line).toHaveAttribute('aria-valuetext', /^1 MB\/s at /)
   const cpu = page.getByRole('slider', { name: 'CPU over time' })
+  // Where nothing was measured, it says so.
+  await cpu.hover({ position: { x: 20, y: 90 } })
+  await expect(page.getByText('Not measured')).toBeVisible()
+  await page.mouse.move(0, 0)
   await cpu.press('ArrowLeft')
   await expect(cpu).toHaveAttribute('aria-valuetext', /^0.75 cores at /)
   await page.getByRole('button', { name: 'Month' }).click()
