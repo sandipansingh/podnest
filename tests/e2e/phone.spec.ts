@@ -124,7 +124,7 @@ test('on the narrowest phones, every word of the sign-in page fits in its place'
     )
     expect(wrong, `at ${width} wide`).toEqual([])
     const button = page.getByRole('button', { name: 'Use company login' })
-    const buttonWidth = await button.evaluate((element) => element.offsetWidth)
+    const buttonWidth = await button.evaluate((element) => element.getBoundingClientRect().width)
     // Most phones show the two side by side. Only the narrow ones put them below each other.
     expect(buttonWidth < width / 2, `side by side at ${width} wide`).toBe(width === 390)
   }
