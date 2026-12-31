@@ -434,7 +434,7 @@ function Updates({ report, busy, ask }: PartProps) {
           <ul className="mt-2 text-muted">
             {updates.waiting.map(({ name, from, to }) => (
               <li key={name} className="wrap-anywhere">
-                {name}: {from} → {to}
+                {name}: {from} to {to}
               </li>
             ))}
           </ul>
