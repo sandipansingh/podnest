@@ -691,6 +691,7 @@ fn nothing_is_downloaded_onto_a_full_disk() {
             measured: 0.into(),
             space: Mutex::default(),
             counted: Mutex::default(),
+            counting: Default::default(),
             asked: 0.into(),
             counting: Default::default(),
         };
