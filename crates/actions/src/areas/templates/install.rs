@@ -119,7 +119,7 @@ impl Action for InstallTemplate {
         Ok(place.target("service", &self.id))
     }
 
-    /// What a person types is saved as env vars, which have a permission of their own.
+    /// Values that a person fills in become env vars, which have a permission of their own.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         if self.variables.is_empty() {
             return Ok(Vec::new());
