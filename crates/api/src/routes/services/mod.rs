@@ -1,5 +1,6 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
+mod domains;
 mod logs;
 mod usage;
 mod volumes;
@@ -19,6 +20,7 @@ use podnest_actions::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
+        domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
@@ -133,39 +135,6 @@ pub struct EditEnvVar {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Domain {
-    pub id: String,
-    pub host: String,
-    pub path: String,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Value,
-    pub access_rules: Value,
-    pub status: String,
-    /// What to add at the DNS provider
-    pub dns_record: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDomain {
-    pub host: String,
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditDomain {
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Option<Value>,
-    pub access_rules: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct FileEntry {
     pub path: String,
     pub folder: bool,
@@ -202,7 +171,11 @@ pub fn routes() -> Routes {
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
-        .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
+        .read(routes!(domains::list))
+        .read(routes!(domains::read))
+        .change::<CreateDomain>(routes!(domains::create))
+        .change::<ChangeDomain>(routes!(domains::change))
+        .change::<DeleteDomain>(routes!(domains::delete))
         .planned([
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
