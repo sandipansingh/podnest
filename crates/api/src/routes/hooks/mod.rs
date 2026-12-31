@@ -155,8 +155,8 @@ fn pull_of(pull: PullRequest) -> Pull {
         into: pull.into,
         from_fork: pull.from_fork,
         open: pull.open,
-        author: None,
-        from_repo: None,
-        changed_at: None,
+        author: pull.author,
+        from_repo: pull.from_repo,
+        changed_at: pull.changed_at,
     }
 }
