@@ -4,7 +4,9 @@ mod common;
 
 use common::Web;
 use podnest_actions::{
-    areas::domains::{ACTIVE, Check, WILDCARD, Wildcard, save},
+    areas::domains::{
+        ACTIVE, Check, DnsAccount, MadeRecord, Records, WILDCARD, Wildcard, save, save_records,
+    },
     testing::Team,
 };
 use podnest_db::{
@@ -204,6 +206,77 @@ async fn the_certificate_of_the_apps_domain_is_explained() {
         let other = web.session(&other.owner).await;
         let refused = web.call(&other, "GET /domains/wildcard", Value::Null).await;
         assert!(refused.status == 403 || refused.status == 404, "{}", refused.status);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_connected_dns_account_offers_to_make_the_record() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let path = format!("/services/{}/domains", app(&web, &owner, &team).await);
+        let new = json!({ "host": "shop.com" });
+        let made = web.call(&owner, &format!("POST {path}"), new).await.is(200);
+        let id = made["id"].as_str().unwrap();
+        let one = format!("{path}/{id}");
+        let shown = async || {
+            web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200)["dns_account"]
+                .clone()
+        };
+        assert_eq!(shown().await, Value::Null);
+
+        let record = "A shop.com 203.0.113.7";
+        let check = Check { record: Some(record.into()), ..Default::default() };
+        engine_says(&web, id, "waiting_for_dns", check).await;
+        let account = DnsAccount {
+            connection_id: "con_1".into(),
+            name: "Our DNS".into(),
+            zone_id: "z1".into(),
+            zone: "shop.com".into(),
+        };
+        let says = async |records: &Records| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            save_records(&tx, id, records).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let mut records = Records { account: Some(account.clone()), ..Default::default() };
+        says(&records).await;
+        let offer = shown().await;
+        assert_eq!((&offer["state"], &offer["missing"]), (&json!("possible"), &json!([record])));
+        assert_eq!((&offer["account"], &offer["zone"]), (&json!("Our DNS"), &json!("shop.com")));
+
+        let create = format!("POST {one}/records");
+        let plan = web.call(&owner, &format!("{create}?plan=true"), Value::Null).await;
+        assert!(plan.text.contains(record), "{}", plan.text);
+        assert_eq!(shown().await["state"], "possible", "a plan changes nothing");
+        web.call(&owner, &create, Value::Null).await.is(200);
+        assert_eq!(shown().await["state"], "working");
+
+        records.problem = Some("There is already a record.".into());
+        says(&records).await;
+        let failed = shown().await;
+        assert_eq!((&failed["state"], &failed["missing"]), (&json!("failed"), &json!([record])));
+
+        records.problem = None;
+        records.made = vec![MadeRecord { record: record.into(), account }];
+        says(&records).await;
+        let there = shown().await;
+        assert_eq!((&there["state"], &there["made"]), (&json!("made"), &json!([record])));
+        let plan = web.call(&owner, &format!("DELETE {one}?plan=true"), Value::Null).await;
+        assert!(
+            plan.text.contains("Podnest also removes what it made at Our DNS"),
+            "{}",
+            plan.text
+        );
+
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        for line in [&create, &format!("DELETE {one}/records")] {
+            web.call(&stranger, line, Value::Null).await.fails(404, "not_found");
+        }
+        web.call(&owner, &format!("DELETE {one}/records"), Value::Null).await.is(200);
+        assert_eq!(shown().await["state"], "working");
     })
     .await;
 }

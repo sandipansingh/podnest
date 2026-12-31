@@ -446,6 +446,9 @@ still start. Sites go on, and what could not run comes back once there is room.
   private URLs.
 - **Custom domains:** add a domain, see the exact DNS record to create, and it goes live
   once DNS points at the server. Optional redirect between `www` and the bare domain.
+- **Creating the DNS record:** if a DNS account of the team manages the domain, Podnest offers to
+  create the record. It never does so without that choice, never changes or deletes a record that
+  it did not make, and removes its own when the domain is deleted.
 
 ## GitHub
 

@@ -69,6 +69,10 @@ impl DnsProvider for Account {
         Ok(vec![Zone { id: "z1".into(), name: self.zone.into() }])
     }
 
+    async fn found_at(&self, _: &Zone, _: &str) -> Result<Vec<String>> {
+        unreachable!("only a domain of an app needs it")
+    }
+
     async fn put(&self, _: &Zone, record: &Record) -> Result<()> {
         assert_eq!(record.kind, RecordKind::Txt);
         self.asked.lock().unwrap().push(record.value.clone());

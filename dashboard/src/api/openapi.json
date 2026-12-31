@@ -2572,6 +2572,17 @@
               "null"
             ]
           },
+          "dns_account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DomainDns",
+                "description": "What a DNS account that the team connected can do for this domain. Empty if there is nothing\nto do"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dns_record": {
             "description": "What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is\nneeded, or until Podnest knows the address of the server",
             "type": [
@@ -2640,6 +2651,51 @@
           "headers",
           "access_rules",
           "status"
+        ],
+        "type": "object"
+      },
+      "DomainDns": {
+        "description": "The records of a domain at a DNS account that the team connected",
+        "properties": {
+          "account": {
+            "description": "The name of the connection",
+            "type": "string"
+          },
+          "made": {
+            "description": "What Podnest made, and removes together with the domain",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "description": "What Podnest would make, such as `A shop.com 203.0.113.7`. Empty if nothing is missing",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`possible`: nothing happens until somebody chooses it. `working`: they are being made or\nremoved. `failed`: see `problem`; it can be chosen again. `made`: Podnest made them",
+            "type": "string"
+          },
+          "zone": {
+            "description": "The domain that the account holds, such as `shop.com` for `www.shop.com`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "zone",
+          "state",
+          "missing",
+          "made"
         ],
         "type": "object"
       },
@@ -7554,6 +7610,17 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "dns_account": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DomainDns",
+                      "description": "What a DNS account that the team connected can do for this domain. Empty if there is nothing\nto do"
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "dns_record": {
@@ -25946,6 +26013,185 @@
         },
         "summary": "Change what visitors of a domain get",
         "x-podnest-action": "domains.change",
+        "x-podnest-permission": "domains.update"
+      }
+    },
+    "/services/{id}/domains/{item}/records": {
+      "delete": {
+        "operationId": "remove_domain_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove the DNS records that Podnest made for a domain, and no others",
+        "x-podnest-action": "domains.remove_records",
+        "x-podnest-permission": "domains.update"
+      },
+      "post": {
+        "description": "Only possible if `dns_account` of the domain says so. A record that is already there is never\nchanged.",
+        "operationId": "create_domain_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make the missing DNS records at the DNS account that holds the domain",
+        "x-podnest-action": "domains.create_records",
         "x-podnest-permission": "domains.update"
       }
     },
