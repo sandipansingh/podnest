@@ -9,7 +9,7 @@
     "budgeting",
     "self-hosted"
   ],
-  "docs": "https://docs.getcoinio.me/docs/installation/dokploy",
+  "docs": "https://docs.getcoinio.me/docs/installation",
   "version": "0.4.1",
   "source": {
     "collection": "dokploy",
@@ -36,5 +36,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

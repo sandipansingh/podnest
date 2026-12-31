@@ -1,7 +1,0 @@
-{
-  "ok": false,
-  "version": "2.338.2-node24.22.3-ubuntu-noble-r4",
-  "checked_at": "2026-12-30T23:46:00.360Z",
-  "seconds": 0,
-  "reason": "not tested: needs a test value for ACCESS_TOKEN"
-}

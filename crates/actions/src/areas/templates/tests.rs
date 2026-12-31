@@ -5,6 +5,7 @@ use podnest_db::{
     kinds::{DeployState, JobState, ScopeType, ServiceKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 
@@ -233,6 +234,40 @@ async fn a_plan_says_what_would_run() {
         let answer = run(&install.cx, &ai, install.action()).await.unwrap();
         assert!(matches!(answer, Outcome::Waiting { .. }));
         assert!(services::Entity::find().one(install.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
+
+/// Env vars have a permission of their own, so an install is no way around it.
+#[tokio::test]
+async fn typed_env_vars_need_their_own_right() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        for (id, permissions, may) in [
+            ("key_1", json!(["services.*"]), false),
+            ("key_2", json!(["services.*", "env_vars.create"]), true),
+        ] {
+            let tx = install.cx.db.begin_write().await.unwrap();
+            api_keys::Entity::insert(api_keys::ActiveModel {
+                id: Set(id.into()),
+                team_id: Set(install.team.id.clone()),
+                user_id: Set(install.team.owner.id.clone()),
+                name: Set(id.into()),
+                token_hash: Set(id.into()),
+                permissions: Set(Json(permissions.clone())),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let key = Actor { kind: ActorKind::ApiKey, id: id.into(), ip: None };
+            let answer = run(&install.cx, &key, install.action()).await;
+            assert_eq!(answer.is_ok(), may, "{permissions}");
+            if let Err(error) = answer {
+                assert!(error.public_message().contains("env_vars.create"), "{error}");
+            }
+        }
     })
     .await;
 }

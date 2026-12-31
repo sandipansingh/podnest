@@ -49,7 +49,7 @@ function initials(name: string) {
 /** The first cell of a table: a picture, the name, and a grey line below it. */
 export function Named(props: { icon?: ReactNode; about?: ReactNode; children: ReactNode }) {
   return (
-    <span className="flex items-center gap-3 min-w-44">
+    <span className={`flex min-w-44 gap-3 ${props.about ? 'items-start' : 'items-center'}`}>
       {props.icon}
       <span className="min-w-0">
         <span className="block">{props.children}</span>

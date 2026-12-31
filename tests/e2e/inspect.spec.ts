@@ -1,0 +1,234 @@
+import type { Page } from '@playwright/test'
+import { expect, type Podnest, setUp, test } from './podnest.ts'
+
+type File = { name: string; kind: string; size_bytes: number; changed_at: number }
+
+const entry = (name: string, kind = 'file', size_bytes = 5): File => ({
+  name,
+  kind,
+  size_bytes,
+  changed_at: 1_767_000_000_000,
+})
+
+/** An app that is saved on the real server. Ends on one of its tabs. */
+async function openApp(page: Page, podnest: Podnest, tab: string) {
+  await setUp(page, podnest)
+  const path = await page.evaluate(async () => {
+    const call = async (path: string, body?: object) => {
+      const answer = await fetch(`/api/v1${path}`, {
+        ...(body && {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      })
+      if (!answer.ok) throw new Error(`${path}: ${await answer.text()}`)
+      return answer.json()
+    }
+    const me = await call('/me')
+    const project = await call('/projects', { team_id: me.teams[0].id, name: 'Shop' })
+    const environments = await call(`/environments?project_id=${project.id}`)
+    const app = await call('/services', {
+      environment_id: environments.items[0].id,
+      kind: 'app',
+      name: 'my-shop',
+      source: { kind: 'image', repo: 'busybox' },
+    })
+    return `/projects/${project.id}/apps/${app.id}`
+  })
+  await page.goto(`${podnest.url}${path}/${tab}`)
+}
+
+/** Plays the part of `engine` for the files of one volume. */
+async function standIn(page: Page, folders: Record<string, File[]>, contents: Record<string, Buffer>) {
+  const volume = { id: 'vol_1', name: 'data', mount_path: '/data', kind: 'volume' }
+  await page.route(/\/services\/[^/]+\/volumes$/, (route) =>
+    route.fulfill({ json: { items: [volume], next: null } }),
+  )
+  await page.route(/\/services\/[^/]+\/files\/content\?/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')!
+    const headers = { 'content-disposition': 'attachment' }
+    return route.fulfill({ body: contents[path], headers, contentType: 'application/octet-stream' })
+  })
+  const written: { path: string; text: string }[] = []
+  await page.route(/\/services\/[^/]+\/files(\?.*)?$/, (route) => {
+    const request = route.request()
+    const done = { id: 'vol_1', done: true, audit_event_id: 'aud_1' }
+    const split = (path: string) => [path.split('/').slice(0, -1).join('/'), path.split('/').at(-1)!]
+    if (request.method() === 'GET') {
+      const path = new URL(request.url()).searchParams.get('path')!
+      return route.fulfill({ json: { items: folders[path], complete: true } })
+    }
+    if (request.method() === 'POST') {
+      const { path, content_base64 } = request.postDataJSON()
+      if (path.startsWith('no/')) {
+        const error = { code: 'not_found', message: 'This folder was not found.' }
+        return route.fulfill({ status: 404, json: { error } })
+      }
+      const [folder, name] = split(path) as [string, string]
+      contents[path] = Buffer.from(content_base64, 'base64')
+      written.push({ path, text: contents[path].toString() })
+      folders[folder] = [...folders[folder]!.filter((it) => it.name !== name), entry(name)]
+      return route.fulfill({ json: done })
+    }
+    const [folder, name] = split(new URL(request.url()).searchParams.get('path')!) as [string, string]
+    folders[folder] = folders[folder]!.filter((it) => it.name !== name)
+    return route.fulfill({ json: done })
+  })
+  return written
+}
+
+test('a person looks through folders and changes a file', async ({ page, podnest }) => {
+  const written = await standIn(
+    page,
+    {
+      '': [entry('conf', 'folder'), entry('logo.png', 'file', 2048), entry('up', 'link')],
+      conf: [entry('app.env')],
+    },
+    { 'conf/app.env': Buffer.from('A=1\r\nB=2\r\n'), 'logo.png': Buffer.from([0xff, 0, 1]) },
+  )
+  await openApp(page, podnest, 'files')
+  await expect(page.getByText('2.0 KB')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open up' })).toHaveCount(0)
+
+  const download = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download logo.png' }).click()
+  expect((await download).suggestedFilename()).toBe('logo.png')
+  await page.getByRole('button', { name: 'Open logo.png' }).click()
+  await expect(page.getByText('This file cannot be changed here')).toBeVisible()
+  await page.getByRole('button', { name: 'Back' }).click()
+
+  await page.getByRole('button', { name: 'conf/' }).click()
+  await page.getByRole('button', { name: 'Open app.env' }).click()
+  await page.getByLabel('Content').fill('A=1\nB=3\n')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('button', { name: 'Open app.env' })).toBeVisible()
+  // It keeps the line ends that the file had.
+  expect(written).toEqual([{ path: 'conf/app.env', text: 'A=1\r\nB=3\r\n' }])
+
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('Name').fill('new.txt')
+  await page.getByLabel('Content').fill('hello')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('button', { name: 'Open new.txt' })).toBeVisible()
+  expect(written.at(-1)).toEqual({ path: 'conf/new.txt', text: 'hello' })
+})
+
+test('replacing and deleting ask first', async ({ page, podnest }) => {
+  const written = await standIn(page, { '': [entry('a.txt'), entry('old', 'folder')] }, {})
+  await openApp(page, podnest, 'files')
+  const upload = page.getByLabel('File to upload')
+  await upload.setInputFiles({ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('b') })
+  await expect(page.getByRole('button', { name: 'Open b.txt' })).toBeVisible()
+  await upload.setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('new') })
+  await expect(page.getByRole('heading', { name: 'Replace a.txt?' })).toBeVisible()
+  expect(written.map(({ path }) => path)).toEqual(['b.txt'])
+  await page.getByRole('button', { name: 'Replace file' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(written.at(-1)).toEqual({ path: 'a.txt', text: 'new' })
+  const large = Buffer.alloc(5 * 1024 * 1024 + 1)
+  await upload.setInputFiles({ name: 'big', mimeType: 'text/plain', buffer: large })
+  await expect(page.getByRole('alert')).toContainText('larger than 5 MB')
+
+  await page.getByRole('button', { name: 'Delete old' }).click()
+  await expect(page.getByText('Everything in it is deleted too.')).toBeVisible()
+  await page.getByRole('button', { name: 'Delete folder' }).click()
+  await expect(page.getByRole('button', { name: 'old/' })).toHaveCount(0)
+})
+
+test('without a volume or a running container the tabs say so', async ({ page, podnest }) => {
+  await page.route(/\/services\/[^/]+\/containers$/, (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  )
+  await openApp(page, podnest, 'files')
+  // The real server answers this one.
+  await expect(page.getByText('This app has no volume.')).toBeVisible()
+  await page.getByRole('link', { name: 'Terminal' }).click()
+  await expect(page.getByText('This app is not running')).toBeVisible()
+})
+
+const container = (name: string, created_at: number) => ({
+  id: name,
+  name,
+  image: 'busybox',
+  running: true,
+  status: 'Up 3 hours',
+  environment_id: 'env_1',
+  created_at,
+})
+
+test('a terminal shows colors, takes what is typed and says why it ends', async ({ page, podnest }) => {
+  await page.route(/\/services\/[^/]+\/containers$/, (route) =>
+    route.fulfill({ json: { items: [container('old', 1), container('live', 2)], next: null } }),
+  )
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  let refuse = false
+  let typed = ''
+  let sizes = 0
+  let address = ''
+  let leave = () => {}
+  await page.routeWebSocket(/\/terminal\?/, (socket) => {
+    address = socket.url()
+    if (refuse) {
+      socket.send(JSON.stringify({ error: 'This image has no shell, so it has no terminal.' }))
+      void socket.close()
+      return
+    }
+    leave = () => void socket.close()
+    socket.send(Buffer.from('\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ '))
+    socket.onMessage((message) => {
+      if (typeof message === 'string') sizes += Object.keys(JSON.parse(message)).length
+      else typed += message.toString()
+    })
+  })
+  await openApp(page, podnest, 'terminal')
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  const color = (text: string) =>
+    page
+      .locator('.xterm-rows span', { hasText: text })
+      .first()
+      .evaluate((element) => getComputedStyle(element).color)
+  await expect.poll(() => color('green')).toBe('rgb(1, 200, 3)')
+  // A letter from another font always gets a spacing, which must not cost it its color.
+  expect(await color('漢')).toBe('rgb(1, 200, 3)')
+  // One of the usual colors, which come from a style sheet.
+  expect(await color('red')).not.toBe(await page.evaluate(() => getComputedStyle(document.body).color))
+  expect(new URL(address).searchParams.get('container')).toBe('live')
+  expect(Number(new URL(address).searchParams.get('columns'))).toBeGreaterThan(60)
+
+  await page.keyboard.type('ls ü')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => typed).toBe('ls ü\r')
+  const before = sizes
+  await page.setViewportSize({ width: 700, height: 700 })
+  await expect.poll(() => sizes).toBeGreaterThan(before)
+
+  leave()
+  await expect(page.getByRole('button', { name: 'Open terminal' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  refuse = true
+  await page.getByLabel('Container').selectOption('old')
+  await page.getByRole('button', { name: 'Open terminal' }).click()
+  await expect(page.getByRole('alert')).toHaveText('This image has no shell, so it has no terminal.')
+  expect(new URL(address).searchParams.get('container')).toBe('old')
+  expect(problems).toEqual([])
+})
+
+test('a server shows its containers and images', async ({ page, podnest }) => {
+  await page.route(/\/servers\/[^/]+\/containers$/, (route) => {
+    const items = [{ ...container('web-1', 1), service_name: 'Shop', compose_name: 'db' }]
+    return route.fulfill({ json: { items, next: null } })
+  })
+  await page.route(/\/servers\/[^/]+\/images$/, (route) => {
+    const image = { id: 'sha256:1', names: ['busybox'], size_bytes: 1, in_use: false, created_at: 1 }
+    return route.fulfill({ json: { items: [image], next: null } })
+  })
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/servers`)
+  await page.getByRole('main').getByRole('listitem').getByRole('link').first().click()
+  await page.getByRole('button', { name: 'Show them' }).click()
+  await expect(page.getByRole('list', { name: 'Containers' })).toContainText('Shop')
+  await expect(page.getByRole('list', { name: 'Containers' })).toContainText('db')
+  await expect(page.getByRole('list', { name: 'Images' })).toContainText('Not in use')
+})

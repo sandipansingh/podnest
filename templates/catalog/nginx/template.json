@@ -1,7 +1,7 @@
 {
   "slug": "nginx",
   "name": "Nginx",
-  "description": "Nginx is a high-performance web server and reverse proxy. Self-host it on your own server with Dokploy, which deploys Nginx as a Docker Compose service in a few clicks.",
+  "description": "Nginx is a high-performance web server and reverse proxy.",
   "category": "webserver",
   "tags": [
     "webserver"

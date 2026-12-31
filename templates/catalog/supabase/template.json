@@ -291,8 +291,8 @@
     },
     {
       "name": "REALTIME_DB_ENC_KEY",
-      "make": "input",
-      "value": "supabaserealtime"
+      "make": "password",
+      "length": 16
     },
     {
       "name": "JWT_JWKS",
@@ -455,5 +455,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/supabase"
-  }
+  },
+  "fixed": true
 }

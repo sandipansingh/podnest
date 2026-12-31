@@ -24,7 +24,7 @@
     {
       "name": "TS_HOSTNAME",
       "make": "input",
-      "value": "coolify-ts"
+      "value": "podnest"
     },
     {
       "name": "TS_AUTHKEY",
@@ -43,5 +43,6 @@
     }
   ],
   "web": [],
-  "files": []
+  "files": [],
+  "fixed": true
 }
