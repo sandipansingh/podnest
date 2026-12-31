@@ -52,6 +52,7 @@ pub fn config(folder: &Path) -> Config {
         data_dir: folder.to_owned(),
         engine_socket: folder.join("engine.sock"),
         dashboard_domain: Some("deploy.example.com".to_owned()),
+        apps_domain: Some("apps.example.com".to_owned()),
         ..Config::default()
     }
 }

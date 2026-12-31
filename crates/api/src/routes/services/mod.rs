@@ -1,5 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
+mod domains;
+
 use std::collections::BTreeMap;
 
 use axum::{
@@ -11,6 +13,7 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         deploys::scopes,
+        domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
@@ -111,39 +114,6 @@ pub struct EditEnvVar {
     pub value: Option<Secret>,
     pub secret: Option<bool>,
     pub build_time: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Domain {
-    pub id: String,
-    pub host: String,
-    pub path: String,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Value,
-    pub access_rules: Value,
-    pub status: String,
-    /// What to add at the DNS provider
-    pub dns_record: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDomain {
-    pub host: String,
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditDomain {
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Option<Value>,
-    pub access_rules: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -267,7 +237,11 @@ pub fn routes() -> Routes {
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
-        .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
+        .read(routes!(domains::list))
+        .read(routes!(domains::read))
+        .change::<CreateDomain>(routes!(domains::create))
+        .change::<ChangeDomain>(routes!(domains::change))
+        .change::<DeleteDomain>(routes!(domains::delete))
         .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
         .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([

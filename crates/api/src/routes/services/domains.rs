@@ -1,0 +1,232 @@
+//! The domains of an app.
+
+use std::collections::BTreeMap;
+
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use podnest_actions::{
+    Ref, Target,
+    areas::{
+        domains::{
+            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks, of_service,
+            read_host,
+        },
+        services::Found,
+        tunnel,
+    },
+};
+use podnest_core::Error;
+use podnest_db::entities::domains;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+
+use crate::{
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query,
+    later::Id,
+};
+
+/// A certificate usually takes a few seconds. After this many milliseconds something is wrong.
+const LONG: i64 = 10 * 60 * 1000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Domain {
+    pub id: String,
+    pub host: String,
+    /// Only this part of the domain leads to the app. `/` means all of it
+    pub path: String,
+    /// Empty means the port of the app
+    pub port: Option<i64>,
+    /// Another domain that visitors are led to
+    pub redirect_to: Option<String>,
+    pub certificate_id: Option<String>,
+    /// Added to every answer
+    #[schema(value_type = Object)]
+    pub headers: Value,
+    pub access_rules: Value,
+    /// `waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`
+    pub status: String,
+    /// What is wrong and what helps. Also there if a live domain stops leading here
+    pub problem: Option<String>,
+    /// What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is
+    /// needed, or until Podnest knows the address of the server
+    pub dns_record: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewDomain {
+    pub host: String,
+    pub path: Option<String>,
+    pub port: Option<i64>,
+    pub redirect_to: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EditDomain {
+    pub path: Option<String>,
+    /// `null` goes back to the port of the app
+    #[serde(default, deserialize_with = "or_null")]
+    #[schema(value_type = Option<i64>)]
+    pub port: Option<Option<i64>>,
+    /// `null` shows the app again
+    #[serde(default, deserialize_with = "or_null")]
+    #[schema(value_type = Option<String>)]
+    pub redirect_to: Option<Option<String>>,
+    pub certificate_id: Option<String>,
+    /// Replaces all of them
+    #[schema(value_type = Option<Object>)]
+    pub headers: Option<BTreeMap<String, String>>,
+    pub access_rules: Option<Value>,
+}
+
+/// Keeps `null` apart from a field that is left out.
+fn or_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    from: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(from).map(Some)
+}
+
+impl Domain {
+    fn new(row: domains::Model, check: Option<Check>, through_tunnel: bool, now: i64) -> Self {
+        let known = check.is_some();
+        let check = check.unwrap_or_default();
+        let late = check.active_since.is_some_and(|since| now - since > LONG);
+        let status = match (row.status == ACTIVE, check.ready || !known, late) {
+            (false, ..) => WAITING,
+            (true, true, _) => "live",
+            (true, false, false) => "waiting_for_certificate",
+            (true, false, true) => "failed",
+        };
+        Self {
+            id: row.id,
+            host: row.host,
+            path: row.path,
+            port: row.port,
+            redirect_to: row.redirect_to,
+            certificate_id: row.certificate_id,
+            headers: row.headers.0,
+            access_rules: row.access_rules.0,
+            status: status.to_owned(),
+            problem: check.problem,
+            dns_record: check.record.filter(|_| !through_tunnel),
+        }
+    }
+}
+
+/// The domains of a service that the caller may see.
+async fn domains_of(state: &AppState, caller: &Caller, id: &str) -> Result<Vec<Domain>, Error> {
+    let db = state.cx.db.read();
+    let found = Found::find_active(db, id).await?;
+    caller.require("domains.read", &Target { id: None, ..found.place.target("domain", "") })?;
+    let rows = of_service(db, id).await?;
+    let mut checks = checks(db, rows.iter().map(|row| &*row.id)).await?;
+    let through_tunnel = tunnel::describe(db).await?["on"] == true;
+    let now = state.cx.clock.now_ms();
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let check = checks.remove(&row.id);
+            Domain::new(row, check, through_tunnel, now)
+        })
+        .collect())
+}
+
+/// Domains of a service, each with what is still missing
+#[utoipa::path(get, path = "/services/{id}/domains", operation_id = "list_domains",
+    params(("id" = String, Path)), responses((status = 200, body = Page<Domain>)))]
+pub async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<Domain>> {
+    Ok(Json(Page { items: domains_of(&state, &caller, &id).await?, next: None }))
+}
+
+/// One domain
+#[utoipa::path(get, path = "/services/{id}/domains/{item}", operation_id = "read_domain",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Domain)))]
+pub async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, item)): Path<(String, String)>,
+) -> Answer<Domain> {
+    let all = domains_of(&state, &caller, &id).await?;
+    let one = all.into_iter().find(|domain| domain.id == item);
+    Ok(Json(one.ok_or_else(|| Error::not_found("domain"))?))
+}
+
+/// Add a domain. It goes live once its DNS leads to the server
+#[utoipa::path(post, path = "/services/{id}/domains", operation_id = "create_domain",
+    params(("id" = String, Path)), request_body = NewDomain,
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewDomain>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    is_free(&state, &new.host)?;
+    let mut action = CreateDomain::new(id, new.host);
+    if let Some(path) = new.path {
+        action.path = path;
+    }
+    action.port = new.port;
+    action.redirect_to = new.redirect_to;
+    caller.change(&state, plan, action).await
+}
+
+/// Change what visitors of a domain get
+#[utoipa::path(patch, path = "/services/{id}/domains/{item}", operation_id = "change_domain",
+    params(("id" = String, Path), ("item" = String, Path)), request_body = EditDomain,
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn change(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<EditDomain>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if edit.certificate_id.is_some() || edit.access_rules.is_some() {
+        return Err(Error::NotBuiltYet.into());
+    }
+    let mut action = ChangeDomain::new(item);
+    action.path = edit.path;
+    action.port = edit.port;
+    action.redirect_to = edit.redirect_to;
+    action.headers = edit.headers;
+    caller.change(&state, plan, action).await
+}
+
+/// Remove a domain. Its visitors get nothing any more
+#[utoipa::path(delete, path = "/services/{id}/domains/{item}", operation_id = "delete_domain",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn delete(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, DeleteDomain { id: item }).await
+}
+
+/// The names of Podnest itself. Every app has one below the apps domain already, and a new app
+/// could need any of the others.
+fn is_free(state: &AppState, host: &str) -> Result<(), Error> {
+    let host = read_host("host", host)?;
+    if state.config.dashboard_domain.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(&host)) {
+        return Err(Error::invalid("host", "This is the address of the dashboard."));
+    }
+    let apps = state.config.apps_domain.as_deref().map(str::to_ascii_lowercase);
+    match apps {
+        Some(apps) if host == apps || host.ends_with(&format!(".{apps}")) => {
+            let message = format!("Podnest gives out the names below {apps} by itself.");
+            Err(Error::invalid("host", message))
+        }
+        _ => Ok(()),
+    }
+}
