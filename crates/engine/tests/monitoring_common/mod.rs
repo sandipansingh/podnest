@@ -297,6 +297,26 @@ impl Install {
         id
     }
 
+    /// A place that hears only about one app or project.
+    pub async fn add_target_for(&self, url: &str, only: &str) {
+        let id = self.add_target(url, json!(["*"])).await;
+        let tx = self.db.begin_write().await.unwrap();
+        podnest_actions::areas::notifications::only::save(&tx, &id, &[only.to_owned()])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn pause_targets(&self) {
+        let tx = self.db.begin_write().await.unwrap();
+        notification_targets::Entity::update_many()
+            .col_expr(notification_targets::Column::Events, Expr::value("[]"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     pub async fn set_host(&self, host: &str) {
         let tx = self.db.begin_write().await.unwrap();
         domains::Entity::update_many()
