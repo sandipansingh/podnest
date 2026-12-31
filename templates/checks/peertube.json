@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v8.3.2",
+  "checked_at": "2026-12-30T23:59:31.922Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for PEERTUBE_ADMIN_EMAIL"
+}
