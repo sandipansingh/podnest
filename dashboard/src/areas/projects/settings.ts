@@ -1,0 +1,87 @@
+import type { AppSettings, BuildMethod, EditService, Service, SourceSpec } from '../../api/schema'
+import { gitSource } from './source'
+
+/** What the person wrote, by the name of the field. */
+export type Form = Record<string, string | undefined>
+
+export const formOf = (element: HTMLFormElement): Form =>
+  Object.fromEntries(
+    [...new FormData(element)].flatMap(([name, value]) =>
+      typeof value === 'string' ? [[name, value.trim()]] : [],
+    ),
+  )
+
+/** The request for what changed in the settings of an app, or nothing. */
+export function editOf(app: Service, form: Form): EditService | undefined {
+  const edit: EditService = {}
+  if (form.name && form.name !== app.name) edit.name = form.name
+  const source = app.source && sourceOf(app.source, form)
+  if (source && !same(source, app.source)) edit.source = source
+  const saved = app.settings as Record<string, unknown>
+  const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
+    return !same(value, saved[name] ?? null)
+  })
+  if (changed.length > 0) edit.settings = Object.fromEntries(changed) as EditService['settings']
+  return Object.keys(edit).length > 0 ? edit : undefined
+}
+
+/** Empty fields are `null`, which means the default. */
+export function settingsOf(form: Form) {
+  const number = (text?: string) => (text ? Number(text) : null)
+  const cores = number(form.cpu_milli)
+  return {
+    build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    start_command: form.start_command || null,
+    port: number(form.port),
+    health_path: form.health_path || null,
+    health_timeout_seconds: number(form.health_timeout_seconds),
+    memory_mb: number(form.memory_mb),
+    // People think in cores, the API in thousandths of one.
+    cpu_milli: cores === null ? null : Math.round(cores * 1000),
+  } satisfies { [name in keyof AppSettings]: unknown }
+}
+
+export function buildOf(method: string, path: string): BuildMethod {
+  if (method === 'dockerfile') return { method, path }
+  if (method === 'static') return { method, dir: path }
+  return { method: method === 'railpack' ? method : 'auto' }
+}
+
+function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
+  const next = { ...saved }
+  if (form.repo !== undefined && form.repo !== saved.repo) {
+    const isName = !/[:@]/.test(form.repo)
+    if (saved.kind === 'image' || (saved.connection_id && saved.kind === 'git' && isName)) {
+      next.repo = form.repo
+    } else {
+      const { kind, repo } = gitSource(form.repo)
+      // A connection is for one host, and its token must not go to another one.
+      if (kind !== saved.kind || (kind === 'git' && hostOf(repo) !== hostOf(saved.repo))) {
+        next.connection_id = null
+      }
+      Object.assign(next, { kind, repo })
+    }
+  }
+  if (form.branch !== undefined) next.branch = form.branch || null
+  if (form.root_dir !== undefined) next.root_dir = form.root_dir
+  return next
+}
+
+/** With `https://` or `ssh://` and the port, because those are part of where a token goes. */
+function hostOf(repo?: string | null): string | undefined {
+  if (!repo) return undefined
+  const short = /^[^@/]+@([^/:]+):(?!\/\/)/.exec(repo)
+  if (short) return `ssh://${short[1]}`
+  const url = URL.canParse(repo) ? new URL(repo) : undefined
+  return url && `${url.protocol}//${url.host}`
+}
+
+/** The same content. The order of the names does not count, and `null` is like left out. */
+function same(a: unknown, b: unknown): boolean {
+  if (!isObject(a) || !isObject(b)) return (a ?? null) === (b ?? null)
+  const names = new Set([...Object.keys(a), ...Object.keys(b)])
+  return [...names].every((name) => same(a[name], b[name]))
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
