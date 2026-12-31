@@ -189,7 +189,18 @@ async fn it_is_refused_with_a_plain_reason() {
         assert!(shop.refused(&["srv_none"]).await.contains("server"));
 
         // A server that is there already may be away, and the others can still change.
+        // Its copies share its visitors, so it needs some, and keeps them while it has copies.
+        let reach = async |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            run(&shop.cx, &shop.team.owner, change).await.map(|_| ())
+        };
+        reach("private").await.unwrap();
+        assert!(shop.refused(&["srv_b"]).await.contains("everyone can open"));
+        reach("public").await.unwrap();
         done(shop.to(&["srv_b"]).await);
+        let refused = reach("nobody").await.unwrap_err();
+        assert!(refused.public_message().contains("several servers"), "{refused}");
         shop.set_status("srv_b", OFFLINE).await;
         done(shop.to(&["srv_b", "srv_c"]).await);
         // An app cannot move while it has copies.

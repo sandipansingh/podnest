@@ -26,7 +26,7 @@ use super::SWARM;
 use crate::{
     compose::{COMPOSE, part_state},
     deploy::SERVICE,
-    host::{ContainerState, Host},
+    host::{ContainerState, Host, logs::newest_lines},
     monitoring::Hosts,
     start::{refusal, to_json},
 };
@@ -168,10 +168,7 @@ type Lines = BoxStream<'static, Result<LogLine>>;
 async fn last_lines(look: &Look, servers: &str, name: &str, last: u32) -> Result<Lines> {
     let mut all = Vec::new();
     for copy in copies(look, servers, name).await? {
-        match copy.host.last_logs(&copy.id, last).await {
-            Ok(lines) => all.extend(lines.collect::<Vec<_>>().await.into_iter().flatten()),
-            Err(error) => tracing::debug!("the log of {} cannot be read: {error}", copy.id),
-        }
+        all.extend(newest_lines(&*copy.host, &copy.id, last as usize).await);
     }
     all.sort_by_key(|line| line.at_ms);
     let too_many = all.len().saturating_sub(last as usize);
