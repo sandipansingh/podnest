@@ -217,7 +217,7 @@ test('chosen folders or tags deploy an app', async ({ page, podnest }) => {
   await page.getByLabel('Deploy when someone pushes').selectOption('A new tag')
   await page.getByLabel('Tags that deploy').fill('release-*')
   await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByRole('status')).toContainText('next deploy')
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
 })
