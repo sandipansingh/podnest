@@ -24,8 +24,8 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
         DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, InspectImageOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
-        UploadToContainerOptionsBuilder,
+        ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveVolumeOptions, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
     },
 };
 use bytes::Bytes;
@@ -108,8 +108,16 @@ impl BuildKit {
         let state = self.0.state.lock().await;
         if state.builds.is_empty() && !state.ours {
             self.0.stop().await?;
+            self.0.delete_one_builds().await?;
         }
         Ok(())
+    }
+
+    /// Another builder that lives for one build. What it downloads with a login is never in a cache
+    /// that somebody else's build can use.
+    pub fn for_one_build(&self) -> Result<OneBuild> {
+        let name = format!("{}{}", one_builds(&self.0.name), new_id("one"));
+        Ok(OneBuild(Some(Self::new(&name, self.0.idle)?)))
     }
 
     pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
@@ -138,6 +146,35 @@ impl BuildKit {
     }
 }
 
+/// A builder for one build. Dropping it deletes it with all it has, also when the program was not
+/// able to call `delete`.
+pub struct OneBuild(Option<BuildKit>);
+
+impl OneBuild {
+    pub fn work(&self) -> Option<Work> {
+        self.0.as_ref().map(BuildKit::work)
+    }
+
+    pub async fn delete(mut self) {
+        if let Some(kit) = self.0.take() {
+            kit.0.delete().await;
+        }
+    }
+}
+
+impl Drop for OneBuild {
+    fn drop(&mut self) {
+        if let (Some(kit), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move { kit.0.delete().await });
+        }
+    }
+}
+
+/// How the names of all such builders start. The "_" that follows is in no database's name.
+fn one_builds(shared: &str) -> String {
+    format!("{shared}-for-")
+}
+
 /// One build inside BuildKit. Dropping it ends the build and cleans up, also when the program was
 /// not able to call `finish`.
 pub struct Work {
@@ -159,6 +196,10 @@ impl Work {
     pub async fn finish(mut self) {
         self.kit.0.clone().finish(&self.id).await;
         self.finished = true;
+    }
+
+    pub fn container(&self) -> &str {
+        &self.kit.0.name
     }
 
     /// Wakes BuildKit and gives it the memory for this build. `railpack` is the image that may read
@@ -271,11 +312,16 @@ impl Work {
             command.push(format!("--secret=id={name},env=PODNEST_VALUE_{index}"));
         }
         if let Some(access) = &req.login {
-            env.push(access.login_file());
+            env.push(access::login_file([&access.login]));
             let policy = format!("work/{}/{POLICY}", self.id);
             inner.put(&inner.name, &policy, &access.policy()).await?;
             let note = format!("{}/{}", PRIVATE.trim_start_matches('/'), self.id);
             inner.put(&inner.name, &note, access.name().as_bytes()).await?;
+            command.push(format!("--source-policy-file={POLICY}"));
+        } else if !req.bases.is_empty() {
+            env.push(access::login_file(req.bases.iter().map(|base| &base.login)));
+            let policy = format!("work/{}/{POLICY}", self.id);
+            inner.put(&inner.name, &policy, &access::policy_for(&req.bases)).await?;
             command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
@@ -431,11 +477,8 @@ impl Inner {
         if alone {
             // Left behind by a crash.
             self.run(&["rm", "-rf", "/work"]).await?;
-            let notes = "cd \"$0\" 2>/dev/null || exit 0
-                for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
-            let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
-            for (id, name) in notes.lines().filter_map(|line| line.split_once(' ')) {
-                self.forget(id, name).await?;
+            for (id, name) in self.notes().await? {
+                self.forget(&id, &name, 20).await?;
             }
         }
         Ok(())
@@ -625,6 +668,16 @@ impl Inner {
                  \"# syntax=docker/dockerfile:1\".",
             );
         }
+        if !req.bases.is_empty() && error.contains("denied by policy") {
+            let image = error.split("docker-image://").nth(1).unwrap_or_default();
+            let image = image.split(['@', '"', '\\']).next().unwrap_or_default();
+            return failed(format!(
+                "The Dockerfile uses {}, which is not one of this app's private base images. \
+                 Because one of those is in the same registry, the build gets no others from \
+                 there. Add it to the list in the app's settings.",
+                if image.is_empty() { "an image" } else { image }
+            ));
+        }
         if req.login.is_some() && error.contains("denied by policy") {
             return failed(
                 "It has ONBUILD lines that take files from somewhere else. With the login of a \
@@ -675,14 +728,19 @@ impl Inner {
                 for _ in $(seq 30); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
                 kill -9 $pid 2>/dev/null
             fi
-            rm -rf /work/$0
-            cat $1/$0 2>/dev/null";
+            rm -rf /work/$0";
         let cleaned = async {
             // New builds wait for this one, so they do not find its image.
-            match self.run(&["sh", "-c", clean, id, PRIVATE]).await?.1.as_str() {
-                "" => Ok(()),
-                name => self.forget(id, name).await,
+            self.run(&["sh", "-c", clean, id]).await?;
+            for (of, name) in self.notes().await? {
+                if of == id {
+                    self.forget(&of, &name, 20).await?;
+                } else if !state.builds.contains_key(&of) {
+                    // Left over from before. On a busy server the builder never starts anew.
+                    self.forget(&of, &name, 2).await?;
+                }
             }
+            Ok::<_, Error>(())
         };
         if let Err(error) = cleaned.await {
             // The container may have died with the build. The next one that wakes it does the rest.
@@ -704,11 +762,20 @@ impl Inner {
         }
     }
 
+    /// The builds that downloaded a private image, each with its name.
+    async fn notes(&self) -> Result<Vec<(String, String)>> {
+        let notes = "cd \"$0\" 2>/dev/null || exit 0
+            for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
+        let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
+        let lines = notes.lines().filter_map(|line| line.split_once(' '));
+        Ok(lines.map(|(id, name)| (id.to_owned(), name.to_owned())).collect())
+    }
+
     /// Deletes what the builder kept of a private image. All teams share the builder, and it gives
     /// out what it has without asking the registry who may read it.
-    async fn forget(&self, id: &str, name: &str) -> Result<()> {
+    async fn forget(&self, id: &str, name: &str, tries: usize) -> Result<()> {
         // A build that was just stopped holds on to it for a moment.
-        for _ in 0..20 {
+        for _ in 0..tries {
             let (code, list) = self.run(&["buildctl", "du", "--format", "{{json .}}"]).await?;
             let kept = match code {
                 Some(0) => access::kept_of(&list, name).internal()?,
@@ -724,7 +791,7 @@ impl Inner {
             self.run(&command).await?;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Another build uses it right now. The next one that wakes the builder tries again.
+        // Another build uses it right now. The next one that ends tries again.
         tracing::warn!("a private image stays in the build cache for now");
         Ok(())
     }
@@ -736,6 +803,38 @@ impl Inner {
             Err(error) if !is_missing(&error) => Err(error).internal(),
             _ => Ok(()),
         }
+    }
+
+    /// Deletes the container and its cache.
+    async fn delete(&self) {
+        // Twice, because a build that was just stopped may still have asked Docker to make it.
+        for wait in [0, 5] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if let Err(error) = self.delete_named(&self.name).await {
+                tracing::warn!(%error, "a builder for one build could not be deleted yet");
+            }
+        }
+    }
+
+    async fn delete_named(&self, name: &str) -> Result<()> {
+        self.remove(name).await?;
+        match self.docker.remove_volume(name, None::<RemoveVolumeOptions>).await {
+            Err(error) if !is_missing(&error) => Err(error).internal(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those that a crash left behind.
+    async fn delete_one_builds(&self) -> Result<()> {
+        let start = one_builds(&self.name);
+        let filters = HashMap::from([("name", vec![start.as_str()])]);
+        let options = ListVolumesOptionsBuilder::default().filters(&filters).build();
+        let found = self.docker.list_volumes(Some(options)).await.internal()?.volumes;
+        // The volume is made first and deleted last, so none is missed.
+        for volume in found.into_iter().flatten().filter(|it| it.name.starts_with(&start)) {
+            self.delete_named(&volume.name).await?;
+        }
+        Ok(())
     }
 
     async fn remove(&self, container: &str) -> Result<()> {

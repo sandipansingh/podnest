@@ -161,6 +161,14 @@
         "additionalProperties": false,
         "description": "The settings of an app. Only what differs from the default is saved.",
         "properties": {
+          "base_images": {
+            "default": [],
+            "description": "The private images that the app's Dockerfile may use. A build gets no others from their\nregistries, except Docker's official ones, because whoever can push writes the Dockerfile.",
+            "items": {
+              "$ref": "#/components/schemas/BaseImage"
+            },
+            "type": "array"
+          },
           "before_live_command": {
             "default": null,
             "description": "Runs once in each new version before it goes live, such as database migrations. If it fails,\nthe old version stays. It runs in a shell, with the app's env vars and network.",
@@ -693,6 +701,25 @@
         },
         "required": [
           "state"
+        ],
+        "type": "object"
+      },
+      "BaseImage": {
+        "additionalProperties": false,
+        "description": "A private image that a Dockerfile starts from or copies from.",
+        "properties": {
+          "connection_id": {
+            "description": "The connection to its registry.",
+            "type": "string"
+          },
+          "image": {
+            "description": "Its name without a version, such as `ghcr.io/acme/base`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "connection_id"
         ],
         "type": "object"
       },
