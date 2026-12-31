@@ -115,6 +115,8 @@ firewall_rules() { # SSH's ports
 firewall_on() {
   other=$(other_firewall | head -1)
   [ -z "$other" ] || fail "The firewall $other already runs on this server. Two would get in each other's way, so change $other instead, or switch it off first."
+  # Without it, a server with SSH looks like one without.
+  has ss || fail "Podnest could not find out which ports are open, because the program ss is missing. Install iproute2 first."
   has nft || install_package nftables
   ports=$(ssh_ports)
   [ -n "$ports$SSH_PORT" ] || [ "$HERE" = yes ] ||
@@ -256,9 +258,11 @@ EOF
 
 GUARD_FILE=/etc/fail2ban/jail.d/podnest-safety.local
 
+# Podnest itself signs in often and from one address, which must never be blocked.
+own_address() { sign_ins "-1 day" | awk -v own="$OWN_KEY" 'own != "" && $3 == own { print $2; exit }'; }
+
 guard_on() {
-  # Podnest itself signs in often and from one address, which must never be blocked.
-  own=$(sign_ins "-1 day" | awk -v own="$OWN_KEY" 'own != "" && $3 == own { print $2; exit }')
+  own=$(own_address)
   ports=$(ssh_ports | paste -sd, -)
   [ -n "$ports" ] || fail "No SSH server runs on this server, so there is nothing to guard."
   # Before the program, because on Debian 12 its first start fails without "systemd".
@@ -299,10 +303,100 @@ guard_off() {
   fi
 }
 
+CROWDSEC=/etc/crowdsec
+# Its usual port, 8080, is often taken.
+CROWDSEC_PORT=18732
+
+crowdsec_firewall() { # key
+  cat >"$CROWDSEC/bouncers/crowdsec-firewall-bouncer.yaml.local" <<EOF
+# Written by Podnest. Its rules are in tables of their own, "crowdsec" and "crowdsec6".
+mode: nftables
+api_url: http://127.0.0.1:$CROWDSEC_PORT/
+api_key: $1
+prometheus:
+  enabled: false
+EOF
+}
+
+crowdsec_on() {
+  ! has cscli || own_crowdsec || fail "CrowdSec was already on this server, so Podnest leaves it alone."
+  [ -n "$(ssh_ports)" ] || fail "No SSH server runs on this server, so there is nothing to guard."
+  if ! has cscli; then
+    need_apt
+    apt_get update
+    # Newer ones from other places ask its makers for an account while they are installed.
+    case $(apt-cache policy crowdsec | awk '$1 == "Candidate:" { print $2 }') in
+      1.4.*) ;;
+      *) fail "This works only with the CrowdSec that comes with Debian 12 and 13 and with Ubuntu 24.04." ;;
+    esac
+  fi
+  echo yes >"$STATE/crowdsec-installed"
+
+  # All of this before it is installed, because it starts at once.
+  mkdir -p "$CROWDSEC/bouncers" "$CROWDSEC/parsers/s02-enrich"
+  # An account with its makers would be here. While the file is there and names none, nobody makes
+  # one, and CrowdSec sends nothing out.
+  echo "# Written by Podnest: no account, so nothing is sent." >"$CROWDSEC/online_api_credentials.yaml"
+  cat >"$CROWDSEC/config.yaml.local" <<EOF
+# Written by Podnest.
+db_config:
+  use_wal: true
+prometheus:
+  enabled: false
+crowdsec_service:
+  acquisition_path: $CROWDSEC/podnest.yaml
+api:
+  server:
+    listen_uri: 127.0.0.1:$CROWDSEC_PORT
+EOF
+  # Only what SSH itself wrote. Other programs could pretend lines in /var/log.
+  cat >"$CROWDSEC/podnest.yaml" <<EOF
+source: journalctl
+journalctl_filter: ["_SYSTEMD_UNIT=ssh.service"]
+labels:
+  type: syslog
+EOF
+  own=$(own_address)
+  cat >"$CROWDSEC/parsers/s02-enrich/podnest.yaml" <<EOF
+name: podnest/own-address
+description: "Podnest itself is never blocked"
+whitelist:
+  reason: "Podnest"
+  ip: ["127.0.0.1"${own:+, \"$own\"}]
+EOF
+  (umask 077 && crowdsec_firewall none)
+  has cscli && has crowdsec-firewall-bouncer || install_package crowdsec crowdsec-firewall-bouncer nftables
+
+  cscli bouncers delete podnest >/dev/null 2>&1 || true
+  key=$(cscli -o raw bouncers add podnest 2>/dev/null) || fail "CrowdSec did not take the settings. See: /var/log/crowdsec.log"
+  crowdsec_firewall "$key"
+  systemctl -q enable crowdsec crowdsec-firewall-bouncer
+  systemctl restart crowdsec && systemctl restart crowdsec-firewall-bouncer || {
+    systemctl -q disable --now crowdsec-firewall-bouncer crowdsec
+    fail "CrowdSec does not start on this server. See: journalctl -u crowdsec -u crowdsec-firewall-bouncer"
+  }
+}
+
+crowdsec_off() {
+  own_crowdsec || fail "Podnest did not switch CrowdSec on on this server."
+  # This removes its firewall tables, so whoever was blocked gets in again.
+  systemctl -q disable --now crowdsec-firewall-bouncer crowdsec
+}
+
 unban() {
-  has fail2ban-client || fail "Fail2ban does not run on this server."
-  # It says how many addresses it let in again.
-  [ "$(timeout 30 fail2ban-client set sshd unbanip "$ADDRESS")" != 0 ] || fail "This address is not blocked."
+  found=no
+  if has fail2ban-client; then
+    # It says how many addresses it let in again.
+    case $(timeout 30 fail2ban-client set sshd unbanip "$ADDRESS" 2>/dev/null) in
+      '' | 0) ;;
+      *) found=yes ;;
+    esac
+  fi
+  if own_crowdsec && crowdsec_blocks | grep -qxF -- "$ADDRESS"; then
+    timeout 30 cscli decisions delete --ip "$ADDRESS" >/dev/null 2>&1 || fail "CrowdSec did not let the address in again."
+    found=yes
+  fi
+  [ "$found" = yes ] || fail "This address is not blocked."
 }
 
 exec 9>"$STATE/lock"

@@ -115,6 +115,7 @@ function Report(props: PartProps) {
       <Firewall {...props} key={writePorts(report.firewall.ports)} />
       <Ssh {...props} />
       <Guard {...props} />
+      <CrowdSec {...props} />
       <Updates {...props} />
     </>
   )
@@ -322,26 +323,7 @@ function Guard({ report, busy, ask }: PartProps) {
   return (
     <Part title={`Fail2ban: ${on ? 'on' : 'off'}`}>
       <p className="text-muted">It blocks addresses that try many passwords.</p>
-      {blocked.map((address) => (
-        <div key={address} className="flex items-center justify-between gap-3">
-          <span className="wrap-anywhere">{address}</span>
-          <Button
-            look="plain"
-            disabled={busy}
-            aria-label={`Let ${address} in again`}
-            onClick={() =>
-              ask({
-                title: `Let ${address} in again?`,
-                action: 'Let it in',
-                step: { what: 'unblock', address },
-                done: 'The address is being let in again.',
-              })
-            }
-          >
-            Let in
-          </Button>
-        </div>
-      ))}
+      <Blocked addresses={blocked} busy={busy} ask={ask} />
       <Toggle
         disabled={busy || !report.can_update}
         onClick={() =>
@@ -357,6 +339,63 @@ function Guard({ report, busy, ask }: PartProps) {
       </Toggle>
     </Part>
   )
+}
+
+function CrowdSec({ report, busy, ask }: PartProps) {
+  const { on, other, blocked } = report.crowdsec
+  if (other) {
+    return (
+      <Part title="CrowdSec">
+        <p>CrowdSec was already on this server, so Podnest leaves it alone.</p>
+      </Part>
+    )
+  }
+  return (
+    <Part title={`CrowdSec: ${on ? 'on' : 'off'}`}>
+      <p className="text-muted">
+        It also blocks attackers over SSH that are slow or try many names. It sends nothing out.
+      </p>
+      <Blocked addresses={blocked} busy={busy} ask={ask} />
+      <Toggle
+        disabled={busy || !report.can_update || Boolean(report.pending)}
+        onClick={() =>
+          ask({
+            title: on ? 'Switch CrowdSec off?' : 'Switch CrowdSec on?',
+            action: on ? 'Switch it off' : 'Switch it on',
+            step: { what: 'crowd_sec', on: !on },
+            done: `CrowdSec is being switched ${on ? 'off' : 'on'}.`,
+          })
+        }
+      >
+        {on ? 'Switch off' : 'Switch on'}
+      </Toggle>
+    </Part>
+  )
+}
+
+type BlockedProps = { addresses: string[] } & Pick<PartProps, 'busy' | 'ask'>
+
+function Blocked({ addresses, busy, ask }: BlockedProps) {
+  return addresses.map((address) => (
+    <div key={address} className="flex items-center justify-between gap-3">
+      <span className="wrap-anywhere">{address}</span>
+      <Button
+        look="plain"
+        disabled={busy}
+        aria-label={`Let ${address} in again`}
+        onClick={() =>
+          ask({
+            title: `Let ${address} in again?`,
+            action: 'Let it in',
+            step: { what: 'unblock', address },
+            done: 'The address is being let in again.',
+          })
+        }
+      >
+        Let in
+      </Button>
+    </div>
+  ))
 }
 
 function Updates({ report, busy, ask }: PartProps) {

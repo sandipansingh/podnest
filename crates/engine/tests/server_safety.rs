@@ -121,7 +121,7 @@ impl Server {
     }
 
     fn address(&self) -> String {
-        let ip = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}";
+        let ip = "{{.NetworkSettings.Networks.bridge.IPAddress}}";
         docker(&["inspect", "-f", ip, &self.0])
     }
 
@@ -389,6 +389,108 @@ async fn fail2ban_blocks_and_lets_in_again() {
     assert!(!report(&safety).await.guard.on);
 }
 
+/// A network whose addresses do not count as private, because CrowdSec never blocks those.
+struct Outside(String);
+
+impl Outside {
+    fn new(server: &Server) -> Self {
+        let net = Self(new_id("podnest-test-safety"));
+        docker(&["network", "create", "--subnet", "198.51.100.0/24", &net.0]);
+        docker(&["network", "connect", "--ip", "198.51.100.10", &net.0, &server.0]);
+        net
+    }
+
+    /// Tries to sign in this many times from `address`. Returns what the last try said.
+    fn attack(&self, address: &str, tries: u32) -> String {
+        let ssh = "ssh -o ConnectTimeout=3 -o StrictHostKeyChecking=no -o BatchMode=yes";
+        let script = format!(
+            "for i in $(seq {tries}); do said=$({ssh} user$i@198.51.100.10 true 2>&1); done; \
+             echo \"$said\" | tail -1"
+        );
+        let from = ["run", "--rm", "--network", &self.0, "--ip", address];
+        docker(&[&from[..], &[IMAGE, "sh", "-c", &script]].concat())
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        let force = ["network", "disconnect", "-f", &self.0];
+        let ids = docker(&["ps", "-aq", "--filter", &format!("network={}", self.0)]);
+        for id in ids.lines() {
+            Command::new("docker").args(force).arg(id).output().ok();
+        }
+        Command::new("docker").args(["network", "rm", &self.0]).output().ok();
+    }
+}
+
+/// Needs Debian's package server.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
+async fn crowdsec_blocks_an_attacker_and_sends_nothing() {
+    let server = Server::start().await;
+    let outside = Outside::new(&server);
+    let tables = || docker(&["exec", &server.0, "nft", "list", "tables"]);
+    let before = tables();
+    let safety = server.over_ssh().await;
+    assert!(reason(change(&safety, Step::CrowdSec { on: false }).await).contains("did not switch"));
+    change(&safety, Step::CrowdSec { on: true }).await.unwrap();
+    let now = report(&safety).await;
+    assert!(now.crowdsec.on && !now.crowdsec.other && now.crowdsec.blocked.is_empty());
+    assert!(now.open.iter().all(|one| [22, WEB].contains(&one.port)), "{:?}", now.open);
+    let account = "cat /etc/crowdsec/online_api_credentials.yaml /var/log/crowdsec.log";
+    let said = docker(&["exec", &server.0, "sh", "-c", account]);
+    assert!(said.contains("Central API disabled") && !said.contains("login:"), "{said}");
+
+    let (attacker, address) = ("198.51.100.77", "198.51.100.77".parse().unwrap());
+    assert!(outside.attack(attacker, 8).contains("Permission denied"));
+    let since = Instant::now();
+    while !outside.attack(attacker, 1).contains("timed out") {
+        assert!(since.elapsed() < Duration::from_secs(40), "the attacker still gets through");
+    }
+    assert!(outside.attack("198.51.100.78", 1).contains("Permission denied"));
+    // Podnest itself still gets in, also over a new connection.
+    let safety = server.over_ssh().await;
+    assert_eq!(report(&safety).await.crowdsec.blocked, [address]);
+
+    change(&safety, Step::Unblock { address }).await.unwrap();
+    assert!(reason(change(&safety, Step::Unblock { address }).await).contains("not blocked"));
+    let since = Instant::now();
+    while !outside.attack(attacker, 1).contains("Permission denied") {
+        assert!(since.elapsed() < Duration::from_secs(40), "the address is still blocked");
+    }
+
+    // On again with a new key, after a restart, and then off.
+    change(&safety, Step::CrowdSec { on: true }).await.unwrap();
+    server.restart().await;
+    let safety = server.over_ssh().await;
+    until("CrowdSec starts", || tables().contains("crowdsec")).await;
+    assert!(report(&safety).await.crowdsec.on);
+    change(&safety, Step::CrowdSec { on: false }).await.unwrap();
+    assert_eq!(tables(), before);
+    let now = report(&safety).await.crowdsec;
+    assert!(!now.on && !now.other, "{now:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crowdsec_of_somebody_else_is_left_alone() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    let safety = server.over_ssh().await;
+    // This stand-in offers no CrowdSec, like an older Ubuntu.
+    docker(&["exec", &server.0, "ln", "-s", "/bin/true", "/usr/local/sbin/apt-cache"]);
+    let why = reason(change(&safety, Step::CrowdSec { on: true }).await);
+    assert!(why.contains("comes with Debian 12"), "{why}");
+    assert!(!server.has("/etc/crowdsec"));
+
+    let cscli = "printf '#!/bin/sh\n' >/usr/bin/cscli && chmod +x /usr/bin/cscli";
+    docker(&["exec", &server.0, "sh", "-c", cscli]);
+    assert!(report(&safety).await.crowdsec.other);
+    for on in [true, false] {
+        reason(change(&safety, Step::CrowdSec { on }).await);
+    }
+    assert!(!server.has("/etc/crowdsec"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs privileged containers"]
 async fn automatic_updates_never_restart_the_server() {
@@ -455,6 +557,8 @@ async fn nothing_long_starts_while_a_change_waits_to_be_kept() {
         Step::Passwords { on: true },
         Step::Guard { on: true },
         Step::Guard { on: false },
+        Step::CrowdSec { on: true },
+        Step::CrowdSec { on: false },
         Step::AutomaticUpdates { on: true },
         Step::AutomaticUpdates { on: false },
         Step::InstallUpdates { docker: false },
@@ -485,6 +589,15 @@ async fn a_server_that_could_not_take_a_change_back_is_not_changed() {
     docker(&["exec", &server.0, "sh", "-c", "echo loaded >/load-state"]);
     change(&safety, Step::Passwords { on: false }).await.unwrap();
     assert!(server.has(ssh) && server.has("/var/lib/podnest-safety/pending"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_firewall_where_the_open_ports_are_unknown() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    docker(&["exec", &server.0, "sh", "-c", "rm -f $(which -a ss)"]);
+    let why = reason(change(&server.over_ssh().await, firewall(&[])).await);
+    assert!(why.contains("which ports are open"), "{why}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

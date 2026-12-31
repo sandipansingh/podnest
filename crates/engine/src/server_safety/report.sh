@@ -38,6 +38,16 @@ if has fail2ban-client; then
   fi
 fi
 
+# --- CrowdSec
+if own_crowdsec; then
+  if [ "$(systemctl is-active crowdsec-firewall-bouncer)" = active ]; then
+    say crowdsec on
+    for address in $(crowdsec_blocks); do say crowdsec_banned "$address"; done
+  fi
+elif has cscli; then
+  say crowdsec other
+fi
+
 # --- Updates
 if has apt-get; then
   checked=0

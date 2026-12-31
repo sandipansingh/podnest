@@ -6,3 +6,4 @@ the date. Nothing here is started before the beta is out. The bigger ideas alrea
 
 | Idea | From | Date |
 |---|---|---|
+| Let an owner choose CrowdSec's shared list of known attackers. It means an account with its makers, who then get the addresses that attacked the server | Server safety thread | 2026-12-31 |

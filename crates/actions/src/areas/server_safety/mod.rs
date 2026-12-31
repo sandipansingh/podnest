@@ -36,8 +36,8 @@ pub use images::{
     blocks_deploys, image_group, read_images, save_images,
 };
 pub use report::{
-    Firewall, Guard, NamedPort, OpenPort, Pending, PendingKind, Report, Ssh, Update, Updates,
-    WorkingKey,
+    CrowdSec, Firewall, Guard, NamedPort, OpenPort, Pending, PendingKind, Report, Ssh, Update,
+    Updates, WorkingKey,
 };
 
 /// Seeing and changing how safe a server is.
@@ -204,6 +204,11 @@ pub enum Step {
     Guard {
         on: bool,
     },
+    /// CrowdSec also finds attackers that are slow or try many names. It sends nothing out.
+    CrowdSec {
+        on: bool,
+    },
+    /// Lets an address in again that Fail2ban or CrowdSec blocked.
     Unblock {
         #[schema(value_type = String)]
         address: IpAddr,
@@ -237,6 +242,7 @@ impl Step {
             Self::Firewall { .. } => firewall(report.firewall.on, &report.firewall.ports),
             Self::Passwords { .. } => json!({ "ssh_passwords": report.ssh.passwords }),
             Self::Guard { .. } => json!({ "fail2ban": report.guard.on }),
+            Self::CrowdSec { .. } => json!({ "crowdsec": report.crowdsec.on }),
             Self::AutomaticUpdates { .. } => {
                 json!({ "automatic_updates": report.updates.automatic })
             }
@@ -252,6 +258,7 @@ impl Step {
             Self::Firewall { on, ports } => firewall(*on, ports),
             Self::Passwords { on } => json!({ "ssh_passwords": on }),
             Self::Guard { on } => json!({ "fail2ban": on }),
+            Self::CrowdSec { on } => json!({ "crowdsec": on }),
             Self::AutomaticUpdates { on } => json!({ "automatic_updates": on }),
             Self::Unblock { address } => json!({ "unblocked": address }),
             Self::InstallUpdates { docker } => json!({ "updates": "installed", "docker": docker }),
@@ -268,10 +275,13 @@ impl Step {
             }
             Self::Passwords { .. } => Self::Passwords { on: report.ssh.passwords == Some(true) },
             Self::Guard { .. } => Self::Guard { on: report.guard.on },
+            Self::CrowdSec { .. } => Self::CrowdSec { on: report.crowdsec.on },
             Self::AutomaticUpdates { .. } => {
                 Self::AutomaticUpdates { on: report.updates.automatic }
             }
-            Self::Unblock { .. } => return Err("Fail2ban blocks the address again if it has to."),
+            Self::Unblock { .. } => {
+                return Err("The address is blocked again if it attacks again.");
+            }
             Self::InstallUpdates { .. } => return Err("Older versions cannot be brought back."),
             Self::Keep => return Err("To go back, change the firewall or SSH again."),
             Self::TakeBack => return Err("To have the change again, make it again."),
@@ -286,7 +296,10 @@ impl Step {
         }
         let apt = matches!(
             self,
-            Self::Guard { on: true } | Self::AutomaticUpdates { .. } | Self::InstallUpdates { .. }
+            Self::Guard { on: true }
+                | Self::CrowdSec { on: true }
+                | Self::AutomaticUpdates { .. }
+                | Self::InstallUpdates { .. }
         );
         if apt && !report.can_update {
             return no("This works only on Ubuntu and Debian.");
@@ -341,6 +354,22 @@ impl Step {
             Self::Guard { on: true } => vec![
                 "Podnest installs Fail2ban if it is missing. It uses some memory all the time. \
                  Whoever fails to sign in 5 times in 10 minutes is blocked for an hour, also you."
+                    .to_owned(),
+            ],
+            Self::CrowdSec { .. } if report.crowdsec.other => {
+                return no("CrowdSec was already on this server, so Podnest leaves it alone.");
+            }
+            Self::CrowdSec { on: false } if !report.crowdsec.on => {
+                return no("Podnest did not switch CrowdSec on on this server.");
+            }
+            Self::CrowdSec { on: true } => vec![
+                "Podnest installs CrowdSec, which uses about 70 MB of memory all the time. It \
+                 watches the sign-ins over SSH. Whoever fails about 6 times in a short time, or 11 \
+                 times slowly, is blocked for 4 hours, also you."
+                    .to_owned(),
+                "It works alone and sends nothing to its makers, so it does not get their list of \
+                 known attackers. It does not block visitors of your apps. Fail2ban does a similar \
+                 job with less memory, so one of the two is enough."
                     .to_owned(),
             ],
             Self::AutomaticUpdates { on: true } => vec![

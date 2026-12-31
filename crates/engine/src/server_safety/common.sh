@@ -80,6 +80,15 @@ passwords_allowed() { # exit code 0 if anybody who can sign in may use a passwor
   return 1
 }
 
+# CrowdSec that Podnest installed, not one that was there before.
+own_crowdsec() { has cscli && [ -f "$STATE/crowdsec-installed" ]; }
+
+# The addresses that it blocks now.
+crowdsec_blocks() {
+  timeout 30 cscli decisions list -o raw 2>/dev/null | awk -F, '$3 ~ /^Ip:/ { print substr($3, 4) }' |
+    sort -u | head -500
+}
+
 # Another program that looks after the firewall.
 other_firewall() {
   if has ufw && ufw status 2>/dev/null | grep -q '^Status: active'; then echo ufw; fi
