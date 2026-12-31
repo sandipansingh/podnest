@@ -5,9 +5,7 @@ use std::{future::pending, io, time::Duration};
 use axum::{
     extract::{
         Path, State, WebSocketUpgrade,
-        ws::{
-            CloseFrame, Message, WebSocket, close_code, rejection::WebSocketUpgradeRejection,
-        },
+        ws::{CloseFrame, Message, WebSocket, close_code, rejection::WebSocketUpgradeRejection},
     },
     http::{HeaderMap, header},
     response::Response,
@@ -249,7 +247,11 @@ enum Parted {
     /// The shell or the right to it is gone, or the person closed it.
     Ended,
     /// The same person has it on a newer page.
-    Taken(Joining),
+    Taken(Box<Joining>),
+}
+
+fn taken_by(page: Joining) -> Parted {
+    Parted::Taken(Box::new(page))
 }
 
 /// The way to the shell, which outlives a page.
@@ -292,7 +294,8 @@ async fn carry(socket: WebSocket, shell: Upgraded, rights: &Rights, mut kept: Op
         match parted {
             Parted::Left => {}
             Parted::Ended => return,
-            Parted::Taken(Joining { socket, size: (columns, rows) }) => {
+            Parted::Taken(joining) => {
+                let Joining { socket, size: (columns, rows) } = *joining;
                 // Full-screen programs only draw everything again when the size changes.
                 for rows in [rows.saturating_sub(1).max(1), rows] {
                     frame(&mut shell.waiting, SIZE, &size(columns, rows));
@@ -377,7 +380,7 @@ async fn with_page(
     };
     let taken = async {
         match kept.as_mut() {
-            Some(kept) => kept.joins.recv().await.map_or(Parted::Ended, Parted::Taken),
+            Some(kept) => kept.joins.recv().await.map_or(Parted::Ended, taken_by),
             None => pending().await,
         }
     };
@@ -426,7 +429,7 @@ async fn alone(shell: &mut Shell, rights: &Rights, kept: &mut Kept) -> Parted {
     };
     let Kept { joins, no_room, .. } = kept;
     tokio::select! {
-        joined = joins.recv() => joined.map_or(Parted::Ended, Parted::Taken),
+        joined = joins.recv() => joined.map_or(Parted::Ended, taken_by),
         () = sleep(kept::KEPT_FOR) => Parted::Ended,
         () = no_room.notified() => Parted::Ended,
         () = until_lost(rights, next_check) => Parted::Ended,

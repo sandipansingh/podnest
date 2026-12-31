@@ -784,9 +784,8 @@ const KEEP: &str = "0123456789abcdef0123456789abcdef";
 
 /// Opens a terminal that may be kept, or joins it again.
 async fn kept(web: &Web, id: &str, cookie: &str, keep: &str, join: bool) -> Socket {
-    let path = format!(
-        "/services/{id}/terminal?container=a&columns=100&rows=30&keep={keep}&join={join}"
-    );
+    let path =
+        format!("/services/{id}/terminal?container=a&columns=100&rows=30&keep={keep}&join={join}");
     terminal_at(web, &path, &[("cookie", cookie)], Some("own")).await.expect("allowed")
 }
 
