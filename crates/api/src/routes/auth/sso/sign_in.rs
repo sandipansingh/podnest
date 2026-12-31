@@ -41,8 +41,8 @@ use super::{
     waiting::{self, Purpose, Step, Waiting},
 };
 use crate::{
-    ApiError, AppState, Caller, Query, guard,
-    routes::auth::password::{Visitor, clean_email, start_session},
+    ApiError, AppState, Query, guard,
+    routes::auth::password::{Fresh, Visitor, clean_email, start_session},
 };
 
 /// `__Host-` stops the apps on other subdomains, which belong to other people, from setting it.
@@ -190,7 +190,7 @@ pub struct Redirect {
 pub(super) async fn link(
     State(state): State<AppState>,
     ip: Ip,
-    caller: Caller,
+    Fresh(caller): Fresh,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let user_id = caller.person()?.to_owned();

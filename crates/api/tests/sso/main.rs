@@ -12,7 +12,9 @@ use axum::{
 };
 use common::Web;
 use http_body_util::BodyExt;
-use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
+use podnest_actions::{
+    Actor, ROLE_ADMIN, ROLE_MEMBER, areas::password::needs_company_login, testing::Team,
+};
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
@@ -454,6 +456,7 @@ async fn a_team_with_forced_company_login_keeps_its_last_one() {
     both(|db| async move {
         let (web, team, _, id) = with_oidc(db.clone()).await;
         let owner = web.session(&team.owner).await;
+        assert!(!needs_company_login(db.read(), &team.member.id).await.unwrap());
         let tx = db.begin_write().await.unwrap();
         let row = teams::Entity::find_by_id(&team.id).one(&*tx).await.unwrap().unwrap();
         let mut row = row.into_active_model();
@@ -468,6 +471,11 @@ async fn a_team_with_forced_company_login_keeps_its_last_one() {
         create(&web, &team, new_oidc(&team, "https://login.acme.com")).await;
         web.call(&owner, &change, off).await.is(200);
         web.call(&owner, &delete, Value::Null).await.is(200);
+
+        // Its Owner can still get in when the provider is down.
+        for (who, required) in [(&team.member, true), (&team.admin, true), (&team.owner, false)] {
+            assert_eq!(needs_company_login(db.read(), &who.id).await.unwrap(), required);
+        }
     })
     .await;
 }
@@ -710,7 +718,7 @@ async fn a_team_cannot_reach_into_another_team() {
         }
 
         // The person can decide to trust it, while signed in.
-        let session = web.session(&team.member).await;
+        let session = web.fresh_session(&team.member).await;
         let browser = Browser::default();
         let (name, value) = session.split_once('=').unwrap();
         browser.cookies.borrow_mut().insert(name.to_owned(), value.to_owned());
@@ -737,7 +745,7 @@ async fn a_signed_in_person_connects_an_account_without_a_checked_email() {
         let (web, team, oidc, id) = with_oidc(db.clone()).await;
         let nameless = |subject: &str| Person { subject: subject.into(), ..Default::default() };
         let link = async |user: &Actor, subject: &str, sign_out: bool| {
-            let session = web.session(user).await;
+            let session = web.fresh_session(user).await;
             let browser = Browser::default();
             let (name, value) = session.split_once('=').unwrap();
             browser.cookies.borrow_mut().insert(name.to_owned(), value.to_owned());
@@ -762,10 +770,12 @@ async fn a_signed_in_person_connects_an_account_without_a_checked_email() {
         assert_eq!(page.problem(), "unverified");
         // Somebody from another team has nothing to connect here.
         let other = Team::add(&web.cx, "other").await;
-        let stranger = web.session(&other.owner).await;
-        web.call(&stranger, &format!("POST /sso/{id}/link"), Value::Null)
-            .await
-            .fails(404, "not_found");
+        let link = format!("POST /sso/{id}/link");
+        let stranger = web.fresh_session(&other.owner).await;
+        web.call(&stranger, &link, Value::Null).await.fails(404, "not_found");
+        // An old session may have been left open somewhere.
+        let old = web.session(&team.member).await;
+        web.call(&old, &link, Value::Null).await.fails(403, "sign_in_again");
     })
     .await;
 }
@@ -866,7 +876,7 @@ async fn a_new_certificate_does_not_open_other_teams() {
         let id = create(&web, &team, new).await;
         let answer = json!({ "name_id": "n1", "email": null, "name": null });
         let connect = async || {
-            let session = web.session(&first.owner).await;
+            let session = web.fresh_session(&first.owner).await;
             let browser = Browser::default();
             let (name, value) = session.split_once('=').unwrap();
             browser.cookies.borrow_mut().insert(name.to_owned(), value.to_owned());
