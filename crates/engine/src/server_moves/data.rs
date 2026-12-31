@@ -402,7 +402,8 @@ impl Move<'_> {
                 return Err(anyhow::anyhow!("nothing keeps others away from this app").into());
             };
             deploy::start(self.engine, &self.there(), &live, held).await?;
-            deploy::start_missing(self.engine, &self.there(), &live, held).await
+            let there = self.engine.host(self.to).await?;
+            deploy::check::check_wanted(self.engine, &*there, &live).await
         } else {
             compose::start(self.engine, &self.there()).await
         }

@@ -203,12 +203,17 @@ async fn copy(
         log.say("The app is stopped, so it is not tried there").await;
         return Ok(());
     }
-    log.say("Starting it there and waiting for its first answer").await;
-    let mut found = found.clone();
-    found.service.server_id = to.to_owned();
-    let held = crate::compose::lock_soon(&row.service_id).await?;
-    // After a move back, it may still run there and have visitors. Then it stays as it is.
-    deploy::start_missing(engine, &found, row, &held).await
+    // After a move back, it may still run there and have visitors.
+    let missing = copies::missing(&*there, &copies::wanted(engine, row).await?).await?;
+    if !missing.is_empty() {
+        log.say("Starting it there").await;
+        let mut found = found.clone();
+        found.service.server_id = to.to_owned();
+        let held = crate::compose::lock_soon(&row.service_id).await?;
+        deploy::start_these(engine, &found, row, &missing, &held).await?;
+    }
+    log.say("Waiting for its first answer").await;
+    deploy::check::check_wanted(engine, &*there, row).await
 }
 
 /// Fails while the data of this app is copied away from its server.

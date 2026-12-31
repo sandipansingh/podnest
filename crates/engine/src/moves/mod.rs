@@ -53,7 +53,7 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
         deploy::start(engine, &found, &row, &held).await?;
         // Its visitors wait, so they are not kept until it has passed its check.
         engine.apply_routes(&found.service.server_id).await?;
-        deploy::start_missing(engine, &found, &row, &held).await?;
+        deploy::check::check_wanted(engine, &*host, &row).await?;
     }
     for state in old.iter().filter(|state| live != version(state).as_deref()) {
         host.remove(&state.name).await?;

@@ -1,7 +1,7 @@
 //! From a commit to a live site, in the steps of "How a deploy works" in `docs/design.md`.
 //!
-//! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never touched before
-//! the new version has passed its check.
+//! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never
+//! touched before the new version has passed its check.
 
 mod before;
 pub mod check;
@@ -473,22 +473,6 @@ pub(crate) async fn start_these(
         copies::remove(&*engine.host(&found.service.server_id).await?, &surplus).await?;
     }
     run(engine, found, spec(engine, found, row).await?, names).await
-}
-
-/// The same for those that do not run, and waits until all of them answer.
-pub(crate) async fn start_missing(
-    engine: &Engine,
-    found: &Found,
-    row: &deploys::Model,
-    held: &OwnedMutexGuard<()>,
-) -> Result<()> {
-    let host = engine.host(&found.service.server_id).await?;
-    let wanted = copies::wanted(engine, row).await?;
-    let missing = copies::missing(&*host, &wanted).await?;
-    if !missing.is_empty() {
-        start_these(engine, found, row, &missing, held).await?;
-    }
-    check::check_all(&*host, row, &wanted).await
 }
 
 /// The same for a copy on one more server. It needs no lock, because it has no files that somebody

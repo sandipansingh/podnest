@@ -8,7 +8,11 @@ use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::host::{ContainerState, Host, KILLED};
+use super::copies;
+use crate::{
+    Engine,
+    host::{ContainerState, Host, KILLED},
+};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
@@ -36,6 +40,15 @@ cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 /// Looks at the first copy. Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     check_one(host, row, &row.id).await
+}
+
+/// Looks at all copies that have to run.
+pub(crate) async fn check_wanted(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+) -> Result<()> {
+    check_all(host, row, &copies::wanted(engine, row).await?).await
 }
 
 /// Looks at several copies at the same time.
