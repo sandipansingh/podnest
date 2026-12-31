@@ -4,6 +4,7 @@ pub mod backups;
 pub mod build;
 pub mod buildpacks;
 pub mod ci_runners;
+mod commands;
 pub mod compose;
 pub mod crons;
 pub mod databases;

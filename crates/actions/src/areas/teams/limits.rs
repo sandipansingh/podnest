@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, environments, jobs, limits, projects, service_servers, services, teams},
+    entities::{command_runs, deploys, environments, jobs, limits, projects, service_servers, services, teams},
     kinds::{JobState, ScopeType},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -23,6 +23,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::ways_back,
+        commands,
         deploys::{RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
@@ -379,6 +380,25 @@ async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<St
     Ok(found)
 }
 
+/// How many commands of each service run in a copy of their own, or are about to.
+async fn open_commands(
+    tx: &WriteTx,
+    services: &[services::Model],
+) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for some in services.chunks(500) {
+        let rows = command_runs::Entity::find()
+            .select_only()
+            .column(command_runs::Column::ServiceId)
+            .filter(command_runs::Column::ServiceId.is_in(some.iter().map(|one| &one.id)))
+            .filter(command_runs::Column::State.is_in(commands::OPEN));
+        for id in rows.into_tuple::<String>().all(&**tx).await? {
+            *found.entry(id).or_default() += 1;
+        }
+    }
+    Ok(found)
+}
+
 /// Without a processor limit, there is nothing larger.
 fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
     (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
@@ -411,7 +431,13 @@ async fn hold_all(
         // New settings only count from the next deploy on. A version keeps those it was started with,
         // also when they are changed while it is still built.
         let versions = versions(tx, &services).await?;
-        let copies = copies(tx, &services).await?;
+        let mut copies = copies(tx, &services).await?;
+        // The limit of one service is for the app, and a command runs only for a while beside it.
+        if scope_type != ScopeType::Service {
+            for (id, count) in open_commands(tx, &services).await? {
+                *copies.entry(id).or_default() += count;
+            }
+        }
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
             let runs = versions.get(&service.id).into_iter().flatten();

@@ -6,7 +6,7 @@
 pub(crate) mod alert;
 mod before;
 pub mod check;
-mod files;
+pub(crate) mod files;
 pub(crate) mod log;
 pub(crate) mod ports;
 mod power;
