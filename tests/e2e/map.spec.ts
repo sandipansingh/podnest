@@ -70,7 +70,7 @@ test('the map shows who uses whom and opens the right screen', async ({ page, po
 
   await page.getByLabel('Find').fill('web')
   await expect(page.getByRole('link', { name: 'Old page' })).toBeHidden()
-  await expect(page.getByRole('link', { name: 'Api' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Api', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Map' }).click()
   await map.getByRole('link', { name: 'Web' }).focus()
