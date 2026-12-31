@@ -82,11 +82,28 @@ async fn nothing_of_a_server_can_be_opened_or_used() {
         assert_eq!(shop.change(true).await.unwrap_err().code(), "conflict");
         shop.change(false).await.unwrap();
 
-        let mut folders = ChangeCompose::new(&shop.id);
-        folders.open_ports = Some(false);
-        folders.server_folders = Some(vec!["/mnt/films".into()]);
-        id(run(&shop.cx, &shop.team.owner, folders).await);
+        let folders = || {
+            let mut folders = ChangeCompose::new(&shop.id);
+            folders.open_ports = Some(false);
+            folders.server_folders = Some(vec!["/mnt/films".into()]);
+            folders
+        };
+        id(run(&shop.cx, &shop.team.owner, folders()).await);
         assert_eq!(shop.change(true).await.unwrap_err().code(), "conflict");
+
+        // The other way around: it is on a Swarm already.
+        let mut none = folders();
+        none.server_folders = Some(Vec::new());
+        id(run(&shop.cx, &shop.team.owner, none).await);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        SetSwarm { service_id: shop.id.clone(), on: true }.save(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut open = ChangeCompose::new(&shop.id);
+        open.open_ports = Some(true);
+        for change in [open, folders()] {
+            let refused = run(&shop.cx, &shop.team.owner, change).await;
+            assert!(matches!(refused, Err(Error::Conflict { .. })));
+        }
     })
     .await;
 }

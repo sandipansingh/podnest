@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use world::{World, run};
 
-/// A website with three copies, and a program that keeps data.
+/// A website with three copies, and a program that keeps data, and takes a while to stop.
 fn shop(text: &str) -> String {
     format!(
         "
@@ -60,7 +60,13 @@ services:
   store:
     image: busybox:1.37
     init: true
-    command: ['sh', '-c', 'echo start >> /data/starts; echo kept > /data/x; exec nc -lk -p 7000 -e cat /data/x']
+    command:
+      - sh
+      - -c
+      - |
+        trap 'sleep 6; echo end >> /data/starts; exit' TERM
+        echo start >> /data/starts; echo kept > /data/x
+        nc -lk -p 7000 -e cat /data/x & wait
     deploy: {{ replicas: 3 }}
     volumes: ['data:/data', './conf.txt:/conf.txt:ro']
 volumes: {{ data: {{}} }}
@@ -235,9 +241,11 @@ fn a_project_runs_on_a_swarm() {
         world.act(StartCompose { id: shop.id.clone() }).await;
         lab::patiently(&world).await;
         shop.shows(2, "two", 60).await;
-        let starts = shop.inside("store", "wc -l < /data/starts").unwrap();
+        let starts = shop.inside("store", "grep -c start /data/starts").unwrap();
         assert_eq!(starts.trim(), "2");
 
+        // The Swarm may not use its own server any more, and is still stopping what writes there.
+        lab.sh(1, "docker node update --availability drain s1");
         shop.set_swarm(false).await;
         shop.works().await;
         assert_eq!(placed(world.cx.db.read(), &shop.id).await.unwrap(), None);
@@ -254,7 +262,8 @@ fn a_project_runs_on_a_swarm() {
             assert!(!rules.contains("gwbridge") && rules.contains("-i podnest-+ -j PODNEST-OUT"));
         }
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
-        assert_eq!(lab.sh(1, &kept), "start\nstart\nstart");
+        // Two never used the data at once.
+        assert_eq!(lab.sh(1, &kept), "start\nend\nstart\nend\nstart");
     });
 }
 
@@ -427,7 +436,7 @@ async fn visitors_see_no_update(shop: &Shop<'_>) {
         shop.shows(number, "two", 15).await;
     }
     // What did not change was not started again.
-    assert_eq!(shop.inside("store", "wc -l < /data/starts").unwrap().trim(), "1");
+    assert_eq!(shop.inside("store", "grep -c start /data/starts").unwrap().trim(), "1");
 }
 
 async fn a_broken_version_goes_back(shop: &Shop<'_>) {
@@ -460,11 +469,30 @@ fn a_lost_server_is_replaced() {
         let shop = Shop::new(&world, &lab, &ids, "shop", "one").await;
         shop.works().await;
 
+        // Podnest alone does not reach a server. The Swarm does, so everything goes on there.
+        let web = shop.name("web");
+        let before = lab.containers(3, &web);
+        assert!(!before.is_empty());
+        lab.sh(3, "pkill sshd");
+        swarm::repair(&world.engine).await.unwrap();
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(lab.containers(3, &web), before);
+        assert!(placed(world.cx.db.read(), &shop.id).await.unwrap().unwrap().servers.len() == 3);
+        lab.sh(3, "/usr/sbin/sshd");
+
+        // Without the firewall nothing may stay.
+        let script = "/usr/local/lib/podnest/podnest-firewall";
+        lab.sh(3, &format!("mv {script} /away; iptables -t mangle -F FORWARD"));
+        swarm::repair(&world.engine).await.unwrap();
+        lab.until(30, "it leaves", || lab.containers(3, &web).is_empty()).await;
+        lab.sh(3, &format!("mv /away {script}; {script}"));
+        swarm::repair(&world.engine).await.unwrap();
+        shop.shows(3, "one", 30).await;
+
         lab.kill(2);
         // Visitors of the others see it almost at once.
         shop.shows(1, "one", 10).await;
         shop.shows(3, "one", 10).await;
-        let web = shop.name("web");
         let copies = |numbers: &[usize]| {
             numbers.iter().map(|number| lab.containers(*number, &web).len()).sum::<usize>()
         };
@@ -489,7 +517,7 @@ fn a_lost_server_is_replaced() {
         assert_eq!(lab.containers(2, &store).len() + lab.containers(3, &store).len(), 0);
         lab.back(1).await;
         lab.until(90, "the data is back", || lab.containers(1, &store).len() == 1).await;
-        assert_eq!(shop.inside("store", "wc -l < /data/starts").unwrap().trim(), "2");
+        assert_eq!(shop.inside("store", "grep -c start /data/starts").unwrap().trim(), "2");
         swarm::repair(&world.engine).await.unwrap();
         shop.shows(1, "one", 30).await;
 

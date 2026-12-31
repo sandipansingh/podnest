@@ -47,6 +47,8 @@ pub struct Placed {
     pub cluster: String,
     /// The project's own server in the Swarm. Whatever keeps data runs there.
     pub own_node: String,
+    /// The same server in Podnest. Still known here when the project is deleted.
+    pub own_server: String,
     /// The servers that are ready for it. Visitors can come through each of them.
     pub servers: Vec<String>,
 }
@@ -168,6 +170,12 @@ impl SetSwarm {
             warnings.push(
                 "What keeps data stays on the project's own server and is away while that server \
                  is. The rest moves to other servers."
+                    .into(),
+            );
+            warnings.push(
+                "Whoever controls one manager of the Docker Swarm controls all its servers, also \
+                 the one Podnest runs on if it is one of them, and can read the env vars of every \
+                 project there. Use only servers that you trust equally."
                     .into(),
             );
             warnings.push(

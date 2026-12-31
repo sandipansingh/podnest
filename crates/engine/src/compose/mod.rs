@@ -185,8 +185,13 @@ async fn save_doors(
     version: &mut Version,
     beside: &Beside,
 ) -> Result<()> {
-    let host = engine.host(&found.service.server_id).await?;
-    let doors = run::doors(&*host, found, version, beside).await?;
+    let doors = if version.settings.swarm {
+        // The Swarm has one name for all copies.
+        BTreeMap::new()
+    } else {
+        let host = engine.host(&found.service.server_id).await?;
+        run::doors(&*host, found, version, beside).await?
+    };
     if doors == version.settings.doors {
         return Ok(());
     }
@@ -274,6 +279,12 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
         let mut version = Version::open(engine, &found, row)?;
+        if version.settings.swarm && !now.swarm {
+            return Err(Error::conflict(
+                "This version ran on a Docker Swarm. It was switched off for this project since \
+                 then, and only the owner of this install can switch it on again.",
+            ));
+        }
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(

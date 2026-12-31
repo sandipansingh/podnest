@@ -15,6 +15,10 @@ until a thread that did not write it has reviewed it.
   Podnest's own server firewall opens ports, but not ESP. Do not switch it on for these servers yet.
 - **Three managers.** With one or two, a lost manager stops every change. What runs keeps running.
 
+- **Servers that you trust equally.** Whoever controls one manager controls every server of the Swarm,
+  also the one Podnest runs on if it is in it, and can read the env vars of all projects there.
+- Docker's own runtime. A server whose `default-runtime` is NVIDIA's gets no containers.
+
 Only the owner of the install switches it on. The next deploy then does it, and the project is away
 for a moment.
 
@@ -29,8 +33,15 @@ for a moment.
 - An update starts new copies before it stops the old ones.
 - Status and logs show all copies together.
 
+- When only Podnest loses a server for a moment, what runs there goes on. A server without Podnest's
+  firewall loses its containers.
+- Going back to a version from the time on the Swarm works only while Swarm is switched on.
+
 ## What it does not do
 
+- Switch it off and deploy **before** you take the Swarm itself apart. The project's own server must
+  answer then, so that two containers never use the same data.
+- It cannot move to another server of Podnest while it is on a Swarm.
 - **Data does not move.** A service with a volume runs once, on the project's own server. When that
   server is lost, it is away until the server is back. Put data that must always be there in a
   database outside.
