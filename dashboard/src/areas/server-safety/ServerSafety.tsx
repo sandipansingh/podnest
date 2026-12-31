@@ -377,12 +377,14 @@ function CrowdSec({ report, busy, ask }: PartProps) {
         It also blocks attackers over SSH that are slow or try many names. It sends nothing out.
       </p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
+        on={on}
       <Toggle
         disabled={busy || !report.can_update || Boolean(report.pending)}
         onClick={() =>
           ask({
             title: on ? 'Switch CrowdSec off?' : 'Switch CrowdSec on?',
             action: on ? 'Switch it off' : 'Switch it on',
+            look: on ? 'warn' : 'go',
             step: { what: 'crowd_sec', on: !on },
             done: `CrowdSec is being switched ${on ? 'off' : 'on'}.`,
           })
