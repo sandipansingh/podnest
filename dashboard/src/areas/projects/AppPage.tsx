@@ -23,7 +23,6 @@ import { isRunning } from '../deploys/words'
 import { marksOf, shortOf } from '../map/more'
 import { PanelDeploys } from '../map/PanelDeploys'
 import { useEnvironments, useRefresh } from './data'
-import { ChosenInView } from './parts'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
 import { stateOfApp } from './words'
@@ -122,9 +121,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
         }
       >
         <Problem error={start.error} />
-        <ChosenInView chosen={path ?? ''}>
-          <TabLinks base={base} first="Overview" tabs={appTabs} />
-        </ChosenInView>
+        <TabLinks base={base} first="Overview" tabs={appTabs} />
         {path === undefined ? (
           <Overview app={app} project={project} base={base} />
         ) : tab ? (

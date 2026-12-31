@@ -48,7 +48,7 @@
     },
     {
       "name": "admin_password",
-      "value": "AdminPassword123!"
+      "value": "${ADMIN_PASSWORD}"
     },
     {
       "name": "tls_mode",
@@ -97,6 +97,11 @@
     {
       "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME",
       "value": "User"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

@@ -9,6 +9,7 @@ import { DeployHooks } from '../deploys/DeployHooks'
 import { AppCopies } from '../copies/AppCopies'
 import { AppTags } from '../tags/AppTags'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
+import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { DeletePart, FieldGroup } from './parts'
 import { editOf, formOf } from './settings'
@@ -47,6 +48,8 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
   const [same, setSame] = useState(false)
   const [changed, setChanged] = useState(false)
   const kind = app.source?.kind
+  const connected = kind === 'github' && Boolean(app.source?.connection_id)
+  const settings = app.settings as Settings
   const git = kind === 'git' || kind === 'github'
   return (
     <form
@@ -76,8 +79,17 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
           )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
           {git && app.source && <DeployWhen source={app.source} error={error} />}
+          {(connected || settings.build_on === 'github') && (
+            <div className="@xl:col-span-2">
+              <BuildPlace
+                saved={settings.build_on ?? 'server'}
+                appId={connected ? app.id : undefined}
+                error={error}
+              />
+            </div>
+          )}
         </FieldGroup>
-        <AppFields settings={app.settings as Settings} error={error} builds={kind !== 'image'} />
+        <AppFields settings={settings} error={error} builds={kind !== 'image'} />
         {mayEdit && (
           <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
             <output className="text-muted">

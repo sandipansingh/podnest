@@ -20,7 +20,7 @@
   "variables": [
     {
       "name": "SERVER_NAME",
-      "value": "Enshrouded Dokploy"
+      "value": "Enshrouded"
     },
     {
       "name": "SERVER_PASSWORD",
@@ -29,5 +29,6 @@
     }
   ],
   "web": [],
-  "files": []
+  "files": [],
+  "fixed": true
 }

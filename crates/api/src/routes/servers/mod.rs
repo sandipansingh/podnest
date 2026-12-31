@@ -43,14 +43,10 @@ pub fn routes() -> Routes {
         .change::<DeleteServer>(routes!(delete))
         .change::<CheckServer>(routes!(check))
         .change::<TrustNewKey>(routes!(trust_new_key))
-        .planned([
-            later::list::<Container>("/servers/{id}/containers", "Containers on it"),
-            later::list::<Image>("/servers/{id}/images", "Images on it"),
-            later::read::<serde_json::Value>(
-                "/servers/{id}/terminal",
-                "A terminal, as a WebSocket",
-            ),
-        ])
+        .planned([later::read::<serde_json::Value>(
+            "/servers/{id}/terminal",
+            "A terminal, as a WebSocket",
+        )])
 }
 
 /// Other teams see a shared server too, but its address stays empty for them.
@@ -400,21 +396,4 @@ async fn usage(
         |row| Some(row.into()),
     );
     Ok(Json(page.await?))
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Container {
-    pub id: String,
-    pub name: String,
-    pub image: String,
-    pub running: bool,
-    pub service_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Image {
-    pub id: String,
-    pub name: String,
-    pub size_bytes: i64,
-    pub in_use: bool,
 }

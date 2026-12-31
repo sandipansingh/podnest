@@ -3,6 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { SaveDatabase } from './SaveDatabase'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
@@ -84,6 +85,9 @@ export function AppFields({ settings = {}, error, builds }: Props) {
           defaultValue={settings.health_timeout_seconds ?? 60}
           error={error}
         />
+        <div className="@xl:col-span-2">
+          <SaveDatabase settings={settings} />
+        </div>
       </FieldGroup>
       <FieldGroup title="Limits" about="So that one app cannot take the whole server.">
         <Field

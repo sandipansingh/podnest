@@ -47,6 +47,13 @@ const SET_PASSWORD: &str =
 /// Reads every row, and throws the result away.
 const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 
+/// Without what changes by itself: comments name the version, and `\restrict` holds a random word.
+const STRUCTURE: &str = r#"
+set -e
+all=$(pg_dump --schema-only -U "$1" -d "$2")
+printf '%s\n' "$all" | sed -e '/^--/d' -e '/^\\restrict /d' -e '/^\\unrestrict /d'
+"#;
+
 /// Runs as root before the image's own start, which then changes to the user `postgres`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
 /// can run programs as `postgres`, and could otherwise put a link there that root writes through.
@@ -179,6 +186,10 @@ impl DatabaseEngine for Postgres {
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
         Self::script(CHECK, "check", db)
+    }
+
+    fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(Self::script(STRUCTURE, "structure", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
@@ -332,6 +343,14 @@ mod tests {
         assert_eq!(query("SELECT count(*) FROM orders"), "2");
         assert_eq!(query("SELECT to_regclass('newer') IS NULL"), "t");
         container.ok(&Postgres.check(&db), b"");
+
+        let structure = || container.ok(&Postgres.structure(&db).unwrap(), b"");
+        let before = structure();
+        assert!(String::from_utf8_lossy(&before).contains("CREATE TABLE public.orders"));
+        query("INSERT INTO orders VALUES (4)");
+        assert_eq!(structure(), before, "only the data changed");
+        query("ALTER TABLE orders ADD COLUMN note text");
+        assert_ne!(structure(), before);
 
         let new = "n'e\"w\\ $1";
         container.ok(&Postgres.set_password(&db, &Secret::from(new)), b"");

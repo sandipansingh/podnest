@@ -21,6 +21,7 @@ const app: Service = {
   },
   settings: {
     build: { method: 'auto' },
+    build_on: 'server',
     patch: null,
     start_command: null,
     before_live_command: null,
@@ -57,10 +58,23 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
   })
+  expect(editOf(app, { ...form, save_database: 'on' })).toEqual({
+    settings: { save_database: true },
+  })
+  const saving = (save_database: boolean) => ({
+    ...app,
+    settings: { ...(app.settings as object), save_database },
+  })
+  expect(editOf(saving(true), form)).toEqual({ settings: { save_database: null } })
+  expect(editOf(saving(false), form)).toBeUndefined()
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },
   })
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
+})
+
+test('GitHub can build it', () => {
+  expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })
 
 test('a patch keeps its spaces and lines, because they have a meaning', () => {

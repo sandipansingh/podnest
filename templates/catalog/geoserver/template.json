@@ -24,7 +24,7 @@
     },
     {
       "name": "GEOSERVER_ADMIN_PASSWORD",
-      "value": "geoserver_secure"
+      "value": "${GEOSERVER_ADMIN_PASSWORD_2}"
     },
     {
       "name": "INITIAL_MEMORY",
@@ -40,7 +40,7 @@
     },
     {
       "name": "POSTGRES_PASSWORD",
-      "value": "postgres_secure"
+      "value": "${POSTGRES_PASSWORD_2}"
     },
     {
       "name": "POSTGRES_DB",
@@ -49,6 +49,16 @@
     {
       "name": "PODNEST_1",
       "value": "undefined"
+    },
+    {
+      "name": "GEOSERVER_ADMIN_PASSWORD_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

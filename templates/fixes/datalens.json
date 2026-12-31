@@ -1,0 +1,23 @@
+{
+  "variables": [
+    {
+      "name": "DATA_KEY",
+      "make": "string",
+      "length": 43
+    }
+  ],
+  "compose": {
+    "services": {
+      "control-api": {
+        "environment": {
+          "DL_CRY_KEY_VAL_ID_key_1": "${DATA_KEY}="
+        }
+      },
+      "data-api": {
+        "environment": {
+          "DL_CRY_KEY_VAL_ID_key_1": "${DATA_KEY}="
+        }
+      }
+    }
+  }
+}

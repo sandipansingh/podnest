@@ -174,6 +174,11 @@ test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
   const deploys = [deploy(app, 2, { live: true }), deploy(app, 1)]
   await standIn(page, deploys)
   let asked: unknown
+  await page.route('**/api/v1/deploys/dep_1/rollback?plan=true', (route) =>
+    route.fulfill({
+      json: { after: {}, warnings: ['Shop DB has another structure now.'] },
+    }),
+  )
   await page.route('**/api/v1/deploys/dep_1/rollback', (route) => {
     asked = route.request().postDataJSON()
     return route.fulfill({ json: { id: 'dep_1', audit_event_id: 'evt_1' } })
@@ -182,6 +187,7 @@ test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Go back to this deploy' }).click()
   const question = page.getByRole('dialog')
   await expect(question).toContainText('deploy 1 of my-shop')
+  await expect(question).toContainText('Shop DB has another structure now.')
   await question.getByRole('button', { name: 'Go back' }).click()
 
   await expect(page.getByText('Going back to this deploy')).toBeVisible()
@@ -190,6 +196,54 @@ test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
   deploys[1]!.live = true
   await expect(state(page)).toHaveText('Live')
   await expect(page.getByText('Going back to this deploy')).toHaveCount(0)
+})
+
+test('a person sees what is lost before the database goes back too', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  await standIn(page, [deploy(app, 2, { live: true }), deploy(app, 1)])
+  let answer: { status: number; json: object } = {
+    status: 409,
+    json: { error: { code: 'conflict', message: 'There is no copy of Shop DB.' } },
+  }
+  await page.route('**/api/v1/deploys/dep_1/rollback?plan=true', (route) =>
+    route.request().postDataJSON().with_database
+      ? route.fulfill(answer)
+      : route.fulfill({ json: { after: {}, warnings: [] } }),
+  )
+  let asked: unknown
+  await page.route('**/api/v1/deploys/dep_1/rollback', (route) => {
+    asked = route.request().postDataJSON()
+    return route.fulfill({ json: { id: 'dep_1', audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/deploys/dep_1`)
+  await page.getByRole('button', { name: 'Go back to this deploy' }).click()
+  const question = page.getByRole('dialog')
+  const box = question.getByRole('checkbox', { name: 'Bring the database back too' })
+  await expect(box).not.toBeChecked()
+
+  // Without a copy it cannot be done.
+  await box.check()
+  await expect(question).toContainText('There is no copy of Shop DB.')
+  await expect(question.getByRole('button', { name: /^Go back/ })).toBeDisabled()
+
+  await box.uncheck()
+  await expect(question.getByRole('button', { name: /^Go back/ })).toBeEnabled()
+  const warning = 'A fresh copy of the data that is there now is made first.'
+  answer = {
+    status: 200,
+    json: {
+      after: { database: 'Shop DB', data_from: Date.UTC(2027, 0, 4, 9), size_bytes: 2_500_000 },
+      warnings: [warning],
+    },
+  }
+  await box.check()
+  await expect(question).toContainText('Shop DB gets its data from')
+  await expect(question).toContainText('2027')
+  await expect(question).toContainText('(2.5 MB). What was saved later is lost.')
+  await expect(question).toContainText(warning)
+  await question.getByRole('button', { name: 'Go back and replace the data' }).click()
+  await expect(page.getByText('The app is offline until that is done.')).toBeVisible()
+  expect(asked).toEqual({ with_database: true })
 })
 
 test('the page follows a deploy until it is live', async ({ page, podnest }) => {
@@ -264,4 +318,21 @@ test('an app without deploys says so', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/deploys`)
   await expect(page.getByText('There are no deploys yet.')).toBeVisible()
+})
+
+test('a person switches on a copy of the database for each new version', async ({
+  page,
+  podnest,
+}) => {
+  const app = await addApp(page, podnest)
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  const name = 'Save the database before each new version'
+  for (const wanted of [true, false]) {
+    await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/settings`)
+    await page.getByRole('checkbox', { name }).setChecked(wanted)
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect
+      .poll(async () => (await call(page, 'GET', `/services/${app}`)).settings.save_database)
+      .toBe(wanted)
+  }
 })

@@ -27,6 +27,11 @@
       "name": "jwt_secret",
       "make": "password",
       "length": 32
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

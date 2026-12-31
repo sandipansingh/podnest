@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { Button, Panel } from '../../ui'
 import { Section } from '../../ui/Card'
 import { useNow } from '../../ui/now'
@@ -77,26 +77,5 @@ export function Time({ at }: { at: number }) {
     <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
       {fromNow(at, now)}
     </time>
-  )
-}
-
-/** Scrolls the row of tabs in it to the chosen one, which can be outside of a phone. */
-export function ChosenInView({ chosen, children }: { chosen: string; children: ReactNode }) {
-  const around = useRef<HTMLDivElement>(null)
-  const last = useRef<string>(undefined)
-  useEffect(() => {
-    if (last.current === chosen) return
-    last.current = chosen
-    const tab = around.current?.querySelector<HTMLElement>('nav [aria-current="page"]')
-    const row = tab?.closest('nav')
-    if (!tab || !row) return
-    const { left, width } = tab.getBoundingClientRect()
-    const outer = row.getBoundingClientRect()
-    row.scrollLeft += left + width / 2 - (outer.left + outer.width / 2)
-  }, [chosen])
-  return (
-    <div ref={around} className="min-w-0">
-      {children}
-    </div>
   )
 }
