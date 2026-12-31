@@ -182,12 +182,18 @@ impl Action for RestoreDatabase {
         let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(false);
-        Ok(Change { before, after, warnings: Vec::new() })
+        let warnings = found
+            .database
+            .public_port
+            .map(|port| format!("It was open to the internet, and will be again, on port {port}."));
+        Ok(Change { before, after, warnings: warnings.into_iter().collect() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find(&**tx, &self.id).await?.service;
+        let environment_id = service.environment_id.clone();
         let expects = move_to(cx, tx, service, None).await?;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: DeleteDatabase::NAME, args, expects };
         Ok((Ref { id: self.id.clone() }, undo))

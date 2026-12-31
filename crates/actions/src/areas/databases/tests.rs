@@ -2,14 +2,23 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::ServerKind,
+    kinds::{ScopeType, ServerKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
 };
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{Actor, ActorKind, Outcome, areas::projects::CreateProject, run, testing::Team, undo};
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        projects::CreateProject,
+        teams::limits::{Amounts, CreateLimit},
+    },
+    run,
+    testing::Team,
+    undo,
+};
 
 /// A team with a project, and a database in it.
 struct Shop {
@@ -402,6 +411,109 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
         }
         let member = run(&shop.cx, &shop.team.member, open(None)).await;
         assert_eq!(member.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_certificate_of_somebody_else_is_never_used() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        certificates::Entity::insert(certificates::ActiveModel {
+            id: Set(new_id("crt")),
+            team_id: Set(shop.team.id.clone()),
+            name: Set(format!("database:{}", shop.id)),
+            chain: Set("somebody else's".into()),
+            key_sealed: Set(shop.cx.secrets.seal(b"key", "x").unwrap().into()),
+            expires_at: Set(0),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
+        let id = shop.id.clone();
+        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None }).await;
+        let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
+        assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_is_told_what_opening_and_restoring_mean() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |id: &str| SetPublicAccess {
+            id: id.into(),
+            port: Some(15_432),
+            enabled: true,
+            tls: None,
+        };
+        // PostgreSQL offers TLS on its usual port, and Redis has one that knows nothing else.
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "redis".into(),
+            ..Default::default()
+        });
+        let redis = shop.run(new.unwrap()).await.0.id;
+        for (id, plain) in [(&shop.id, true), (&redis, false)] {
+            let plan = crate::preview(&shop.cx, &shop.team.admin, open(id)).await.unwrap();
+            let warned =
+                plan.warnings.iter().any(|text| text.contains("do not ask for encryption"));
+            assert_eq!(warned, plain, "{plan:?}");
+        }
+
+        shop.run(open(&shop.id)).await;
+        let found = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+        assert_eq!((found.tls, found.tls_only), (true, false));
+        shop.run(DeleteDatabase { id: shop.id.clone() }).await;
+        let restore = RestoreDatabase { id: shop.id.clone() };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("port 15432")), "{plan:?}");
+        shop.run(DeleteDatabase { id: redis.clone() }).await;
+        let restore = RestoreDatabase { id: redis };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.is_empty(), "{plan:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_limits_of_a_team_hold() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let size = |memory_mb, cpu_milli| Limits { image: None, memory_mb, cpu_milli };
+        let change =
+            |id: &str, limits| ChangeDatabase { id: id.into(), name: "Shop DB".into(), limits };
+        shop.run(change(&shop.id, size(600, None))).await;
+        let limit = CreateLimit::new(ScopeType::Team, &shop.team.id, Amounts::memory(1000));
+        done(run(&shop.cx, &shop.team.owner, limit).await);
+
+        let refused = |result: Result<Outcome<Ref>>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "conflict", "{error}");
+        };
+        let mut second = shop.create("Second");
+        second.limits = size(500, None);
+        refused(run(&shop.cx, &shop.team.admin, second).await);
+        let mut second = shop.create("Second");
+        second.limits = size(400, None);
+        let second = shop.run(second).await.0.id;
+
+        refused(run(&shop.cx, &shop.team.admin, change(&second, size(401, None))).await);
+        refused(run(&shop.cx, &shop.team.admin, change(&shop.id, size(601, None))).await);
+        assert_eq!(shop.jobs().await, 2, "a refused change must not reach engine");
+        // Smaller is always fine, and so is what does not grow.
+        shop.run(change(&second, size(300, None))).await;
+
+        shop.run(DeleteDatabase { id: second.clone() }).await;
+        shop.run(change(&shop.id, size(800, None))).await;
+        let restore = RestoreDatabase { id: second };
+        refused(run(&shop.cx, &shop.team.admin, restore).await);
     })
     .await;
 }
