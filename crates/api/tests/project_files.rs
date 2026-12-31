@@ -251,6 +251,7 @@ async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
         let rules = json!({
             "maintenance": true, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
             "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
+            "redirects": [{ "from": "/old", "to": "/new", "permanent": true }],
             "login": { "username": "guest", "password": "correct horse" },
         });
         let line = format!("PATCH /services/{}/site-rules", app["id"].as_str().unwrap());
@@ -274,11 +275,13 @@ async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
         let (look, rules, gate) = import(&file).await;
         assert!(look.contains("Set a new one"), "{look}");
         let shown = json!({ "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
-            "headers": { "X-Own": "1" }, "pages": { "404": 13 } });
+            "headers": { "X-Own": "1" }, "pages": { "404": 13 },
+            "redirects": [{ "from": "/old", "to": "/new", "permanent": true }] });
         assert!(look.contains(&format!("\"site_rules\":{shown}")), "{shown} is not in {look}");
         let expected = json!({
             "maintenance": false, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
             "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"], "login": null,
+            "redirects": [{ "from": "/old", "to": "/new", "permanent": true }],
         });
         assert_eq!((rules, &gate["on"]), (expected, &json!(true)));
 

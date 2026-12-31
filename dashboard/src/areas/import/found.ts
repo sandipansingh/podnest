@@ -87,7 +87,8 @@ export function countInWords(items: ImportItem[]): string {
 }
 
 /** What visitors of the site get. */
-export function rulesInWords({ allow_ips, block_ips, headers, pages }: ImportedRules): string[] {
+export function rulesInWords(rules: ImportedRules): string[] {
+  const { allow_ips, block_ips, headers, pages, redirects = [] } = rules
   const own = Object.keys(pages)
   return [
     allow_ips.length > 0 && `Only visitors from these addresses get in: ${allow_ips.join(', ')}`,
@@ -95,6 +96,7 @@ export function rulesInWords({ allow_ips, block_ips, headers, pages }: ImportedR
     ...Object.entries(headers).map(
       ([name, value]) => `Each answer has the header ${name}: ${value}`,
     ),
+    ...redirects.map(({ from, to }) => `Visitors of ${from} are sent on to ${to}`),
     own.length > 0 && `It has own pages for: ${own.join(', ')}`,
   ].filter((line) => line !== false)
 }
