@@ -14,6 +14,7 @@ rules_for() { # family, addresses
   echo "$from udp dport { 7946, 4789 } accept"
 }
 { rules_for ip "$SWARM4"; rules_for ip6 "$SWARM6"; } >"$SETTINGS/swarm.new"
+sync "$SETTINGS/swarm.new"
 
 # The mark is there until the rules count, so after a stop in the middle the next call goes on.
 loading="$STATE/swarm-loading"
@@ -37,6 +38,8 @@ for file in "$SETTINGS/firewall.nft" "$STATE/firewall.new"; do
   if ! grep -qF "$SWARM_RULES" "$file"; then
     sed "s|^    drop\$|    $READ_SWARM\n    drop|" "$file" >"$file.swarm"
     : >"$loading"
+    # After a power cut, an empty file would load as no firewall, without an error.
+    sync "$file.swarm"
     mv "$file.swarm" "$file"
   fi
   # While the second one waits to be kept, it is the one that counts.

@@ -197,7 +197,10 @@ ExecStart=/usr/bin/env nft -f $SETTINGS/firewall.nft
 [Install]
 WantedBy=sysinit.target
 EOF
-      cp "$STATE/firewall.new" "$SETTINGS/firewall.nft"
+      # After a power cut, an empty file would load as no firewall, without an error.
+      cp "$STATE/firewall.new" "$SETTINGS/firewall.new"
+      sync "$SETTINGS/firewall.new"
+      mv "$SETTINGS/firewall.new" "$SETTINGS/firewall.nft"
       systemctl daemon-reload
       systemctl -q enable podnest-safety-firewall.service
       ;;
