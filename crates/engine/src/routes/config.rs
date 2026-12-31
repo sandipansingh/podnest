@@ -26,12 +26,14 @@ const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 /// leads here, also through a proxy.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
-pub(super) fn config(sites: &[Site], tls: &Tls, here: &str) -> Result<Value> {
+/// `unknown` holds the addresses that hide who a visitor is, see `site_rules::addresses`.
+pub(super) fn config(sites: &[Site], tls: &Tls, here: &str, unknown: &[String]) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
-    let mut routes = sites.into_iter().map(|site| route(site, tls)).collect::<Result<Vec<_>>>()?;
+    let mut routes =
+        sites.into_iter().map(|site| route(site, tls, unknown)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -140,10 +142,10 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls) -> Result<Value> {
+fn route(site: &Site, tls: &Tls, unknown: &[String]) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
-    handle.extend(site_rules::addresses(&site.rules));
+    handle.extend(site_rules::addresses(&site.rules, unknown));
     // Before everything else, so that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
@@ -392,7 +394,7 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(sites, tls, HERE_WORD)
+        super::config(sites, tls, HERE_WORD, &[])
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {

@@ -41,6 +41,10 @@ fn address(text: &str) -> Option<String> {
             let mask = u32::MAX.checked_shl(32 - size).unwrap_or(0);
             Some(format!("{}/{size}", ip & Ipv4Addr::from(mask)))
         }
+        // The IPv6 form of an IPv4 range.
+        IpAddr::V6(ip) if (96..=128).contains(&size) && ip.to_ipv4_mapped().is_some() => {
+            address(&format!("{}/{}", ip.to_canonical(), size - 96))
+        }
         IpAddr::V6(ip) if size <= 128 => {
             let mask = u128::MAX.checked_shl(128 - size).unwrap_or(0);
             Some(format!("{}/{size}", ip & Ipv6Addr::from(mask)))

@@ -2,8 +2,12 @@
 
 mod world;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_actions::areas::site_rules::{ChangeSiteRules, Login, MAINTENANCE};
 use podnest_core::Secret;
 use podnest_db::{
@@ -126,8 +130,26 @@ async fn a_password_is_needed(shop: &Shop<'_>) {
         let ask = shop.world.ask("GET", OPEN[0], "/").basic_auth(name, Some(password));
         ask.send().await.unwrap()
     };
-    assert_eq!(with("guest", "wrong password").await.status(), 401);
+    // Each password is new, because Caddy remembers what it compared.
+    let tries = async |name: &str| {
+        let start = Instant::now();
+        for number in 0..5 {
+            let answer = with(name, &format!("wrong {name} {number}")).await;
+            assert_eq!(answer.status(), 401);
+            assert!(answer.headers().contains_key("www-authenticate"));
+        }
+        start.elapsed()
+    };
+    let (right, wrong) = (tries("guest").await, tries("guests").await);
+    assert!(wrong < right, "a wrong name took {wrong:?}, and the right one {right:?}");
     assert_eq!(with("admin", PASSWORD).await.status(), 401);
+    // The right name after a wrong one does not reach the slow part either.
+    let start = Instant::now();
+    let basic = |name: &str| format!("Basic {}", BASE64_STANDARD.encode(format!("{name}:x")));
+    let both = shop.world.ask("GET", OPEN[0], "/").header("authorization", basic("nobody"));
+    let both = both.header("authorization", basic("guest")).send().await.unwrap();
+    assert_eq!(both.status(), 401);
+    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
     // The second time, the answer comes from Caddy's memory.
     for _ in 0..2 {
         let answer = with("guest", PASSWORD).await;
@@ -140,27 +162,58 @@ async fn a_password_is_needed(shop: &Shop<'_>) {
     assert_eq!(shop.everywhere().await, [200, 200, 308]);
 }
 
+/// Asks from inside the app's container, so that Caddy sees the address of a visitor of its own.
+const VISITOR: &str = r#"
+import http.client, socket, ssl, sys
+caddy, host, headers = sys.argv[1], sys.argv[2], dict([sys.argv[3].split("=")])
+context = ssl._create_unverified_context()
+connection = http.client.HTTPSConnection(host, context=context)
+connection.sock = context.wrap_socket(socket.create_connection((caddy, 443)), server_hostname=host)
+connection.request("GET", "/", headers=headers)
+print(connection.getresponse().status)
+"#;
+
 async fn only_some_addresses_get_in(shop: &Shop<'_>) {
-    let got: Value = shop.get(OPEN[0], "/").await.json().await.unwrap();
-    let mine = got["headers"]["x-forwarded-for"].as_str().unwrap().to_owned();
-    let range = format!("{mine}/24");
+    let app = shop.app.live().await.unwrap();
+    let network = format!("podnest-{}", shop.world.environment);
+    let address = |container: &str| {
+        let format = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+        docker(&["inspect", "-f", &format, container])
+    };
+    let mine = address(&app);
+    let caddy = address(&shop.world.caddy_name());
+    let ask = |host: &str, header: &str| -> u16 {
+        docker(&["exec", &app, "python", "-c", VISITOR, &caddy, host, header]).parse().unwrap()
+    };
+    let everywhere = || [OPEN[0], OPEN[1], REDIRECT].map(|host| ask(host, "a=b"));
     let other = "203.0.113.7".to_owned();
+    assert_eq!(everywhere(), [200, 200, 308]);
 
     shop.rules(|rules| rules.allow_ips = Some(vec![other.clone()])).await;
-    assert_eq!(shop.everywhere().await, [403, 403, 403]);
+    assert_eq!(everywhere(), [403, 403, 403]);
     // A visitor cannot claim another address.
-    let ask = shop.world.ask("GET", OPEN[0], "/").header("x-forwarded-for", &other);
-    assert_eq!(ask.send().await.unwrap().status(), 403);
+    assert_eq!(ask(OPEN[0], &format!("X-Forwarded-For={other}")), 403);
 
-    shop.rules(|rules| rules.allow_ips = Some(vec![other, range.clone()])).await;
-    assert_eq!(shop.everywhere().await, [200, 200, 308]);
+    shop.rules(|rules| rules.allow_ips = Some(vec![other, format!("{mine}/24")])).await;
+    assert_eq!(everywhere(), [200, 200, 308]);
     shop.rules(|rules| rules.block_ips = Some(vec![mine])).await;
-    assert_eq!(shop.everywhere().await, [403, 403, 403], "blocked wins over allowed");
+    assert_eq!(everywhere(), [403, 403, 403], "blocked wins over allowed");
+
+    // Docker brings this test, like a visitor by IPv6, with the address of its gateway. It could
+    // be anybody, so not even everybody is enough.
+    shop.rules(|rules| {
+        rules.allow_ips = Some(vec!["0.0.0.0/0".into(), "::/0".into()]);
+        rules.block_ips = Some(vec![]);
+    })
+    .await;
+    assert_eq!((everywhere(), shop.everywhere().await), ([200, 200, 308], [403, 403, 403]));
     shop.rules(|rules| {
         rules.allow_ips = Some(vec![]);
         rules.block_ips = Some(vec!["2001:db8::/32".into()]);
     })
     .await;
+    assert_eq!((everywhere(), shop.everywhere().await), ([200, 200, 308], [403, 403, 403]));
+    shop.rules(|rules| rules.block_ips = Some(vec![])).await;
     assert_eq!(shop.everywhere().await, [200, 200, 308]);
 }
 

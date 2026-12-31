@@ -76,13 +76,17 @@ async fn a_change_keeps_what_it_does_not_name_and_undo_puts_it_back() {
         act(&cx, &team.admin, locked(&id)).await;
         let mut change = ChangeSiteRules::new(&id);
         change.maintenance = Some(true);
-        change.block_ips = Some(vec!["10.1.2.3/8".into(), " 2001:DB8::1 ".into()]);
+        change.block_ips = Some(vec![
+            "10.1.2.3/8".into(),
+            " 2001:DB8::1 ".into(),
+            "::ffff:203.0.113.9/120".into(),
+        ]);
         change.headers = Some(one("X-Frame-Options", "DENY"));
         change.pages = Some(one("404", "<h1>Gone</h1>"));
         let event = act(&cx, &team.admin, change).await.1;
         let now = rules(&cx, &id).await;
         assert!(now.maintenance && now.allow_ips.is_empty());
-        assert_eq!(now.block_ips, ["10.0.0.0/8", "2001:db8::1"]);
+        assert_eq!(now.block_ips, ["10.0.0.0/8", "2001:db8::1", "203.0.113.0/24"]);
         assert_eq!(now.headers, one("X-Frame-Options", "DENY"));
         let kept = now.login.unwrap();
         assert_eq!(kept.username, "guest");
@@ -263,24 +267,51 @@ async fn a_copy_is_as_closed_as_its_original_but_not_in_maintenance() {
     .await;
 }
 
+async fn damage(cx: &Cx, id: &str, value: Option<Value>, sealed: Option<&str>) {
+    let tx = cx.db.begin_write().await.unwrap();
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key(id)));
+    let mut row = row.one(&*tx).await.unwrap().unwrap().into_active_model();
+    row.value_sealed = Set(sealed.map(|text| text.to_owned().into()));
+    if let Some(value) = value {
+        row.value = Set(Some(Json(value)));
+    }
+    row.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
-async fn rules_that_cannot_be_read_close_the_site() {
+async fn rules_that_cannot_be_read_close_the_site_until_somebody_repairs_them() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
         let id = app(&cx, &team, "shop").await;
         act(&cx, &team.admin, locked(&id)).await;
-        for damage in [(Some("x".to_owned()), true), (None, true), (None, false)] {
-            let tx = db.begin_write().await.unwrap();
-            let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&id)));
-            let mut row = row.one(&*tx).await.unwrap().unwrap().into_active_model();
-            row.value_sealed = Set(damage.0.map(Into::into));
-            if !damage.1 {
-                row.value = Set(Some(Json(json!({ "allow_ips": 5 }))));
-            }
-            row.update(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
+        for sealed in [Some("x"), None] {
+            damage(&cx, &id, None, sealed).await;
             assert_eq!(rules(&cx, &id).await, Rules::closed());
         }
+        let other = ChangeSiteRules { maintenance: Some(true), ..ChangeSiteRules::new(&id) };
+        let said = run(&cx, &team.admin, other).await.unwrap_err().public_message();
+        assert!(said.contains("password"), "{said}");
+        act(&cx, &team.admin, locked(&id)).await;
+        assert!(rules(&cx, &id).await.login.is_some());
+
+        damage(&cx, &id, Some(json!({ "allow_ips": 5 })), None).await;
+        assert_eq!(rules(&cx, &id).await, Rules::closed());
+        let open = ChangeSiteRules { block_ips: Some(vec![]), ..ChangeSiteRules::new(&id) };
+        act(&cx, &team.admin, open).await;
+        assert_eq!(rules(&cx, &id).await, Rules::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_approves_a_new_password_is_told_so() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        act(&cx, &team.admin, locked(&id)).await;
+        let change = crate::preview(&cx, &team.admin, locked(&id)).await.unwrap();
+        assert_eq!(change.warnings, ["The name or password changes."]);
     })
     .await;
 }

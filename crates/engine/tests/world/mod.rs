@@ -240,6 +240,10 @@ impl World {
             .collect()
     }
 
+    pub fn caddy_name(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
         let answer = self.ask("GET", host, path).send().await?;

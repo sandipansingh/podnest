@@ -90,6 +90,10 @@ async fn only_the_right_people_see_and_change_the_rules() {
         let stranger = web.session(&other.owner).await;
         web.call(&stranger, &get, Value::Null).await.fails(404, "not_found");
         web.call(&stranger, &patch, body()).await.fails(404, "not_found");
+        // They are refused before the password is looked at, as its hash is slow to make.
+        let login = || json!({ "login": { "username": "a", "password": "short" } });
+        web.call(&member, &patch, login()).await.fails(403, "forbidden");
+        web.call(&stranger, &patch, login()).await.fails(404, "not_found");
         web.call("", &get, Value::Null).await.fails(401, "signed_out");
     })
     .await;

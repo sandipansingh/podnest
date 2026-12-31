@@ -146,16 +146,20 @@ fn place(service_id: &str) -> String {
 /// The rules of a service, without the password.
 pub async fn read(db: &impl ConnectionTrait, service_id: &str) -> Result<Shown> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(key(service_id)));
-    row.one(db).await?.map_or_else(|| Ok(Shown::default()), |row| shown(&row))
+    Ok(row.one(db).await?.map_or_else(Shown::default, |row| shown(&row)))
 }
 
-fn shown(row: &settings::Model) -> Result<Shown> {
+/// A damaged row is shown as the closed site it is, so that a person can repair it.
+fn shown(row: &settings::Model) -> Shown {
     let value = row.value.as_ref().map_or(Value::Null, |value| value.0.clone());
-    serde_json::from_value(value).with_context(|| format!("reading {}", row.key)).internal()
+    serde_json::from_value(value).unwrap_or_else(|error| {
+        tracing::error!("{} cannot be read, so the site is closed: {error}", row.key);
+        show(Rules::closed())
+    })
 }
 
 fn whole(cx: &Cx, service_id: &str, row: &settings::Model) -> Result<Rules> {
-    let shown = shown(row)?;
+    let shown = shown(row);
     let login = match &shown.login {
         None => None,
         Some(login) => {
@@ -319,6 +323,9 @@ impl Action for ChangeSiteRules {
             (None, Some(_)) => {
                 warnings.push("Visitors need the password, and so do other programs.");
             }
+            (Some(before), Some(after)) if before != after => {
+                warnings.push("The name or password changes.");
+            }
             _ => {}
         }
         if after.allow_ips != before.allow_ips {
@@ -346,9 +353,23 @@ impl Action for ChangeSiteRules {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&self.service_id)));
+        let mut lost = false;
         let before = match row.one(&**tx).await? {
-            Some(row) => whole(cx, &self.service_id, &row)?,
             None => Rules::default(),
+            Some(row) => match whole(cx, &self.service_id, &row) {
+                Ok(rules) => rules,
+                Err(error) => {
+                    tracing::error!("the password of {} cannot be read: {error}", self.service_id);
+                    if self.login.is_none() {
+                        return Err(Error::conflict(
+                            "The saved password cannot be read, so this site is closed. Set a new \
+                             password or remove it.",
+                        ));
+                    }
+                    lost = true;
+                    shown(&row).with(None)
+                }
+            },
         };
         let after = self.over(before.clone())?;
         let opposite = Self {
@@ -360,10 +381,11 @@ impl Action for ChangeSiteRules {
             headers: self.headers.as_ref().map(|_| before.headers),
             login: self.login.as_ref().map(|_| before.login),
         };
-        let undo = Undo::Run {
-            action: Self::NAME,
-            args: json!(opposite),
-            expects: show(after.clone()).describe(),
+        let undo = if lost {
+            Undo::Impossible { reason: "The password before this could not be read.".to_owned() }
+        } else {
+            let expects = show(after.clone()).describe();
+            Undo::Run { action: Self::NAME, args: json!(opposite), expects }
         };
         save(cx, tx, &self.service_id, after).await?;
         let job = NewJob {

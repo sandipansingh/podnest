@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::{
-    Ref,
+    Action, Ref,
     areas::{
         services::Found,
         site_rules::{self, ChangeSiteRules, Login},
@@ -108,7 +108,7 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditSiteRules>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let mut action = ChangeSiteRules::new(id);
+    let mut action = ChangeSiteRules::new(&id);
     action.maintenance = edit.maintenance;
     action.pages = edit.pages;
     action.allow_ips = edit.allow_ips;
@@ -118,6 +118,9 @@ async fn change(
         None => None,
         Some(None) => Some(None),
         Some(Some(new)) => {
+            // Not for everybody, because the work below is heavy.
+            let target = Found::find_active(state.cx.db.read(), &id).await?.target();
+            caller.require(ChangeSiteRules::PERMISSION, &target)?;
             // The hash takes long on purpose, and must not hold up other requests.
             let hash = move || Login::new(new.username, &new.password);
             Some(Some(tokio::task::spawn_blocking(hash).await.internal()??))

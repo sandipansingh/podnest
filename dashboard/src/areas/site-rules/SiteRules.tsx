@@ -172,7 +172,7 @@ function Password({ app, rules, mayEdit }: Part) {
             type="password"
             required
             autoComplete="new-password"
-            hint="At least 8 characters. Podnest cannot show it again. Programs that call this app need it too."
+            hint="At least 8 characters. Use a long one, because Podnest does not limit how often somebody can try. It cannot be shown again."
             error={save.error}
           />
           <Problem error={save.error} fields={['username', 'password']} />
@@ -207,7 +207,7 @@ function Addresses({ app, rules, mayEdit }: Part) {
   return (
     <Section
       title="IP addresses"
-      about="Write one per line, such as 203.0.113.7, or 203.0.113.0/24 for a range. If another service such as Cloudflare passes visitors on, Podnest sees the address of that service."
+      about="Write one per line, such as 203.0.113.7, or 203.0.113.0/24 for a range. Podnest cannot tell visitors who come by IPv6 apart yet, so any address here keeps all of them out. If another service such as Cloudflare passes visitors on, Podnest sees the address of that service."
     >
       <form
         onSubmit={(event) => {
