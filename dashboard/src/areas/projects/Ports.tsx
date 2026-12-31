@@ -18,7 +18,7 @@ export function Ports({ app, project }: { app: Service; project: Project }) {
   return (
     <Section
       title="Ports"
-      about="For an app that is not a website, such as a game or a mail server. A website needs none: its domain leads to it."
+      about="For an app that is not a website, such as a game or a mail server. A website needs none: its domain leads to it. An app on several servers opens them only on its main server."
     >
       <Panel>
         <Load query={ports}>
