@@ -35,7 +35,10 @@ use crate::{
     Routes,
     later::{self, Id},
     list::{Order, PageQuery},
-    routes::databases::{self, DatabaseChoice, MadeService},
+    routes::{
+        databases::{self, DatabaseChoice, MadeService},
+        inspect::Volume,
+    },
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -156,15 +159,6 @@ pub struct EditDomain {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Volume {
-    pub id: String,
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    pub deleted_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewVolume {
     pub name: String,
     pub mount_path: String,
@@ -230,20 +224,6 @@ pub struct MadeDeployHook {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct FileEntry {
-    pub path: String,
-    pub folder: bool,
-    pub size_bytes: i64,
-    pub changed_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewFile {
-    pub path: String,
-    pub content_base64: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Usage {
     pub at: i64,
     pub cpu_milli: i64,
@@ -269,7 +249,6 @@ pub fn routes() -> Routes {
         .planned([
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
             later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
-            later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
@@ -277,7 +256,8 @@ pub fn routes() -> Routes {
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
         .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
-        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
+        // `inspect` has the list.
+        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes").split_off(1))
         .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([
             later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),
@@ -287,9 +267,6 @@ pub fn routes() -> Routes {
                 "Create a deploy hook",
             ),
             later::act::<Id>(Method::DELETE, &at("/deploy-hooks/{item}"), "Delete a deploy hook"),
-            later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
-            later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
-            later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
         ])
 }
 

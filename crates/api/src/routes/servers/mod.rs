@@ -47,8 +47,6 @@ pub fn routes() -> Routes {
                 "Rent a new server and add it",
             ),
             later::list::<ServerUsage>("/servers/{id}/usage", "Memory, CPU and disk over time"),
-            later::list::<Container>("/servers/{id}/containers", "Containers on it"),
-            later::list::<Image>("/servers/{id}/images", "Images on it"),
             later::read::<serde_json::Value>(
                 "/servers/{id}/terminal",
                 "A terminal, as a WebSocket",
@@ -348,19 +346,3 @@ pub struct ServerUsage {
     pub net_out: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Container {
-    pub id: String,
-    pub name: String,
-    pub image: String,
-    pub running: bool,
-    pub service_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Image {
-    pub id: String,
-    pub name: String,
-    pub size_bytes: i64,
-    pub in_use: bool,
-}
