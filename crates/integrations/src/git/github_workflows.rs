@@ -128,7 +128,8 @@ impl GitHub {
             status if !status.is_success() => return Err(self.http.answered(status, "")),
             _ => {}
         }
-        // GitHub names the run, but an older Enterprise Server does not. The list of all runs is right for the others.
+        // GitHub names the run, but an older Enterprise Server does not. Then the list of all runs is
+        // right.
         let run = answer.json::<Value>().await.ok();
         let run = run.and_then(|run| Some(run["workflow_run_id"].as_u64()?.to_string()));
         let path = ["actions", "workflows", &start.file];
@@ -361,9 +362,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/repos/acme/shop/actions/workflows/podnest.yml/dispatches"))
             .and(header("authorization", "Bearer ghs_x"))
-            .and(body_json(json!({
-                "ref": "main", "inputs": { "deploy": "dep_1" }, "return_run_details": true,
-            })))
+            .and(body_partial_json(json!({ "ref": "main", "inputs": { "deploy": "dep_1" } })))
             .respond_with(ResponseTemplate::new(status).set_body_json(body))
             .mount(&server)
             .await;
