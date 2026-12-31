@@ -69,10 +69,7 @@ pub(crate) async fn stop_container(
         None => None,
     };
     // Its deploy can be gone already.
-    match host.stop(&state.id, row.as_ref().map_or(STOP, stop_time)).await {
-        Err(Error::NotFound { .. }) => Ok(()),
-        stopped => stopped,
-    }
+    stop_one(host, &state.id, row.as_ref().map_or(STOP, stop_time)).await
 }
 
 fn stop_time(row: &deploys::Model) -> Duration {
