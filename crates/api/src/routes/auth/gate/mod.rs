@@ -30,6 +30,7 @@ use axum::{
 use podnest_actions::{
     Access, Actor,
     areas::{
+        app_sleep,
         deploys::{Addresses, Waking, can_open, is_stopped, port, wake},
         gate::{self, GateState, SetLoginGate},
         services::Found,
@@ -260,6 +261,11 @@ async fn waking(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
     if deploy.stopped || !can_open(row) {
         return Ok(go_on(Some(deploy)));
     }
+    if app_sleep::is_asleep(state.cx.db.read(), &service.id).await? {
+        app_sleep::wake(&state.cx, service).await?;
+        state.engine.wake();
+        return Ok(waking_up("This app was asleep, because nobody visited it for a while."));
+    }
     if service.live_deploy_id.as_ref() == Some(&row.id) {
         let message = "This app does not answer right now. Please try again in a moment.";
         return Ok(page(StatusCode::BAD_GATEWAY, "No answer", message));
@@ -269,12 +275,17 @@ async fn waking(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         return Ok(page(StatusCode::SERVICE_UNAVAILABLE, "It could not start", message));
     }
     state.engine.wake();
-    let message = "This version was asleep. The page opens by itself in a few seconds.";
-    let mut answer = page(StatusCode::SERVICE_UNAVAILABLE, "Waking up", message);
+    Ok(waking_up("This version was asleep."))
+}
+
+/// For a person in front of a browser.
+pub(crate) fn waking_up(why: &str) -> Response {
+    let message = format!("{why} The page opens by itself in a few seconds.");
+    let mut answer = page(StatusCode::SERVICE_UNAVAILABLE, "Waking up", &message);
     // Browsers load the page again after this time, and programs know when to try again.
     answer.headers_mut().insert("refresh", HeaderValue::from_static("2"));
     answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
-    Ok(answer)
+    answer
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -366,6 +377,11 @@ fn go_on(deploy: Option<AtAddress>) -> Response {
     page(StatusCode::NOT_FOUND, "Not ready", "This version is not ready, or it never was.")
 }
 
+/// The service whose visitor waits, for a question that is not about a single deploy.
+pub(crate) fn service_of(state: &AppState, headers: &HeaderMap) -> Result<String> {
+    Ok(door(state, headers)?.service_id)
+}
+
 /// Which app the visitor is at. Only Caddy may ask, and only for an app: what comes in through the
 /// dashboard's own address is from a visitor.
 fn door(state: &AppState, headers: &HeaderMap) -> Result<Door> {
@@ -401,7 +417,7 @@ async fn session(state: &AppState, id: &str) -> Result<Option<(sessions::Model, 
 
 /// Whether a person opens a page. Anything else, such as a script or a WebSocket, could not follow
 /// a redirect to a sign-in page.
-fn wants_page(headers: &HeaderMap) -> bool {
+pub(crate) fn wants_page(headers: &HeaderMap) -> bool {
     let reads = matches!(text(headers, "x-forwarded-method"), "GET" | "HEAD");
     reads
         && match text(headers, "sec-fetch-mode") {
@@ -444,7 +460,7 @@ fn redirect(to: &str, cookie: Option<String>) -> Result<Response, ApiError> {
 }
 
 /// For answers that hold a code, or that change once the visitor signs in.
-fn no_store(response: impl IntoResponse) -> Response {
+pub(crate) fn no_store(response: impl IntoResponse) -> Response {
     let headers = [(header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer")];
     (headers, response).into_response()
 }
@@ -461,7 +477,7 @@ fn too_old() -> Response {
     page(StatusCode::BAD_REQUEST, "Please try again", message)
 }
 
-fn nothing_here() -> Response {
+pub(crate) fn nothing_here() -> Response {
     page(StatusCode::NOT_FOUND, "Nothing here", "There is no site at this address.")
 }
 

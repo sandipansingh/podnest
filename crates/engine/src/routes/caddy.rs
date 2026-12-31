@@ -10,7 +10,7 @@ use bollard::{
     Docker,
     models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_actions::areas::spread::NAME;
@@ -53,6 +53,19 @@ const CLOSING_TIME: Duration = Duration::from_secs(1);
 
 /// In seconds.
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Its whole config can hold thousands of sites.
+const LARGEST_ANSWER: usize = 64 * 1024 * 1024;
+/// For small questions that are asked every minute, also on servers of others.
+const MOST_SAID: usize = 1024 * 1024;
+const SHORT: Duration = Duration::from_secs(10);
+
+/// What Caddy says about one address that it passes requests on to.
+#[derive(serde::Deserialize)]
+struct Upstream {
+    address: String,
+    num_requests: u64,
+}
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
@@ -156,6 +169,7 @@ impl Caddy {
             certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
         let mut config = new(&certificates)?;
         let targets = config::targets(sites);
+        let sleepers = targets::Sleepers::of(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
@@ -183,7 +197,7 @@ impl Caddy {
             }
             return Err(error);
         }
-        targets::replace(&docker, &self.container, &targets).await?;
+        targets::replace(&docker, &self.container, &targets, &sleepers).await?;
         Ok(left_out)
     }
 
@@ -219,12 +233,17 @@ impl Caddy {
     }
 
     async fn ask(&self, request: Request<Full<Bytes>>) -> anyhow::Result<Bytes> {
+        self.ask_up_to(LARGEST_ANSWER, request).await
+    }
+
+    async fn ask_up_to(&self, most: usize, request: Request<Full<Bytes>>) -> anyhow::Result<Bytes> {
         let stream = UnixStream::connect(&self.socket).await?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         tokio::spawn(connection);
         let answer = sender.send_request(request).await?;
         let status = answer.status();
-        let body = answer.into_body().collect().await?.to_bytes();
+        let body = Limited::new(answer.into_body(), most).collect().await;
+        let body = body.map_err(|error| anyhow!(error))?.to_bytes();
         if status != StatusCode::OK {
             return Err(anyhow!("{status}: {}", String::from_utf8_lossy(&body).trim()));
         }
@@ -279,12 +298,32 @@ impl Caddy {
         }
     }
 
-    /// Runs a command in Caddy's container. Returns its exit code and what it said.
+    /// Runs a short command in Caddy's container. Returns its exit code and what it said, which the
+    /// owner of another server can make up.
     pub(crate) async fn run(&self, command: Vec<String>) -> Result<(i64, String)> {
-        targets::exec(&self.docker()?, &self.container, command, Vec::new())
+        let docker = self.docker()?;
+        let most = (SHORT, MOST_SAID);
+        let run = targets::exec(&docker, &self.container, command, Vec::new(), most);
+        timeout(SHORT, run)
             .await
+            .map_err(anyhow::Error::from)
+            .flatten()
             .with_context(|| format!("a command in the container {}", self.container))
             .internal()
+    }
+
+    /// How many requests go on right now for one of these addresses, such as a long download or an
+    /// open WebSocket.
+    pub(crate) async fn open_requests(&self, hosts: &[&str]) -> Result<u64> {
+        let ask = async {
+            let ask = Request::get("/reverse_proxy/upstreams").header("Host", "localhost");
+            let answer = self.ask_up_to(MOST_SAID, ask.body(Full::default())?);
+            let all: Vec<Upstream> = serde_json::from_slice(&timeout(SHORT, answer).await??)?;
+            let ours: Vec<String> = hosts.iter().map(|host| targets::placeholder(host)).collect();
+            let ours = all.iter().filter(|one| ours.iter().any(|name| one.address == **name));
+            anyhow::Ok(ours.fold(0, |sum, one| one.num_requests.saturating_add(sum)))
+        };
+        ask.await.context("asking Caddy for the open requests").internal()
     }
 
     pub(crate) fn docker(&self) -> Result<Docker> {

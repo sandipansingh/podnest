@@ -27,19 +27,22 @@ const TEN_MINUTES: u64 = 10;
 struct World {
     install: Install,
     cx: Cx,
+    /// The time at which people change something.
+    cx_clock: Arc<TestClock>,
 }
 
 impl World {
     async fn new(db: Db) -> Self {
         let install = Install::new(db).await;
         let folder = tempfile::tempdir().unwrap();
+        let cx_clock = Arc::new(TestClock::new(install.clock.now_ms()));
         let cx = Cx {
             db: install.db.clone(),
             secrets: Arc::new(SecretBox::load_or_create(&folder.path().join("key")).unwrap()),
-            clock: Arc::new(TestClock::new(install.clock.now_ms())),
+            clock: cx_clock.clone(),
             registry: Arc::new(Registry::collect()),
         };
-        Self { install, cx }
+        Self { install, cx, cx_clock }
     }
 
     async fn choose(&self, alert_mb: Option<i64>, stop_app: bool) {
@@ -123,7 +126,7 @@ async fn nothing_is_counted_until_a_person_asks_for_it() {
 
         world.change(None).await;
         world.look(TEN_MINUTES).await;
-        assert_eq!((world.counts(), world.measured().await), (2, None));
+        assert_eq!((world.counts(), world.measured().await.unwrap().at), (2, None));
     })
     .await;
 }
@@ -206,6 +209,60 @@ async fn a_lost_server_or_a_deleted_app_is_left_alone() {
         assert!(
             services::Entity::find_by_id(id).one(world.install.db.read()).await.unwrap().is_some()
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_changes_the_setting_again_and_again_does_not_keep_the_disk_busy() {
+    both(async |db| {
+        let world = World::new(db).await;
+        world.uses(100);
+        world.choose(None, false).await;
+        world.look(1).await;
+        let tx = world.install.db.begin_write().await.unwrap();
+        // The next one after 20 minutes.
+        let slow = Measured { took_ms: 60_000, ..world.measured().await.unwrap() };
+        disk::save_measured(&tx, &world.install.service_id, &slow).await.unwrap();
+        tx.commit().await.unwrap();
+
+        world.cx_clock.advance(Duration::from_secs(120));
+        world.choose(Some(1000), false).await;
+        world.look(5).await;
+        assert_eq!(world.counts(), 1);
+        world.change(None).await;
+        world.choose(None, false).await;
+        world.look(5).await;
+        assert_eq!(world.counts(), 1, "off and on again changes nothing");
+        world.look(10).await;
+        assert_eq!(world.counts(), 2);
+
+        // A quick count does not let anybody wait.
+        world.cx_clock.advance(Duration::from_secs(60 * 30));
+        world.choose(Some(1000), false).await;
+        world.look(1).await;
+        assert_eq!(world.counts(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_during_a_count_does_not_make_podnest_forget_the_count() {
+    both(async |db| {
+        let world = World::new(db).await;
+        world.uses(100);
+        world.choose(None, false).await;
+        let held = world.install.host.counting.lock().await;
+        let change = async {
+            while world.counts() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            world.change(None).await;
+            drop(held);
+        };
+        tokio::join!(world.look(1), change);
+        let last = world.measured().await.unwrap();
+        assert_eq!((last.tried_at, last.at), (world.install.clock.now_ms(), None));
     })
     .await;
 }

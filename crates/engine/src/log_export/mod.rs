@@ -43,6 +43,7 @@ use tokio::{
 
 use self::follow::{End, Follow, Position, Sink};
 use crate::{
+    commands,
     deploy::SERVICE,
     host::{ContainerState, Host},
     monitoring::Hosts,
@@ -352,6 +353,10 @@ impl Export<'_> {
             for container in containers {
                 listed.insert(container.id.clone());
                 let Some(service_id) = container.labels.get(SERVICE) else { continue };
+                // What a command wrote is only for those who may run one.
+                if commands::run_of(&container).is_some() {
+                    continue;
+                }
                 let service = wanted.get(service_id).filter(|one| one.server_id == server_id);
                 let Some(service) = service else { continue };
                 for (row, since) in &service.connections {

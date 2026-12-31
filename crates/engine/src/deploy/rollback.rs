@@ -73,7 +73,7 @@ async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
 ///
 /// Refuses one that is older than a folder of the server that the app has now. It would get that
 /// folder, and nobody with `servers.mount` agreed to its code.
-pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
+pub(crate) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
     wake_if(engine, deploy_id, goal, false, usize::MAX).await
 }
 

@@ -2,6 +2,7 @@
 //! between, `repair` brings Caddy to what the database says.
 
 use podnest_actions::areas::{
+    app_sleep::{count_again, set_asleep},
     backups::{is_going_back, refuse_while_going_back},
     deploys::{RUNNING, holds, is_stopped, open_env, set_stopped},
     services::{Found, Reach},
@@ -148,6 +149,9 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
     }
     if live {
         change.live_at = Set(Some(now));
+        // It runs, and people want to see what is new.
+        set_asleep(tx, &service.id, false).await?;
+        count_again(tx, &service.id, now).await?;
     }
     if ends || live {
         change.update(&**tx).await?;
