@@ -22,6 +22,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        backups::warn_of_new_structure,
         env_vars::open,
         services::{Found, SourceSpec},
     },
@@ -251,10 +252,13 @@ impl Action for Rollback {
         if found.service.live_deploy_id.as_deref() == Some(&*deploy.id) {
             return Err(Error::conflict("This deploy is already live."));
         }
+        let live = found.service.live_deploy_id;
+        let mut warnings = vec!["New deploys wait until you resume automatic deploys.".to_owned()];
+        warnings.extend(warn_of_new_structure(tx, live.as_deref(), &deploy).await?);
         Ok(Change {
-            before: json!({ "live_deploy_id": found.service.live_deploy_id }),
+            before: json!({ "live_deploy_id": live }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
-            warnings: vec!["New deploys wait until you resume automatic deploys.".to_owned()],
+            warnings,
         })
     }
 

@@ -106,6 +106,17 @@ impl Server {
         )
     }
 
+    /// The same without the rows, and without what changes by itself: the next number of a table,
+    /// and comments that name the version.
+    fn structure_only(&self) -> String {
+        format!(
+            "{} -u \"$1\" --single-transaction --no-data --routines --events --triggers \
+             --skip-comments --default-character-set=utf8mb4 \"$2\" \
+             | sed 's/ AUTO_INCREMENT=[0-9]*//'",
+            self.dump
+        )
+    }
+
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
         format!("{} -u \"$1\" --binary-mode --default-character-set=utf8mb4", self.client)
@@ -204,6 +215,10 @@ gzip -dc "$file" | {sql} "$2"
 
     fn check(&self, db: &DbSpec) -> Vec<String> {
         self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
+    }
+
+    fn structure(&self, db: &DbSpec) -> Option<Vec<String>> {
+        Some(self.script(&self.structure_only(), "structure", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
@@ -370,6 +385,15 @@ pub(super) mod tests {
         query("INSERT INTO orders (id) VALUES (4)");
         assert_eq!(query("SELECT note FROM orders WHERE id = 4"), "new");
         container.ok(&server.check(&db), b"");
+
+        query("CREATE TABLE numbered (id int AUTO_INCREMENT PRIMARY KEY)");
+        let structure = || container.ok(&server.structure(&db).unwrap(), b"");
+        let before = structure();
+        assert!(text(&before).contains("CREATE TABLE `orders`"), "{}", text(&before));
+        query("INSERT INTO numbered VALUES (), (), ()");
+        assert_eq!(text(&structure()), text(&before), "only the data changed");
+        query("ALTER TABLE orders ADD COLUMN extra int");
+        assert_ne!(structure(), before);
 
         // The administrator has no password, so it must not be reachable from other containers.
         assert!(

@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
+    backups::with_deploy,
     build::{BuildRequest, Method},
     engine::BUILDS,
     network,
@@ -152,11 +153,16 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
+        log.say(&line).await;
+    }
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
-    until(stop, check::check(&*host, &row)).await?;
+    let checked = until(stop, check::check(&*host, &row)).await;
+    with_deploy::after(engine, id).await;
+    checked?;
 
     if switch::finish(engine, &row).await? {
         log.say("This version is live").await;

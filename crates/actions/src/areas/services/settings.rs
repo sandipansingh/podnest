@@ -18,6 +18,9 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// Saves a copy of the app's database before each new version starts. If that fails, the new
+    /// version does not start.
+    pub save_database: bool,
 }
 
 /// How the code becomes an image.
@@ -47,6 +50,7 @@ impl Default for AppSettings {
             health_timeout_seconds: 60,
             memory_mb: 512,
             cpu_milli: None,
+            save_database: false,
         }
     }
 }

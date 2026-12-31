@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use podnest_actions::areas::{deploys::RUNNING, services::Found};
+use podnest_actions::areas::{backups::is_going_back, deploys::RUNNING, services::Found};
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, environments, jobs, servers, services},
@@ -100,6 +100,10 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         // A person may have switched since the list was made.
         let found = Found::find_active(db, &service.id).await?;
         if found.service.live_deploy_id.as_ref() != Some(&row.id) {
+            continue;
+        }
+        // Its database is being restored, and nothing may write to it meanwhile.
+        if is_going_back(db, &service.id).await? {
             continue;
         }
         match deploy::start(engine, &found, row).await {

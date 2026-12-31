@@ -131,6 +131,15 @@ cat "$copy"
 "#
 );
 
+/// The tables that hold the data of views are left out. Their names change with every restore.
+const STRUCTURE: &str = concat!(
+    login!(),
+    r#"
+sql --param_database="$database" -q "SELECT create_table_query FROM system.tables
+    WHERE database = {database:String} AND name NOT LIKE '.inner%' ORDER BY name"
+"#
+);
+
 /// Puts the old database aside, so that the copy is restored under the database's own name: views
 /// name their tables with it. If the copy is damaged, the old one comes back.
 ///
@@ -277,6 +286,10 @@ impl DatabaseEngine for ClickHouse {
 
     fn check(&self, db: &DbSpec) -> Vec<String> {
         script(CHECK, db)
+    }
+
+    fn structure(&self, db: &DbSpec) -> Option<Vec<String>> {
+        Some(script(STRUCTURE, db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
@@ -469,6 +482,17 @@ mod tests {
         query(&container, "INSERT INTO orders VALUES (4)");
         assert_eq!(query(&container, "SELECT count() FROM totals"), "2", "{version}");
         container.ok(&ClickHouse.check(&db), b"");
+
+        let structure = || text(&container.ok(&ClickHouse.structure(&db).unwrap(), b""));
+        let before = structure();
+        assert!(before.contains("orders"), "{before}");
+        query(&container, "INSERT INTO orders VALUES (5)");
+        assert_eq!(structure(), before, "only the data changed");
+        query(&container, "ALTER TABLE orders ADD COLUMN note String");
+        assert_ne!(structure(), before);
+        // Back to what the copy holds, also in the names of hidden tables.
+        container.ok(&ClickHouse.restore(&db), &copy);
+        assert_eq!(structure(), before);
 
         // A restore that was stopped half way is undone by the next one.
         query(
