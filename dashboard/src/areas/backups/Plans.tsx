@@ -10,6 +10,7 @@ import { Status } from '../../ui/Status'
 import { Table } from '../../ui/Table'
 import { IconButton, Named, time } from '../teams/parts'
 import {
+  only,
   podnestOf,
   type Source,
   sourceName,
@@ -82,18 +83,19 @@ function PlanTable(props: {
   const remove = api.useMutation('delete', '/backup-plans/{id}', {
     onSuccess: async (answer, { params }) => {
       const plan = plans.find(({ id }) => id === params.path.id)
-      const name = sourceName(plan?.service_id, sources)
+      const name = plan ? sourceName(plan, sources) : 'it'
       offerUndo(`The backup plan of ${name} was deleted. Its backups stay.`, answer)
       await refresh('/backup-plans')
     },
   })
   const busy = change.isPending || remove.isPending
   const storeOf = (plan: BackupPlan) => stores.find(({ id }) => id === plan.store_id)
-  const nameOf = (plan: BackupPlan) => sourceName(plan.service_id, sources)
-  const placeOf = (plan: BackupPlan) =>
-    plan.service_id
-      ? (sources.get(plan.service_id) ?? { team_id: storeOf(plan)?.team_id ?? '' })
-      : podnest
+  const nameOf = (plan: BackupPlan) => sourceName(plan, sources)
+  const placeOf = (plan: BackupPlan) => {
+    if (!plan.service_id) return podnest
+    const source = sources.get(plan.service_id)
+    return source ? only(source, plan.part) : { team_id: storeOf(plan)?.team_id ?? '' }
+  }
   return (
     <>
       <Problem error={change.error ?? remove.error} />

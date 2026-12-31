@@ -38,6 +38,8 @@ pub struct BackupPlan {
     pub id: String,
     /// Empty means Podnest's own data
     pub service_id: Option<String>,
+    /// Only this database inside a Compose project, by its name in the file. Empty means everything
+    pub part: Option<String>,
     pub store_id: String,
     /// Five cron fields: minute, hour, day of the month, month, day of the week
     pub schedule: String,
@@ -59,6 +61,7 @@ impl BackupPlan {
             next_run_at: row.enabled.then(next).flatten(),
             id: row.id,
             service_id: row.service_id,
+            part: row.part,
             store_id: row.store_id,
             schedule: row.schedule,
             time_zone: row.time_zone,
@@ -90,7 +93,7 @@ async fn list_plans(
     let ids = places.with(&caller.access, "backups.read", "backup plan");
     let mut allowed =
         Condition::any().add(backup_plans::Column::ServiceId.in_subquery(Places::services(ids)));
-    let own = Thing::find(db, PODNEST).await?.target("backup plan", "");
+    let own = Thing::find(db, PODNEST, None).await?.target("backup plan", "");
     if caller.access.allows("backups.read", &own) {
         allowed = allowed.add(backup_plans::Column::ServiceId.is_null());
     }
@@ -116,7 +119,7 @@ async fn read_plan(
     let missing = || Error::not_found("backup plan");
     let db = state.cx.db.read();
     let row = backup_plans::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
-    let thing = Thing::find_saved(db, row.service_id.as_deref()).await?;
+    let thing = Thing::find_saved(db, row.service_id.as_deref(), row.part.as_deref()).await?;
     caller.require("backups.read", &thing.target("backup plan", &id))?;
     Ok(Json(BackupPlan::show(row, state.cx.clock.now_ms())))
 }
@@ -125,6 +128,8 @@ async fn read_plan(
 pub struct NewBackupPlan {
     /// `podnest` for Podnest's own data
     pub service_id: String,
+    /// Only this database inside a Compose project, by its name in the file. Empty means everything
+    pub part: Option<String>,
     pub store_id: String,
     /// Five cron fields, such as `0 3 * * *` for every day at 3
     pub schedule: String,
@@ -143,7 +148,7 @@ async fn create_plan(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewBackupPlan>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let offline = goes_offline(state.cx.db.read(), &new.service_id).await?;
+    let offline = goes_offline(state.cx.db.read(), &new.service_id, new.part.as_deref()).await?;
     let action = CreatePlan::new(
         new.service_id,
         new.store_id,
@@ -152,6 +157,7 @@ async fn create_plan(
         new.keep_count,
         new.keep_days,
     )
+    .only(new.part)
     .offline(offline);
     caller.change(&state, plan, action).await
 }

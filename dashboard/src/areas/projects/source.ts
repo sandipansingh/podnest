@@ -29,6 +29,7 @@ const withoutEnd = (repo: string) => repo.replace(/\.git$/, '')
 export function sourceName(source: SourceSpec | null | undefined): string {
   if (!source) return 'No code yet'
   if (source.kind === 'upload') return 'Uploaded from a computer'
+  if (source.kind === 'inline') return 'A pasted Dockerfile'
   return source.repo ?? 'No code yet'
 }
 
