@@ -13,6 +13,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -131,6 +132,13 @@ struct PullRequestAnswer {
     state: String,
     head: End,
     base: End,
+    user: Option<User>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -193,15 +201,15 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     if !matches!(message.action.as_str(), "opened" | "reopened" | "synchronized" | "closed") {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base } = message.pull_request;
+    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
     let repo = message.repository.full_name;
     // One made with `git push` alone (Gitea calls it AGit) seems to come from the repository
     // itself, but anyone who can read it may send one.
-    let from_fork =
-        head.r#ref.starts_with("refs/") || head.repo.is_none_or(|head| head.full_name != repo);
+    let from_repo = head.repo.map(|head| head.full_name);
+    let from_fork = head.r#ref.starts_with("refs/") || from_repo.as_ref() != Some(&repo);
     Ok(Some(HookEvent::PullRequest(PullRequest {
         repo,
         number: message.number,
@@ -211,6 +219,9 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         into: base.r#ref,
         from_fork,
         open: state == "open",
+        author: user.map(|user| user.login),
+        from_repo,
+        changed_at: moment(updated_at.as_deref()),
     })))
 }
 
@@ -460,6 +471,7 @@ mod tests {
             "action": action, "number": 7,
             "pull_request": {
                 "title": "Add search", "state": state,
+                "user": { "login": "ada" }, "updated_at": "2026-12-31T00:00:01Z",
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
@@ -480,6 +492,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: Some("ada".into()),
+            from_repo: Some("acme/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         let read = signed("pull_request", &body).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));
