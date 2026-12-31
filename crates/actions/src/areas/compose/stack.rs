@@ -125,6 +125,9 @@ impl Stack {
         let (compose, files) = (self.compose.clone(), self.files.clone());
         let content = Content { compose, files, raw: BTreeMap::new() };
         settings.seal(cx, service_id, &content)?;
+        settings.count_text(self.compose.expose(), &|name| {
+            self.env.get(name).map(|value| value.expose().to_owned())
+        });
         Ok(settings)
     }
 }
@@ -187,7 +190,8 @@ pub fn folders_warning(server_folders: &[String]) -> Option<String> {
     (!server_folders.is_empty()).then(|| {
         format!(
             "Everyone who can deploy this project, push to its repository or change its env vars \
-             can use these folders of the server: {}.",
+             can use these folders of the server: {}. Do not give another project a folder inside \
+             one of them, because this project could replace it.",
             server_folders.join(", ")
         )
     })
@@ -234,6 +238,13 @@ pub struct StackSettings {
     pub server_folders: Vec<String>,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
+    /// What the whole file may use, for the limits of a team. Empty until it is known: a file from
+    /// Git is first read by a deploy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_memory_mb: Option<u64>,
+    /// Also empty if one of the services has no processor limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cpu_milli: Option<u64>,
     /// Only in a service: a person stopped it.
     pub stopped: bool,
     /// Only in a service. A newer time makes all containers again.
@@ -259,6 +270,8 @@ impl Default for StackSettings {
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
+            total_memory_mb: None,
+            total_cpu_milli: None,
             stopped: false,
             restarted_at: None,
             images: BTreeMap::new(),
@@ -281,9 +294,24 @@ impl StackSettings {
         json!(Self { sealed: None, ..self.clone() })
     }
 
-    /// What a person can change, without whether it runs.
+    /// What a person can change, without whether it runs and what a deploy found out.
     pub fn chosen(&self) -> Value {
-        Self { stopped: false, restarted_at: None, ..self.clone() }.shown()
+        let mut chosen = Self { stopped: false, restarted_at: None, ..self.clone() };
+        chosen.count(None);
+        chosen.shown()
+    }
+
+    /// Saves what the services of a file may use together, or that this is not known.
+    pub fn count(&mut self, project: Option<&Project>) {
+        let totals = project.map(|project| project.totals(self.memory_mb));
+        self.total_memory_mb = totals.map(|(memory, _)| memory);
+        self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
+    }
+
+    /// The same before a deploy, when some values may still be missing. The deploy counts again.
+    pub fn count_text(&mut self, text: &str, env: &dyn Fn(&str) -> Option<String>) {
+        let env = |name: &str| env(name).or_else(|| Some("1".to_owned()));
+        self.count(Project::read(text, &env).ok().as_ref());
     }
 
     pub fn check(&self) -> Result<()> {
@@ -300,6 +328,19 @@ impl StackSettings {
         if let Some(wrong) = self.server_folders.iter().find(|text| server_folder(text).is_none()) {
             let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
             return Err(Error::invalid("server_folders", message));
+        }
+        // An app that can write in the outer one could make the inner one a link to anywhere.
+        let folders = || self.server_folders.iter().filter_map(|text| server_folder(text));
+        for (outer, _) in folders().filter(|(_, read_only)| !read_only) {
+            let within =
+                |path: &str| path.strip_prefix(&*outer).is_some_and(|p| p.starts_with('/'));
+            if let Some((inner, _)) = folders().find(|(path, _)| within(path)) {
+                let message = format!(
+                    "{inner} is inside {outer}, which may be written. Allow only one of them, or \
+                     let {outer} only be read, with :ro at its end."
+                );
+                return Err(Error::invalid("server_folders", message));
+            }
         }
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {

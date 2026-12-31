@@ -189,13 +189,29 @@ pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
     Ok(rows.iter().filter_map(read).collect())
 }
 
-/// For every action that makes a copy of a service. Without it, everyone could open the copy of an
-/// app that needs a password. The copy is not in maintenance.
+/// For every action that makes a copy of a service, or brings one up to date. Without it, everyone
+/// could open the copy of an app that needs a password. The copy is not in maintenance.
+///
+/// What only the copy has against visitors stays, as a person may have set it there.
 pub async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
-    let row = settings::Entity::find().filter(settings::Column::Key.eq(key(from)));
-    let Some(row) = row.one(&**tx).await? else { return Ok(()) };
-    let rules = whole(cx, from, &row)?;
-    save(cx, tx, to, Rules { maintenance: false, ..rules }).await
+    let row = async |id: &str| {
+        settings::Entity::find().filter(settings::Column::Key.eq(key(id))).one(&**tx).await
+    };
+    let Some(original) = row(from).await? else { return Ok(()) };
+    let mut rules = Rules { maintenance: false, ..whole(cx, from, &original)? };
+    if let Some(row) = row(to).await?
+        && let Ok(own) = whole(cx, to, &row)
+    {
+        rules.maintenance = own.maintenance;
+        rules.login = rules.login.or(own.login);
+        if rules.allow_ips.is_empty() {
+            rules.allow_ips = own.allow_ips;
+        }
+        let more = own.block_ips.into_iter().filter(|ip| !rules.block_ips.contains(ip));
+        let more: Vec<_> = more.collect();
+        rules.block_ips.extend(more);
+    }
+    save(cx, tx, to, rules).await
 }
 
 async fn save(cx: &Cx, tx: &WriteTx, service_id: &str, rules: Rules) -> Result<()> {

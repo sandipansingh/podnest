@@ -263,6 +263,25 @@ async fn a_copy_is_as_closed_as_its_original_but_not_in_maintenance() {
         tx.commit().await.unwrap();
         let wanted = Rules { maintenance: false, ..rules(&cx, &from).await };
         assert_eq!(rules(&cx, &to).await, wanted);
+
+        // Brought up to date later, it keeps what a person closed only here.
+        let mut change = locked(&to);
+        change.block_ips = Some(vec!["10.0.0.9".into()]);
+        act(&cx, &team.admin, change).await;
+        let own = rules(&cx, &to).await;
+        let open = ChangeSiteRules {
+            login: Some(None),
+            allow_ips: Some(vec![]),
+            block_ips: Some(vec!["10.0.0.8".into()]),
+            ..ChangeSiteRules::new(&from)
+        };
+        act(&cx, &team.admin, open).await;
+        let tx = db.begin_write().await.unwrap();
+        copy(&cx, &tx, &from, &to).await.unwrap();
+        tx.commit().await.unwrap();
+        let now = rules(&cx, &to).await;
+        assert_eq!((now.login, now.allow_ips), (own.login, own.allow_ips));
+        assert_eq!(now.block_ips, ["10.0.0.8", "10.0.0.9"]);
     })
     .await;
 }

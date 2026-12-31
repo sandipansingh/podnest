@@ -12,6 +12,7 @@ pub mod hide;
 pub mod host;
 pub mod monitoring;
 pub mod network;
+pub mod previews;
 pub mod repair;
 pub mod routes;
 pub mod saml;
