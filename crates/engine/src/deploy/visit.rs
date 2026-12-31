@@ -12,7 +12,9 @@ use podnest_db::{
     entities::{jobs, services},
     kinds::JobState,
     queue::JobKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::Expr},
+    sea_orm::{
+        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::Expr,
+    },
 };
 
 use tokio::time::sleep;
@@ -95,17 +97,23 @@ async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
         if is_going_back(engine.cx.db.read(), service_id).await? {
             return Ok(());
         }
-        let due = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
-            .filter(jobs::Column::Kind.eq(JobKind::Switch))
-            .filter(jobs::Column::State.eq(JobState::Waiting))
-            .filter(jobs::Column::RunAt.lte(engine.cx.clock.now_ms()))
-            .one(engine.cx.db.read())
-            .await?;
-        if due.is_some() {
+        if is_due(engine.cx.db.read(), service_id, engine.cx.clock.now_ms()).await? {
             return Ok(());
         }
     }
+}
+
+/// Whether a switch of this service waits for its turn. Going to sleep is none: a visit itself may
+/// have just asked for it, to make room.
+async fn is_due(db: &impl ConnectionTrait, service_id: &str, now_ms: i64) -> Result<bool> {
+    let due = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
+        .filter(jobs::Column::Kind.eq(JobKind::Switch))
+        .filter(jobs::Column::State.eq(JobState::Waiting))
+        .filter(jobs::Column::RunAt.lte(now_ms))
+        .all(db)
+        .await?;
+    Ok(due.iter().any(|job| job.payload.0["handler"] != SLEEP))
 }
 
 /// The versions that sleep later, the oldest first. All that are awake without being live have such
@@ -129,4 +137,43 @@ async fn sleep_at(tx: &WriteTx, job: &jobs::Model, at_ms: i64) -> Result<()> {
         .exec(&**tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_actions::{LOCAL_SERVER, testing::Team};
+    use podnest_db::{
+        queue::{NewJob, enqueue},
+        testing::both,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_version_that_goes_to_sleep_is_not_a_person_who_waits() {
+        both(|db| async move {
+            let (cx, _team) = Team::new(db).await;
+            let add = async |handler: &str, run_at_ms: i64| {
+                let job = NewJob {
+                    kind: JobKind::Switch,
+                    payload: json!({ "handler": handler, "deploy_id": "dep_1" }),
+                    server_id: LOCAL_SERVER.into(),
+                    group_key: Some(switch_group("svc_1")),
+                    run_at_ms,
+                };
+                let tx = cx.db.begin_write().await.unwrap();
+                enqueue(&tx, job).await.unwrap();
+                tx.commit().await.unwrap();
+            };
+            let due = async || is_due(cx.db.read(), "svc_1", 10).await.unwrap();
+            add(SLEEP, 5).await;
+            assert!(!due().await);
+            add("rollback", 20).await;
+            assert!(!due().await, "it is for later");
+            add("rollback", 5).await;
+            assert!(due().await);
+        })
+        .await;
+    }
 }
