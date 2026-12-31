@@ -512,6 +512,7 @@ change_domain() {
   # The stand-in of engine does not tell Caddy, so the new address cannot answer here.
   check "says when the new address does not answer" no admin change-domain --domain https://New.test/ --apps-domain '*.apps.new.test' --without-certificates --yes
   check "and how to go back" said "change-domain --back"
+  check "the old sessions end all the same" grep sign-everybody-out /var/lib/podnest/data/asked
   check "Podnest uses the new ones" is "$(of_now)$(of_web)" "$new$new"
   check "the settings stay secret" is "$(mode /opt/podnest/.env)" 600
   check "a hosted app still answers" app_answers
@@ -564,6 +565,9 @@ sign-everybody-out"
   check "changes them behind a tunnel too" admin change-domain --domain new.test --apps-domain apps.new.test --yes
   check "without advice that would break the tunnel" no said "type A"
   check "and says so" said "through the tunnel"
+  admin change-domain --domain new-er.test --apps-domain apps.new.test --yes; rm -f /var/lib/podnest/data/asked
+  check "moves to a name that differs in one dot" admin change-domain --domain new.er.test --apps-domain apps.new.test --yes
+  check "and signs everybody out then too" grep sign-everybody-out /var/lib/podnest/data/asked
   remove_all
 }
 
