@@ -20,7 +20,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{copies, deploy_id, find, start};
+use super::{copies, deploy_id, find, renew, start};
 use crate::{
     Engine, compose,
     host::{ContainerState, Host},
@@ -125,6 +125,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         {
             let found = Found::find_active(db, &row.service_id).await?;
             let held = compose::lock_soon(&row.service_id).await?;
+            let row = renew(engine, &found, &row).await?;
             return start(engine, &found, &row, &held).await;
         }
     }

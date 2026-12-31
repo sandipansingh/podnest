@@ -72,11 +72,12 @@ function Switch({ app, project, heal }: Props & { heal: Heal }) {
       </p>
       {heal.gave_up && (
         <p>
-          Restarts did not help, so Podnest leaves this app alone until it answers again. Look at
-          its logs, or deploy a repaired version.
+          Podnest has restarted this app as often as it may, so it leaves it alone until it answers
+          again. Look at its logs, or deploy a repaired version.
         </p>
       )}
-      {mayChange && (
+      {heal.cannot && <p>{heal.cannot}</p>}
+      {mayChange && (heal.on || !heal.cannot) && (
         <Button
           look={heal.on ? 'warn-soft' : 'go'}
           disabled={pending}
@@ -93,6 +94,7 @@ function Switch({ app, project, heal }: Props & { heal: Heal }) {
 
 function State({ heal }: { heal: Heal }) {
   if (!heal.on) return <Status look="asleep">Off</Status>
+  if (heal.cannot) return <Status look="asleep">Does nothing</Status>
   return heal.gave_up ? <Status look="failed">Gave up</Status> : <Status look="live">On</Status>
 }
 

@@ -21,7 +21,7 @@ use podnest_actions::{
         backups::is_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
         self_heal::{HealApp, RESTART, Seen, Silent, all_on, all_seen, forget, is_on, save_seen},
-        services::{AppSettings, Found},
+        services::{AppSettings, Found, Reach},
         site_rules,
     },
     run,
@@ -169,7 +169,7 @@ async fn look_at(
     row: &deploys::Model,
     before: Option<Seen>,
 ) -> Result<()> {
-    if is_busy(engine, service).await? {
+    if Reach::opens_no_port(row) || is_busy(engine, service).await? {
         return Ok(());
     }
     // A new version starts anew.

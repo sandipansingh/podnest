@@ -102,6 +102,10 @@ async fn it_is_off_until_an_admin_switches_it_on_and_undo_puts_it_back() {
         let shop = service(&cx, &team, ServiceKind::App).await;
         let database = service(&cx, &team, ServiceKind::Database).await;
         assert!(run(&cx, &team.owner, set(&database, true)).await.is_err());
+        let worker = services::Entity::find_by_id(&shop).one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(blocker(&worker), None);
+        let settings = Json(json!({ "reach": "nobody" }));
+        assert!(blocker(&services::Model { settings, ..worker }).is_some());
         assert!(run(&cx, &team.member, set(&shop, true)).await.is_err());
         assert!(all_on(cx.db.read()).await.unwrap().is_empty());
 

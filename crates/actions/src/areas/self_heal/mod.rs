@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::settings,
+    entities::{services, settings},
     kinds::ServiceKind,
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
@@ -24,7 +24,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::{is_stopped, switch_group},
-        services::Found,
+        services::{Found, Reach},
     },
     register_action,
 };
@@ -50,6 +50,12 @@ pub async fn all_on(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
     let rows = rows.all(db).await?;
     Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned())).collect())
+}
+
+/// Why it does nothing for an app.
+pub fn blocker(service: &services::Model) -> Option<&'static str> {
+    (Reach::of(service) == Reach::Nobody)
+        .then_some("It opens no port, so Podnest cannot ask whether it still works.")
 }
 
 pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
@@ -191,6 +197,9 @@ impl Action for SetSelfHeal {
         }
         let mut warnings = Vec::new();
         if self.on {
+            if let Some(why) = blocker(&service) {
+                return Err(Error::conflict(why));
+            }
             warnings.extend([
                 "A restart ends what the app is doing, such as an upload or work in the background."
                     .to_owned(),

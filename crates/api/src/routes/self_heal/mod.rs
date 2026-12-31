@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::areas::{
-    self_heal::{HealState, IN_A_DAY, IN_AN_HOUR, SetSelfHeal, is_on, seen},
+    self_heal::{HealState, IN_A_DAY, IN_AN_HOUR, SetSelfHeal, blocker, is_on, seen},
     services::Found,
 };
 use podnest_core::{Error, Result};
@@ -26,6 +26,8 @@ pub fn routes() -> Routes {
 pub struct SelfHeal {
     /// Off by default
     pub on: bool,
+    /// Why it does nothing for this app. Also when it was switched on before the reason came
+    pub cannot: Option<String>,
     /// Podnest leaves the app alone until it answers again, because more restarts would not help
     pub gave_up: bool,
     /// When Podnest restarted the live version in the last 24 hours, the newest first
@@ -70,6 +72,7 @@ async fn read(
     restarts.reverse();
     Ok(Json(SelfHeal {
         on,
+        cannot: blocker(&found.service).map(str::to_owned),
         gave_up: on && seen.gave_up,
         restarts,
         most_in_an_hour: IN_AN_HOUR,

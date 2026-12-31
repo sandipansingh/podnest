@@ -8,6 +8,7 @@ use super::*;
 use crate::areas::{
     backups::refuse_while_going_back,
     deploys::{RUNNING, switch_group},
+    env_vars::refuse_connected,
 };
 
 /// The name of the job's handler in `engine`, which starts the app again in the network of its new
@@ -92,6 +93,7 @@ impl Action for ChangeEnvironment {
             return Err(Error::conflict("Wait until its deploy is over, or stop it."));
         }
         refuse_while_going_back(&**tx, &service.id).await?;
+        refuse_connected(tx, &service).await?;
         let mut warnings = Vec::new();
         if service.live_deploy_id.is_some() {
             warnings.push("It does not answer for a moment, while it starts again.".to_owned());

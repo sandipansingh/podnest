@@ -54,7 +54,7 @@ test('a person lets Podnest restart an app that hangs, and takes it back', async
   seen = { gave_up: true, restarts: [Date.now() - 60_000, Date.now() - 300_000] }
   await page.reload()
   await expect(page.getByText('Gave up', { exact: true })).toBeVisible()
-  await expect(page.getByText('Restarts did not help')).toBeVisible()
+  await expect(page.getByText('restarted this app as often as it may')).toBeVisible()
   // Nothing to ask about when it is switched off.
   await page.getByRole('button', { name: 'Switch off' }).click()
   await expect(page.getByText('Self-repair of my-shop was switched off.')).toBeVisible()

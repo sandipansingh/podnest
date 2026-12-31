@@ -81,6 +81,20 @@ pub struct SetLoginGate {
     pub on: bool,
 }
 
+/// Has `engine` build the routes again, after something changed who may open a service.
+pub(in crate::areas) async fn apply_routes(cx: &Cx, tx: &WriteTx, service_id: &str) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": APPLY, "service_id": service_id }),
+        // Caddy runs here, also for apps on other servers.
+        server_id: LOCAL_SERVER.to_owned(),
+        group_key: None,
+        run_at_ms: cx.clock.now_ms(),
+    };
+    enqueue(tx, job).await?;
+    Ok(())
+}
+
 register_action!(SetLoginGate);
 
 #[async_trait]
@@ -131,15 +145,7 @@ impl Action for SetLoginGate {
                 save(tx, &copy, true).await?;
             }
         }
-        let job = NewJob {
-            kind: JobKind::Update,
-            payload: json!({ "handler": APPLY, "service_id": self.service_id }),
-            // Caddy runs here, also for apps on other servers.
-            server_id: LOCAL_SERVER.to_owned(),
-            group_key: None,
-            run_at_ms: cx.clock.now_ms(),
-        };
-        enqueue(tx, job).await?;
+        apply_routes(cx, tx, &self.service_id).await?;
         Ok((GateState { on: self.on }, undo))
     }
 }
