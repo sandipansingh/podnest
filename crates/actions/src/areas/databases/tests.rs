@@ -2,14 +2,23 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::ServerKind,
+    kinds::{ScopeType, ServerKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
 };
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{Actor, ActorKind, Outcome, areas::projects::CreateProject, run, testing::Team, undo};
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        projects::CreateProject,
+        teams::limits::{Amounts, CreateLimit},
+    },
+    run,
+    testing::Team,
+    undo,
+};
 
 /// A team with a project, and a database in it.
 struct Shop {
@@ -334,6 +343,206 @@ async fn no_password_is_in_a_record() {
         let text = format!("{records:?}{jobs:?}");
         assert!(text.contains("databases.set_password"));
         assert!(!text.contains("hunter2") && !text.contains(&first));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn too_little_memory_for_this_kind_is_refused_at_once() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = |memory_mb| {
+            CreateDatabase::new(NewDatabase {
+                environment_id: shop.environment.clone(),
+                server_id: "srv_1".into(),
+                name: "Cache".into(),
+                engine: "dragonfly".into(),
+                limits: Limits { memory_mb, ..Default::default() },
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, new(300)).await;
+        assert_eq!(field(plan), "memory_mb");
+        let id = shop.run(new(320)).await.0.id;
+        let limits = Limits { memory_mb: 300, ..Default::default() };
+        let change = ChangeDatabase { id, name: "Cache".into(), limits };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, change).await;
+        assert_eq!(field(plan), "memory_mb");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet_and_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |port| SetPublicAccess { id: shop.id.clone(), port, enabled: true, tls: None };
+        assert!(SetPublicAccess::RISK == Risk::Risky);
+        let (_, event) = shop.run(open(None)).await;
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (Some(20_000), true));
+        assert_eq!(shop.jobs().await, 2);
+
+        // The key is sealed, and an app can check who it talks to with the certificate.
+        let rows = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].chain.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert!(!rows[0].key_sealed.as_str().contains("PRIVATE KEY"));
+        let tls = open_certificate(&shop.cx.secrets, &rows[0]).unwrap();
+        assert!(tls.key.expose().contains("PRIVATE KEY"));
+        let records = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(!format!("{records:?}").contains("PRIVATE KEY"));
+
+        // The next one gets the next port, and cannot take this one.
+        let second = shop.run(shop.create("Second")).await.0.id;
+        let other = |port| SetPublicAccess { id: second.clone(), port, enabled: true, tls: None };
+        let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
+        assert_eq!(field(taken), "port");
+        shop.run(other(None)).await;
+        let all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(all.iter().any(|row| row.public_port == Some(20_001)));
+
+        shop.undo(&event).await.unwrap();
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (None, false));
+        // Opened again, it shows the same certificate, so programs still trust it.
+        shop.run(open(Some(15_432))).await;
+        assert_eq!(shop.rows().await.1.public_port, Some(15_432));
+        let again = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(again.contains(&rows[0]) && again.len() == 2);
+
+        for port in [0, 22, 80, 443, 1023, 65_536, -1] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, open(Some(port))).await), "port");
+        }
+        let member = run(&shop.cx, &shop.team.member, open(None)).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_certificate_of_somebody_else_is_never_used() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        certificates::Entity::insert(certificates::ActiveModel {
+            id: Set(new_id("crt")),
+            team_id: Set(shop.team.id.clone()),
+            name: Set(format!("database:{}", shop.id)),
+            chain: Set("somebody else's".into()),
+            key_sealed: Set(shop.cx.secrets.seal(b"key", "x").unwrap().into()),
+            expires_at: Set(0),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
+        let id = shop.id.clone();
+        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None }).await;
+        let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
+        assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_is_told_what_opening_and_restoring_mean() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |id: &str| SetPublicAccess {
+            id: id.into(),
+            port: Some(15_432),
+            enabled: true,
+            tls: None,
+        };
+        // PostgreSQL offers TLS on its usual port, and Redis has one that knows nothing else.
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "redis".into(),
+            ..Default::default()
+        });
+        let redis = shop.run(new.unwrap()).await.0.id;
+        for (id, plain) in [(&shop.id, true), (&redis, false)] {
+            let plan = crate::preview(&shop.cx, &shop.team.admin, open(id)).await.unwrap();
+            let warned =
+                plan.warnings.iter().any(|text| text.contains("do not ask for encryption"));
+            assert_eq!(warned, plain, "{plan:?}");
+        }
+
+        shop.run(open(&shop.id)).await;
+        let found = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+        assert_eq!((found.tls, found.tls_only), (true, false));
+        shop.run(DeleteDatabase { id: shop.id.clone() }).await;
+        let restore = RestoreDatabase { id: shop.id.clone() };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("port 15432")), "{plan:?}");
+        shop.run(DeleteDatabase { id: redis.clone() }).await;
+        let restore = RestoreDatabase { id: redis };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.is_empty(), "{plan:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_limits_of_a_team_hold() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let size = |memory_mb, cpu_milli| Limits { image: None, memory_mb, cpu_milli };
+        let change =
+            |id: &str, limits| ChangeDatabase { id: id.into(), name: "Shop DB".into(), limits };
+        shop.run(change(&shop.id, size(600, None))).await;
+        let limit = CreateLimit::new(ScopeType::Team, &shop.team.id, Amounts::memory(1000));
+        done(run(&shop.cx, &shop.team.owner, limit).await);
+
+        let refused = |result: Result<Outcome<Ref>>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "conflict", "{error}");
+        };
+        let mut second = shop.create("Second");
+        second.limits = size(500, None);
+        refused(run(&shop.cx, &shop.team.admin, second).await);
+        let mut second = shop.create("Second");
+        second.limits = size(400, None);
+        let second = shop.run(second).await.0.id;
+
+        refused(run(&shop.cx, &shop.team.admin, change(&second, size(401, None))).await);
+        refused(run(&shop.cx, &shop.team.admin, change(&shop.id, size(601, None))).await);
+        assert_eq!(shop.jobs().await, 2, "a refused change must not reach engine");
+        // Smaller is always fine, and so is what does not grow.
+        shop.run(change(&second, size(300, None))).await;
+
+        shop.run(DeleteDatabase { id: second.clone() }).await;
+        shop.run(change(&shop.id, size(800, None))).await;
+        let restore = RestoreDatabase { id: second };
+        refused(run(&shop.cx, &shop.team.admin, restore).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_without_tls_warns_before_it_is_opened() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "dragonfly".into(),
+            ..Default::default()
+        });
+        let id = shop.run(new.unwrap()).await.0.id;
+        let open = |tls| SetPublicAccess { id: id.clone(), port: None, enabled: true, tls };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
+        let wrong = crate::preview(&shop.cx, &shop.team.admin, open(Some(true))).await;
+        assert_eq!(field(wrong), "tls");
+        shop.run(open(None)).await;
+        assert!(certificates::Entity::find().one(shop.cx.db.read()).await.unwrap().is_none());
     })
     .await;
 }

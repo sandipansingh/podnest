@@ -599,3 +599,36 @@ fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
         assert_eq!(shop.docker_id("still"), before);
     });
 }
+
+#[test]
+fn what_runs_counts_in_the_limits() {
+    run(async {
+        let world = World::new().await;
+        let file = |memory: u32, page: &str| {
+            site(page).replace("init: true", &format!("init: true\n    mem_limit: {memory}m"))
+        };
+        let shop = Shop::new(&world, "shop", Stack::new(file(900, "big"))).await;
+        let total = async || {
+            let row = services::Entity::find_by_id(&shop.id).one(world.cx.db.read()).await;
+            row.unwrap().unwrap().settings.0["total_memory_mb"].clone()
+        };
+        let big = shop.works().await;
+        // Neither a file that nobody deployed nor one that fails makes room.
+        let broken = file(20, "x").replace("httpd -f", "exit 1 #");
+        shop.change(|change| {
+            change.timeout_seconds = Some(8);
+            change.compose = Some(broken.into());
+        })
+        .await;
+        assert_eq!(total().await, json!(900));
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+        assert_eq!((total().await, shop.visit("/").await), (json!(900), ok("big")));
+
+        shop.change(|change| change.compose = Some(file(20, "small").into())).await;
+        shop.works().await;
+        assert_eq!(total().await, json!(20));
+        world.act(Rollback { deploy_id: big.id }).await;
+        world.finish().await;
+        assert_eq!((total().await, shop.visit("/").await), (json!(900), ok("big")));
+    });
+}
