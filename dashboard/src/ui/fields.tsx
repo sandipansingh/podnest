@@ -1,10 +1,10 @@
-import { ChevronDown } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import { ApiError } from '../api/client'
+import { Dropdown } from './Dropdown'
 
 /** The look of everything that takes text or a choice. */
 export const box =
-  'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong disabled:opacity-60'
+  'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 group-hover/dropdown:border-line-strong hover:border-line-strong disabled:opacity-60'
 
 /** `ref={focus}` for the first field of a form that a click has opened. */
 export const focus = (element: HTMLElement | null) => element?.focus()
@@ -40,16 +40,7 @@ function Around(props: Shared & { name?: string; children: (common: object) => R
 export function Select({ label, hint, error, name, ...props }: ComponentProps<'select'> & Shared) {
   return (
     <Around label={label} hint={hint} error={error} name={name}>
-      {(common) => (
-        <div className="relative">
-          <select className={`h-10 appearance-none truncate pr-9 ${box}`} {...common} {...props} />
-          <ChevronDown
-            size={16}
-            aria-hidden="true"
-            className="pointer-events-none absolute top-3 right-3 text-muted"
-          />
-        </div>
-      )}
+      {(common) => <Dropdown className={`h-10 ${box}`} {...common} {...props} />}
     </Around>
   )
 }

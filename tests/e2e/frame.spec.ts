@@ -143,12 +143,8 @@ test('a text field in use gets no line around it, and a button still does', asyn
   await page.goto(`${podnest.url}/import`)
   await expectNoLine(page.getByLabel('Address of Coolify'))
   await expectNoLine(page.getByLabel('Only these projects'))
-  // A list of choices has no cursor that blinks, so it keeps its line.
   await page.goto(`${podnest.url}/servers/new`)
-  const choice = page.getByLabel('Who can use it')
-  await choice.press('Shift')
-  expect((await line(choice)).outlineStyle).toBe('solid')
-
+  await expectNoLine(page.getByLabel('Who can use it'))
   await page.context().clearCookies()
   await page.goto(`${podnest.url}/sign-in`)
   await expectNoLine(page.getByLabel('Email'))
