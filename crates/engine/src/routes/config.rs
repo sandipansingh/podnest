@@ -44,6 +44,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
         "admin": { "listen": "unix//run/caddy/admin.sock" },
+        "logging": logging(),
         "apps": {}
     });
     let tls = match tls {
@@ -89,6 +90,24 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     Ok(config)
+}
+
+/// When an app does not answer, Caddy writes a message that names the request: its whole address,
+/// also what comes after the `?`, such as the token of a deploy hook, and its headers. Both are
+/// taken out. The host, the method and the fault stay.
+fn logging() -> Value {
+    let delete = || json!({ "filter": "delete" });
+    let mask = || json!({ "filter": "ip_mask", "ipv4_cidr": 24, "ipv6_cidr": 48 });
+    json!({ "logs": { "default": { "encoder": {
+        "format": "filter",
+        "wrap": { "format": "json" },
+        "fields": {
+            "request>uri": delete(),
+            "request>headers": delete(),
+            "request>remote_ip": mask(),
+            "request>client_ip": mask()
+        }
+    } } } })
 }
 
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
@@ -507,6 +526,20 @@ mod tests {
         for tls in [Tls::Off, Tls::Internal, public, tunnel] {
             let config = config(&[], &tls).unwrap();
             assert_eq!(config["admin"]["listen"], "unix//run/caddy/admin.sock");
+        }
+    }
+
+    #[test]
+    fn caddys_messages_never_name_a_whole_address_or_a_header() {
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        let public = Tls::Public { email: None };
+        let away = Tls::TunnelAway(Box::new(Tls::Internal));
+        for tls in [Tls::Off, Tls::Internal, public, tunnel, away] {
+            let config = config(&[], &tls).unwrap();
+            let fields = &config["logging"]["logs"]["default"]["encoder"]["fields"];
+            for field in ["request>uri", "request>headers"] {
+                assert_eq!(fields[field]["filter"], "delete", "{field}");
+            }
         }
     }
 
