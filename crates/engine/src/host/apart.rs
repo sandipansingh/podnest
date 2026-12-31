@@ -23,6 +23,23 @@ pub const FILES: &str = "/files";
 pub const KEPT: &str = "/kept";
 /// Marks the volume as Podnest's own, where others have the ID of an environment.
 pub const OWNER: &str = "podnest";
+/// Starts a command that writes much to `KEPT`, and lets it write only as fast as the disk takes it.
+///
+/// What waits for the disk counts as memory of the container. A download is often faster than the
+/// disk, and some servers do not slow it down: they end it as soon as it reaches its limit. So the
+/// command is stopped five times a second until all that it wrote is on the disk.
+pub const AS_FAST_AS_THE_DISK: [&str; 4] = [
+    "/bin/sh",
+    "-c",
+    r#""$@" &
+program=$!
+while sleep 0.2 && kill -STOP $program 2>/dev/null; do
+  sync -f /kept
+  kill -CONT $program
+done
+wait $program"#,
+    "sh",
+];
 const PART: &str = "dev.podnest.part";
 const ONE_CPU: i64 = 1_000_000_000;
 const MB: i64 = 1024 * 1024;
@@ -33,6 +50,8 @@ pub struct Apart {
     pub name: String,
     /// The image with the program. It must already be on the server.
     pub image: String,
+    /// What starts the command. Empty means what the image says.
+    pub start: Vec<String>,
     pub command: Vec<String>,
     /// Keeps what a later run needs, at `KEPT`. It is made if it is missing.
     pub volume: String,
@@ -85,6 +104,7 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
     let memory = Some(i64::from(apart.memory_mb) * MB);
     let body = ContainerCreateBody {
         image: Some(apart.image.clone()),
+        entrypoint: Some(apart.start.clone()).filter(|start| !start.is_empty()),
         cmd: Some(apart.command.clone()),
         // A download does not fit in /tmp, which is memory.
         env: (!reads).then(|| vec![format!("TMPDIR={KEPT}")]),

@@ -25,7 +25,7 @@ use tokio::io::AsyncRead;
 
 use crate::inspect::{Inside, ServerShell};
 
-pub use apart::{Apart, FILES, Files, KEPT};
+pub use apart::{AS_FAST_AS_THE_DISK, Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub(crate) use check::{check, check_labels};
 pub(crate) use exec::Running;
