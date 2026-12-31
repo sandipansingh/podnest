@@ -446,9 +446,9 @@ impl Move<'_> {
         let mut change = service.into_active_model();
         change.server_id = Set(self.to.to_owned());
         change.update(&*tx).await?;
-        take_along(&tx, self.id(), self.to).await?;
         // It was started there.
         set_asleep(&tx, self.id(), false).await?;
+        take_along(&tx, self.id(), self.to).await?;
         tx.commit().await
     }
 

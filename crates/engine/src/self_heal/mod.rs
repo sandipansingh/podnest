@@ -343,7 +343,8 @@ async fn look_at(engine: &Engine, host: &dyn Host, app: Asked, until: Instant) -
 }
 
 /// Whether something else works on the app now, or it is meant not to answer. A build is a reason
-/// too: it can take all of the server's time, and the new version may be the repair.
+/// too: it can take all of the server's time, and the new version may be the repair. One that waits
+/// for the end of a quiet time is none.
 async fn is_busy(engine: &Engine, service: &services::Model) -> Result<bool> {
     let db = engine.cx.db.read();
     let id = &service.id;

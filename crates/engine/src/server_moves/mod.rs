@@ -297,9 +297,9 @@ async fn save(
     let mut change = service.into_active_model();
     change.server_id = Set(to.to_owned());
     let service = change.update(&*tx).await?;
-    take_along(&tx, &service.id, to).await?;
     // It was started there.
     set_asleep(&tx, &service.id, false).await?;
+    take_along(&tx, &service.id, to).await?;
     if let Some(back) = back
         && live.is_some_and(|live| live.id != back.deploy_id)
     {
