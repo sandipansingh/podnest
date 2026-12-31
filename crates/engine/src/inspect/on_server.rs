@@ -23,7 +23,7 @@ use podnest_core::{Error, OrInternal, Result};
 use russh::{Channel, ChannelMsg, client::Msg};
 use serde::Deserialize;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, split},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, split},
     sync::{Mutex, oneshot},
     time::{sleep, timeout},
 };
@@ -87,7 +87,7 @@ impl OwnShell {
             // Before the start, so that nothing is lost.
             let mut stream = raw::attach(&inside.socket, &container).await?;
             docker.start_container(&container, None).await.internal()?;
-            is_there(&mut stream).await?;
+            is_there(TokioIo::new(&mut stream)).await?;
             Ok(stream)
         };
         match started.await {
@@ -105,14 +105,14 @@ impl OwnShell {
 
 /// Waits until the shell starts on the server. Some machines keep every container away from the
 /// server itself, also one with all rights, and then what comes first is the reason.
-async fn is_there(stream: &mut Upgraded) -> Result<()> {
-    let mut stream = TokioIo::new(stream);
+async fn is_there(mut stream: impl AsyncRead + Unpin) -> Result<()> {
     let mut said = vec![0];
     let read = async {
-        if stream.read(&mut said).await? == 1 && said[0] != 0 {
+        let started = stream.read(&mut said).await? == 1 && said[0] == 0;
+        if !started {
             (&mut stream).take(1000).read_to_end(&mut said).await?;
         }
-        std::io::Result::Ok(said.as_slice() == [0])
+        std::io::Result::Ok(started)
     };
     let there = matches!(timeout(STARTS_WITHIN, read).await, Ok(Ok(true)));
     if there {
@@ -298,4 +298,18 @@ async fn carry_over_ssh(channel: &mut Channel<Msg>, person: Upgraded) -> anyhow:
         result = down => result?,
     }
     Ok(to_person.shutdown().await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_shell_that_ends_without_a_word_is_not_there() {
+        assert!(is_there(&b"\0/ # "[..]).await.is_ok());
+        let silent = is_there(&b""[..]).await.unwrap_err();
+        assert!(silent.to_string().contains("The server said: nothing"), "{silent}");
+        let refused = is_there(&b"nsenter: no"[..]).await.unwrap_err();
+        assert!(refused.to_string().contains("The server said: nsenter: no"), "{refused}");
+    }
 }
