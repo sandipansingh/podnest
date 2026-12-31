@@ -99,3 +99,33 @@ test('before signing in, the name, the title and the links stand in the middle',
   await page.goto(`${podnest.url}/invite?token=too-old`)
   await expectCentered('Join a team')
 })
+
+test('on the narrowest phones, every word of the sign-in page fits in its place', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 640 })
+    await page.goto(`${podnest.url}/sign-in`)
+    // The longest name that the free place shows. It moves in after a moment.
+    await expect(page.getByText('new app')).toBeAttached()
+    const wrong = await page.locator('main button, .cabinet-tag').evaluateAll((all) =>
+      all.flatMap((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const [words, box] = [range.getBoundingClientRect(), element.getBoundingClientRect()]
+        const shows = box.width > 0
+        const over = words.left < box.left + 1 || words.right > box.right - 1
+        const lines = words.height > 24
+        return shows && (over || lines) ? [element.textContent] : []
+      }),
+    )
+    expect(wrong, `at ${width} wide`).toEqual([])
+    const button = page.getByRole('button', { name: 'Use company login' })
+    const buttonWidth = await button.evaluate((element) => element.offsetWidth)
+    // Most phones show the two side by side. Only the narrow ones put them below each other.
+    expect(buttonWidth < width / 2, `side by side at ${width} wide`).toBe(width === 390)
+  }
+})

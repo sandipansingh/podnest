@@ -133,7 +133,7 @@ export function Cabinet({ mood, text, tone, guest }: Props) {
               {lives && (
                 <span className="cabinet-tag">
                   <i style={{ background: led, boxShadow: `0 0 7px ${led}99` }} />
-                  {cell.pod?.name ?? free.name}
+                  <span className="truncate">{cell.pod?.name ?? free.name}</span>
                 </span>
               )}
             </div>

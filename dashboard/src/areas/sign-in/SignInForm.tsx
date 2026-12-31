@@ -81,11 +81,12 @@ function FirstStep({
         Sign in
       </Submit>
       {company === undefined ? (
-        <div className="grid grid-flow-col auto-cols-fr gap-2.5">
+        // Side by side if the words fit, else below each other.
+        <div className="flex flex-wrap gap-2.5 *:grow *:basis-[calc(50%-5px)]">
           {hasPasskeys() && (
             <Button
               look="plain"
-              className="h-10"
+              className="h-10 px-2! whitespace-nowrap"
               disabled={pending || isIn}
               onClick={() => passkey.mutate()}
             >
@@ -95,7 +96,7 @@ function FirstStep({
           )}
           <Button
             look="plain"
-            className="h-10 whitespace-nowrap"
+            className="h-10 px-2! whitespace-nowrap"
             disabled={pending || isIn}
             onClick={(event) => {
               const field = event.currentTarget.form?.elements.namedItem('email')
