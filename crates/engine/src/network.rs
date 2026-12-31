@@ -1,8 +1,13 @@
 //! The private network each environment gets.
 
-use std::net::Ipv4Addr;
+use std::{collections::HashMap, net::Ipv4Addr};
 
 use anyhow::anyhow;
+use bollard::{
+    Docker,
+    models::{Ipam, IpamConfig, NetworkCreateRequest},
+    query_parameters::InspectNetworkOptions,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db, WriteTx,
@@ -17,6 +22,7 @@ use crate::host::Host;
 const FIRST: u32 = u32::from_be_bytes([10, 211, 0, 0]);
 const SIZE: u32 = 64;
 const COUNT: u32 = 1024;
+const BRIDGE_NAME: &str = "com.docker.network.bridge.name";
 /// The networks from this number on may use the server's private network.
 const PRIVATE_TOO: u32 = COUNT / 2;
 
@@ -35,13 +41,55 @@ pub enum Reach {
     PrivateNetwork,
 }
 
+/// Makes the network of the builder if it is missing.
+pub async fn ensure_builds(docker: &Docker) -> Result<()> {
+    let labels = HashMap::from([("dev.podnest.part".to_owned(), "buildkit".to_owned())]);
+    match docker.create_network(request(BUILDS, BUILDS_SUBNET, labels)?).await {
+        Ok(_) => Ok(()),
+        Err(error) if error.to_string().contains("overlaps") => Err(Error::conflict(format!(
+            "Builds need the address range {BUILDS_SUBNET}, which is already used on this \
+                 server."
+        ))),
+        Err(error) => {
+            // It exists already, or somebody else made it in between.
+            let found = docker.inspect_network(BUILDS, None::<InspectNetworkOptions>).await;
+            let options = found.ok().and_then(|network| network.options).unwrap_or_default();
+            if options.get(BRIDGE_NAME) == Some(&bridge_name(BUILDS_SUBNET)?) {
+                return Ok(());
+            }
+            Err(anyhow!(error).context("the network for builds").into())
+        }
+    }
+}
+
+/// What Docker needs to know to make a network that the firewall recognizes.
+pub(crate) fn request(
+    name: &str,
+    subnet: &str,
+    labels: HashMap<String, String>,
+) -> Result<NetworkCreateRequest> {
+    let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
+    Ok(NetworkCreateRequest {
+        name: name.to_owned(),
+        driver: Some("bridge".into()),
+        ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
+        // The firewall has rules for IPv4 only.
+        enable_ipv6: Some(false),
+        labels: Some(labels),
+        options: Some(HashMap::from([(BRIDGE_NAME.to_owned(), bridge_name(subnet)?)])),
+        ..Default::default()
+    })
+}
+
 /// The name of a network's bridge on the server. Never change it without `podnest-firewall`.
 pub fn bridge_name(subnet: &str) -> Result<String> {
     let (first, last) = ends(subnet)?;
     let number = first.checked_sub(FIRST).map(|from| from / SIZE).filter(|n| *n < COUNT);
     let number = number
         .filter(|n| (first, last) == (FIRST + n * SIZE, FIRST + n * SIZE + SIZE - 1))
-        .ok_or_else(|| Error::invalid("subnet", format!("\"{subnet}\" is not a range of Podnest.")))?;
+        .ok_or_else(|| {
+            Error::invalid("subnet", format!("\"{subnet}\" is not a range of Podnest."))
+        })?;
     // Linux allows 15 characters.
     let reach = if number < PRIVATE_TOO { 'x' } else { 'l' };
     Ok(format!("podnest-{reach}{number}"))
