@@ -186,6 +186,8 @@ impl World {
 
     /// Another engine, which sees this internet.
     pub fn see(&mut self, outside: Outside) {
+        // The old one is gone, and its checks with it.
+        self.work.kill();
         let places = (Places::default(), outside);
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
@@ -340,20 +342,21 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
-        let answer = self.ask(host, path).await?;
+        let answer = self.ask("GET", host, path).send().await?;
         Ok((answer.status().as_u16(), answer.text().await?))
     }
 
     /// The certificate that a visitor sees. `None` while there is no answer.
     pub async fn certificate(&self, host: &str) -> Option<Vec<u8>> {
-        let answer = self.ask(host, "/").await.ok()?;
+        let answer = self.ask("GET", host, "/").send().await.ok()?;
         let info = answer.extensions().get::<reqwest::tls::TlsInfo>()?;
         info.peer_certificate().map(<[u8]>::to_vec)
     }
 
-    async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
-        let (browser, site) = self.browser(host)?;
-        browser.get(format!("{site}{path}")).send().await
+    /// A request that is not sent yet. It does not follow redirects.
+    pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
+        let (browser, site) = self.browser(host).unwrap();
+        browser.request(method.parse().unwrap(), format!("{site}{path}"))
     }
 
     /// A browser that knows where this site is, and the start of its address.
@@ -361,6 +364,7 @@ impl World {
         let address = self.caddy_at(443);
         let client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
             .tls_info(true)

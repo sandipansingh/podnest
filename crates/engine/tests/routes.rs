@@ -287,7 +287,14 @@ fn client() -> Client {
 }
 
 fn site(host: &str, to: SiteTarget) -> Site {
-    Site { host: host.into(), path: None, to, headers: BTreeMap::new(), gate: None }
+    Site {
+        host: host.into(),
+        path: None,
+        to,
+        headers: BTreeMap::new(),
+        gate: None,
+        rules: Default::default(),
+    }
 }
 
 fn page(message: &str) -> SiteTarget {
@@ -563,8 +570,14 @@ async fn text_from_people_stays_text() {
     // Caddy would fill in {…}, and a browser would run <script>.
     let text = r#"<script> {env.PATH} {file./etc/passwd} \{env.PATH} & "é""#;
     let headers = BTreeMap::from([("X-Text".into(), r"{env.PATH} \{env.PATH} a\b".into())]);
-    let sites =
-        [Site { host: "site.test".into(), path: None, to: page(text), headers, gate: None }];
+    let sites = [Site {
+        host: "site.test".into(),
+        path: None,
+        to: page(text),
+        headers,
+        gate: None,
+        rules: Default::default(),
+    }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     let answer = world.answer("site.test", "/").await.unwrap();
     assert_eq!(answer.headers()["x-text"], r"{env.PATH} \{env.PATH} a\b");
