@@ -198,7 +198,11 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         found.service.server_id = server_id.to_owned();
-        match deploy::start_these(engine, &found, row, &missing, &held).await {
+        let started = async {
+            let row = deploy::renew_for(engine, &found, row, &missing).await?;
+            deploy::start_these(engine, &found, &row, &missing, &held).await
+        };
+        match started.await {
             Ok(_) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
