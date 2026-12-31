@@ -17,7 +17,7 @@ use tokio::{
 use crate::{
     Engine,
     deploy::SERVICE,
-    host::{BoxRead, ContainerState, ExecOutput, Host, Task},
+    host::{BoxRead, ContainerState, ExecOutput, Host, Task, kept_out},
 };
 
 /// The label with the name of the service in a Compose file.
@@ -180,7 +180,9 @@ impl Place {
             Some(found) => Ok(!found.trim().is_empty()),
             None => {
                 tracing::warn!("could not look for a scheduled job: {}", found.trim());
-                Err(Error::conflict("Podnest cannot run commands there. Its log says why."))
+                Err(kept_out(found.as_bytes()).unwrap_or_else(|| {
+                    Error::conflict("Podnest cannot run commands there. Its log says why.")
+                }))
             }
         }
     }

@@ -25,7 +25,7 @@ use bollard::{
     },
 };
 use futures_util::TryStreamExt;
-use podnest_core::{OrInternal, Result, new_id};
+use podnest_core::{Error, OrInternal, Result, new_id};
 use tokio_util::io::StreamReader;
 
 use super::BoxRead;
@@ -95,6 +95,19 @@ fn body(first: u32, task: Task, command: &[String]) -> ContainerCreateBody {
         }),
         ..Default::default()
     }
+}
+
+/// Why nothing ran on the server, in words for its owner, if the container could not step out of
+/// itself. Some machines allow that to no container, also not to one with all rights. `said` is all
+/// that came, and must lack the end that the command itself writes.
+pub fn kept_out(said: &[u8]) -> Option<Error> {
+    let said = String::from_utf8_lossy(said);
+    let reason = said.trim().lines().next().filter(|line| line.starts_with("nsenter: "))?;
+    let reason: String = reason.chars().filter(|c| !c.is_control()).take(200).collect();
+    Some(Error::conflict(format!(
+        "Podnest cannot get from its container to this server, so it cannot do this here. Some \
+         cloud machines do not allow that. Use SSH instead. The server said: {reason}"
+    )))
 }
 
 /// Removes those that were made long ago and never started, because `engine` stopped in between.
@@ -170,6 +183,16 @@ mod tests {
         let later = SystemTime::now() + Duration::from_secs(25 * 60 * 60);
         remove_unstarted(&docker, later).await.unwrap();
         assert!(docker.inspect_container(&name, None).await.is_err());
+    }
+
+    #[test]
+    fn only_a_container_that_was_kept_out_is_told_so() {
+        let said = b"nsenter: can't open '/proc/1/ns/ipc': Permission denied\n";
+        let why = kept_out(said).unwrap().public_message();
+        assert!(why.ends_with("'/proc/1/ns/ipc': Permission denied"), "{why}");
+        for other in ["", "sh: nsenter: not found", "report\nnsenter: no"] {
+            assert!(kept_out(other.as_bytes()).is_none(), "{other}");
+        }
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::inspect::Inside;
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
-pub use on_server::Task;
+pub use on_server::{Task, kept_out};
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 

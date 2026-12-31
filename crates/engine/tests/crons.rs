@@ -534,7 +534,7 @@ fn a_job_runs_on_the_server_itself() {
         docker(&["kill", &server.0]);
         let cron = world.act(on_server("true")).await.id;
         let run = world.run_on_server_now(&cron).await;
-        assert!(run.message.unwrap().contains("cannot run commands"));
+        assert!(run.message.unwrap().contains("Podnest cannot get from its container"));
     });
 }
 

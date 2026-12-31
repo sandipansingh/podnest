@@ -265,6 +265,22 @@ async fn server_restarts_without_web(server: &Server) {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
+async fn a_server_that_no_container_reaches_says_so() {
+    let host = LocalHost::from_env(&Config::from_env().unwrap()).unwrap();
+    // No process has this number, so stepping into it fails as on a machine that forbids it.
+    let safety = Safety::new(Shell::Here(Arc::new(host.with_first_process(4_194_305)))).unwrap();
+    for why in [
+        reason(safety.report(1).await.map(drop)),
+        reason(change(&safety, firewall(&[])).await),
+        reason(change(&safety, Step::InstallUpdates { docker: false }).await),
+    ] {
+        assert!(why.contains("Podnest cannot get from its container to this server"), "{why}");
+        assert!(why.contains("nsenter: can't open '/proc/4194305/"), "{why}");
+    }
+}
+
 /// Writes down who gets through with ESP and on the ports of a Docker Swarm.
 const LISTEN: &str = r#"
 import socket, threading
