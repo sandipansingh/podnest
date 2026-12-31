@@ -30,7 +30,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::Engine;
+use crate::{Engine, repair};
 
 /// Works on one job. When `stop` is canceled, the job was canceled or given to another worker: end
 /// soon and change nothing more. An error becomes the job's `error`.
@@ -83,6 +83,9 @@ impl Work {
             for kind in JobKind::iter() {
                 let at_once = at_once(kind, server.builds_at_once);
                 let (cx, id) = (&engine.cx, &server.id);
+                if kind == JobKind::Deploy && !repair::may_build(engine, id).await? {
+                    continue;
+                }
                 while let Some(job) =
                     queue::claim(&cx.db, &*cx.clock, &engine.worker, id, kind, at_once).await?
                 {
