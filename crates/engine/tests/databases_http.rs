@@ -17,7 +17,7 @@ use podnest_db::{
     entities::sessions,
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
-use podnest_engine::{host::LocalHost, start};
+use podnest_engine::{host::LocalHost, routes::Caddy, servers::Servers, start};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
@@ -101,10 +101,14 @@ fn from_a_request_to_a_running_database() {
             let work = work.clone();
             Box::pin(async move { work.look().await })
         });
+        let caddy = Caddy::new(config.caddy_socket.clone());
+        let servers = Servers::new(world.cx.clone(), config.clone(), host.clone(), caddy);
         let engine = {
             let (config, stop) = (config.clone(), stop.clone());
             // Its loop opens the same database a second time, as the real program does.
-            tokio::spawn(async move { start::run(&config, host, look, stop).await })
+            tokio::spawn(
+                async move { start::run(&config, host, Arc::new(servers), look, stop).await },
+            )
         };
         let browser = Browser::new(&world, &config).await;
 
