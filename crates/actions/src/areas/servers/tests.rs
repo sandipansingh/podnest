@@ -4,7 +4,7 @@ use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
         AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, RestoreServer,
-        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, fingerprint,
+        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, check_place, fingerprint,
     },
     preview, run,
     testing::Team,
