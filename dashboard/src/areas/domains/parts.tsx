@@ -16,7 +16,8 @@ export const DomainTabs = () => (
 )
 
 type AddressProps = {
-  href: string
+  /** Empty for a star, as nobody can open that. */
+  href?: string
   name: string
   problem?: string
   /** Its state. On a phone it stands here, as a column of its own has no room. */
@@ -27,9 +28,13 @@ type AddressProps = {
 export function Address({ href, name, problem, children }: AddressProps) {
   return (
     <>
-      <a href={href} target="_blank" rel="noreferrer" className="hover:underline">
-        {name}
-      </a>
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer" className="hover:underline">
+          {name}
+        </a>
+      ) : (
+        name
+      )}
       {problem && <p className="max-w-prose font-normal text-failed">{problem}</p>}
       <div className="mt-2 font-normal md:hidden">{children}</div>
     </>

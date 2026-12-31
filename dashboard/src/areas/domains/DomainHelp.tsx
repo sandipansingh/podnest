@@ -6,7 +6,9 @@ import { Copy } from '../../ui/Copy'
 import { Status } from '../../ui/Status'
 import { Steps, Window } from '../../ui/Window'
 import { DnsAccount, RemoveRecords } from './DnsAccount'
+import { StarCertificate } from './StarCertificate'
 import {
+  addressOf,
   type DnsRecord,
   type Domain,
   madeAt,
@@ -15,7 +17,7 @@ import {
   stateOf,
   type Step,
 } from './domain'
-import { recordNames } from './host'
+import { isStar, recordNames } from './host'
 import { ORIGIN, type Tunnel, useTunnel } from './tunnel'
 
 type Props = { app: Service; domain: Domain; mayChange: boolean; close: () => void }
@@ -27,6 +29,7 @@ export function SetUpDomain({ app, domain, mayChange, close }: Props) {
   const dns = domain.dns_account
   const { step, word, look } = stateOf(domain.status)
   const done = step === 'done'
+  const address = addressOf(domain)
   const steps = [
     ...(domain.proof_record
       ? [{ title: `Prove that ${domain.host} is yours`, children: <Proof domain={domain} /> }]
@@ -60,19 +63,15 @@ export function SetUpDomain({ app, domain, mayChange, close }: Props) {
           remove={() => setRemoving(true)}
         />
       )}
+      <StarCertificate app={app} domain={domain} mayChange={mayChange} />
       {steps.length > 0 && <Steps steps={steps} />}
       {!done && !tunnel && <StillNot domain={domain} step={step} />}
       <div className="flex justify-end gap-2 border-t border-line pt-4">
         <Button look="plain" onClick={close}>
           Close
         </Button>
-        {done && (
-          <a
-            href={`https://${domain.host}${domain.path}`}
-            target="_blank"
-            rel="noreferrer"
-            className={buttonLook()}
-          >
+        {done && address && (
+          <a href={address} target="_blank" rel="noreferrer" className={buttonLook()}>
             <ExternalLink size={16} />
             Open
           </a>
@@ -93,17 +92,19 @@ const dnsSteps = (domain: Domain, step: Step) => [
   ...(step === 'certificate'
     ? []
     : [{ title: 'Lead the domain to your server', children: <SetRecord domain={domain} /> }]),
-  {
-    title: 'Podnest gets the certificate for HTTPS',
-    children: (
-      <p className="text-muted">
-        {step === 'certificate'
-          ? 'The DNS record is right. This usually takes about a minute.'
-          : 'You do nothing here. It starts when the record works, and takes about a minute.'}
-      </p>
-    ),
-  },
+  ...(isStar(domain.host) ? [] : [certificateStep(step)]),
 ]
+
+const certificateStep = (step: Step) => ({
+  title: 'Podnest gets the certificate for HTTPS',
+  children: (
+    <p className="text-muted">
+      {step === 'certificate'
+        ? 'The DNS record is right. This usually takes about a minute.'
+        : 'You do nothing here. It starts when the record works, and takes about a minute.'}
+    </p>
+  ),
+})
 
 function StillNot({ domain, step }: { domain: Domain; step: Step }) {
   const record = readRecord(domain.dns_record)
@@ -126,7 +127,10 @@ function StillNot({ domain, step }: { domain: Domain; step: Step }) {
                 <p className="mb-2">
                   See what the internet knows. This should answer {record.value}:
                 </p>
-                <Copy text={`dig +short ${record.type} ${domain.host}`} label="the command" />
+                <Copy
+                  text={`dig +short ${record.type} ${domain.host.replace('*', 'any')}`}
+                  label="the command"
+                />
               </li>
             )}
           </>
