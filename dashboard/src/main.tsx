@@ -13,10 +13,14 @@ import { createRoot } from 'react-dom/client'
 import { codeOf } from './api/client'
 import { areas } from './areas'
 import { takeNext } from './areas/sign-in/next'
-import { Problem, Screen } from './ui'
+import { Screen } from './ui'
 import { OwnColors } from './ui/branding'
+import { AllFailed, PageFailed } from './ui/Failed'
 import { Frame } from './ui/Frame'
+import { watchLostFiles } from './ui/lost'
 import './style.css'
+
+watchLostFiles()
 
 const queries = new QueryClient({
   queryCache: new QueryCache({
@@ -41,7 +45,7 @@ const root = createRootRoute({
       <Outlet />
     </Suspense>
   ),
-  errorComponent: ({ error }) => <Problem error={error} />,
+  errorComponent: AllFailed,
   notFoundComponent: () => (
     <Frame>
       <Screen title="Not found">
@@ -68,6 +72,7 @@ const start = createRoute({
 const signedIn = createRoute({
   getParentRoute: () => root,
   id: 'signed-in',
+  errorComponent: AllFailed,
   component: () => (
     <Frame>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
@@ -82,7 +87,12 @@ const routes = (open: boolean) =>
     .filter((area) => Boolean(area.signedOut) === open)
     .flatMap((area) => [area, ...(area.pages ?? [])])
     .map(({ path, Component }) =>
-      createRoute({ getParentRoute: () => (open ? root : signedIn), path, component: Component }),
+      createRoute({
+        getParentRoute: () => (open ? root : signedIn),
+        path,
+        component: Component,
+        errorComponent: open ? AllFailed : PageFailed,
+      }),
     )
 
 const router = createRouter({

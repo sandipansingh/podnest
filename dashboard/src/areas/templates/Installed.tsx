@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Deploy, Project, Service } from '../../api/schema'
-import { Button, buttonLook, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Empty, Field, Load, type Look, Problem, Screen } from '../../ui'
 import { Facts, Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { useNow } from '../../ui/now'
@@ -140,12 +140,12 @@ function Extras(props: Props) {
   )
 }
 
-/** The buttons of the page. The most likely next step is the white one. */
+/** The buttons of the page. The most likely next step is the solid one. */
 function Actions(props: Props) {
   const { service, newest } = props
   const next = useTemplate(templateOf(service)).data?.version
   if (stateOf(service, newest).busy) return null
-  if (!service.live_deploy_id) return <Start {...props} action="Try again" />
+  if (!service.live_deploy_id) return <Start {...props} action="Try again" look="go" />
   const newer = hasUpdate(service, next)
   return (
     <div className="flex items-center gap-2">
@@ -253,24 +253,25 @@ function Power(props: Props) {
     <>
       <Problem error={start.error} />
       {stopped && can('services.update', place) && (
-        <Button disabled={start.isPending} onClick={() => start.mutate(path)}>
+        <Button look="go" disabled={start.isPending} onClick={() => start.mutate(path)}>
           Start
         </Button>
       )}
       {!stopped && can('services.restart', place) && (
-        <Button look="plain" onClick={() => setAsking('restart')}>
+        <Button look="warn-soft" onClick={() => setAsking('restart')}>
           <RotateCw size={16} />
           Restart
         </Button>
       )}
       {!stopped && can('services.update', place) && (
-        <Button look="plain" onClick={() => setAsking('stop')}>
+        <Button look="warn-soft" onClick={() => setAsking('stop')}>
           <Square size={16} />
           Stop
         </Button>
       )}
       {asking && (
         <Confirm
+          look="warn"
           title={`${asking === 'stop' ? 'Stop' : 'Restart'} ${service.name}?`}
           action={asking === 'stop' ? 'Stop service' : 'Restart service'}
           pending={chosen.isPending}
@@ -296,12 +297,12 @@ const Restart = (props: Props) =>
   props.service.live_deploy_id && !stateOf(props.service, props.newest).busy ? (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3">
       <p className="text-muted">Changes here are used after the next start.</p>
-      <Start {...props} action="Start with these env vars" look="plain" />
+      <Start {...props} action="Start with these env vars" look="go-soft" />
     </div>
   ) : null
 
 /** An update, a second try, or a start with changed env vars. The API has one route for all. */
-function Start(own: Props & { action: string; look?: 'main' | 'plain' }) {
+function Start(own: Props & { action: string; look?: Look }) {
   const { action, look = 'main', ...props } = own
   const { service } = props
   const [asking, setAsking] = useState(false)
@@ -328,6 +329,7 @@ function Start(own: Props & { action: string; look?: 'main' | 'plain' }) {
       {!asking && <Problem error={start.error} />}
       {asking && (
         <Confirm
+          look="warn"
           title={`${action}: ${service.name}?`}
           action={action}
           pending={start.isPending}
@@ -419,11 +421,12 @@ function Delete({ service }: { service: Service }) {
         </h2>
         <p className="text-muted">It stops, and its address no longer answers.</p>
       </div>
-      <Button look="plain" onClick={() => setAsking(true)}>
+      <Button look="danger" onClick={() => setAsking(true)}>
         Delete service
       </Button>
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the service ${service.name}?`}
           action="Delete service"
           pending={remove.isPending}

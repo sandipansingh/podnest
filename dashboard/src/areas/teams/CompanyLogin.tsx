@@ -334,7 +334,7 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
                   Change
                 </Button>
                 <Button
-                  look="plain"
+                  look={enabled ? 'warn-soft' : 'go-soft'}
                   aria-label={`Switch ${name} ${enabled ? 'off' : 'on'}`}
                   disabled={change.isPending}
                   onClick={() =>
@@ -346,7 +346,11 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
               </>
             )}
             {can('sso.delete', { team_id: team.id }) && (
-              <Button look="plain" aria-label={`Delete ${name}`} onClick={() => setOpen('delete')}>
+              <Button
+                look="danger-soft"
+                aria-label={`Delete ${name}`}
+                onClick={() => setOpen('delete')}
+              >
                 Delete
               </Button>
             )}
@@ -390,6 +394,7 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
       )}
       {open === 'off' && (
         <Confirm
+          look="warn"
           title={`Switch the company login ${name} off?`}
           action="Switch off"
           pending={change.isPending}
@@ -402,6 +407,7 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
       )}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete the company login ${name}?`}
           action="Delete company login"
           pending={remove.isPending}
@@ -477,7 +483,7 @@ function OnlyThis({ team }: { team: Team }) {
           }
         >
           {can('teams.update', place) && can('sso.update', place) && (
-            <Button look="plain" onClick={() => setAsking(true)}>
+            <Button look="warn-soft" onClick={() => setAsking(true)}>
               {strict ? 'Allow other ways to sign in' : 'Allow only company login'}
             </Button>
           )}
@@ -485,6 +491,7 @@ function OnlyThis({ team }: { team: Team }) {
       </List>
       {asking && (
         <Confirm
+          look="warn"
           title={
             strict
               ? `Allow other ways to sign in to ${team.name}?`

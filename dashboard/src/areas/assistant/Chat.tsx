@@ -144,7 +144,7 @@ export function Chat({ team_id }: { team_id: string }) {
               </Button>
             )}
             {busy && (
-              <Button look="plain" onClick={() => running.current?.abort()}>
+              <Button look="warn-soft" onClick={() => running.current?.abort()}>
                 Stop
               </Button>
             )}

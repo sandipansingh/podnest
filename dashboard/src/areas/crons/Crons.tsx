@@ -102,7 +102,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
           {mayChange && (
             <>
               <Button
-                look="plain"
+                look="go-soft"
                 aria-label={`Run ${cron.name} now`}
                 disabled={run.isPending}
                 onClick={() => run.mutate({ params })}
@@ -118,7 +118,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
                 Change
               </Button>
               <Button
-                look="plain"
+                look="danger-soft"
                 aria-label={`Delete ${cron.name}`}
                 onClick={() => setOpen('delete')}
               >
@@ -133,6 +133,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
       {open === 'runs' && <Runs at={at} cron={cron} />}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete ${cron.name}?`}
           action="Delete job"
           pending={remove.isPending}

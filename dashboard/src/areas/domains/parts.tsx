@@ -72,7 +72,7 @@ export function RowButtons({ host, change, remove }: RowButtonsProps) {
         </Button>
       )}
       {remove && (
-        <Button look="plain" aria-label={`Remove ${host}`} title="Remove" onClick={remove}>
+        <Button look="danger-soft" aria-label={`Remove ${host}`} title="Remove" onClick={remove}>
           <Trash2 size={16} className="my-0.5" />
         </Button>
       )}

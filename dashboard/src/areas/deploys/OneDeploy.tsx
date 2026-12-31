@@ -215,13 +215,13 @@ function Actions(props: {
     <>
       <BarActions>
         {isRunning(deploy) && can('deploys.create', place) && (
-          <Button look="plain" disabled={stop.isPending} onClick={() => stop.mutate(path)}>
+          <Button look="warn-soft" disabled={stop.isPending} onClick={() => stop.mutate(path)}>
             Stop
           </Button>
         )}
         {!isTemplate(service) && !isRunning(deploy) && can('deploys.create', place) && (
           <Button
-            look={deploy.state === 'ready' ? 'plain' : 'main'}
+            look={deploy.state === 'ready' ? 'go-soft' : 'go'}
             disabled={again.isPending}
             onClick={() =>
               again.mutate({
@@ -235,6 +235,7 @@ function Actions(props: {
         )}
         {mayGoBack && (
           <Button
+            look="warn"
             aria-label="Go back to this deploy"
             disabled={props.goingBack}
             onClick={() => setAsking(true)}

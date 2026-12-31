@@ -63,7 +63,7 @@ function Switch(props: { app: Service; state: RequestLogs; mayChange: boolean })
         </p>
         {mayChange && (
           <Button
-            look={state.on ? 'plain' : 'main'}
+            look={state.on ? 'warn-soft' : 'go'}
             disabled={change.isPending}
             onClick={() =>
               change.mutate({ params: { path: { id: app.id } }, body: { on: !state.on } })

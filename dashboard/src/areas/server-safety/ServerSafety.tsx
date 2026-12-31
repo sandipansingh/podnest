@@ -2,7 +2,7 @@ import { Link, useParams } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
 import type { SafetyChange, SafetyReport } from '../../api/schema'
-import { Button, Load, Problem, Screen } from '../../ui'
+import { Button, Load, Problem, Screen, type Strong } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
@@ -11,7 +11,13 @@ import { Part, time } from './Part'
 import { readPorts, writePorts } from './ports'
 
 /** A change that a person is asked about. */
-type Asked = { title: string; action: string; step: SafetyChange; done: string }
+type Asked = {
+  title: string
+  action: string
+  look?: Strong
+  step: SafetyChange
+  done: string
+}
 
 export default function ServerSafety() {
   const { serverId = '' } = useParams({ strict: false }) as { serverId?: string }
@@ -70,7 +76,7 @@ export default function ServerSafety() {
 }
 
 /** Shows what the server says about a change, and makes it after a yes. */
-function Ask({ title, action, step, done, serverId, close }: Asked & AskProps) {
+function Ask({ title, action, look, step, done, serverId, close }: Asked & AskProps) {
   const refresh = useRefresh()
   const path = { id: serverId }
   const plan = api.useQuery(
@@ -91,6 +97,7 @@ function Ask({ title, action, step, done, serverId, close }: Asked & AskProps) {
     <Confirm
       title={title}
       action={action}
+      look={look}
       pending={plan.data === undefined || change.isPending}
       error={change.error ?? plan.error}
       onConfirm={() => change.mutate({ params: { path }, body: step })}
@@ -151,12 +158,13 @@ function Waiting({ report, busy, ask }: PartProps) {
           Keep
         </Button>
         <Button
-          look="plain"
+          look="warn-soft"
           disabled={busy}
           onClick={() =>
             ask({
               title: 'Take the change back?',
               action: 'Take it back',
+              look: 'warn',
               step: { what: 'take_back' },
               done: 'The change is being taken back.',
             })
@@ -239,6 +247,7 @@ function Firewall({ report, busy, ask }: PartProps) {
             ask({
               title: firewall.on ? 'Change the firewall?' : 'Switch the firewall on?',
               action: firewall.on ? 'Change it' : 'Switch it on',
+              look: firewall.on ? 'main' : 'go',
               step: { what: 'firewall', on: true, ports },
               done: 'The firewall is being changed.',
             })
@@ -248,12 +257,13 @@ function Firewall({ report, busy, ask }: PartProps) {
         </Button>
         {firewall.on && (
           <Button
-            look="plain"
+            look="warn-soft"
             disabled={waits}
             onClick={() =>
               ask({
                 title: 'Switch the firewall off?',
                 action: 'Switch it off',
+                look: 'warn',
                 step: { what: 'firewall', on: false, ports: [] },
                 done: 'The firewall is being switched off.',
               })
@@ -291,11 +301,13 @@ function Ssh({ report, busy, ask }: PartProps) {
       )}
       {allowed && (
         <Toggle
+          on
           disabled={waits}
           onClick={() =>
             ask({
               title: 'Switch passwords off for SSH?',
               action: 'Switch them off',
+              look: 'warn',
               step: { what: 'passwords', on: false },
               done: 'Passwords are being switched off.',
             })
@@ -306,11 +318,13 @@ function Ssh({ report, busy, ask }: PartProps) {
       )}
       {ssh.managed && (
         <Toggle
+          on={false}
           disabled={waits}
           onClick={() =>
             ask({
               title: 'Let SSH take passwords again?',
               action: 'Switch them on',
+              look: 'go',
               step: { what: 'passwords', on: true },
               done: 'Passwords are being switched on.',
             })
@@ -330,11 +344,13 @@ function Guard({ report, busy, ask }: PartProps) {
       <p className="text-muted">It blocks addresses that try many passwords.</p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
       <Toggle
+        on={on}
         disabled={busy || !report.can_update}
         onClick={() =>
           ask({
             title: on ? 'Switch Fail2ban off?' : 'Switch Fail2ban on?',
             action: on ? 'Switch it off' : 'Switch it on',
+            look: on ? 'warn' : 'go',
             step: { what: 'guard', on: !on },
             done: `Fail2ban is being switched ${on ? 'off' : 'on'}.`,
           })
@@ -362,11 +378,13 @@ function CrowdSec({ report, busy, ask }: PartProps) {
       </p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
       <Toggle
+        on={on}
         disabled={busy || !report.can_update || Boolean(report.pending)}
         onClick={() =>
           ask({
             title: on ? 'Switch CrowdSec off?' : 'Switch CrowdSec on?',
             action: on ? 'Switch it off' : 'Switch it on',
+            look: on ? 'warn' : 'go',
             step: { what: 'crowd_sec', on: !on },
             done: `CrowdSec is being switched ${on ? 'off' : 'on'}.`,
           })
@@ -452,12 +470,14 @@ function Updates({ report, busy, ask }: PartProps) {
           </Button>
         )}
         <Toggle
+          on={updates.automatic}
           disabled={busy || !report.can_update}
           onClick={() => {
             const on = !updates.automatic
             ask({
               title: on ? 'Install security updates by themselves?' : 'Stop automatic updates?',
               action: on ? 'Switch on' : 'Switch off',
+              look: on ? 'go' : 'warn',
               step: { what: 'automatic_updates', on },
               done: `Automatic updates are being switched ${on ? 'on' : 'off'}.`,
             })
@@ -470,10 +490,18 @@ function Updates({ report, busy, ask }: PartProps) {
   )
 }
 
-function Toggle(props: { disabled: boolean; onClick: () => void; children: ReactNode }) {
+function Toggle({
+  on,
+  ...props
+}: {
+  on: boolean
+  disabled: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
   return (
     <div>
-      <Button look="plain" {...props} />
+      <Button look={on ? 'warn-soft' : 'go-soft'} {...props} />
     </div>
   )
 }
