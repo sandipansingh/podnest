@@ -16,9 +16,9 @@ test('every page has a title and a short description', () => {
   }
 });
 
-test('pages say a release is missing before they show how to install', () => {
+test('pages that show how to install say it is an early preview', () => {
   for (const name of pages) {
     const body = readFileSync(join(docs, name), 'utf8');
-    if (body.includes('install.sh')) assert.match(body, /No release is published yet/, name);
+    if (body.includes('install.sh')) assert.match(body, /early preview/i, name);
   }
 });

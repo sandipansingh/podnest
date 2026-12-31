@@ -6,7 +6,8 @@ description: Give an app a SQLite database file that Podnest backs up.
 SQLite is a file, not a server. Podnest keeps the file in a volume and gives its folder to your apps,
 which open it themselves.
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 ## Create one and give it to an app
 
