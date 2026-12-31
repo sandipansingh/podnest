@@ -4503,6 +4503,15 @@
       },
       "MoveService": {
         "properties": {
+          "old_server_hours": {
+            "description": "How long the old server also serves the app, until its addresses lead to the new one. 24 if\nleft out",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "server_id": {
             "type": "string"
           }
@@ -24934,7 +24943,7 @@
     },
     "/services/{id}/move": {
       "post": {
-        "operationId": "post_services_id_move",
+        "operationId": "move_service",
         "parameters": [
           {
             "in": "path",
@@ -24969,26 +24978,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -25035,8 +25028,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Move to another server",
-        "x-podnest-planned": true
+        "summary": "Move an app to another server. It stays where it is until it works there",
+        "x-podnest-action": "services.move",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/previews": {

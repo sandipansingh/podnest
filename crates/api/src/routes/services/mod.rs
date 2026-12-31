@@ -24,6 +24,7 @@ use podnest_actions::{
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
+        moves::MoveService as Move,
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
         templates::{DeleteTemplateService, RenameTemplateService},
     },
@@ -104,6 +105,9 @@ pub struct EditService {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoveService {
     pub server_id: String,
+    /// How long the old server also serves the app, until its addresses lead to the new one. 24 if
+    /// left out
+    pub old_server_hours: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -150,14 +154,10 @@ pub fn routes() -> Routes {
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<Move>(routes!(move_service))
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
-        .planned([later::change::<MoveService, Id>(
-            Method::POST,
-            &at("/move"),
-            "Move to another server",
-        )])
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
         .change::<CreateEnvVar>(routes!(create_env_var))
@@ -357,6 +357,24 @@ async fn delete(
         ServiceKind::Compose => caller.change(&state, plan, DeleteCompose { id }).await,
         ServiceKind::Template => caller.change(&state, plan, DeleteTemplateService { id }).await,
     }
+}
+
+/// Move an app to another server. It stays where it is until it works there
+#[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
+    params(("id" = String, Path)), request_body = MoveService,
+    responses((status = 200, body = Changed<Id>)))]
+async fn move_service(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(to): Body<MoveService>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = Move::new(id, to.server_id);
+    if let Some(hours) = to.old_server_hours {
+        action.old_server_hours = hours;
+    }
+    caller.change(&state, plan, action).await
 }
 
 /// Whether it is a Compose project or a one-click service. The action checks who may change it.

@@ -8,6 +8,7 @@ pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
+mod one_image;
 pub mod registry;
 mod usage;
 
@@ -23,6 +24,7 @@ use crate::inspect::Inside;
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -137,6 +139,11 @@ pub trait Host: Send + Sync {
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
+    /// The opposite of `load_image`, for another server. Read it to the end: only then is it whole.
+    /// It holds no other name than this one, whatever the server says.
+    async fn save_image(&self, _image: &str) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
     ///

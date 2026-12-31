@@ -245,7 +245,7 @@ async fn build(
 }
 
 /// The own name of a deploy's image. Only this deploy uses it, so it can be removed with it.
-fn image_name(row: &deploys::Model) -> String {
+pub(crate) fn image_name(row: &deploys::Model) -> String {
     format!("podnest-app/{}:{}", row.service_id, row.id)
 }
 
