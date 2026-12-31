@@ -69,6 +69,9 @@ dashboard in the first line and the one of the apps in the second. `podnest-admi
 again, runs `change-domain --or-go-back`, and answers in `domains-status.json`. There, `tried` is the new domain of
 the dashboard. Behind a tunnel it refuses, because the server cannot tell whether the new address works.
 
+`stop-sites` keeps all visitors out, also of the dashboard, until `start-sites`. It takes Caddy's restart rule away
+and stops it. A stopped Caddy without that rule means "on purpose": Docker, `start` and updates leave it alone.
+
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
 ## What apps can reach
