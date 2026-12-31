@@ -137,6 +137,35 @@ impl LocalHost {
         self.docker().await?.list_containers(Some(options)).await.map_err(container_error)
     }
 
+    async fn read_logs(
+        &self,
+        id: &str,
+        options: LogsOptionsBuilder,
+        since_ms: i64,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        let (id, name) = self.find_id(id).await?;
+        let options = options.stdout(true).stderr(true).timestamps(true).build();
+        let docker = self.docker().await?.clone();
+        let messages = Box::pin(docker.logs(&id, Some(options)));
+        let state = Some((messages, Lines::new(name, since_ms)));
+        let lines = stream::try_unfold(state, async |state| {
+            let Some((mut messages, mut lines)) = state else { return Ok(None) };
+            let batch = match messages.next().await {
+                Some(Ok(output)) => {
+                    let stream = match output {
+                        LogOutput::StdErr { .. } => Stream::Err,
+                        _ => Stream::Out,
+                    };
+                    lines.add(stream, &output.into_bytes()).into_iter().collect()
+                }
+                Some(Err(error)) => return Err(explain(error, "container")),
+                None => return Ok(Some((lines.end(), None))),
+            };
+            Ok(Some((batch, Some((messages, lines)))))
+        });
+        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+    }
+
     /// The full ID and the name.
     async fn find_id(&self, id: &str) -> Result<(String, String)> {
         let state = self.state(id).await?.ok_or_else(|| Error::not_found("container"))?;
@@ -305,34 +334,13 @@ impl Host for LocalHost {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>> {
-        let (id, name) = self.find_id(id).await?;
         let since = i32::try_from(since_ms.max(0) / 1000).unwrap_or(i32::MAX);
-        let options = LogsOptionsBuilder::default()
-            .stdout(true)
-            .stderr(true)
-            .timestamps(true)
-            .since(since)
-            .follow(follow)
-            .build();
-        let docker = self.docker().await?.clone();
-        let messages = Box::pin(docker.logs(&id, Some(options)));
-        let state = Some((messages, Lines::new(name, since_ms)));
-        let lines = stream::try_unfold(state, async |state| {
-            let Some((mut messages, mut lines)) = state else { return Ok(None) };
-            let batch = match messages.next().await {
-                Some(Ok(output)) => {
-                    let stream = match output {
-                        LogOutput::StdErr { .. } => Stream::Err,
-                        _ => Stream::Out,
-                    };
-                    lines.add(stream, &output.into_bytes()).into_iter().collect()
-                }
-                Some(Err(error)) => return Err(explain(error, "container")),
-                None => return Ok(Some((lines.end(), None))),
-            };
-            Ok(Some((batch, Some((messages, lines)))))
-        });
-        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+        let options = LogsOptionsBuilder::default().since(since).follow(follow);
+        self.read_logs(id, options, since_ms).await
+    }
+
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.read_logs(id, LogsOptionsBuilder::default().tail(&lines.to_string()), 0).await
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {

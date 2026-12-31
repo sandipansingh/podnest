@@ -203,6 +203,8 @@ struct LogQuery {
     since_ms: i64,
     #[serde(default)]
     follow: bool,
+    /// Only this many of the newest lines. The other two then do not count.
+    last: Option<u32>,
 }
 
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
@@ -211,8 +213,13 @@ async fn logs(
     Path((server, id)): Path<(String, String)>,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    let lines =
-        async { engine.servers.host(&server).await?.logs(&id, query.since_ms, query.follow).await };
+    let lines = async {
+        let host = engine.servers.host(&server).await?;
+        match query.last {
+            Some(last) => host.last_logs(&id, last).await,
+            None => host.logs(&id, query.since_ms, query.follow).await,
+        }
+    };
     let lines = match lines.await {
         Ok(lines) => lines,
         Err(error) => return refusal(&error),

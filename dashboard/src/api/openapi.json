@@ -17392,6 +17392,7 @@
     },
     "/services/{id}/logs": {
       "get": {
+        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.",
         "operationId": "get_services_id_logs",
         "parameters": [
           {
@@ -17411,12 +17412,10 @@
                   "$ref": "#/components/schemas/LogLine"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Log lines as they come",
-        "x-podnest-planned": true
+        "summary": "The log of an app as it is written"
       }
     },
     "/services/{id}/move": {

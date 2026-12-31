@@ -66,14 +66,31 @@ impl EngineClient {
         container: &str,
         since_ms: i64,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
+        self.read_logs(server_id, container, &format!("since_ms={since_ms}&follow=true")).await
+    }
+
+    /// The newest log lines of a container that are there now, oldest first.
+    pub async fn last_logs(
+        &self,
+        server_id: &str,
+        container: &str,
+        lines: u32,
+    ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
+        self.read_logs(server_id, container, &format!("last={lines}")).await
+    }
+
+    async fn read_logs(
+        &self,
+        server_id: &str,
+        container: &str,
+        query: &str,
+    ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
         // They go into an address, so nothing else may be in them.
         let safe = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
         if !safe(container) || !safe(server_id) {
             return Err(Error::not_found("container"));
         }
-        let path = format!(
-            "/servers/{server_id}/containers/{container}/logs?since_ms={since_ms}&follow=true"
-        );
+        let path = format!("/servers/{server_id}/containers/{container}/logs?{query}");
         let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
         match answer.status().as_u16() {
             200 => Ok(lines(answer.into_body())),

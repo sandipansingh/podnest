@@ -632,6 +632,11 @@ async fn logs_come_line_by_line() {
     let later = host.logs(&id, all[1].at_ms, false).await.unwrap();
     let later: Vec<LogLine> = later.try_collect().await.unwrap();
     assert_eq!(later, all[1..]);
+
+    for (count, wanted) in [(1000, &all[..]), (1, &all[3..])] {
+        let last = host.last_logs(&id, count).await.unwrap();
+        assert_eq!(last.try_collect::<Vec<LogLine>>().await.unwrap(), wanted);
+    }
 }
 
 #[tokio::test]

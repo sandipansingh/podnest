@@ -191,6 +191,10 @@ impl Host for SshHost {
         self.there(self.streams.logs(id, since_ms, follow)).await
     }
 
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.there(self.streams.last_logs(id, lines)).await
+    }
+
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
         let output = self.there(host.exec(id, command)).await;
