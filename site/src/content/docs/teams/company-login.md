@@ -1,0 +1,30 @@
+---
+title: Company login (OIDC and SAML)
+description: Let your team sign in with your company's identity provider.
+sidebar:
+  order: 4
+---
+
+:::caution
+Experimental. It was tried with Keycloak only. Okta, Microsoft Entra ID and Google Workspace are not
+tried yet.
+:::
+
+Under your team, open **Company login** and choose **Add company login**. Prefer OpenID Connect if
+your provider offers both.
+
+## OpenID Connect
+
+Give a name, your email domains (such as `acme.com`), the issuer address, the client ID and the
+client secret. Copy the callback address that Podnest shows into your provider.
+
+## SAML
+
+Create the connection, then paste your provider's metadata XML. Give the provider the metadata and
+entity ID that Podnest shows. **Encrypted SAML answers are not supported**, so switch encryption off
+at the provider.
+
+## Company login only
+
+Switch this on to make people of the team use the company account. Owners can still get in another
+way, so a broken provider does not lock everybody out. Sessions that already exist do not end.
