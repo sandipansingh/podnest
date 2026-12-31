@@ -10,6 +10,7 @@ mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
+mod stores;
 pub(crate) mod switch;
 mod upload;
 mod visit;
@@ -91,11 +92,18 @@ pub async fn deploy(
     deploy_id: &str,
     stop: CancellationToken,
 ) -> Result<DeployState> {
-    let row = find(engine, deploy_id).await?;
+    let mut row = find(engine, deploy_id).await?;
     if !RUNNING.contains(&row.state) {
         return Ok(row.state);
     }
-    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await;
+    let found = match Found::find_active(engine.cx.db.read(), &row.service_id).await {
+        // Before the log starts, because it hides the values.
+        Ok(found) => stores::fill(engine, &found, &row, &stop).await.map(|filled| {
+            row = filled;
+            found
+        }),
+        Err(error) => Err(error),
+    };
     let env = open_env(&engine.cx, &row);
     let hidden = env.as_ref().map(values).unwrap_or_default();
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;

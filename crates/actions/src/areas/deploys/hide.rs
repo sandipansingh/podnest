@@ -7,11 +7,11 @@ use std::{cmp::Reverse, sync::Arc};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::{
     entities::{databases, deploys, env_vars},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
 use url::Url;
 
-use super::{open_env, scopes};
+use super::{RUNNING, open_env, scopes};
 use crate::{
     Cx,
     areas::{databases::password_place, env_vars::open, services::Found},
@@ -93,7 +93,7 @@ pub async fn hidden_of_deploy(cx: &Cx, id: &str) -> Result<Hidden> {
 }
 
 /// For a container without a deploy: the password of a database, and the next one while it is
-/// changed, or else the secret env vars that the service has now.
+/// changed, or else the secret env vars that the service has now and that its versions run with.
 pub async fn hidden_of_service(cx: &Cx, id: &str) -> Result<Hidden> {
     let db = cx.db.read();
     let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(id)).one(db).await?;
@@ -113,8 +113,18 @@ pub async fn hidden_of_service(cx: &Cx, id: &str) -> Result<Hidden> {
             .filter(env_vars::Column::ScopeId.eq(scope_id))
             .filter(env_vars::Column::Secret.eq(true));
         for var in vars.all(db).await? {
-            values.push(open(cx, &var)?);
+            values.extend(open(cx, &var)?);
         }
+    }
+    // What came from a secret store is only there.
+    let versions = Condition::any()
+        .add(deploys::Column::Id.eq(found.service.live_deploy_id.clone()))
+        .add(deploys::Column::State.is_in(RUNNING));
+    let versions =
+        deploys::Entity::find().filter(deploys::Column::ServiceId.eq(id)).filter(versions);
+    for version in versions.all(db).await? {
+        let secrets = open_env(cx, &version)?.into_values().filter(|value| value.secret);
+        values.extend(secrets.map(|value| value.value));
     }
     Ok(Hidden::new(values))
 }
