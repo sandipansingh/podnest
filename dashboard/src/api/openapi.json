@@ -3150,6 +3150,54 @@
         ],
         "type": "string"
       },
+      "DeployWait": {
+        "properties": {
+          "held": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldVersion",
+                "description": "The newest version, if it is not deployed yet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          },
+          "possible": {
+            "description": "Whether Podnest can read the tests of this app. It has to come from a GitHub connection",
+            "type": "boolean"
+          },
+          "without_tests": {
+            "description": "Whether a commit without any test is deployed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "possible",
+          "on",
+          "without_tests"
+        ],
+        "type": "object"
+      },
+      "DeployWaitState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "without_tests": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "without_tests"
+        ],
+        "type": "object"
+      },
       "DiskSpace": {
         "properties": {
           "measured": {
