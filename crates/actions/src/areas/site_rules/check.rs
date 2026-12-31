@@ -122,7 +122,7 @@ pub(super) fn username(name: &str) -> Result<()> {
         return Ok(());
     }
     let message = "A name has 1 to 100 letters, digits or signs, without spaces and : { }.";
-    Err(Error::invalid("login", message))
+    Err(Error::invalid("username", message))
 }
 
 pub(super) fn password(password: &Secret) -> Result<()> {
@@ -137,7 +137,7 @@ pub(super) fn password(password: &Secret) -> Result<()> {
     } else {
         return Ok(());
     };
-    Err(Error::invalid("login", message))
+    Err(Error::invalid("password", message))
 }
 
 /// A bcrypt hash, the only one that Caddy is told to expect.
