@@ -48,7 +48,7 @@ pub enum Task {
 }
 
 impl Task {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Safety => "safety",
             Self::Job => "job",

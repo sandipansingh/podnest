@@ -451,11 +451,18 @@ fn a_job_runs_in_the_chosen_part_of_a_compose_project() {
         tx.commit().await.unwrap();
         let host = world.engine.host(LOCAL_SERVER).await.unwrap();
         network::ensure(&world.cx.db, &*host, &world.environment).await.unwrap();
-        for part in ["db", "web"] {
+        let id = &app.id;
+        // The last two are there only during an update.
+        for (name, part, value) in [
+            (format!("{id}-db"), "db", "db"),
+            (format!("{id}-web"), "web", "web"),
+            (format!("next-{id}-web"), "web", "wrong"),
+            (format!("last-{id}-web"), "web", "wrong"),
+        ] {
             let spec = ContainerSpec {
-                name: new_id("part"),
+                name,
                 image: "busybox:1.37".into(),
-                env: BTreeMap::from([("PART".into(), part.into())]),
+                env: BTreeMap::from([("PART".into(), value.into())]),
                 command: Some(vec!["sleep".into(), "1000".into()]),
                 environment_id: world.environment.clone(),
                 memory_mb: 64,

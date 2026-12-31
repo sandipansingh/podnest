@@ -1,19 +1,21 @@
 import { expect, test } from 'vitest'
 import type { Service } from '../../api/schema'
-import { choicesOf, editOf, filesOf, linesOf, pagesOf } from './form'
+import { choicesOf, editOf, filesOf, linesOf, moveOf, pagesOf } from './form'
+
+const settings = {
+  path: null,
+  web: [{ service: 'web', port: 80, host: null, path: '/' }],
+  open_ports: false,
+  server_folders: ['/mnt/films:ro'],
+  memory_mb: 1024,
+  timeout_seconds: 300,
+  stopped: false,
+}
 
 const service = {
   name: 'shop',
   source: { kind: 'inline' },
-  settings: {
-    path: null,
-    web: [{ service: 'web', port: 80, host: null, path: '/' }],
-    open_ports: false,
-    server_folders: ['/mnt/films:ro'],
-    memory_mb: 1024,
-    timeout_seconds: 300,
-    stopped: false,
-  },
+  settings,
 } as unknown as Service
 
 const form = {
@@ -45,8 +47,9 @@ test('a file keeps its spaces, and a path is given only once', () => {
 })
 
 test('the choices of a new project', () => {
-  expect(choicesOf({ ...form, open_ports: 'on' }, pages)).toEqual({
+  expect(choicesOf({ ...form, open_ports: 'on' }, pages, ['con_1'])).toEqual({
     web: [{ service: 'web', port: 80, host: null, path: '/' }],
+    registries: ['con_1'],
     open_ports: true,
     server_folders: ['/mnt/films:ro'],
     memory_mb: 1024,
@@ -55,26 +58,38 @@ test('the choices of a new project', () => {
 })
 
 test('only what changed is sent', () => {
-  expect(editOf(service, form, pages)).toBeUndefined()
-  expect(editOf(service, { ...form, name: 'Shop 2' }, pages)).toEqual({ name: 'Shop 2' })
-  expect(editOf(service, { ...form, memory_mb: '512' }, [])).toEqual({ memory_mb: 512, web: [] })
+  expect(editOf(service, form, pages, [])).toBeUndefined()
+  expect(editOf(service, { ...form, name: 'Shop 2' }, pages, [])).toEqual({ name: 'Shop 2' })
+  expect(editOf(service, { ...form, memory_mb: '512' }, [], [])).toEqual({
+    memory_mb: 512,
+    web: [],
+  })
+})
+
+test('registries are sent only when others are chosen', () => {
+  const saved = {
+    ...service,
+    settings: { ...settings, registries: ['con_1'] },
+  } as unknown as Service
+  expect(editOf(saved, form, pages, ['con_1'])).toBeUndefined()
+  expect(editOf(saved, form, pages, [])).toEqual({ registries: [] })
 })
 
 test('folders that the person may not see as a field stay as they are', () => {
   const { server_folders: _, ...rest } = form
-  expect(editOf(service, rest, pages)).toBeUndefined()
+  expect(editOf(service, rest, pages, [])).toBeUndefined()
 })
 
 test('the file and the files next to it are compared with what was shown', () => {
   const shown = { compose: 'services: {}\n', files: { a: '1' } }
   const same = { compose: 'services: {}\n', files: { a: '1' }, shown }
-  expect(editOf(service, form, pages, same)).toBeUndefined()
+  expect(editOf(service, form, pages, [], same)).toBeUndefined()
   // A browser sends every line break of a text field as \r\n.
-  expect(editOf(service, form, pages, { ...same, compose: 'services: {}\r\n' })).toBeUndefined()
-  expect(editOf(service, form, pages, { ...same, compose: 'services: {a: {}}' })).toEqual({
+  expect(editOf(service, form, pages, [], { ...same, compose: 'services: {}\r\n' })).toBeUndefined()
+  expect(editOf(service, form, pages, [], { ...same, compose: 'services: {a: {}}' })).toEqual({
     compose: 'services: {a: {}}',
   })
-  expect(editOf(service, form, pages, { ...same, files: {} })).toEqual({ files: {} })
+  expect(editOf(service, form, pages, [], { ...same, files: {} })).toEqual({ files: {} })
 })
 
 test('a file from Git has a place and a repository', () => {
@@ -83,9 +98,24 @@ test('a file from Git has a place and a repository', () => {
     source: { kind: 'github', repo: 'acme/shop', branch: 'main', root_dir: '' },
   } as Service
   const code = { ...form, repo: 'acme/shop', branch: 'main', root_dir: '', path: '' }
-  expect(editOf(git, code, pages)).toBeUndefined()
-  expect(editOf(git, { ...code, path: 'deploy/compose.yml', branch: 'next' }, pages)).toEqual({
+  expect(editOf(git, code, pages, [])).toBeUndefined()
+  expect(editOf(git, { ...code, path: 'deploy/compose.yml', branch: 'next' }, pages, [])).toEqual({
     path: 'deploy/compose.yml',
     source: { kind: 'github', repo: 'acme/shop', branch: 'next', root_dir: '' },
+  })
+})
+
+test('a pasted project moves to Git and back', () => {
+  const source = { kind: 'github' as const, repo: 'acme/shop' }
+  const code = { ...form, name: 'Shop 2', repo: 'acme/shop', path: 'deploy/compose.yml' }
+  expect(moveOf(service, code, pages, [], { source })).toEqual({
+    name: 'Shop 2',
+    source,
+    path: 'deploy/compose.yml',
+  })
+  const pasted = { compose: 'services: {}\r\n', files: { a: '1' } }
+  expect(moveOf(service, form, pages, [], pasted)).toEqual({
+    compose: 'services: {}\n',
+    files: { a: '1' },
   })
 })

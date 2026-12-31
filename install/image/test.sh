@@ -77,7 +77,7 @@ prepare() { # the part that will run, or nothing for all
 newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
 
 scenario() {
-  local db=$1 token
+  local db=$1 token page
   echo; echo "== $db"
   newest "$first"
   check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
@@ -94,6 +94,8 @@ scenario() {
   team=$(call GET /me | grep -oE '"id":"team_[^"]*"' | cut -d'"' -f4)
   new_project one
   check "a project is saved" is "$(projects)" '"name":"one" '
+  # Memory grows with use, so an unused Podnest would say too little.
+  for _ in $(seq 60); do for page in me projects templates system/version; do call GET "/$page" >/dev/null & done; wait; done
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
   check "the one-click services are in the image" is "$(call GET /templates | grep -c '"slug"')" 1
