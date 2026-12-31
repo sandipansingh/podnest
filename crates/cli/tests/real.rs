@@ -96,10 +96,8 @@ async fn an_app_is_made_and_gets_its_settings() {
         real.run(&["api", "POST", "/projects", &body], "").await.ok();
 
         std::fs::write(real.folder.path().join("index.html"), "hello").unwrap();
-        // The upload is planned. Everything before it is real.
-        let args = ["up", "--project", "shop", "--name", "Front page", "--yes"];
-        let err = real.run(&args, "").await.fails(1);
-        assert!(err.contains("not built yet"), "{err}");
+        let args = ["up", "--project", "shop", "--name", "Front page", "--yes", "--detach"];
+        real.run(&args, "").await.ok();
         assert!(real.run(&["list"], "").await.ok().contains("front-page"));
 
         real.run(&["env", "set", "GREETING=hello", "--plain"], "").await.ok();

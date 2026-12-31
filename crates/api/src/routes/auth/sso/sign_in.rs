@@ -17,7 +17,10 @@ use axum::{
 };
 use podnest_actions::{
     Actor, ActorKind, Change, Target,
-    areas::sso::{Settings, account_names, open, target},
+    areas::{
+        password::strict_teams,
+        sso::{Settings, account_names, open, target},
+    },
     instance_team, record,
 };
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
@@ -41,8 +44,8 @@ use super::{
     waiting::{self, Purpose, Step, Waiting},
 };
 use crate::{
-    ApiError, AppState, Caller, Query, guard,
-    routes::auth::password::{Visitor, clean_email, start_session},
+    ApiError, AppState, Query, guard,
+    routes::auth::password::{Fresh, Visitor, clean_email, start_session},
 };
 
 /// `__Host-` stops the apps on other subdomains, which belong to other people, from setting it.
@@ -75,6 +78,8 @@ enum Problem {
     HasAccount,
     /// The company account already belongs to somebody else here.
     Taken,
+    /// Another team of the person allows only its own company login.
+    CompanyLoginNeeded,
 }
 
 impl Problem {
@@ -92,6 +97,7 @@ impl Problem {
             Self::Invite => "invite",
             Self::HasAccount => "has_account",
             Self::Taken => "taken",
+            Self::CompanyLoginNeeded => "company_login_needed",
         }
     }
 }
@@ -190,7 +196,7 @@ pub struct Redirect {
 pub(super) async fn link(
     State(state): State<AppState>,
     ip: Ip,
-    caller: Caller,
+    Fresh(caller): Fresh,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let user_id = caller.person()?.to_owned();
@@ -459,6 +465,15 @@ async fn admit(
             let user_id = recognize(&tx, row, who, invite, ip, now).await?;
             let actor = Actor::person(&user_id, ip);
             let change = Change { after: json!({ "connection": row.name }), ..Default::default() };
+            let strict = strict_teams(&*tx, &user_id).await?;
+            if !strict.is_empty() && !strict.contains(&row.team_id) {
+                // Nothing else of this sign-in counts.
+                drop(tx);
+                let tx = state.cx.db.begin_write().await?;
+                record(&tx, &actor, "sign_in.refused", &about(row, &user_id), &change).await?;
+                tx.commit().await?;
+                return Err(Problem::CompanyLoginNeeded);
+            }
             record(&tx, &actor, "sign_in", &about(row, &user_id), &change).await?;
             Some(start_session(&tx, &user_id, visitor, now).await?)
         }

@@ -6,11 +6,13 @@ use std::time::Duration;
 
 use podnest_actions::{
     LOCAL_SERVER, Outcome,
-    areas::databases::{CreateDatabase, DeleteDatabase, NewDatabase, connection},
+    areas::databases::{
+        CreateDatabase, DeleteDatabase, Limits, NewDatabase, State, connection, overviews,
+    },
     run as act,
 };
 use podnest_db::{
-    entities::jobs,
+    entities::{jobs, services},
     kinds::JobState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
@@ -33,6 +35,55 @@ async fn ended(world: &World, service_id: &str) -> (JobState, Option<String>) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("the job did not end");
+}
+
+async fn state(world: &World, service_id: &str) -> State {
+    let db = world.cx.db.read();
+    let service = services::Entity::find_by_id(service_id).one(db).await.unwrap().unwrap();
+    overviews(db, &[&service]).await.unwrap()[service_id].state
+}
+
+#[test]
+fn a_download_is_shown() {
+    run(async {
+        // No other test uses this image.
+        let image = "postgres:15-alpine";
+        std::process::Command::new("docker").args(["rmi", image]).output().unwrap();
+        let world = World::new().await;
+        let name = format!("db-{}", podnest_core::new_id("t").to_lowercase().replace('_', "-"));
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: LOCAL_SERVER.into(),
+            name: name.clone(),
+            engine: "postgres".into(),
+            limits: Limits { image: Some(image.into()), ..Default::default() },
+            ..Default::default()
+        })
+        .unwrap();
+        let Outcome::Done { value, .. } = act(&world.cx, &world.team.owner, new).await.unwrap()
+        else {
+            panic!("it waits for approval")
+        };
+        assert_eq!(state(&world, &value.id).await, State::Starting);
+        world.work.look().await.unwrap();
+        let mut seen = vec![State::Starting];
+        while seen.last() != Some(&State::Running) {
+            let now = state(&world, &value.id).await;
+            assert_ne!(now, State::Failed);
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        use State::{Downloading, Running, Starting};
+        assert_eq!(seen, [Starting, Downloading, Starting, Running]);
+
+        docker(&["rm", "-f", &name]);
+        let label = format!("label=dev.podnest.environment={}", world.environment);
+        for volume in docker(&["volume", "ls", "-q", "--filter", &label]).lines() {
+            docker(&["volume", "rm", volume]);
+        }
+    });
 }
 
 #[test]

@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.23"
+bcrypt = "0.19"
 chrono = "0.4.46"
 chrono-tz = "0.10.4"
 croner = "5.1.3"
@@ -20,6 +21,7 @@ inventory = "0.3"
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
 podnest-integrations = { path = "../integrations" }
+rcgen = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 serde_json = "1"

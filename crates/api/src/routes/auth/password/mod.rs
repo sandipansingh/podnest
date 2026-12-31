@@ -254,7 +254,7 @@ async fn sign_in(
         return Ok(refused("The email or the password is wrong."));
     };
     let answer = if user.totp_sealed.is_some() {
-        let ticket = two_factor::first_step(&state, &user)?;
+        let ticket = two_factor::first_step(&state, &user, "password")?;
         (StatusCode::ACCEPTED, Json(CodeNeeded { ticket })).into_response()
     } else {
         sign_in_done(&tx, &user.id, &visitor, "password", now).await?
@@ -397,17 +397,31 @@ pub async fn sign_in_done(
     with: &str,
     now_ms: i64,
 ) -> Result<Response> {
+    let Some(cookie) = let_in(tx, user_id, visitor, with, now_ms).await? else {
+        let message = "Your team allows only company login. Sign in with your company account.";
+        return Ok(crate::answer::error(403, "company_login_needed", message, None));
+    };
+    Ok(session_answer(cookie, user_id.to_owned()).into_response())
+}
+
+/// Like [`sign_in_done`], for a page that answers in its own way. Gives the `Set-Cookie` header, or
+/// nothing if the person needs their company login.
+pub(super) async fn let_in(
+    tx: &WriteTx,
+    user_id: &str,
+    visitor: &Visitor,
+    with: &str,
+    now_ms: i64,
+) -> Result<Option<String>> {
     let actor = Actor::person(user_id, known(visitor));
     let change = Change { after: json!({ "with": with }), ..Default::default() };
     let target = account(tx, user_id).await?;
     if needs_company_login(&**tx, user_id).await? {
         record(tx, &actor, "sign_in.refused", &target, &change).await?;
-        let message = "Your team allows only company login. Sign in with your company account.";
-        return Ok(crate::answer::error(403, "company_login_needed", message, None));
+        return Ok(None);
     }
     record(tx, &actor, "sign_in", &target, &change).await?;
-    let cookie = start_session(tx, user_id, visitor, now_ms).await?;
-    Ok(session_answer(cookie, user_id.to_owned()).into_response())
+    start_session(tx, user_id, visitor, now_ms).await.map(Some)
 }
 
 /// The answer to a sign-in that worked.
@@ -454,7 +468,7 @@ fn session_cookie(token: &str, seconds: i64) -> String {
     format!("{name}={token}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax")
 }
 
-fn known(visitor: &Visitor) -> Option<std::net::IpAddr> {
+pub(super) fn known(visitor: &Visitor) -> Option<std::net::IpAddr> {
     Some(visitor.ip).filter(|ip| !ip.is_unspecified())
 }
 
