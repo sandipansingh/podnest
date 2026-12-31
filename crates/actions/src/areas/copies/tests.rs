@@ -18,6 +18,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
+        site_rules,
         teams::limits::{Amounts, CreateLimit},
     },
     preview, run,
@@ -176,6 +177,9 @@ async fn a_copied_project_works_on_its_own() {
         let shop = Shop::new(db.clone()).await;
         shop.staging().await;
         shop.go(gate::SetLoginGate { service_id: shop.app.clone(), on: true }).await;
+        let mut rules = site_rules::ChangeSiteRules::new(&shop.app);
+        rules.allow_ips = Some(vec!["203.0.113.7".into()]);
+        shop.go(rules).await;
 
         let (copy, event) = shop.go(DuplicateProject::new(&shop.project, "Shop 2")).await;
         let project = projects::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap().unwrap();
@@ -205,6 +209,8 @@ async fn a_copied_project_works_on_its_own() {
 
         // Not everyone may open the copy.
         assert!(gate::is_on(shop.db.read(), &app.id).await.unwrap());
+        let rules = site_rules::read(shop.db.read(), &app.id).await.unwrap();
+        assert_eq!(rules.allow_ips, ["203.0.113.7"]);
         assert!(!gate::is_on(shop.db.read(), &database.id).await.unwrap());
 
         undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
