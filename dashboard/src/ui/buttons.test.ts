@@ -10,7 +10,7 @@ const files = import.meta.glob<string>(['../**/*.tsx', '!../**/*.test.tsx'], {
 const RULES: [RegExp, RegExp][] = [
   [/^(Delete|Remove)( |$)/, /danger/],
   [/^(Stop|Restart)( |$)/, /warn/],
-  [/^(Start|Deploy)( |$)/, /go/],
+  [/^(Start(?! again| maintenance)|Deploy)( |$)/, /go/],
 ]
 
 /** The tag that starts at `from`, without its content. */

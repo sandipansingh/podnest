@@ -295,11 +295,13 @@ function Ssh({ report, busy, ask }: PartProps) {
       )}
       {allowed && (
         <Toggle
+          on
           disabled={waits}
           onClick={() =>
             ask({
               title: 'Switch passwords off for SSH?',
               action: 'Switch them off',
+              look: 'warn',
               step: { what: 'passwords', on: false },
               done: 'Passwords are being switched off.',
             })
@@ -310,11 +312,13 @@ function Ssh({ report, busy, ask }: PartProps) {
       )}
       {ssh.managed && (
         <Toggle
+          on={false}
           disabled={waits}
           onClick={() =>
             ask({
               title: 'Let SSH take passwords again?',
               action: 'Switch them on',
+              look: 'go',
               step: { what: 'passwords', on: true },
               done: 'Passwords are being switched on.',
             })
