@@ -299,3 +299,28 @@ async fn a_project_is_stopped_started_and_restarted() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_stranger_cannot_tell_that_a_service_exists() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let project = shop.made().await;
+        let app = shop.made().await;
+        let mut row = shop.service(&app).await.into_active_model();
+        row.kind = Set(ServiceKind::App);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let stranger = Team::add(&shop.cx, "other").await.owner;
+        for id in [project, app, "svc_none".into()] {
+            let mut change = ChangeCompose::new(&id);
+            change.name = Some("Mine".into());
+            let changed = run(&shop.cx, &stranger, change).await.unwrap_err();
+            let deleted = run(&shop.cx, &stranger, DeleteCompose { id }).await.unwrap_err();
+            for error in [changed, deleted] {
+                assert_eq!(error.public_message(), "This service was not found.");
+            }
+        }
+    })
+    .await;
+}

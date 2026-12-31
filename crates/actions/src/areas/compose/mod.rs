@@ -65,11 +65,12 @@ fn is_stack(kind: ServiceKind) -> bool {
 async fn compose(tx: &WriteTx, id: &str, in_bin: bool) -> Result<Found> {
     let found =
         if in_bin { Found::find(&**tx, id).await } else { Found::find_active(&**tx, id).await }?;
-    // One-click services have actions of their own.
+    // One-click services have actions of their own. The words are those for an ID that does not
+    // exist, so that a stranger does not learn that this one does.
     if found.service.kind == ServiceKind::Compose {
         Ok(found)
     } else {
-        Err(Error::not_found("Compose project"))
+        Err(Error::not_found("service"))
     }
 }
 
@@ -532,7 +533,7 @@ pub async fn save_version(
 ) -> Result<String> {
     let service = Found::find_active(&**tx, service_id).await?.service;
     if !is_stack(service.kind) {
-        return Err(Error::not_found("Compose project"));
+        return Err(Error::not_found("service"));
     }
     stack.check()?;
     let last = deploys::Entity::find()
