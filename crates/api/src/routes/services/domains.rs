@@ -10,7 +10,8 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, WAITING, checks, read_host,
+            ACTIVE, ChangeDomain, Check, CreateDomain, CreateRecords, DeleteDomain, Records,
+            RemoveRecords, WAITING, checks, read_host, records,
         },
         services::Found,
         tunnel,
@@ -61,6 +62,48 @@ pub struct Domain {
     /// `TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several
     /// teams use this Podnest. The domain is removed after 7 days without it
     pub proof_record: Option<String>,
+    /// What a DNS account that the team connected can do for this domain. Empty if there is nothing
+    /// to do
+    pub dns_account: Option<DomainDns>,
+}
+
+/// The records of a domain at a DNS account that the team connected
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DomainDns {
+    /// The name of the connection
+    pub account: String,
+    /// The domain that the account holds, such as `shop.com` for `www.shop.com`
+    pub zone: String,
+    /// `possible`: nothing happens until somebody chooses it. `working`: they are being made or
+    /// removed. `failed`: see `problem`; it can be chosen again. `made`: Podnest made them
+    pub state: String,
+    /// What Podnest would make, such as `A shop.com 203.0.113.7`. Empty if nothing is missing
+    pub missing: Vec<String>,
+    /// What Podnest made, and removes together with the domain
+    pub made: Vec<String>,
+    pub problem: Option<String>,
+}
+
+impl DomainDns {
+    fn new(check: &Check, found: Records, tunnel: bool) -> Option<Self> {
+        let missing = if tunnel { Vec::new() } else { found.missing(check) };
+        let account = found.account.or_else(|| Some(found.made.first()?.account.clone()))?;
+        let state = match () {
+            () if found.remove || !found.wanted.is_empty() => "working",
+            () if found.problem.is_some() => "failed",
+            () if !missing.is_empty() => "possible",
+            () if !found.made.is_empty() => "made",
+            () => return None,
+        };
+        Some(Self {
+            account: account.name,
+            zone: account.zone,
+            state: state.to_owned(),
+            missing,
+            made: found.made.into_iter().map(|made| made.record).collect(),
+            problem: found.problem,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -99,9 +142,16 @@ fn or_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 }
 
 impl Domain {
-    fn new(row: domains::Model, check: Option<Check>, through_tunnel: bool, now: i64) -> Self {
+    fn new(
+        row: domains::Model,
+        check: Option<Check>,
+        found: Records,
+        through_tunnel: bool,
+        now: i64,
+    ) -> Self {
         let known = check.is_some();
         let check = check.unwrap_or_default();
+        let dns_account = DomainDns::new(&check, found, through_tunnel);
         let late = check.active_since.is_some_and(|since| now - since > LONG);
         let status = match (row.status == ACTIVE, check.ready || !known, late) {
             (false, ..) => WAITING,
@@ -122,6 +172,7 @@ impl Domain {
             problem: check.problem,
             proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
+            dns_account,
         }
     }
 }
@@ -141,11 +192,13 @@ async fn domains_of(
     let id_of = |row: &domains::Model| row.id.clone();
     let found = page.read(db, rows, domains::Column::Id, Order::OldestFirst, id_of, Some).await?;
     let mut checks = checks(db, found.items.iter().map(|row| &*row.id)).await?;
+    let mut records = records(db, found.items.iter().map(|row| &*row.id)).await?;
     let through_tunnel = tunnel::describe(db).await?["on"] == true;
     let now = state.cx.clock.now_ms();
     let show = |row: domains::Model| {
         let check = checks.remove(&row.id);
-        Domain::new(row, check, through_tunnel, now)
+        let records = records.remove(&row.id).unwrap_or_default();
+        Domain::new(row, check, records, through_tunnel, now)
     };
     Ok(Page { items: found.items.into_iter().map(show).collect(), next: found.next })
 }
@@ -231,6 +284,37 @@ pub async fn delete(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteDomain { id: item }).await
+}
+
+/// Make the missing DNS records at the DNS account that holds the domain
+///
+/// Only possible if `dns_account` of the domain says so. A record that is already there is never
+/// changed.
+#[utoipa::path(post, path = "/services/{id}/domains/{item}/records",
+    operation_id = "create_domain_records",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn create_records(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, CreateRecords { id: item }).await
+}
+
+/// Remove the DNS records that Podnest made for a domain, and no others
+#[utoipa::path(delete, path = "/services/{id}/domains/{item}/records",
+    operation_id = "remove_domain_records",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn remove_records(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RemoveRecords { id: item }).await
 }
 
 /// The names of Podnest itself. Every app has one below the apps domain already, and a new app
