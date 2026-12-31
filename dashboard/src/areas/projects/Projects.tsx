@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../../api/client'
@@ -10,13 +10,21 @@ import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
 import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
+import { FirstSteps } from './FirstSteps'
 import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
 
 export default function Projects() {
   const projects = useProjects()
   const services = useServices()
   const teams = useTeamsForNew()
-  const [adding, setAdding] = useState(false)
+  const [clicked, setAdding] = useState(false)
+  const navigate = useNavigate()
+  const linked = useLocation().pathname === '/projects/new'
+  const adding = teams.length > 0 && (clicked || linked)
+  const close = () => {
+    setAdding(false)
+    if (linked) void navigate({ to: '/projects', replace: true })
+  }
   return (
     <Screen
       title="Projects"
@@ -39,19 +47,22 @@ export default function Projects() {
         </div>
       }
     >
-      {adding && <NewProject teams={teams} close={() => setAdding(false)} />}
+      {adding && <NewProject teams={teams} close={close} />}
       <Load query={projects}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>You have no projects yet.</Empty>
-          ) : (
-            <Cards label="Projects">
-              {items.map((project) => (
-                <ProjectCard key={project.id} project={project} services={services.data} />
-              ))}
-            </Cards>
-          )
-        }
+        {(items) => (
+          <>
+            <FirstSteps projects={items} services={services.data} teams={teams} />
+            {items.length === 0 ? (
+              <Empty>You have no projects yet.</Empty>
+            ) : (
+              <Cards label="Projects">
+                {items.map((project) => (
+                  <ProjectCard key={project.id} project={project} services={services.data} />
+                ))}
+              </Cards>
+            )}
+          </>
+        )}
       </Load>
     </Screen>
   )

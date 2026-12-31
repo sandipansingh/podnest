@@ -41,10 +41,15 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
   })
   const { error } = save
   const [same, setSame] = useState(false)
+  const [changed, setChanged] = useState(false)
   const kind = app.source?.kind
   const git = kind === 'git' || kind === 'github'
   return (
     <form
+      onChange={(event) => {
+        setChanged(Boolean(editOf(app, formOf(event.currentTarget))))
+        setSame(false)
+      }}
       onSubmit={(event) => {
         event.preventDefault()
         const body = editOf(app, formOf(event.currentTarget))
@@ -73,7 +78,7 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
             <output className="text-muted">
               {same ? 'Nothing is different.' : 'The next deploy uses what you save.'}
             </output>
-            <Button type="submit" look="plain" disabled={save.isPending}>
+            <Button type="submit" look={changed ? 'main' : 'plain'} disabled={save.isPending}>
               Save settings
             </Button>
             <Problem error={error} fields={['name', 'repo', 'branch', 'root_dir', ...SETTINGS]} />

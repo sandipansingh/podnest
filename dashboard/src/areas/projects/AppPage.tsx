@@ -23,6 +23,7 @@ import { isRunning } from '../deploys/words'
 import { marksOf, shortOf } from '../map/more'
 import { PanelDeploys } from '../map/PanelDeploys'
 import { useEnvironments, useRefresh } from './data'
+import { ChosenInView } from './parts'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
 import { stateOfApp } from './words'
@@ -96,7 +97,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
         title={app.name}
         icon={<Tile size="large" of={marksOf(app)} />}
         status={deploys.data && <Status look={state.look}>{state.word}</Status>}
-        about={shortOf(sourceName(app.source))}
+        about={<About app={app} />}
         actions={
           <>
             {app.url && app.live_deploy_id && (
@@ -118,7 +119,9 @@ function Page({ app, project }: { app: Service; project: Project }) {
         }
       >
         <Problem error={start.error} />
-        <TabLinks base={base} first="Overview" tabs={appTabs} />
+        <ChosenInView chosen={path ?? ''}>
+          <TabLinks base={base} first="Overview" tabs={appTabs} />
+        </ChosenInView>
         {path === undefined ? (
           <Overview app={app} project={project} base={base} />
         ) : tab ? (
@@ -131,14 +134,26 @@ function Page({ app, project }: { app: Service; project: Project }) {
   )
 }
 
+/** Where its code is. On a phone the facts are far below, so there it is the address. */
+function About({ app }: { app: Service }) {
+  const source = shortOf(sourceName(app.source))
+  if (!app.url || !app.live_deploy_id || app.stopped) return source
+  return (
+    <>
+      <span className="max-lg:hidden">{source}</span>
+      <a href={app.url} target="_blank" rel="noreferrer" className="hover:underline lg:hidden">
+        {hostOf(app.url)}
+      </a>
+    </>
+  )
+}
+
 /** The deploys at the left, and what the app is at the right. */
 function Overview({ app, project, base }: { app: Service; project: Project; base: string }) {
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <PanelDeploys app={app} />
-      <div className="flex flex-col gap-6 max-lg:order-first">
-        <Details app={app} project={project} base={base} />
-      </div>
+      <Details app={app} project={project} base={base} />
     </div>
   )
 }

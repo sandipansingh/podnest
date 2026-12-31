@@ -134,6 +134,8 @@ test('a private repo is read with a connection', async ({ page, podnest }) => {
     sent = route.request().postDataJSON().source
     return route.abort()
   })
+  // The real answers were read a moment ago.
+  await page.reload()
   await page.getByRole('link', { name: 'New app' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Web')
   await page.getByLabel('Read it with').selectOption('Our GitLab')
@@ -300,4 +302,33 @@ test('the bin lists what was deleted and brings it back', async ({ page, podnest
     .getByRole('link', { name: 'Projects' })
     .click()
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
+})
+
+test('the first steps lead to a first app, and stay away once closed', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const steps = page.getByRole('region', { name: 'First steps' })
+  await expect(steps.getByText(/^\d of 5 done$/)).toBeVisible()
+  await steps.getByRole('link', { name: 'Create an app' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('My Shop')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('heading', { name: 'My Shop', level: 1 })).toBeVisible()
+
+  const main = page.getByRole('navigation', { name: 'Main' })
+  await main.getByRole('link', { name: 'Projects' }).click()
+  await steps.getByRole('link', { name: 'Create an app' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+
+  await main.getByRole('link', { name: 'Projects' }).click()
+  await expect(steps.getByText('Create an app (done)')).toBeVisible()
+  await steps.getByRole('button', { name: 'Close' }).click()
+  await expect(steps).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
+  await expect(steps).toBeHidden()
 })

@@ -1,4 +1,4 @@
-import { RotateCcw } from 'lucide-react'
+import { GitBranch, HardDrive, RotateCcw } from 'lucide-react'
 import { api } from '../../api/client'
 import type { BinItem } from '../../api/schema'
 import { Button, Load, Problem, Screen } from '../../ui'
@@ -35,12 +35,23 @@ const KINDS: Record<string, string> = {
   volume: 'Volume',
 }
 
+/** Only an environment and a volume need a mark that `Tile` has not. */
+function Mark({ kind, name }: { kind: string; name: string }) {
+  const Icon = kind === 'environment' ? GitBranch : kind === 'volume' ? HardDrive : undefined
+  if (!Icon) return <Tile size="small" of={[kind]} {...(kind === 'project' && { name })} />
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-md border border-line-strong/60 bg-selected bg-linear-to-b from-text/5 to-transparent">
+      <Icon size={16} className="text-muted" />
+    </span>
+  )
+}
+
 const COLUMNS: Column<BinItem>[] = [
   {
     title: 'Name',
     cell: ({ kind, name, purged_at }) => (
       <span className="flex items-center gap-3">
-        <Tile size="small" of={[kind]} {...(kind === 'project' && { name })} />
+        <Mark kind={kind} name={name} />
         <span className="min-w-0">
           {name}
           <span className="block font-normal text-muted md:hidden">
