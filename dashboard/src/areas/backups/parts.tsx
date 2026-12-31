@@ -9,7 +9,16 @@ import { useNow } from '../../ui/now'
 import { Tabs as TabLinks } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
 import { FormWindow, time } from '../teams/parts'
-import { hasFiles, PODNEST, type Source, sourceName, useAdvice, useRefresh } from './data'
+import {
+  hasFiles,
+  only as onlyPart,
+  PODNEST,
+  type Source,
+  sourceName,
+  useAdvice,
+  useDatabases,
+  useRefresh,
+} from './data'
 import { describe } from './schedule'
 import { nextPlan, nextText } from './words'
 
@@ -62,7 +71,7 @@ export function NextBar(props: {
             </p>
             <p className="text-muted">
               {describe(next.schedule)} ({next.time_zone})
-              {sources && `, ${sourceName(next.service_id, sources)}`}
+              {sources && `, ${sourceName(next, sources)}`}
             </p>
           </>
         ) : (
@@ -213,6 +222,33 @@ export function SourceSelect(props: {
   )
 }
 
+/** All volumes of a project, or only one of its databases. Nothing for all that has none inside. */
+export function PartSelect(props: {
+  source: Source | undefined
+  value: string
+  error: unknown
+  choose: (part: string) => void
+}) {
+  const databases = useDatabases(props.source)
+  if (databases.length === 0) return null
+  return (
+    <Select
+      label="What of it"
+      name="part"
+      value={props.value}
+      error={props.error}
+      onChange={(event) => props.choose(event.target.value)}
+    >
+      <option value="">The files of all its volumes</option>
+      {databases.map(({ name, engine }) => (
+        <option key={name} value={name}>
+          Only the database {name} ({engine}), while everything runs
+        </option>
+      ))}
+    </Select>
+  )
+}
+
 /** Databases apart from what has files, as both can have the same names. */
 export function SourceOptions({ sources }: { sources: Source[] }) {
   const groups = {
@@ -266,8 +302,10 @@ export function BackUpNow(props: {
   const sources = only ? [only] : props.sources
   const refresh = useRefresh()
   const [serviceId, setServiceId] = useState(sources[0]?.id ?? '')
+  const [part, setPart] = useState('')
   const [storeId, setStoreId] = useState('')
-  const source = sources.find(({ id }) => id === serviceId)
+  const whole = sources.find(({ id }) => id === serviceId)
+  const source = whole && onlyPart(whole, part)
   const team = source?.team_id
   const stores = props.stores.filter((store) => !team || store.team_id === team)
   const store = stores.find(({ id }) => id === storeId) ?? stores[0]
@@ -284,8 +322,13 @@ export function BackUpNow(props: {
       action="Start backup"
       pending={create.isPending || !store || advice.isFetching || advice.nothing}
       error={create.error}
-      fields={['service_id', 'store_id']}
-      send={() => store && create.mutate({ body: { service_id: serviceId, store_id: store.id } })}
+      fields={['service_id', 'part', 'store_id']}
+      send={() =>
+        store &&
+        create.mutate({
+          body: { service_id: serviceId, store_id: store.id, ...(part && { part }) },
+        })
+      }
       close={close}
     >
       {!only && (
@@ -293,9 +336,13 @@ export function BackUpNow(props: {
           sources={sources}
           value={serviceId}
           error={create.error}
-          choose={setServiceId}
+          choose={(id) => {
+            setServiceId(id)
+            setPart('')
+          }}
         />
       )}
+      <PartSelect source={whole} value={part} error={create.error} choose={setPart} />
       <PodnestHint id={serviceId} />
       <StoreSelect stores={stores} value={store?.id} error={create.error} choose={setStoreId} />
       <Advice of={advice} />

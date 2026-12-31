@@ -5,6 +5,7 @@ import {
   mayLoad,
   mayMove,
   mayPlan,
+  only,
   podnestOf,
   type Source,
   sourceName,
@@ -22,9 +23,9 @@ test('a backup still says what it was made from after that is gone', () => {
 
 test('a deleted app is not shown as Podnest itself', () => {
   const sources = new Map([['svc_1', { label: 'db (Shop)' } as Source]])
-  expect(sourceName('svc_1', sources)).toBe('db (Shop)')
-  expect(sourceName('svc_2', sources)).toBe('Something that was deleted')
-  expect(sourceName(null, sources)).toBe('Podnest itself')
+  expect(sourceName({ service_id: 'svc_1' }, sources)).toBe('db (Shop)')
+  expect(sourceName({ service_id: 'svc_2' }, sources)).toBe('Something that was deleted')
+  expect(sourceName({ service_id: null }, sources)).toBe('Podnest itself')
 })
 
 test('Podnest itself belongs to the team that was made first', () => {
@@ -56,24 +57,48 @@ test('data goes only into something of the same kind in the same team', () => {
 test('taking an app offline and moving data need more than the right to backups', () => {
   const app = { id: 'blog', kind: 'app', team_id: 'a' } as Source
   const db = { id: 'pg', kind: 'database', team_id: 'a' } as Source
-  const only =
+  const having =
     (...given: string[]) =>
     (permission: string) =>
       given.includes(permission)
-  expect(mayPlan(only('backups.create'), 'create', db)).toBe(true)
-  expect(mayPlan(only('backups.create'), 'create', app)).toBe(false)
-  expect(mayPlan(only('backups.create', 'services.restart'), 'create', app)).toBe(true)
-  expect(mayMove(only('backups.restore'), db)).toBe(false)
-  expect(mayMove(only('backups.restore', 'databases.update'), db)).toBe(true)
-  expect(mayMove(only('backups.restore', 'databases.update'), app)).toBe(false)
-  expect(mayMove(only('backups.restore', 'databases.update'), { team_id: 'a' })).toBe(false)
-  expect(mayDownload(only('backups.restore'), db)).toBe(false)
-  expect(mayDownload(only('backups.restore', 'databases.update'), db)).toBe(true)
-  expect(mayDownload(only('backups.restore', 'databases.update'), app)).toBe(false)
-  expect(mayDownload(only('backups.restore', 'volumes.update'), app)).toBe(true)
-  expect(mayDownload(only('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
-  expect(mayLoad(only('backups.create'), db)).toBe(false)
-  expect(mayLoad(only('backups.create', 'databases.update'), db)).toBe(true)
+  expect(mayPlan(having('backups.create'), 'create', db)).toBe(true)
+  expect(mayPlan(having('backups.create'), 'create', app)).toBe(false)
+  expect(mayPlan(having('backups.create', 'services.restart'), 'create', app)).toBe(true)
+  expect(mayMove(having('backups.restore'), db)).toBe(false)
+  expect(mayMove(having('backups.restore', 'databases.update'), db)).toBe(true)
+  expect(mayMove(having('backups.restore', 'databases.update'), app)).toBe(false)
+  expect(mayMove(having('backups.restore', 'databases.update'), { team_id: 'a' })).toBe(false)
+  expect(mayDownload(having('backups.restore'), db)).toBe(false)
+  expect(mayDownload(having('backups.restore', 'databases.update'), db)).toBe(true)
+  expect(mayDownload(having('backups.restore', 'databases.update'), app)).toBe(false)
+  expect(mayDownload(having('backups.restore', 'volumes.update'), app)).toBe(true)
+  expect(mayDownload(having('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
+  expect(mayLoad(having('backups.create'), db)).toBe(false)
+  expect(mayLoad(having('backups.create', 'databases.update'), db)).toBe(true)
   expect(mayLoad(() => true, app)).toBe(false)
   expect(mayLoad(() => true, { ...db, engine: 'sqlite' })).toBe(false)
+})
+
+test('a database inside a project is named, and needs no right to stop the project', () => {
+  const shop = { id: 's', kind: 'compose', team_id: 'a', name: 'shop', label: 'shop (Web)' }
+  const more = [
+    { ...shop, id: 'copy', kind: 'template' },
+    { ...shop, id: 'blog', kind: 'app' },
+    { ...shop, id: 'pg', kind: 'database', engine: 'postgres' },
+  ]
+  const sources = new Map([shop, ...more].map((one) => [one.id, one as Source]))
+  const db = only(shop as Source, 'db')
+  expect(db.name).toBe('db in shop')
+  expect(sourceName({ service_id: 's', part: 'db' }, sources)).toBe('db in shop (Web)')
+  expect(backupName({ service_id: 's', part: 'db' }, sources)).toBe('db in shop (Web)')
+  const gone = { service_id: null, made_from: 'old', part: 'db' }
+  expect(backupName(gone, sources)).toBe('db in old (deleted)')
+  const can = (permission: string) => permission === 'backups.create'
+  expect(mayPlan(can, 'create', db)).toBe(true)
+  expect(mayPlan(can, 'create', shop as Source)).toBe(false)
+  expect(mayMove((permission) => permission !== 'services.update', db)).toBe(false)
+  // Only a project has databases inside.
+  expect(targetsOf(sources, db, 'a', 'db').map(({ id }) => id)).toEqual(['copy'])
+  expect(targetsOf(sources, undefined, 'a', 'db').map(({ id }) => id)).toEqual(['s', 'copy'])
+  expect(mayLoad(() => true, db)).toBe(false)
 })

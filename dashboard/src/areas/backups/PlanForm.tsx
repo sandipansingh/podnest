@@ -5,12 +5,28 @@ import { Field } from '../../ui'
 import { Select } from '../../ui/fields'
 import { ownZone, zoneNames } from '../../ui/zones'
 import { FormWindow } from '../teams/parts'
-import { PODNEST, type Source, sourceName, useAdvice, useMayCreate, useRefresh } from './data'
-import { Advice, PodnestHint, SourceSelect, StoreSelect } from './parts'
+import {
+  only as onlyPart,
+  PODNEST,
+  type Source,
+  sourceName,
+  useAdvice,
+  useMayCreate,
+  useRefresh,
+} from './data'
+import { Advice, PartSelect, PodnestHint, SourceSelect, StoreSelect } from './parts'
 import { limit, planChanges } from './plan-form'
 import { type Schedule, read, weekdays, write } from './schedule'
 
-const fields = ['service_id', 'store_id', 'schedule', 'time_zone', 'keep_count', 'keep_days']
+const fields = [
+  'service_id',
+  'part',
+  'store_id',
+  'schedule',
+  'time_zone',
+  'keep_count',
+  'keep_days',
+]
 
 const ZONES = zoneNames()
 
@@ -28,6 +44,7 @@ export function PlanForm(props: {
   const [serviceId, setServiceId] = useState(
     plan ? (plan.service_id ?? PODNEST) : (only ?? may[0])?.id,
   )
+  const [part, setPart] = useState(plan?.part ?? '')
   const [storeId, setStoreId] = useState(plan?.store_id)
   const [schedule, setSchedule] = useState<Schedule>(
     plan ? read(plan.schedule) : { every: 'day', time: '03:00' },
@@ -37,7 +54,8 @@ export function PlanForm(props: {
   const [days, setDays] = useState(String(plan?.keep_days ?? ''))
 
   const all = only ? [only] : may
-  const source = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
+  const whole = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
+  const source = whole && onlyPart(whole, part)
   const team = source?.team_id
   const stores = props.stores.filter((store) => !team || store.team_id === team)
   const store = stores.find(({ id }) => id === storeId) ?? stores[0]
@@ -61,7 +79,8 @@ export function PlanForm(props: {
       keep_count: limit(count),
       keep_days: limit(days),
     }
-    if (!plan) return create.mutate({ body: { service_id: serviceId, ...form } })
+    if (!plan)
+      return create.mutate({ body: { service_id: serviceId, ...(part && { part }), ...form } })
     const body = planChanges(plan, form)
     if (Object.keys(body).length === 0) return close()
     change.mutate({ params: { path: { id: plan.id } }, body })
@@ -70,9 +89,7 @@ export function PlanForm(props: {
   return (
     <FormWindow
       title={
-        plan || only
-          ? `Schedule of ${plan ? sourceName(plan.service_id, sources) : only?.name}`
-          : 'New plan'
+        plan || only ? `Schedule of ${plan ? sourceName(plan, sources) : only?.name}` : 'New plan'
       }
       action={plan ? 'Save' : 'Create plan'}
       pending={create.isPending || change.isPending || !store || advice.nothing}
@@ -82,8 +99,17 @@ export function PlanForm(props: {
       close={close}
     >
       {!plan && !only && (
-        <SourceSelect sources={may} value={serviceId ?? ''} error={error} choose={setServiceId} />
+        <SourceSelect
+          sources={may}
+          value={serviceId ?? ''}
+          error={error}
+          choose={(id) => {
+            setServiceId(id)
+            setPart('')
+          }}
+        />
       )}
+      {!plan && <PartSelect source={whole} value={part} error={error} choose={setPart} />}
       <PodnestHint id={serviceId ?? ''} />
       <StoreSelect stores={stores} value={store?.id} error={error} choose={setStoreId} />
       <Advice of={advice} />

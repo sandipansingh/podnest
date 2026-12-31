@@ -16,7 +16,9 @@ import { type Created, createApp, type Plan, type Steps } from './create'
 import { LOCAL_SERVER } from '../domains/tunnel'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
+import { newText } from './dockerfile'
 import { FieldGroup, Pick } from './parts'
+import { DockerfileField } from './PastedDockerfile'
 import { RegistryChoice } from './RegistryChoice'
 import { ServerChoice } from './ServerChoice'
 import { type Form, formOf, settingsOf } from './settings'
@@ -87,7 +89,7 @@ const steps = (files: Picked[] | undefined, onPart: (part: number) => void): Ste
 
 function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const { project, environments } = props
-  const [kind, setKind] = useState<'git' | 'image' | 'upload'>('git')
+  const [kind, setKind] = useState<'git' | 'image' | 'inline' | 'upload'>('git')
   const [ready, setReady] = useState<Ready>()
   const [part, setPart] = useState<number>()
   const [noFiles, setNoFiles] = useState(false)
@@ -107,6 +109,8 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
   const appPage = (id: string) => `/projects/${project.id}/apps/${id}`
   const create = useMutation<Created, Error, Plan>({
+    // It holds env vars, and a Dockerfile can have passwords too.
+    gcTime: 0,
     mutationFn: (plan) =>
       createApp(plan, steps(kind === 'upload' ? ready?.files : undefined, setPart)),
     onSettled: () => setPart(undefined),
@@ -131,7 +135,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   )
 
   const sourceOf = (form: Form): SourceSpec => {
-    if (kind === 'upload') return { kind }
+    if (kind === 'upload' || kind === 'inline') return { kind }
     const written = form.repo ?? ''
     if (kind === 'image') {
       return { kind, repo: written, connection_id: form.connection_id || null }
@@ -151,6 +155,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       return
     }
     const form = formOf(event.currentTarget)
+    const dockerfile = newText(new FormData(event.currentTarget).get('dockerfile'), undefined)
     const { vars, problem } = readEnvFile(form.env ?? '')
     setEnvProblem(problem)
     if (problem) return
@@ -165,6 +170,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
         kind: 'app',
         name: form.name ?? '',
         source: sourceOf(form),
+        ...(dockerfile !== undefined && { dockerfile }),
         settings,
         ...(form.server_id && { server_id: form.server_id }),
       },
@@ -206,6 +212,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     'repo',
     'server_id',
     ...(kind === 'image' ? ['connection_id'] : []),
+    ...(kind === 'inline' ? ['dockerfile'] : []),
     ...MORE,
   ]
   return (
@@ -216,7 +223,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       <div className="flex min-w-0 flex-col gap-6">
         <fieldset className="min-w-0">
           <legend className="mb-3 font-medium">Where it comes from</legend>
-          <div className="grid gap-4 max-md:gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 max-md:gap-2 md:grid-cols-2">
             <Pick
               name="kind"
               mark="github"
@@ -232,6 +239,14 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               about="It is built already"
               checked={kind === 'image'}
               choose={() => setKind('image')}
+            />
+            <Pick
+              name="kind"
+              mark="image"
+              title="Dockerfile"
+              about="Paste its text, without Git"
+              checked={kind === 'inline'}
+              choose={() => setKind('inline')}
             />
             {mayDeploy && (
               <Pick
@@ -260,7 +275,9 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
           </div>
         ) : (
           <Panel>
-            {kind === 'image' ? (
+            {kind === 'inline' ? (
+              <DockerfileField error={create.error} />
+            ) : kind === 'image' ? (
               <div className="flex flex-col gap-5">
                 <Field
                   key="image"
@@ -294,7 +311,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                   placeholder={connection ? 'Find a repository' : 'https://github.com/owner/name'}
                   hint={
                     connection
-                      ? 'Git submodules must be public.'
+                      ? 'Name private Git submodules under More settings.'
                       : 'An address, or owner/name for GitHub.'
                   }
                   error={create.error}
@@ -345,7 +362,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                 />
               </FieldGroup>
             )}
-            <AppFields teamId={project.team_id} error={create.error} builds={kind !== 'image'} />
+            <AppFields
+              key={kind === 'inline' ? 'pasted' : 'code'}
+              teamId={project.team_id}
+              error={create.error}
+              builds={kind !== 'image'}
+              pasted={kind === 'inline'}
+            />
           </div>
         </details>
       </div>
