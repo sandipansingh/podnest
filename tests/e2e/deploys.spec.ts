@@ -111,7 +111,7 @@ test('a waiting deploy can be opened and stopped', async ({ page, podnest }) => 
   await call(page, 'POST', `/services/${app}/deploys`, {})
   await page.goto(`${podnest.url}/deploys`)
   await page.getByRole('link', { name: /my-shop/ }).click()
-  await expect(page.getByRole('heading', { name: 'my-shop, deploy 1' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Deploy 1', exact: true })).toBeVisible()
   await expect(state(page)).toHaveText('Waiting')
 
   await page.getByRole('button', { name: 'Stop' }).click()
@@ -120,7 +120,7 @@ test('a waiting deploy can be opened and stopped', async ({ page, podnest }) => 
   await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Deploy again' }).click()
-  await expect(page.getByRole('heading', { name: 'my-shop, deploy 2' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Deploy 2', exact: true })).toBeVisible()
 })
 
 test('the build log of a waiting deploy is empty', async ({ page, podnest }) => {
@@ -134,11 +134,17 @@ test('the build log of a waiting deploy is empty', async ({ page, podnest }) => 
 
 test('a person sees why a deploy failed, and what visitors see now', async ({ page, podnest }) => {
   const app = await addApp(page, podnest)
-  const reason = 'The app stopped right after it started with exit code 1. Its last lines:\nboom'
+  const reason =
+    'The app stopped right after it started with exit code 1. Its last lines:\nboom\n  at x'
   await standIn(
     page,
     [
-      deploy(app, 3, { state: 'failed', reason, ready_at: null }),
+      deploy(app, 3, {
+        state: 'failed',
+        failed_step: 'starting',
+        reason,
+        ready_at: null,
+      }),
       deploy(app, 2, { live: true }),
       deploy(app, 1),
     ],
@@ -146,7 +152,17 @@ test('a person sees why a deploy failed, and what visitors see now', async ({ pa
   )
   await page.goto(`${podnest.url}/deploys/dep_3`)
   await expect(state(page)).toHaveText('Failed')
+  await expect(page.getByText('It could not start')).toBeVisible()
   await expect(page.getByText('exit code 1')).toBeVisible()
+  expect(await page.locator('pre').innerText()).toBe('boom\n  at x')
+  const steps = page.getByRole('list', { name: 'Steps' }).getByRole('listitem')
+  await expect(steps).toHaveText([
+    'Wait for its turn(done)',
+    'Build(done)',
+    'Start(failed here)',
+    'Wait for an answer(to come)',
+    'Ready(to come)',
+  ])
   await expect(page.getByRole('region', { name: 'Build log' })).toContainText('<b>boom</b>')
   await expect(page.getByRole('button', { name: 'Go back to this deploy' })).toHaveCount(0)
   await page.getByRole('link', { name: 'deploy 2' }).click()
@@ -205,7 +221,7 @@ test('long texts do not make the page wider than the screen', async ({ page, pod
     await page.setViewportSize({ width, height: 800 })
     for (const path of ['/deploys', '/deploys/dep_1']) {
       await page.goto(podnest.url + path)
-      await expect(page.getByText('many words').first()).toBeVisible()
+      await expect(page.getByText('many words').filter({ visible: true }).first()).toBeVisible()
       if (path !== '/deploys') await expect(page.getByText(long, { exact: true })).toHaveCount(2)
       const tooWide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth)
       expect(tooWide, `${path} at ${width}`).toBe(false)
@@ -235,7 +251,10 @@ test('the tab of an app offers to resume after going back', async ({ page, podne
   await page.goto(`${podnest.url}/deploys/dep_2`)
   const trail = page.getByRole('navigation', { name: 'Breadcrumb' })
   await trail.getByRole('link', { name: 'my-shop' }).click()
-  await expect(page.getByRole('link', { name: /Change 1/ })).toContainText('Live')
+  await expect(page.getByRole('list', { name: 'Now' })).toContainText('Change 1')
+  const history = page.getByRole('region', { name: 'History' })
+  await expect(history).toContainText('Change 2')
+  await expect(history.getByRole('link', { name: 'Open deploy 2' })).toBeVisible()
   await page.getByRole('button', { name: 'Resume and publish the newest' }).click()
   await expect(page.getByText('Automatic deploys are paused')).toHaveCount(0)
   expect(asked).toEqual({ publish_newest: true })
