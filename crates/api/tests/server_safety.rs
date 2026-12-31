@@ -67,6 +67,24 @@ async fn a_look_and_a_change_are_ordered_and_their_end_is_shown() {
 }
 
 #[tokio::test]
+async fn a_scan_of_images_is_ordered_also_on_podnests_own_server() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = "GET /servers/srv_local/safety/images";
+        let nothing = json!({ "report": null, "working": false, "problem": null });
+        assert_eq!(web.call(&owner, line, Value::Null).await.is(200), nothing);
+        let scan = "POST /servers/srv_local/safety/images/scan";
+        web.call(&owner, scan, Value::Null).await.is(200);
+        assert_eq!(web.call(&owner, line, Value::Null).await.is(200)["working"], true);
+        // The other jobs of the server go on beside it.
+        let safety = web.call(&owner, "GET /servers/srv_local/safety", Value::Null).await.is(200);
+        assert_eq!(safety["working"], false);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn others_neither_see_nor_change_anything() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
@@ -77,6 +95,10 @@ async fn others_neither_see_nor_change_anything() {
             let cookie = web.session(person).await;
             web.call(&cookie, &line("GET", &id, ""), Value::Null).await.fails(403, "forbidden");
             web.call(&cookie, &line("POST", &id, "/look"), json!({})).await.fails(403, "forbidden");
+            let images = line("GET", &id, "/images");
+            web.call(&cookie, &images, Value::Null).await.fails(403, "forbidden");
+            let scan = line("POST", &id, "/images/scan");
+            web.call(&cookie, &scan, Value::Null).await.fails(403, "forbidden");
             let step = json!({ "what": "keep" });
             web.call(&cookie, &line("POST", &id, "/changes"), step).await.fails(403, "forbidden");
         }

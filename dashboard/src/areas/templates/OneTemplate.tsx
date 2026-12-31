@@ -164,7 +164,9 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
   const refresh = useRefresh()
   // A second click can come before the button is off, and would install it twice.
   const sent = useRef(false)
+  // `gcTime` forgets the passwords as soon as this page is closed.
   const install = api.useMutation('post', '/templates/{slug}/install', {
+    gcTime: 0,
     onSuccess: async (answer) => {
       if (!('id' in answer)) return
       const made = answer.made ?? {}
