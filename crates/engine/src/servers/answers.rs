@@ -381,7 +381,7 @@ mod tests {
                     let count = count.clone();
                     tokio::spawn(async move {
                         let mut asked = vec![0; 64 * 1024];
-                        docker.read(&mut asked).await.unwrap();
+                        assert!(docker.read(&mut asked).await.unwrap() > 0);
                         docker.write_all(&first).await.unwrap();
                         while !repeat.is_empty() && count.load(Ordering::SeqCst) < upto {
                             if docker.write_all(&repeat).await.is_err() {
