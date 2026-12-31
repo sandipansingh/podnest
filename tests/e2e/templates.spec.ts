@@ -248,3 +248,74 @@ test('a phone has one button in the bar, and the others under the title', async 
   expect(await top('Restart')).toBeGreaterThan(title!.y)
   expect(await top('Stop')).toBeGreaterThan(title!.y)
 })
+
+test('a service has the same tabs as an app', async ({ page, podnest }) => {
+  const project = await start(page, podnest)
+  await installed(page, project)
+  const lists: Record<string, object[]> = {
+    'services/svc_1/domains': [],
+    'services/svc_1/crons': [],
+    'services/svc_1/containers': [],
+    'services/svc_1/volumes': [],
+    'compose/svc_1/services': [
+      { name: 'db', state: 'running', restarts: 0, url: null },
+      { name: 'web', state: 'running', restarts: 0, url: 'https://our-blog.example.com' },
+    ],
+  }
+  for (const [path, items] of Object.entries(lists)) {
+    await page.route(new RegExp(`/api/v1/${path}(\\?|$)`), (route) =>
+      route.fulfill({ json: { items, next: null } }),
+    )
+  }
+  await page.route(/\/services\/svc_1\/login-gate$/, (route) =>
+    route.fulfill({ json: { on: false } }),
+  )
+  const rules = {
+    maintenance: false,
+    login: null,
+    allow_ips: [],
+    block_ips: [],
+    headers: {},
+    pages: {},
+  }
+  await page.route(/\/services\/svc_1\/site-rules$/, (route) => route.fulfill({ json: rules }))
+  const asked: string[] = []
+  await page.route(/\/services\/svc_1\/logs\?/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('service') ?? '')
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: `id: 1\ndata: ${JSON.stringify({ at_ms: Date.now(), source: 'web', stream: 'out', text: 'It listens.' })}\n\nevent: end\ndata: {}\n\n`,
+    })
+  })
+  const tab = (name: string) =>
+    page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })
+
+  // Lists of domains lead to an app's address, which leads on to this page.
+  await page.goto(`${podnest.url}/projects/${project}/apps/svc_1/domains`)
+  await expect(page).toHaveURL(/\/templates\/installed\/svc_1\/domains$/)
+  await expect(page.getByText('This service has no domain of its own yet.')).toBeVisible()
+  await expect(page.getByText('Everyone can open this service')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add domain' })).toBeVisible()
+
+  await tab('Logs').click()
+  await expect(page.getByLabel('Service', { exact: true })).toHaveValue('web')
+  await expect(page.getByText('It listens.')).toBeVisible()
+  await page.getByLabel('Service', { exact: true }).selectOption('db')
+  await expect.poll(() => asked.includes('db')).toBe(true)
+
+  await tab('Site rules').click()
+  await expect(page.getByText('These rules hold at every address of this service.')).toBeVisible()
+
+  await tab('Files').click()
+  await expect(page.getByText('This service has no volume.')).toBeVisible()
+  await tab('Terminal').click()
+  await expect(page.getByText('This service is not running')).toBeVisible()
+
+  await tab('Scheduled jobs').click()
+  await expect(page.getByText('This service has no scheduled jobs yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await expect(page.getByLabel('Service', { exact: true }).getByRole('option')).toHaveText([
+    'db',
+    'web',
+  ])
+})

@@ -211,17 +211,14 @@ function GoesTo({ app, domain, project }: GoesToProps) {
     <div className="flex items-center gap-3">
       <Tile of={[app.source?.kind, app.kind]} size="small" />
       <div className="min-w-0">
-        {app.kind === 'app' ? (
-          <Link
-            to="/projects/$projectId/apps/$serviceId/$tab"
-            params={{ projectId: app.project_id, serviceId: app.id, tab: 'domains' }}
-            className="font-medium hover:underline"
-          >
-            {app.name}
-          </Link>
-        ) : (
-          <span className="font-medium">{app.name}</span>
-        )}
+        <Link
+          // It leads on to the page of the kind.
+          to="/projects/$projectId/apps/$serviceId/$tab"
+          params={{ projectId: app.project_id, serviceId: app.id, tab: 'domains' }}
+          className="font-medium hover:underline"
+        >
+          {app.name}
+        </Link>
         <p className="text-muted">{details.join(' · ')}</p>
       </div>
     </div>

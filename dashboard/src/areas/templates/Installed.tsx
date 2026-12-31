@@ -11,11 +11,11 @@ import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
 import { ago } from '../deploys/words'
-import { AppBackups } from '../backups/ServiceBackups'
+import { PartLogs } from '../logs/PartLogs'
 import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
-import { TabLinks, Trail } from '../projects/tabs'
+import { appTabs, TabLinks, Trail } from '../projects/tabs'
 import { MoveServer } from '../servers/MoveServer'
 import { useInstalled, useTemplate } from './data'
 import { markFor } from './marks'
@@ -49,16 +49,22 @@ export default function Installed() {
 
 type Props = { service: Service; project: Project; newest: Deploy | undefined }
 
+/** Tabs of apps that work for these services too. The others below are made for them. */
+const SHARED = ['domains', 'scheduled-jobs', 'rules', 'files', 'terminal', 'backups']
+
+const shared = appTabs.filter(({ path }) => SHARED.includes(path))
 const TABS = [
-  { path: 'env-vars', title: 'Env vars' },
-  { path: 'backups', title: 'Backups' },
-  { path: 'settings', title: 'Settings' },
-]
+  ...shared,
+  { path: 'logs', title: 'Logs', order: 20 },
+  { path: 'env-vars', title: 'Env vars', order: 30 },
+  { path: 'settings', title: 'Settings', order: 100 },
+].toSorted((a, b) => a.order - b.order)
 
 function Page(props: Props) {
   const { service, project, newest } = props
   const { tab } = useParams({ strict: false }) as { tab?: string }
   const { word, look } = stateOf(service, newest)
+  const other = shared.find(({ path }) => path === tab)
   return (
     <div>
       <Trail
@@ -89,15 +95,30 @@ function Page(props: Props) {
             <Restart {...props} />
             <EnvVars app={service} project={project} />
           </>
-        ) : tab === 'backups' ? (
-          <AppBackups app={service} />
+        ) : tab === 'logs' ? (
+          <Logs service={service} />
         ) : tab === 'settings' ? (
           <Settings {...props} />
+        ) : other ? (
+          <other.Component app={service} project={project} />
         ) : (
           <Empty>There is nothing at this address.</Empty>
         )}
       </Screen>
     </div>
+  )
+}
+
+function Logs({ service }: { service: Service }) {
+  const parts = api.useQuery('get', '/compose/{id}/services', {
+    params: { path: { id: service.id } },
+  })
+  return (
+    <Load query={parts}>
+      {({ items }) => (
+        <PartLogs service={service} parts={items} to={`/templates/installed/${service.id}/logs`} />
+      )}
+    </Load>
   )
 }
 

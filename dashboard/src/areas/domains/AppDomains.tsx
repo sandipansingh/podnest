@@ -73,7 +73,7 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
             title={app.url ?? `This ${nounOf(app)} has no address of its own`}
             about={
               app.url
-                ? 'It always shows the live deploy, also without a domain of your own.'
+                ? `It always leads to this ${nounOf(app)}, also without a domain of your own.`
                 : 'This install has no domain for apps.'
             }
           >
