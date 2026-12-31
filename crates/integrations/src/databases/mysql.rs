@@ -64,10 +64,10 @@ pub(super) struct Server {
 const BEGIN: &str = "set -eo pipefail\n";
 
 /// Only `root` sees everything. The image makes it without a password, for connections from inside.
-/// Whoever gave it one looks after what they made with it.
+/// If somebody gave it one, nobody can look, and the new version would not have that password.
 const LEFT_OUT: &str = r#"
 ask() { MYSQL_PWD= "$client" -u root --default-character-set=utf8mb4 -N -B -e "$1" 2> /dev/null; }
-if ! ask 'SELECT 1' > /dev/null; then exit 0; fi
+if ! ask 'SELECT 1' > /dev/null; then echo "a password of the user root"; exit 0; fi
 ask "SELECT CONCAT('the database ', schema_name) FROM information_schema.schemata
     WHERE schema_name NOT IN
         ('information_schema', 'performance_schema', 'mysql', 'sys', '$2')"

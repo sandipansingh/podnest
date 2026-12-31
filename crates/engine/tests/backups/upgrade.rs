@@ -55,6 +55,17 @@ impl Shop {
         assert_eq!(rows.len(), volumes_left);
     }
 
+    async fn refuses_the_update(&self, to: &str, reason: &str) {
+        let (before, container) = (self.saved().await, self.container());
+        self.run(self.to(to)).await;
+        let error = self.work().await.unwrap();
+        assert!(error.contains(reason) && error.contains("nothing was changed"), "{error}");
+        assert_eq!(self.saved().await, before);
+        assert_eq!(self.container(), container);
+        self.holds("first");
+        self.left_only(1).await;
+    }
+
     /// The one that waits.
     async fn upgrade(&self) -> Upgrade {
         let jobs = jobs::Entity::find().order_by_desc(jobs::Column::Id);
@@ -137,18 +148,7 @@ async fn an_update_that_cannot_work_changes_nothing() {
     let (_folder, db) = one_db().await;
     let shop = Shop::of_version(db, &POSTGRES, Some("17")).await;
     shop.write("first");
-    let (before, container) = (shop.saved().await, shop.container());
-    let nothing_changed = async |error: Option<String>, reason: &str| {
-        let error = error.unwrap();
-        assert!(error.contains(reason) && error.contains("nothing was changed"), "{error}");
-        assert_eq!(shop.saved().await, before);
-        assert_eq!(shop.container(), container);
-        shop.holds("first");
-        shop.left_only(1).await;
-    };
-
-    shop.run(shop.to("99")).await;
-    nothing_changed(shop.work().await, "could not be downloaded").await;
+    shop.refuses_the_update("99", "was not found").await;
 
     let sql = |sql: &str| {
         let script = format!(r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 -c "{sql}""#);
@@ -160,16 +160,28 @@ async fn an_update_that_cannot_work_changes_nothing() {
         ("ALTER SYSTEM SET work_mem = '8MB'", "ALTER SYSTEM", "ALTER SYSTEM RESET ALL"),
     ] {
         sql(make);
-        shop.run(shop.to("18")).await;
-        nothing_changed(shop.work().await, name).await;
+        shop.refuses_the_update("18", name).await;
         sql(drop);
     }
+
+    // The new version does not know this setting any more.
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &POSTGRES, Some("16")).await;
+    shop.settings(json!({ "options": { "old_snapshot_threshold": "60" } })).await;
+    shop.databases().apply(&shop.service).await.unwrap();
+    shop.write("first");
+    shop.refuses_the_update("17", "old_snapshot_threshold").await;
 }
 
 #[tokio::test]
 async fn others_say_what_a_copy_leaves_out_too() {
     for (sample, make, name) in [
         (&MYSQL, r#"mysql -u root -e "CREATE DATABASE reports""#, "the database reports"),
+        (
+            &MYSQL,
+            r#"mysql -u root -e "ALTER USER root@localhost IDENTIFIED BY 'mine'""#,
+            "a password of the user root",
+        ),
         (&MARIADB, r#"mariadb -u root -e "CREATE USER reader""#, "the user reader@%"),
         (
             &MONGODB,
@@ -274,4 +286,56 @@ async fn a_new_version_that_does_not_start_is_taken_back() {
     assert!(repaired.failed.is_empty(), "{repaired:?}");
     shop.holds("first");
     shop.left_only(1).await;
+}
+
+/// An app goes on saving during the whole update. Whatever the database confirmed is there afterwards.
+#[tokio::test]
+async fn what_an_app_saves_during_an_update_is_not_lost() {
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &POSTGRES, Some("17")).await;
+    shop.write("first");
+    let app = format!("{}-app", shop.name);
+    let network = format!("podnest-{}", shop.environment);
+    let label = format!("dev.podnest.environment={}", shop.environment);
+    let script = r#"
+        psql -XqAt -c 'CREATE TABLE saved (n int)'
+        n=0
+        while true; do
+            n=$((n + 1))
+            psql -XqAt -c "INSERT INTO saved VALUES ($n)" 2> /dev/null && echo "$n"
+        done"#;
+    let [user, database] = &shop.login;
+    let env = [
+        format!("PGHOST={}", shop.name),
+        format!("PGUSER={user}"),
+        format!("PGDATABASE={database}"),
+        format!("PGPASSWORD={PASSWORD}"),
+        "PGCONNECT_TIMEOUT=1".to_owned(),
+    ];
+    let mut command = vec!["run", "-d", "--init", "--name", &app, "--network", &network];
+    command.extend(["--label", &label]);
+    command.extend(env.iter().flat_map(|env| ["-e", env]));
+    docker(&[&command[..], &["postgres:17", "bash", "-c", script]].concat()).unwrap();
+
+    shop.run(shop.to("18")).await;
+    assert_eq!(shop.work().await, None);
+    let confirmed = || -> Vec<u32> {
+        docker(&["logs", &app]).unwrap().lines().map(|line| line.parse().unwrap()).collect()
+    };
+    let at_the_end = confirmed().len();
+    for _ in 0..100 {
+        if confirmed().len() > at_the_end + 5 {
+            break;
+        }
+        sleep(Duration::from_millis(200)).await;
+    }
+    docker(&["stop", "-t", "1", &app]).unwrap();
+    let confirmed = confirmed();
+    assert!(confirmed.len() > at_the_end, "the app goes on with the new version");
+    let saved = shop.client(r#"psql -XqAtU "$1" -d "$3" -c "SELECT n FROM saved""#, "").unwrap();
+    let saved: std::collections::HashSet<u32> =
+        saved.lines().map(|line| line.parse().unwrap()).collect();
+    let lost: Vec<_> = confirmed.iter().filter(|n| !saved.contains(n)).collect();
+    assert!(lost.is_empty(), "lost {lost:?} of {}", confirmed.len());
+    println!("{} saved, {at_the_end} of them until the update was done", confirmed.len());
 }

@@ -255,6 +255,15 @@ impl Databases {
         Ok(open)
     }
 
+    /// Whether it runs and answers, so that apps may have saved something in it.
+    pub(crate) async fn answers(&self, service_id: &str) -> Result<bool> {
+        let open = self.open(service_id).await?;
+        let Some(state) = self.host.state(&open.spec.name).await? else { return Ok(false) };
+        let ready = open.engine.ready(&open.spec);
+        Ok(state.running
+            && self.host.exec_with(&state.id, &ready).await.is_ok_and(|out| out.exit_code == 0))
+    }
+
     /// Leaves a mark in the volume of a database that runs under this name, before it is used.
     pub(crate) async fn mark(&self, open: &OpenDatabase, volume: &volumes::Model) -> Result<()> {
         let spec = open.engine.container(&open.spec)?;

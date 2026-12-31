@@ -73,6 +73,13 @@ impl Backups<'_> {
         let error = match copied {
             Ok(()) => match databases.apply_held(id).await {
                 Ok(()) => return Ok(()),
+                // Such as a new password that it does not take.
+                Err(error) if databases.answers(id).await? => {
+                    let error = sentence(&error);
+                    return Err(Error::conflict(format!(
+                        "The new version runs with all the data, but something is left to do: {error}"
+                    )));
+                }
                 Err(error) => {
                     // It never answered with a network, so nothing new was saved in it.
                     databases.take_down(id).await?;
