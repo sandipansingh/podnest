@@ -1,26 +1,108 @@
 //! The app's source code: getting it from Git, and reading it without leaving its folder.
 
 use std::{
-    io::Write,
+    fs::File,
+    io::{Read, Seek, Write},
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
+    sync::LazyLock,
     time::Duration,
 };
 
 use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_core::{Error, OrInternal, Result, Secret};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use url::Url;
 
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
+const LONGEST_LIST: Duration = Duration::from_secs(60);
+
+/// The dates of packed files are between 1990 and 2024: some programs refuse older or future ones.
+const OLDEST: u64 = 631_152_000;
+const YEARS: u64 = 34 * 365 * 24 * 60 * 60;
+
+/// One commit in a repository.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    /// The first line of its message. Only known after `fetch`.
+    pub message: String,
+    /// Only known after `newest`.
+    pub branch: String,
+}
+
+/// The newest commit of a branch, or of the repository's main branch.
+pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
+    let remote = Remote::parse(url)?;
+    let mut config = tempfile::NamedTempFile::new()?;
+    config.write_all(remote.config.expose().as_bytes())?;
+    let folder = tempfile::tempdir()?;
+    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let wanted = branch.map_or_else(|| "HEAD".to_owned(), |branch| format!("refs/heads/{branch}"));
+    let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let mut found = Commit { branch: branch.unwrap_or_default().to_owned(), ..Default::default() };
+    for line in listed.lines() {
+        match line.split_once('\t') {
+            Some((id, name)) if name == wanted => match id.strip_prefix("ref: refs/heads/") {
+                Some(main) => found.branch = main.to_owned(),
+                None => found.id = id.to_owned(),
+            },
+            _ => {}
+        }
+    }
+    if !found.id.is_empty() {
+        return Ok(found);
+    }
+    Err(Error::invalid(
+        "branch",
+        match branch {
+            Some(branch) => format!("The repository has no branch \"{branch}\"."),
+            None => "The repository has no commit yet.".to_owned(),
+        },
+    ))
+}
+
+/// Whether a branch, or the repository's main branch, holds a commit.
+///
+/// Git servers such as GitHub also give out the commits of forks under the address of the original
+/// repository, so a commit that can be fetched may come from a stranger.
+pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<bool> {
+    let newest = newest(url, branch).await?;
+    if newest.id == commit {
+        return Ok(true);
+    }
+    let remote = Remote::parse(url)?;
+    let mut config = tempfile::NamedTempFile::new()?;
+    config.write_all(remote.config.expose().as_bytes())?;
+    let folder = tempfile::tempdir()?;
+    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let steps = async {
+        git.run(&["init", "-q", "--bare"]).await?;
+        git.run(&["remote", "add", "origin", &remote.address]).await?;
+        // Only the commits and no files, where the Git server can do that.
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", &newest.id];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let all = git.run(&["rev-list", "FETCH_HEAD"]).await?;
+        Ok::<_, Error>(all.lines().any(|line| line == commit))
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
+        Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
+    })?
+}
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
 /// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
-pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<()> {
+pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
@@ -36,19 +118,19 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<()> {
         git.run(&["remote", "add", "origin", &remote.address]).await?;
         git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit])
             .await
-            .map_err(|failure| failure.explain(commit))?;
+            .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
             git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"]).await?;
         }
-        Ok::<_, Error>(())
+        Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
-    tokio::time::timeout(LONGEST_FETCH, steps)
+    let message = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
-    Ok(())
+    Ok(Commit { id: commit.to_owned(), message, ..Default::default() })
 }
 
 /// A Git address split into what may be seen and what may not.
@@ -122,7 +204,7 @@ struct Git<'a> {
 }
 
 impl Git<'_> {
-    async fn run(&self, args: &[&str]) -> Result<(), GitFailure> {
+    async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
         let mut command = Command::new("git");
         command.env_clear();
         for (name, value) in std::env::vars_os() {
@@ -148,7 +230,7 @@ impl Git<'_> {
             .await
             .map_err(|error| GitFailure(format!("git did not start: {error}")))?;
         if out.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         let mut text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         for secret in &self.remote.hidden {
@@ -162,11 +244,15 @@ impl Git<'_> {
 struct GitFailure(String);
 
 impl GitFailure {
-    fn explain(self, commit: &str) -> Error {
-        let short = &commit[..7];
+    fn explain(self, commit: Option<&str>) -> Error {
         let text = self.0.to_lowercase();
         let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-        if any(&["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"]) {
+        let gone =
+            ["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"];
+        if let Some(commit) = commit
+            && any(&gone)
+        {
+            let short = &commit[..7];
             return Error::invalid(
                 "commit",
                 format!("The commit {short} is not in the repository any more."),
@@ -236,26 +322,89 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf> {
 pub fn pack(
     to: impl Write,
     prefix: &str,
+    app: &str,
     context: &Path,
     extra: &[(&str, Vec<u8>)],
 ) -> std::io::Result<()> {
     let mut tar = tar::Builder::new(to);
-    tar.follow_symlinks(false);
-    // The same owner and time for every file, so that BuildKit finds its cache again.
-    tar.mode(tar::HeaderMode::Deterministic);
-    tar.append_dir_all(format!("{prefix}/app"), context)?;
-    let mut folder = tar::Header::new_gnu();
-    folder.set_entry_type(tar::EntryType::Directory);
-    folder.set_mode(0o755);
-    folder.set_size(0);
+    add_folder(&mut tar, app, context, Path::new(&format!("{prefix}/app")))?;
+    let mut folder = header(tar::EntryType::Directory, 0o755);
     tar.append_data(&mut folder, format!("{prefix}/extra/"), std::io::empty())?;
     for (name, bytes) in extra {
-        let mut file = tar::Header::new_gnu();
-        file.set_mode(0o644);
+        let mut file = header(tar::EntryType::Regular, 0o644);
         file.set_size(bytes.len() as u64);
+        file.set_mtime(date_of(app, &bytes[..])?);
         tar.append_data(&mut file, format!("{prefix}/extra/{name}"), &bytes[..])?;
     }
     tar.into_inner()?.flush()
+}
+
+fn add_folder<W: Write>(
+    tar: &mut tar::Builder<W>,
+    app: &str,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    let mut folder = header(tar::EntryType::Directory, 0o755);
+    tar.append_data(&mut folder, to.join(""), std::io::empty())?;
+    let mut entries = std::fs::read_dir(from)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let (path, kind) = (entry.path(), entry.file_type()?);
+        // Not as text, because a name can have any bytes.
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            add_folder(tar, app, &path, &target)?;
+        } else if kind.is_symlink() {
+            let mut link = header(tar::EntryType::Symlink, 0o777);
+            tar.append_link(&mut link, target, std::fs::read_link(&path)?)?;
+        } else if kind.is_file() {
+            let mut open = File::open(&path)?;
+            let meta = open.metadata()?;
+            let runs = meta.permissions().mode() & 0o100 != 0;
+            let mut file = header(tar::EntryType::Regular, if runs { 0o755 } else { 0o644 });
+            file.set_size(meta.len());
+            file.set_mtime(date_of(app, &open)?);
+            open.rewind()?;
+            tar.append_data(&mut file, target, open)?;
+        }
+    }
+    Ok(())
+}
+
+/// The same owner for every file, so that BuildKit finds its cache again.
+fn header(kind: tar::EntryType, mode: u32) -> tar::Header {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(kind);
+    header.set_mode(mode);
+    header.set_size(0);
+    header.set_mtime(OLDEST);
+    header
+}
+
+/// A date that stands for the content of a file.
+///
+/// BuildKit keeps the files of the last build, of any app, and takes a new one with the same path,
+/// size and date for the same file. With real dates or a fixed one, a build could get an old file,
+/// or one from another app. An app keeps the dates, so people can read those of their own files. The
+/// salt and the app keep them from learning the date of a file in another app.
+fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
+    static SALT: LazyLock<String> = LazyLock::new(|| podnest_core::new_id("salt"));
+    let mut hash = Sha256::new();
+    for part in [&SALT, app] {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
+    }
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        match content.read(&mut part)? {
+            0 => break,
+            size => hash.update(&part[..size]),
+        }
+    }
+    let hash = hash.finalize();
+    let number = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    Ok(OLDEST + u64::from(number) % YEARS)
 }
 
 /// The first file in a tar archive.
@@ -268,7 +417,7 @@ pub fn unpack_one(tar: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| Error::Internal(anyhow!("the archive is empty")))?
         .internal()?;
     let mut bytes = vec![];
-    std::io::Read::read_to_end(&mut file, &mut bytes)?;
+    file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -313,12 +462,38 @@ mod tests {
         }
     }
 
+    /// BuildKit takes a file with the same path, size and date for the same file.
+    #[test]
+    fn a_date_changes_with_the_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let dates_of = |app: &str, own: &str, extra: &str| -> Vec<u64> {
+            std::fs::write(dir.path().join("page"), own).unwrap();
+            let mut bytes = vec![];
+            let extra = [("Dockerfile", extra.into())];
+            pack(&mut bytes, "work/1", app, dir.path(), &extra).unwrap();
+            let mut archive = tar::Archive::new(&bytes[..]);
+            let entries = archive.entries().unwrap().map(|entry| entry.unwrap());
+            let files = entries.filter(|e| e.header().entry_type().is_file());
+            files.map(|entry| entry.header().mtime().unwrap()).collect()
+        };
+        let dates = |own, extra| dates_of("shop", own, extra);
+        let [first, second] = [dates("one", "FROM x"), dates("two", "FROM y")];
+        assert_eq!(first.len(), 2);
+        assert!(first[0] != second[0] && first[1] != second[1], "{first:?} {second:?}");
+        assert_eq!(first, dates("one", "FROM x"));
+        // Otherwise a person could put a file in an own app to learn the date of the same file in
+        // another one.
+        let other = dates_of("blog", "one", "FROM x");
+        assert!(first[0] != other[0] && first[1] != other[1], "{first:?} {other:?}");
+    }
+
     #[test]
     fn packed_links_stay_links() {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.path().join("link")).unwrap();
         let mut bytes = vec![];
-        pack(&mut bytes, "work/1", dir.path(), &[("Dockerfile", b"FROM x".to_vec())]).unwrap();
+        pack(&mut bytes, "work/1", "shop", dir.path(), &[("Dockerfile", b"FROM x".to_vec())])
+            .unwrap();
         let mut archive = tar::Archive::new(&bytes[..]);
         let entries: Vec<(String, tar::EntryType)> = archive
             .entries()

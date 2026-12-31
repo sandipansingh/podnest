@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-30T23:01:27.759Z",
+  "seconds": 0,
+  "reason": "not tested: it needs gpu"
+}
