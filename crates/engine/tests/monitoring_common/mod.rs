@@ -124,8 +124,9 @@ impl Install {
             secrets: SecretBox::load_or_create(&folder.path().join("key")).unwrap(),
             clock: TestClock::new(SystemClock.now_ms()),
             host: Arc::new(FakeHost { free_bytes: Mutex::new(60 * GB), asked: 0.into() }),
-            site: MockServer::start().await,
-            webhook: MockServer::start().await,
+            // Not `MockServer::start`, which keeps its servers for the next test.
+            site: MockServer::builder().start().await,
+            webhook: MockServer::builder().start().await,
             team_id: new_id("team"),
             server_id: new_id("srv"),
             service_id: new_id("svc"),

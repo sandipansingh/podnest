@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use podnest_core::{Clock, Error, Result, SecretBox, new_id};
+use podnest_core::{Clock, Error, Result, Secret, SecretBox, new_id};
 use podnest_db::{
     Db, WriteTx,
     entities::{plans, settings, undo_steps},
@@ -40,6 +40,12 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     const RISK: Risk;
     type Output: Serialize + Send;
 
+    /// Only for an action whose risk depends on what it was given. It may be higher than `RISK`,
+    /// never lower.
+    fn risk(&self) -> Risk {
+        Self::RISK
+    }
+
     /// Where the change belongs. Decides who may make it.
     async fn target(&self, tx: &WriteTx) -> Result<Target>;
 
@@ -55,6 +61,12 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// What would happen, without doing it. Also the place to refuse wrong input. The same state
     /// must give the same answer, because a plan is only carried out if nothing has changed.
     async fn preview(&self, tx: &WriteTx) -> Result<Change>;
+
+    /// New values that `preview` must not show, such as the one of an env var, each with a name for
+    /// it. Whoever may approve the plan can look at them first, which is recorded.
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        Vec::new()
+    }
 
     /// Makes the change. If it fails, everything it wrote is undone.
     ///
@@ -103,12 +115,8 @@ pub async fn run<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Outcome
 /// Shows what a change would do. Checks the permission, but writes nothing.
 pub async fn preview<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Change> {
     let tx = cx.db.begin_write().await?;
-    match check(cx, &tx, actor, &action).await {
-        Ok((_, change)) => Ok(change),
-        Err(Stop::Refused { error, .. } | Stop::Plan { error, .. } | Stop::Failed(error)) => {
-            Err(error)
-        }
-    }
+    let (_, change) = check(cx, &tx, actor, &action).await.map_err(Stop::into_error)?;
+    Ok(change)
 }
 
 /// Why a change did not happen, and what is written down about it.
@@ -126,6 +134,15 @@ pub(crate) enum Stop {
         error: Error,
     },
     Failed(Error),
+}
+
+impl Stop {
+    /// For a preview, which writes nothing down.
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            Self::Refused { error, .. } | Self::Plan { error, .. } | Self::Failed(error) => error,
+        }
+    }
 }
 
 impl<E: Into<Error>> From<E> for Stop {
@@ -180,7 +197,7 @@ pub(crate) async fn needs_approval(
     action: &dyn AnyAction,
 ) -> Result<bool> {
     let entry = action.entry();
-    if actor.kind != ActorKind::Mcp || entry.risk == Risk::Safe {
+    if actor.kind != ActorKind::Mcp || action.actual_risk() == Risk::Safe {
         return Ok(false);
     }
     let setting = settings::Entity::find()

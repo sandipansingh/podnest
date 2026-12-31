@@ -38,10 +38,13 @@ pub const EXEMPT: &[(&str, &str)] = &[
     ("/me/two-factor", "only makes up a new secret and saves nothing"),
     ("/me/passkeys/start", "only makes up a question for the browser and saves nothing"),
     ("/sign-out", "ends only the caller's own session"),
+    ("/sso/", "the steps of a company sign-in"),
     ("/hooks/", "from outside, checked by its own signature or token"),
     ("/audit-events/{id}/undo", "runs an action through podnest_actions::undo"),
+    ("/bin/{id}/restore", "runs an action through podnest_actions::undo"),
     ("/plans/{id}/approve", "runs an action through podnest_actions::approve"),
     ("/plans/{id}/reject", "podnest_actions::reject"),
+    ("/plans/{id}/reveal", "podnest_actions::reveal"),
 ];
 
 /// Who sent the request. A handler that has this as an argument answers 401 without a valid
@@ -145,7 +148,10 @@ impl OptionalFromRequestParts<AppState> for Caller {
         };
         let access = Access::load(db, &actor, now).await?;
         if !access.is_active() {
-            return Ok(None); // The person was disabled.
+            return Ok(None); // The person was disabled, or left the team of the key.
+        }
+        if session_id.is_none() {
+            crate::routes::keys::save_use(state, &actor.id);
         }
         Ok(Some(Self { actor, access, session_id }))
     }
@@ -213,7 +219,10 @@ pub fn counted_address(ip: IpAddr) -> String {
 pub(crate) async fn same_site(request: Request, next: Next) -> Response {
     let headers = request.headers();
     let reads = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    let from_outside = request.uri().path().starts_with("/hooks/") || bearer(headers).is_some();
+    let path = request.uri().path();
+    let from_outside = path.starts_with("/hooks/")
+        || bearer(headers).is_some()
+        || request.method() == Method::POST && is_sso_callback(path);
     if !reads && !from_outside {
         let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
         let origin = headers.get(header::ORIGIN).map(|origin| {
@@ -225,6 +234,15 @@ pub(crate) async fn same_site(request: Request, next: Next) -> Response {
         }
     }
     next.run(request).await
+}
+
+/// A SAML provider sends the person back with a form on its own website. The answer in it is signed,
+/// and the handler must not trust the session cookie that comes with it. Only `/sso/<ID>/callback`,
+/// written exactly like this.
+fn is_sso_callback(path: &str) -> bool {
+    let id = path.strip_prefix("/sso/").and_then(|rest| rest.strip_suffix("/callback"));
+    let fine = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    id.is_some_and(|id| !id.is_empty() && id.chars().all(fine))
 }
 
 /// Every operation of an address in the API description.

@@ -60,7 +60,7 @@ CRUD /api-keys, CRUD /limits, GET /scim/v2/Users, POST /scim/v2/Users,
 PATCH /scim/v2/Users/{}, DELETE /scim/v2/Users/{}, GET /scim/v2/Groups, POST /scim/v2/Groups,
 PATCH /scim/v2/Groups/{},
 GET /audit-events, GET /audit-events/export, POST /audit-events/{}/undo, GET /bin,
-POST /bin/{}/restore, GET /plans, POST /plans/{}/approve, POST /plans/{}/reject,
+POST /bin/{}/restore, GET /plans, POST /plans/{}/approve, POST /plans/{}/reject, POST /plans/{}/reveal,
 CRUD /projects, POST /projects/{}/duplicate, GET /projects/{}/export, POST /projects/import,
 CRUD /environments, CRUD /tags,
 CRUD /services, POST /services/{}/restart, POST /services/{}/stop, POST /services/{}/start,
@@ -185,6 +185,47 @@ async fn another_site_cannot_send_changes() {
         let mut request = request(&owner, "POST /projects", new);
         request.headers_mut().insert("origin", "https://deploy.example.com".parse().unwrap());
         web.send(request).await.is(200);
+    })
+    .await;
+}
+
+/// A SAML provider sends the person back with a form on its own website.
+#[tokio::test]
+async fn only_the_sso_callback_takes_a_form_from_another_site() {
+    both(|db| async move {
+        let (web, _) = Web::with_team(db).await;
+        let from_outside = |line: &str| {
+            let mut request = request("", line, Value::Null);
+            request.headers_mut().insert("origin", "https://login.example".parse().unwrap());
+            web.send(request)
+        };
+        // It gets past the check. What it answers then is up to its route.
+        assert_ne!(from_outside("POST /sso/sso_01abc/callback").await.status, 403);
+        for line in [
+            "POST /sso/sso_01abc/callback/",
+            "POST /sso/sso_01abc/callback/x",
+            "POST /sso/sso_01abc//callback",
+            "POST /sso//callback",
+            "POST /sso/callback",
+            "POST /sso/a/b/callback",
+            "POST /sso/a%2Fb/callback",
+            "POST /sso/a%2fcallback",
+            "POST /sso/../callback",
+            "POST /sso/sso_01abc/Callback",
+            "POST /SSO/sso_01abc/callback",
+            "POST /sso/sso_01abc/link",
+            "POST /sso/sso_01abc/start",
+            "POST /x/sso/sso_01abc/callback",
+            "PUT /sso/sso_01abc/callback",
+            "PATCH /sso/sso_01abc/callback",
+            "DELETE /sso/sso_01abc/callback",
+            "POST /sso-connections",
+            "POST /sign-in",
+            "POST /projects",
+        ] {
+            let reply = from_outside(line).await;
+            assert_eq!(reply.status, 403, "{line}: {}", reply.text);
+        }
     })
     .await;
 }
