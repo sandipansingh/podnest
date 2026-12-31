@@ -1691,10 +1691,8 @@ fn a_private_submodule_that_nobody_named_never_gets_the_sign_in() {
         }
 
         // Two names for one place, so that Podnest and Git could mean different ones.
-        let double = format!(
-            "[submodule \"a\"]\n\tpath = x\n\turl = ../secret.git\n\
-             [submodule \"b\"]\n\tpath = x\n\turl = ../lib.git\n"
-        );
+        let double = "[submodule \"a\"]\n\tpath = x\n\turl = ../secret.git\n\
+             [submodule \"b\"]\n\tpath = x\n\turl = ../lib.git\n";
         server.with_submodules("repo", &[("x", "../lib.git", first)]);
         fs::write(server.work.join(".gitmodules"), double).unwrap();
         git_in(&server.work, &["add", ".gitmodules"]);
