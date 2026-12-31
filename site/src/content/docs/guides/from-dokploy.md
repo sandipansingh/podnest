@@ -7,10 +7,12 @@ On **Projects**, choose **Import**. You first see what comes over. Nothing is cr
 and you can undo the whole import.
 
 :::caution
-The import is **experimental**. It was not tried against a real Dokploy install.
+The import is **experimental**. It was tried with Dokploy 0.32.2. Projects, apps, databases, Compose
+projects and values came over, and the apps went live after **Deploy**. Private repositories were
+not tried.
 :::
 
-In Dokploy, export a project. The file ends in `.dokploy` and holds one project. In Podnest choose
+In Dokploy, export a project with a passphrase of at least 12 characters. The file ends in `.dokploy` and holds one project. In Podnest choose
 **Dokploy**, pick the file and enter the passphrase you chose for the export. Podnest does not save
 it.
 
@@ -20,8 +22,8 @@ Docker Swarm stacks do not come over.
 
 - **Nothing is deployed yet.** Check each app, then deploy it from its own page.
 - **Databases start empty.** Move the data yourself, and check the new passwords and addresses.
-- **Domains are not added,** because they still lead to the old server. Add them under
-  [Domains](/docs/domains/own-domain/) when you are ready to switch.
+- **Domains are added, but still lead to the old server.** Each one starts to work here once you
+  [point its name](/docs/domains/own-domain/) to this server.
 - **Volumes and their data do not come over.**
 - Scheduled backups, tags, notifications and earlier deploys do not come over.
 - Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.

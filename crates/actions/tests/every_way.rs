@@ -15,6 +15,7 @@ use podnest_actions::{
         previews::{Branches, Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
+        team_moves::MoveProject,
         templates::{
             CreateTeamTemplate, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
             TeamTemplateContent, template_id,
@@ -762,6 +763,59 @@ async fn every_copy_keeps_the_login_gate() {
         for service in all {
             assert!(gate::is_on(db, &service.id).await.unwrap(), "{}", service.name);
         }
+    })
+    .await;
+}
+
+/// A project that comes from another team makes no service, so it is not in `Way`. But the team has
+/// one more after it, so it must pass the same checks.
+#[tokio::test]
+async fn a_project_from_another_team_passes_the_same_checks() {
+    both(|db| async move {
+        let shop = Shop::new(db, Way::App).await;
+        let other = Team::add(&shop.cx, "other").await;
+        let theirs = shop.place(&other, "Theirs").await;
+        let new = CreateService::new(&theirs, ServiceKind::App, "New");
+        let app = made(run(&shop.cx, &other.owner, new).await).id;
+        let on = gate::SetLoginGate { service_id: app.clone(), on: true };
+        run(&shop.cx, &other.owner, on).await.unwrap();
+        let place = environments::Entity::find_by_id(theirs).one(shop.cx.db.read()).await;
+        let project_id = place.unwrap().unwrap().project_id;
+        // As if `engine` had done its work.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let come = async |actor: &Actor| {
+            let to = MoveProject { project_id: project_id.clone(), team_id: shop.team.id.clone() };
+            run(&shop.cx, actor, to).await
+        };
+
+        // Whoever is only in one of the teams reaches nothing, also the AI and the key of one.
+        let ai = Actor { kind: ActorKind::Mcp, ..other.key.clone() };
+        for actor in [&shop.team.owner, &other.owner, &other.key, &ai] {
+            assert_eq!(refused(come(actor).await).code(), "not_found");
+        }
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mbr")),
+            team_id: Set(other.id.clone()),
+            user_id: Set(shop.team.owner.id.clone()),
+            role_id: Set(podnest_actions::ROLE_OWNER.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        for (services, memory) in [(Some(1), None), (None, Some(600))] {
+            shop.limit(services, memory).await;
+            let error = refused(come(&shop.team.owner).await);
+            assert!(error.public_message().contains("limit"), "{error}");
+        }
+        shop.limit(None, None).await;
+        made(come(&shop.team.owner).await);
+        assert!(gate::is_on(shop.cx.db.read(), &app).await.unwrap());
     })
     .await;
 }

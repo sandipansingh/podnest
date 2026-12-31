@@ -223,8 +223,9 @@ pub trait Host: Send + Sync {
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
     }
-    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
-    /// first is for short questions, the second for what takes long.
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has, and
+    /// for `crate::team_moves`, which takes running containers out of a network and puts them back.
+    /// The first is for short questions, the second for what takes long.
     async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
         Err(Error::NotBuiltYet)
     }
