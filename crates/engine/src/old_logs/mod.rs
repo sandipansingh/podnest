@@ -225,7 +225,7 @@ struct Copy {
     task: Option<Task>,
     /// How often the container had been restarted when its log was read to the end.
     read_to_end: Option<u32>,
-    /// After an error.
+    /// After an error, until its log is read to the end.
     again: Option<Instant>,
 }
 
@@ -304,7 +304,7 @@ impl Keeper<'_> {
                 continue;
             };
             match (&mut task.handle).await {
-                Ok(Ok(())) => copy.read_to_end = Some(task.restarts),
+                Ok(Ok(())) => (copy.read_to_end, copy.again) = (Some(task.restarts), None),
                 Ok(Err(error)) => {
                     tracing::warn!("the log of {} is not saved: {error}", copy.service_id);
                     copy.again = Some(Instant::now() + self.pace.again);
@@ -376,7 +376,8 @@ impl Keeper<'_> {
         }
     }
 
-    /// Whether its log is being read now.
+    /// Whether others wait until its log is read. They do not wait for one that had an error: a few
+    /// that never work would try again in turn, and the others would never be read.
     fn start(
         &mut self,
         service_id: &str,
@@ -398,7 +399,7 @@ impl Keeper<'_> {
             again: None,
         });
         if copy.task.is_some() {
-            return true;
+            return copy.again.is_none();
         }
         let nothing_new = !container.running && copy.read_to_end == Some(container.restarts);
         if is_full || nothing_new || copy.again.is_some_and(|again| again > Instant::now()) {
@@ -421,8 +422,8 @@ impl Keeper<'_> {
             room: self.room.clone(),
         };
         let task = Task { restarts: container.restarts, handle: tokio::spawn(follow.run()) };
-        (copy.task, copy.again) = (Some(task), None);
-        true
+        copy.task = Some(task);
+        copy.again.is_none()
     }
 }
 
