@@ -17,7 +17,7 @@ use podnest_db::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{remove_images, save, version::Version};
+use super::{count, remove_images, save, version::Version};
 use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
@@ -81,6 +81,8 @@ pub(super) async fn prepare(
     for warning in checked.warnings {
         log.say(&warning).await;
     }
+    settings.count(Some(&version.project));
+    count(engine, service_id, &settings).await?;
     if settings.web.is_empty() {
         settings.web.extend(version.project.guess_web());
     }
