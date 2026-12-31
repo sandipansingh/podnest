@@ -75,10 +75,23 @@ impl SandboxRules {
                 return wrong("images", format!("\"{image}\" is not the name of an image."));
             }
         }
-        if servers::Entity::find_by_id(&self.server_id).one(&**tx).await?.is_none() {
-            return wrong("server_id", "There is no such server.".to_owned());
+        if !self.has_server(tx).await? {
+            let message = "Choose a server that all teams use, or one of your own team.";
+            return wrong("server_id", message.to_owned());
         }
         Ok(())
+    }
+
+    /// Whether its server is there and in the hands of the owner of the install. Another team could
+    /// look into the sandboxes on its own server, and would get everybody's unchecked code there.
+    pub(super) async fn has_server(&self, tx: &WriteTx) -> Result<bool> {
+        let Some(server) = servers::Entity::find_by_id(&self.server_id).one(&**tx).await? else {
+            return Ok(false);
+        };
+        Ok(match server.team_id {
+            Some(team) => team == instance_team(&**tx).await?,
+            None => true,
+        })
     }
 }
 

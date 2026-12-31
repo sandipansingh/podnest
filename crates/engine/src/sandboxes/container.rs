@@ -34,7 +34,7 @@ use super::{SANDBOX, docker_error, is_missing, name_of};
 use crate::{
     Engine,
     deploy::source::take_owners_image,
-    host::{HELPER_IMAGE, Host, MANAGED},
+    host::{HELPER_IMAGE, Host, MANAGED, runtime},
     network::{self, Reach},
 };
 
@@ -78,9 +78,25 @@ fn labels(id: &str) -> HashMap<String, String> {
     ])
 }
 
-pub async fn has_gvisor(docker: &Docker) -> Result<bool> {
-    let info = docker.info().await.map_err(docker_error)?;
-    Ok(info.runtimes.is_some_and(|runtimes| runtimes.contains_key(GVISOR)))
+/// What starts the containers.
+pub struct Runtimes {
+    pub gvisor: bool,
+    /// For containers without gVisor, by the same rule as for apps.
+    plain: Option<String>,
+}
+
+impl Runtimes {
+    pub async fn of(docker: &Docker) -> Result<Self> {
+        let info = docker.info().await.map_err(docker_error)?;
+        Ok(Self {
+            gvisor: info.runtimes.is_some_and(|runtimes| runtimes.contains_key(GVISOR)),
+            plain: runtime(info.default_runtime.as_deref()),
+        })
+    }
+
+    fn of_sandbox(&self) -> Option<String> {
+        if self.gvisor { Some(GVISOR.to_owned()) } else { self.plain.clone() }
+    }
 }
 
 pub fn image_name(image: &str) -> String {
@@ -178,13 +194,20 @@ async fn take_range(engine: &Engine, id: &str, in_use: &[String]) -> Result<Stri
 }
 
 /// A container of ours in the network of a sandbox, with nearly as few rights.
-fn helper(id: &str, script: &str, user: &str, read_only: bool) -> ContainerCreateBody {
+fn helper(
+    runtimes: &Runtimes,
+    id: &str,
+    script: &str,
+    user: &str,
+    read_only: bool,
+) -> ContainerCreateBody {
     ContainerCreateBody {
         image: Some(HELPER_IMAGE.into()),
         cmd: Some(vec!["sh".into(), "-c".into(), script.to_owned()]),
         user: Some(user.to_owned()),
         labels: Some(labels(id)),
         host_config: Some(HostConfig {
+            runtime: runtimes.plain.clone(),
             network_mode: Some(name_of(id)),
             readonly_rootfs: Some(read_only),
             memory: Some(32 * MB),
@@ -203,7 +226,11 @@ fn helper(id: &str, script: &str, user: &str, read_only: bool) -> ContainerCreat
 /// In a network of its own, a container asks Docker for the names of the internet. gVisor cannot
 /// reach that. So this one holds the network, says who else to ask, and the sandbox joins it. Only
 /// Podnest's own script runs in here.
-pub async fn hold_network(docker: &Docker, row: &sandboxes::Model) -> Result<()> {
+pub async fn hold_network(
+    docker: &Docker,
+    runtimes: &Runtimes,
+    row: &sandboxes::Model,
+) -> Result<()> {
     let script = format!(
         r#"found=$(grep ExtServers /etc/resolv.conf | tr -d '[]' | tr ' ' '\n' | grep -E '^[0-9.]+$')
 for server in ${{found:-1.1.1.1 8.8.8.8}}; do echo "nameserver $server"; done > /tmp/names
@@ -213,7 +240,7 @@ cat /tmp/names > /etc/resolv.conf; exec sleep {}"#,
     let name = format!("{}{HOLDER}", name_of(&row.id));
     let options = CreateContainerOptionsBuilder::default().name(&name).build();
     // Root, because this file belongs to it.
-    let body = helper(&row.id, &script, "0:0", false);
+    let body = helper(runtimes, &row.id, &script, "0:0", false);
     docker.create_container(Some(options), body).await.map_err(docker_error)?;
     docker.start_container(&name, None).await.map_err(docker_error)?;
     Ok(())
@@ -221,11 +248,16 @@ cat /tmp/names > /etc/resolv.conf; exec sleep {}"#,
 
 /// Refuses unless the firewall of the server is really there. Nothing listens on port 9 of the
 /// server, so without the firewall it answers at once that it refuses. With it, there is no answer.
-pub async fn check_firewall(docker: &Docker, id: &str, subnet: &str) -> Result<()> {
+pub async fn check_firewall(
+    docker: &Docker,
+    runtimes: &Runtimes,
+    id: &str,
+    subnet: &str,
+) -> Result<()> {
     let server = server_address(subnet)?;
     let name = format!("{}{PROBER}", name_of(id));
     let ask = format!("wget -T 2 -O- http://{server}:9/ 2>&1");
-    let body = helper(id, &ask, "65534:65534", true);
+    let body = helper(runtimes, id, &ask, "65534:65534", true);
     let options = CreateContainerOptionsBuilder::default().name(&name).build();
     docker.create_container(Some(options), body).await.map_err(docker_error)?;
     let ask = async {
@@ -264,9 +296,9 @@ fn no_log() -> HostConfigLogConfig {
     HostConfigLogConfig { typ: Some("none".into()), config: None }
 }
 
-fn body(row: &sandboxes::Model, image: &str, gvisor: bool) -> ContainerCreateBody {
+fn body(row: &sandboxes::Model, image: &str, runtimes: &Runtimes) -> ContainerCreateBody {
     let user = user(&row.id);
-    let held = gvisor && row.internet;
+    let held = runtimes.gvisor && row.internet;
     let own = user.split(':').next().unwrap_or_default();
     let folder = |megabytes: i64| {
         // `exec`, because people install programs here.
@@ -296,7 +328,7 @@ fn body(row: &sandboxes::Model, image: &str, gvisor: bool) -> ContainerCreateBod
         // The image must not start anything by itself.
         healthcheck: Some(HealthConfig { test: Some(vec!["NONE".into()]), ..Default::default() }),
         host_config: Some(HostConfig {
-            runtime: gvisor.then(|| GVISOR.to_owned()),
+            runtime: runtimes.of_sandbox(),
             network_mode: Some(match (row.internet, held) {
                 (false, _) => "none".to_owned(),
                 (true, false) => name_of(&row.id),
@@ -334,11 +366,11 @@ pub async fn start(
     docker: &Docker,
     row: &sandboxes::Model,
     image: &str,
-    gvisor: bool,
+    runtimes: &Runtimes,
 ) -> Result<()> {
     let name = name_of(&row.id);
     let options = CreateContainerOptionsBuilder::default().name(&name).build();
-    let body = body(row, image, gvisor);
+    let body = body(row, image, runtimes);
     docker.create_container(Some(options), body).await.map_err(docker_error)?;
     match docker.start_container(&name, None).await {
         Ok(_) => Ok(()),
@@ -394,6 +426,33 @@ mod tests {
             let (user, group) = user.split_once(':').unwrap();
             assert_eq!(user, group);
             assert!(user.parse::<u32>().unwrap() >= 1_000_000);
+        }
+    }
+
+    #[test]
+    fn a_runtime_that_hands_out_graphics_cards_is_never_used() {
+        let row = sandboxes::Model {
+            id: "sbx_1".into(),
+            team_id: "team_1".into(),
+            server_id: "srv_local".into(),
+            image: "alpine:3.22".into(),
+            internet: true,
+            memory_mb: 512,
+            minutes: 15,
+            state: podnest_db::kinds::SandboxState::Waiting,
+            isolation: None,
+            network_subnet: None,
+            created_at: 0,
+            started_at: None,
+            ends_at: None,
+            ended_at: None,
+            message: None,
+        };
+        let used = |body: ContainerCreateBody| body.host_config.unwrap().runtime;
+        for (gvisor, wanted) in [(false, "runc"), (true, GVISOR)] {
+            let runtimes = Runtimes { gvisor, plain: runtime(Some("nvidia")) };
+            assert_eq!(used(body(&row, "image", &runtimes)).as_deref(), Some(wanted));
+            assert_eq!(used(helper(&runtimes, "sbx_1", "", "1:1", true)).as_deref(), Some("runc"));
         }
     }
 

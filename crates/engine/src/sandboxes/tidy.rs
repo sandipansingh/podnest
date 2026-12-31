@@ -168,7 +168,9 @@ async fn found(docker: &Docker) -> Result<BTreeSet<String>> {
     let networks = docker.list_networks(Some(options)).await.map_err(docker_error)?;
     let labels = containers.into_iter().filter_map(|container| container.labels);
     let labels = labels.chain(networks.into_iter().filter_map(|network| network.labels));
-    Ok(labels.filter_map(|mut labels| labels.remove(SANDBOX)).collect())
+    let ids = labels.filter_map(|mut labels| labels.remove(SANDBOX));
+    // Never by a label alone: the names of Podnest's own parts begin like those of sandboxes.
+    Ok(ids.filter(|id| id.starts_with("sbx_")).collect())
 }
 
 /// Removes the images that are not allowed any more, or all when sandboxes are off or elsewhere.

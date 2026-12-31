@@ -391,7 +391,12 @@ fn nothing_stays_after_a_crash() {
         let network = container("sbx_gone");
         let label = "dev.podnest.sandbox=sbx_gone";
         docker(&["network", "create", "--label", label, &network]);
+        // This one only has the label.
+        let other = container("caddy-of-a-test");
+        let label = "dev.podnest.sandbox=caddy-of-a-test";
+        docker(&["network", "create", "--label", label, &other]);
         tidy(&world.engine, "srv_local").await.unwrap();
+        docker(&["network", "rm", &other]);
         assert_eq!(runs(&container(&sandbox)), None);
         assert_eq!(docker(&["network", "ls", "-q", "--filter", &format!("name={network}")]), "");
         let jobs = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Sandbox));

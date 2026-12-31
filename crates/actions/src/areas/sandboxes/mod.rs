@@ -13,7 +13,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{sandbox_runs, sandboxes, servers, teams},
+    entities::{sandbox_runs, sandboxes, teams},
     kinds::{SandboxRunKind, SandboxRunState, SandboxState},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
@@ -167,9 +167,10 @@ impl Action for CreateSandbox {
             ));
         }
         let image = self.spec.check(&rules)?;
-        if servers::Entity::find_by_id(&rules.server_id).one(&**tx).await?.is_none() {
+        if !rules.has_server(tx).await? {
             return Err(Error::conflict(
-                "The server for sandboxes is gone. The owner of this install can choose another.",
+                "The server for sandboxes is gone or belongs to another team now. The owner of this \
+                 install can choose another.",
             ));
         }
         let open = sandboxes::Entity::find().filter(sandboxes::Column::State.is_in(OPEN));

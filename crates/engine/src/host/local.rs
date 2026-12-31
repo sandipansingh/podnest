@@ -742,7 +742,7 @@ fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
 
 /// With NVIDIA's runtime as Docker's default, any container could take every card with an env var.
 /// Another default stays, because the owner may have chosen a stricter one.
-fn runtime(usual: Option<&str>) -> Option<String> {
+pub(crate) fn runtime(usual: Option<&str>) -> Option<String> {
     usual.is_some_and(|name| name.starts_with("nvidia")).then(|| "runc".to_owned())
 }
 

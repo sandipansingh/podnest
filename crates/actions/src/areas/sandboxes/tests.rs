@@ -1,9 +1,12 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{audit_events, jobs, sandbox_runs},
-    kinds::{SandboxRunKind, SandboxState},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    entities::{audit_events, jobs, sandbox_runs, servers},
+    kinds::{SandboxRunKind, SandboxState, ServerKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    },
     testing::both,
+    values::Json,
 };
 use serde_json::json;
 
@@ -164,6 +167,52 @@ async fn wrong_wishes_are_refused() {
         }
         let more = RunInSandbox::new(&made.id, command("ls"));
         assert_eq!(code(run(&cx, &team.owner, more).await), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn they_never_run_on_the_server_of_another_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let give = async |server: &str, team: &Team| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let row = servers::ActiveModel {
+                id: Set(server.to_owned()),
+                team_id: Set(Some(team.id.clone())),
+                ..Default::default()
+            };
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let tx = cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_two".into()),
+            team_id: Set(Some(other.id.clone())),
+            name: Set("two".into()),
+            kind: Set(ServerKind::Ssh),
+            roles: Set(Json(json!([]))),
+            builds_at_once: Set(1),
+            status: Set("ready".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let rules =
+            || SandboxRules { enabled: true, server_id: "srv_two".into(), ..Default::default() };
+        let change = || ChangeSandboxRules { rules: rules() };
+        assert_eq!(code(run(&cx, &team.owner, change()).await), "server_id");
+        give("srv_two", &team).await;
+        done(run(&cx, &team.owner, change()).await);
+        let new = || CreateSandbox::new(&team.id, SandboxSpec::default());
+        done(run(&cx, &team.owner, new()).await);
+        // It changed hands after it was chosen.
+        give("srv_two", &other).await;
+        assert_eq!(code(run(&cx, &team.owner, new()).await), "conflict");
     })
     .await;
 }

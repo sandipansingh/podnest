@@ -22,7 +22,8 @@ and secret on it. So for code from strangers:
    Docker as `runsc`. Podnest then uses it by itself. gVisor puts a second kernel, a small one of its
    own, between the code and the server.
 2. Set `only_gvisor`, so that no sandbox starts without it.
-3. Better still, use a server of its own, with nothing else on it: set `server_id`.
+3. Better still, use a server of its own, with nothing else on it: set `server_id`. It has to be a
+   server for all teams, or one of the team that owns the install.
 
 Every sandbox says in `isolation` what it is: `gvisor` or `container`.
 
@@ -46,9 +47,12 @@ Every sandbox says in `isolation` what it is: `gvisor` or `container`.
 ## Good to know
 
 - **With internet, a sandbox can send out everything that is put into it.** An AI needs a person's
-  approval to make one with internet, but not for what it then does in there. Nothing limits how much
-  it sends, or to whom.
+  approval to make one with internet, but not for what it then does in there. It also needs none to
+  use one that is already open in its team, such as one that a person made for something else. So put
+  nothing into a sandbox with internet that must not get out. Nothing limits how much it sends, or to
+  whom.
 - When a command takes too long, everything that runs in the sandbox is stopped. The files stay.
+- The memory of sandboxes does not count in the limits of a team: 3 with 2 GB are 6 GB on top.
 - Too much memory can end the whole sandbox, with gVisor nearly always.
 - After a restart of Podnest, a command that ran is stopped and not started again. The sandbox itself
   goes on. After a restart of Docker or the server, it is gone.

@@ -93,7 +93,8 @@ async fn make(engine: &Engine, row: &sandboxes::Model) -> Result<&'static str> {
     let [docker, long] = host.for_sandboxes().await?;
     // What an interrupted start left behind.
     container::remove(&docker, &row.id).await?;
-    let gvisor = container::has_gvisor(&docker).await?;
+    let runtimes = container::Runtimes::of(&docker).await?;
+    let gvisor = runtimes.gvisor;
     if rules.only_gvisor && !gvisor {
         return Err(Error::conflict("This server has no gVisor, and sandboxes must have it here."));
     }
@@ -101,12 +102,12 @@ async fn make(engine: &Engine, row: &sandboxes::Model) -> Result<&'static str> {
     if row.internet {
         let subnet = container::make_network(engine, &docker, &row.id).await?;
         host.pull_image(crate::host::HELPER_IMAGE).await?;
-        container::check_firewall(&long, &row.id, &subnet).await?;
+        container::check_firewall(&long, &runtimes, &row.id, &subnet).await?;
         if gvisor {
-            container::hold_network(&docker, row).await?;
+            container::hold_network(&docker, &runtimes, row).await?;
         }
     }
-    container::start(&docker, row, &image, gvisor).await?;
+    container::start(&docker, row, &image, &runtimes).await?;
     Ok(if gvisor { "gvisor" } else { "container" })
 }
 
