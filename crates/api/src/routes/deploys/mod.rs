@@ -41,6 +41,8 @@ pub struct Deploy {
     pub live: bool,
     /// Why it failed
     pub reason: Option<String>,
+    /// The state it was in when it failed: `queued`, `building`, `starting` or `checking`
+    pub failed_step: Option<DeployState>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
@@ -96,6 +98,7 @@ impl Deploy {
             state: row.state,
             live,
             reason: row.reason,
+            failed_step: row.failed_step,
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,

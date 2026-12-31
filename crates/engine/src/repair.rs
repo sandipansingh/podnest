@@ -235,8 +235,10 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
             continue;
         }
         failed.push(row.id.clone());
+        let step = row.state;
         let mut row = row.into_active_model();
         row.state = Set(DeployState::Failed);
+        row.failed_step = Set(Some(step));
         row.reason = Set(Some("It was interrupted twice, so it was stopped.".to_owned()));
         row.update(&*tx).await?;
         tx.commit().await?;
