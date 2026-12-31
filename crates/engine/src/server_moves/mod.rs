@@ -1,11 +1,14 @@
-//! Moves an app to another server: copies its image there, starts it, checks that it answers, and
+//! Moves an app to another server ([`data`] does it for what keeps data): copies its image there, starts it, checks that it answers, and
 //! only then sends visitors to it. Until that moment nothing changes for them.
 //!
 //! The old server goes on serving the app for a while, because an address needs time to lead
 //! somewhere else. That version stays as it is, also when the app is deployed again.
 
-use std::time::Duration;
+mod data;
 
+use std::{io, time::Duration};
+
+use futures_util::StreamExt;
 use podnest_actions::areas::{
     deploys::{RUNNING, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
@@ -15,18 +18,21 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, servers, service_servers, services},
-    kinds::DeployState,
+    kinds::{DeployState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
 use tokio::time::timeout;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{
+    io::{ReaderStream, StreamReader},
+    sync::CancellationToken,
+};
 
 use crate::{
     Engine, deploy,
-    host::{ContainerState, Host},
+    host::{BoxRead, ContainerState, Host},
     work::{Every, Handler},
 };
 
@@ -56,6 +62,9 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     // After a crash at the very end.
     if from == to {
         return apply_routes(engine, &[&to]).await;
+    }
+    if found.service.kind != ServiceKind::App {
+        return data::run(engine, &found, &to, stays_ms, stop).await;
     }
     let Some(live) = found.service.live_deploy_id.clone() else {
         return save(engine, &found, None, &to, 0).await;
@@ -105,9 +114,12 @@ async fn copy(
         let gone = || Error::conflict("This version has no image any more. Deploy it again first.");
         let image = row.image.as_deref().ok_or_else(gone)?;
         log.say("Copying the image").await;
-        there.disk().await?.check_room_for_build()?;
+        let disk = there.disk().await?;
+        disk.check_room_for_build()?;
         let here = engine.host(&found.service.server_id).await?;
-        let copy = async { there.load_image(here.save_image(image).await?).await };
+        let copy = async {
+            there.load_image(at_most(disk.free_bytes, here.save_image(image).await?)).await
+        };
         let slow = |_| Error::conflict("Copying the image took more than an hour.");
         timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
     }
@@ -120,6 +132,19 @@ async fn copy(
     }
     log.say("Waiting for its first answer").await;
     deploy::check::check(&*there, row).await
+}
+
+/// Fails after so many bytes. The other server may belong to a team, and could send without an end.
+fn at_most(bytes: u64, from: BoxRead) -> BoxRead {
+    let mut left = bytes;
+    let parts = ReaderStream::new(from).map(move |part| {
+        let part = part?;
+        left = left
+            .checked_sub(part.len() as u64)
+            .ok_or_else(|| io::Error::other("the other server sent more than there is room for"))?;
+        Ok::<_, io::Error>(part)
+    });
+    Box::pin(StreamReader::new(Box::pin(parts)))
 }
 
 /// Whether the app was on that server a short while ago, with this version.
@@ -168,6 +193,7 @@ async fn save(
         deploy_id: live.map(|live| live.id.clone()).unwrap_or_default(),
         until_ms: engine.cx.clock.now_ms() + stays_ms,
         earlier,
+        data: false,
     });
     save_left(&tx, &service.id, &all).await?;
     let mut change = service.into_active_model();
@@ -228,6 +254,9 @@ async fn end(engine: &Engine, service_id: &str, old: &Left) -> Result<()> {
     if server.as_ref().is_some_and(|server| server.status == OFFLINE) {
         return Ok(());
     }
+    if old.data {
+        return end_data(engine, service_id, old, server.is_some()).await;
+    }
     // After a move back, some of these versions are also where the app is now.
     let service = services::Entity::find_by_id(service_id).one(db.read()).await?;
     let kept = match service.filter(|service| service.server_id != old.server_id) {
@@ -266,9 +295,22 @@ async fn end(engine: &Engine, service_id: &str, old: &Left) -> Result<()> {
             remove(&*host, row).await?;
         }
     }
-    let tx = db.begin_write().await?;
+    forget(engine, service_id, &old.server_id).await
+}
+
+/// Removes the copy of the data. Never where the service is now.
+async fn end_data(engine: &Engine, service_id: &str, old: &Left, is_there: bool) -> Result<()> {
+    let found = Found::find(engine.cx.db.read(), service_id).await?;
+    if is_there && found.service.server_id != old.server_id {
+        data::remove_all(engine, &*engine.host(&old.server_id).await?, &found).await?;
+    }
+    forget(engine, service_id, &old.server_id).await
+}
+
+async fn forget(engine: &Engine, service_id: &str, server_id: &str) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
     let mut all = left(&*tx, service_id).await?;
-    all.retain(|left| left.server_id != old.server_id);
+    all.retain(|left| left.server_id != server_id);
     save_left(&tx, service_id, &all).await?;
     tx.commit().await
 }
@@ -279,7 +321,7 @@ pub(crate) async fn still_on(engine: &Engine, server_id: &str) -> Result<Vec<(St
     let all = all_left(engine.cx.db.read()).await?;
     Ok(all
         .into_iter()
-        .filter(|(_, left)| left.server_id == server_id && left.until_ms > now)
+        .filter(|(_, left)| !left.data && left.server_id == server_id && left.until_ms > now)
         .map(|(service_id, left)| (service_id, left.deploy_id))
         .collect())
 }
@@ -320,4 +362,27 @@ pub(crate) async fn remove_lost(
         host.remove_image(&deploy::image_name(row)).await?;
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_server_cannot_send_without_an_end() {
+        let read = async |most: u64| {
+            let mut text = String::new();
+            at_most(most, Box::pin(&b"12345"[..])).read_to_string(&mut text).await.map(|_| text)
+        };
+        assert_eq!(read(5).await.unwrap(), "12345");
+        assert!(read(4).await.is_err());
+        assert!(
+            at_most(1 << 20, Box::pin(tokio::io::repeat(0)))
+                .read_to_end(&mut Vec::new())
+                .await
+                .is_err()
+        );
+    }
 }

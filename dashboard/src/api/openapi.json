@@ -23506,7 +23506,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Move an app to another server. It stays where it is until it works there",
+        "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
         "x-podnest-permission": "services.update"
       }

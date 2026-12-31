@@ -10,6 +10,8 @@ mod port;
 pub mod tunnel;
 mod volume;
 
+pub(crate) use jobs::on;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, LazyLock, Mutex, PoisonError},
@@ -77,6 +79,8 @@ pub struct Databases {
     db: Db,
     secrets: Arc<SecretBox>,
     host: Arc<dyn Host>,
+    /// The server of `host`. A database that moved to another one is left alone.
+    server_id: Option<String>,
     /// How long a database may take until it answers.
     pub patience: Duration,
 }
@@ -161,7 +165,7 @@ impl Rows {
 
 impl Databases {
     pub fn new(db: Db, secrets: Arc<SecretBox>, host: Arc<dyn Host>) -> Self {
-        Self { db, secrets, host, patience: Duration::from_secs(180) }
+        Self { db, secrets, host, server_id: None, patience: Duration::from_secs(180) }
     }
 
     /// Makes Docker match what is saved about a database: starts, replaces, stops or removes its
@@ -170,6 +174,15 @@ impl Databases {
     /// Returns when the database answers. The error is written for the person who owns it.
     pub async fn apply(&self, service_id: &str) -> Result<()> {
         let _only_one = hold(service_id).await;
+        let now = self.rows(service_id).await?.service.server_id;
+        if self.server_id.as_ref().is_some_and(|server_id| *server_id != now) {
+            return Ok(());
+        }
+        self.apply_held(service_id).await
+    }
+
+    /// The same for whoever has `hold`. It does not ask on which server the database belongs.
+    pub(crate) async fn apply_held(&self, service_id: &str) -> Result<()> {
         let mut rows = self.rows(service_id).await?;
         let state = self.host.state(&rows.service.slug).await?;
         if let Some(state) = &state
@@ -195,6 +208,24 @@ impl Databases {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// Downloads what it needs to run on this server.
+    pub(crate) async fn download(&self, service_id: &str) -> Result<()> {
+        let rows = self.rows(service_id).await?;
+        let spec = Self::container(&rows, &self.open_rows(&rows)?)?;
+        download::image(&self.db, &*self.host, service_id, &spec.image).await
+    }
+
+    /// Stops the database and removes its container, but not its data. The caller has `hold`.
+    pub(crate) async fn take_down(&self, service_id: &str) -> Result<()> {
+        let slug = self.rows(service_id).await?.service.slug;
+        match self.host.state(&slug).await? {
+            Some(state) if state.labels.get(SERVICE).is_some_and(|id| id == service_id) => {
+                self.remove(&state).await
+            }
+            _ => Ok(()),
         }
     }
 
@@ -235,7 +266,8 @@ impl Databases {
         let rows = self.rows(id).await?;
         let must_close = state.is_some_and(|state| rows.is_too_open(state));
         let wait = rows.keeps_crashing(state) || (download::failed_lately(id) && !must_close);
-        if rows.fits(state) || wait {
+        // Somebody is changing it, and leaves it right.
+        if rows.fits(state) || wait || lock_of(id).try_lock().is_err() {
             return Ok(false);
         }
         self.apply(id).await?;

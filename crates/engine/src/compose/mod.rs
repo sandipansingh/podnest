@@ -45,6 +45,7 @@ use crate::{
         switch::{self, Who},
         until, values,
     },
+    host::Host,
 };
 use run::Mode;
 use version::Version;
@@ -105,6 +106,12 @@ async fn go_live(
     advance(engine, &row.id, DeployState::Starting, change()).await?;
     let version = Version::open(engine, found, row)?;
     let _lock = until(stop, async { Ok(lock(&row.service_id).await) }).await?;
+    let now = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    if now.service.server_id != found.service.server_id {
+        return Err(Error::conflict(
+            "It moved to another server meanwhile. Please deploy it again.",
+        ));
+    }
     // Only one version can run at a time, so this is known before the live one is touched.
     if !may_go_live(engine, row).await? {
         if switch::finish(engine, row).await? {
@@ -173,7 +180,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
 }
 
 /// Makes the containers what the database says: the live version, or none.
-async fn bring_back(engine: &Engine, service_id: &str) {
+pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
     let result = async {
         let db = engine.cx.db.read();
         let live = match Found::find_active(db, service_id).await {
@@ -299,6 +306,40 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     switch::change(engine, &row, Who::Chosen).await?;
     now_live(engine, service_id).await?;
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
+}
+
+/// Starts the live version on the server that `found` names, and waits until it works. Nothing if
+/// there is none, or a person stopped it. The caller holds `lock`.
+pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
+    if StackSettings::read(&found.service.settings.0)?.stopped {
+        return Ok(());
+    }
+    let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let end = version.end();
+    run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
+    run::check(engine, found, &version, end).await
+}
+
+/// The images of a version that are on the server.
+pub(crate) async fn images(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<Vec<String>> {
+    let version = Version::open(engine, found, row)?;
+    if !version.project.server_folders().is_empty() {
+        return Err(Error::conflict(
+            "This project uses folders of its server, which cannot move with it.",
+        ));
+    }
+    let mut all = host.images(&format!("podnest-app/{}", found.service.id)).await?;
+    let own = format!(":{}-", row.id);
+    all.retain(|image| {
+        image.contains(&own) || version.settings.images.values().any(|i| i == image)
+    });
+    Ok(all)
 }
 
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.

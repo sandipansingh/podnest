@@ -378,7 +378,7 @@ async fn delete(
     caller.change(&state, plan, DeleteService { id }).await
 }
 
-/// Move an app to another server. It stays where it is until it works there
+/// Move an app, a database or a Compose project to another server, with its data
 #[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
     params(("id" = String, Path)), request_body = MoveService,
     responses((status = 200, body = Changed<Id>)))]

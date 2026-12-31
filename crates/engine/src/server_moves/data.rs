@@ -1,0 +1,354 @@
+//! Moves a service that keeps data: a database, a Compose project or a one-click service.
+//!
+//! Its data can only be in one place at a time, so it stops, all of it is copied and compared, and
+//! then it starts on the new server. The volumes on the old server are only read. If anything goes
+//! wrong before the end, the service starts there again, with all it had.
+//!
+//! What a crash leaves on the new server is saved as [`Left`] before it is made, so `end_old`
+//! removes it.
+
+use std::time::Duration;
+
+use podnest_actions::areas::{
+    moves::{Left, left, save_left},
+    services::Found,
+};
+use podnest_core::{ContainerSpec, Error, Extras, Mount, Result};
+use podnest_db::{
+    entities::volumes,
+    kinds::{ServiceKind, VolumeKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+};
+use tokio::{io::AsyncReadExt, sync::OwnedMutexGuard, time::timeout};
+use tokio_util::sync::CancellationToken;
+
+use super::at_most;
+use crate::{
+    Engine, compose, databases, deploy,
+    deploy::SERVICE,
+    host::{HELPER_IMAGE, Host},
+    network,
+};
+
+/// The other moves wait for this one.
+const TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
+const FOLDER: &str = "/data";
+const GB: u64 = 1024 * 1024 * 1024;
+/// What must stay free on the new server.
+const SPARE: u64 = 2 * GB;
+
+/// One line for everything in a volume: the kind, rights, owner and size of each file, where a link
+/// leads, and what is in it. A program that runs makes its sockets again, so `tar` leaves them out.
+const LIST: &str = r#"
+set -o pipefail
+{
+  find . ! -type f ! -type s -exec stat -c '%F %a %u %g %N' {} + &&
+  find . -type f -exec stat -c '%a %u %g %s %n' {} + &&
+  find . -type f -exec sha256sum {} +
+} | sort | sha256sum
+"#;
+
+struct Move<'a> {
+    engine: &'a Engine,
+    /// As it is on the old server.
+    found: Found,
+    to: &'a str,
+    volumes: Vec<String>,
+}
+
+/// Held for the whole move, so that nobody else starts or changes it.
+async fn hold(found: &Found) -> OwnedMutexGuard<()> {
+    match found.service.kind {
+        ServiceKind::Database => databases::hold(&found.service.id).await,
+        _ => compose::lock(&found.service.id).await,
+    }
+}
+
+pub(super) async fn run(
+    engine: &Engine,
+    found: &Found,
+    to: &str,
+    stays_ms: i64,
+    stop: &CancellationToken,
+) -> Result<()> {
+    let _held = deploy::until(stop, async { Ok(hold(found).await) }).await?;
+    let found = Found::find_active(engine.cx.db.read(), &found.service.id).await?;
+    let from = found.service.server_id.clone();
+    if from == to {
+        return Ok(());
+    }
+    let mut this = Move { engine, found, to, volumes: Vec::new() };
+    let slow = |_| Error::conflict("Moving it took more than 12 hours.");
+    // It still runs, so nothing is lost if this fails.
+    let prepare = async { timeout(TIMEOUT, this.prepare()).await.map_err(slow)? };
+    let prepared = deploy::until(stop, prepare).await;
+    if let Err(error) = prepared {
+        this.clean_up().await;
+        return Err(explain(error, "It stays where it was, and kept running."));
+    }
+    let moved = async {
+        let moved = async {
+            this.take_down().await?;
+            this.copy_all().await?;
+            this.start().await
+        };
+        timeout(TIMEOUT, moved).await.map_err(slow)?
+    };
+    let moved = match deploy::until(stop, moved).await {
+        Ok(()) => this.save(stays_ms).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = moved {
+        this.clean_up().await;
+        this.bring_back().await;
+        return Err(explain(error, "It is on its old server again, with all its data."));
+    }
+    super::apply_routes(engine, &[to, &from]).await
+}
+
+fn explain(error: Error, end: &str) -> Error {
+    match error {
+        error @ Error::Internal(_) => error,
+        error => {
+            let reason = error.public_message();
+            Error::conflict(format!("{}. {end}", reason.trim_end_matches('.')))
+        }
+    }
+}
+
+impl Move<'_> {
+    fn id(&self) -> &str {
+        &self.found.service.id
+    }
+
+    fn there(&self) -> Found {
+        let mut found = self.found.clone();
+        found.service.server_id = self.to.to_owned();
+        found
+    }
+
+    /// Everything that can be done while it still runs.
+    async fn prepare(&mut self) -> Result<()> {
+        let engine = self.engine;
+        let here = engine.host(&self.found.service.server_id).await?;
+        let there = engine.host(self.to).await?;
+        self.remember().await?;
+        // What an earlier move left there is older than what runs here.
+        remove_all(engine, &*there, &self.found).await?;
+
+        let environment = &self.found.service.environment_id;
+        let on_disk = here.volumes(environment).await?;
+        self.volumes = volumes_of(engine, self.id()).await?;
+        // A project may have volumes that no version has made yet.
+        self.volumes.retain(|volume| on_disk.contains(volume));
+        if self.found.service.kind == ServiceKind::Database && self.volumes.is_empty() {
+            return Err(Error::conflict("The data of this database is missing on its server."));
+        }
+
+        for host in [&here, &there] {
+            host.pull_image(HELPER_IMAGE).await?;
+        }
+        let mut bytes = 0;
+        for volume in &self.volumes {
+            let helper = self.helper(&*here, volume, true).await?;
+            let size = read(&*here, &helper, "du -sk . | cut -f1").await;
+            here.remove(&helper).await?;
+            bytes += size?.trim().parse::<u64>().map_err(anyhow::Error::from)? * 1024;
+        }
+        let free = there.disk().await?.free_bytes;
+        if free < bytes + SPARE {
+            let gb = |bytes: u64| bytes as f64 / GB as f64;
+            return Err(Error::conflict(format!(
+                "The new server has {:.1} GB free, and this needs {:.1} GB.",
+                gb(free),
+                gb(bytes + SPARE)
+            )));
+        }
+
+        network::ensure(&engine.cx.db, &*there, environment).await?;
+        if self.found.service.kind == ServiceKind::Database {
+            databases::on(engine, self.to).await?.download(self.id()).await?;
+        } else if let Some(live) = &self.found.service.live_deploy_id {
+            let version = deploy::find(engine, live).await?;
+            for image in compose::images(engine, &*here, &self.found, &version).await? {
+                let room = there.disk().await?.free_bytes.saturating_sub(bytes);
+                let file = at_most(room, here.save_image(&image).await?);
+                there.load_image(file).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Saves that the new server may hold a part of it.
+    async fn remember(&self) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let mut all = left(&*tx, self.id()).await?;
+        all.retain(|left| left.server_id != self.to);
+        all.push(Left { server_id: self.to.to_owned(), data: true, ..Left::default() });
+        save_left(&tx, self.id(), &all).await?;
+        tx.commit().await
+    }
+
+    /// Its containers go, so that nothing can start them again. The volumes stay.
+    async fn take_down(&self) -> Result<()> {
+        if self.found.service.kind == ServiceKind::Database {
+            let server = &self.found.service.server_id;
+            databases::on(self.engine, server).await?.take_down(self.id()).await
+        } else {
+            compose::stop(self.engine, self.id()).await
+        }
+    }
+
+    async fn copy_all(&self) -> Result<()> {
+        let here = self.engine.host(&self.found.service.server_id).await?;
+        let there = self.engine.host(self.to).await?;
+        for volume in &self.volumes {
+            let old = self.helper(&*here, volume, true).await?;
+            let new = self.helper(&*there, volume, false).await?;
+            let result = copy(&*here, &old, &*there, &new).await;
+            for (host, helper) in [(&here, &old), (&there, &new)] {
+                host.remove(helper).await?;
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    /// A container that only has the volume, which is made if it is missing.
+    async fn helper(&self, host: &dyn Host, volume: &str, read_only: bool) -> Result<String> {
+        let helper = ContainerSpec {
+            name: format!("move-{volume}"),
+            image: HELPER_IMAGE.into(),
+            command: Some(["sleep", "infinity"].map(String::from).into()),
+            environment_id: self.found.service.environment_id.clone(),
+            mounts: vec![Mount { source: volume.to_owned(), target: FOLDER.into(), read_only }],
+            memory_mb: 256,
+            labels: [(SERVICE.to_owned(), self.id().to_owned())].into(),
+            extras: Extras { init: true, working_dir: Some(FOLDER.into()), ..Default::default() },
+            ..Default::default()
+        };
+        network::ensure(&self.engine.cx.db, host, &helper.environment_id).await?;
+        // Left behind if engine was killed.
+        host.remove(&helper.name).await?;
+        host.start(&helper).await?;
+        Ok(helper.name)
+    }
+
+    /// Returns when it works on the new server.
+    async fn start(&self) -> Result<()> {
+        if self.found.service.kind == ServiceKind::Database {
+            databases::on(self.engine, self.to).await?.apply_held(self.id()).await
+        } else {
+            compose::start(self.engine, &self.there()).await
+        }
+    }
+
+    async fn save(&self, stays_ms: i64) -> Result<()> {
+        let from = &self.found.service.server_id;
+        let tx = self.engine.cx.db.begin_write().await?;
+        let service = Found::find_active(&*tx, self.id()).await?.service;
+        if service.server_id != *from {
+            return Err(Error::conflict("It moved to another server meanwhile."));
+        }
+        let mut all = left(&*tx, self.id()).await?;
+        all.retain(|left| left.server_id != self.to);
+        all.push(Left {
+            server_id: from.clone(),
+            until_ms: self.engine.cx.clock.now_ms() + stays_ms,
+            data: true,
+            ..Left::default()
+        });
+        save_left(&tx, self.id(), &all).await?;
+        let mut change = service.into_active_model();
+        change.server_id = Set(self.to.to_owned());
+        change.update(&*tx).await?;
+        tx.commit().await
+    }
+
+    /// If this fails, `end_old` does it later.
+    async fn clean_up(&self) {
+        let result = async {
+            let here = self.engine.host(&self.found.service.server_id).await?;
+            for volume in &self.volumes {
+                here.remove(&format!("move-{volume}")).await?;
+            }
+            remove_all(self.engine, &*self.engine.host(self.to).await?, &self.found).await?;
+            super::forget(self.engine, self.id(), self.to).await
+        };
+        if let Err(error) = result.await {
+            tracing::warn!("{} is not cleaned up on {} yet: {error}", self.id(), self.to);
+        }
+    }
+
+    /// If this fails, the repair does it within a minute.
+    async fn bring_back(&self) {
+        if self.found.service.kind == ServiceKind::Database {
+            let server = &self.found.service.server_id;
+            let back =
+                async { databases::on(self.engine, server).await?.apply_held(self.id()).await };
+            if let Err(error) = back.await {
+                tracing::error!("{} does not run on its old server yet: {error}", self.id());
+            }
+        } else {
+            compose::bring_back(self.engine, self.id()).await;
+        }
+    }
+}
+
+/// Fails if the new volume does not hold exactly what the old one does.
+async fn copy(here: &dyn Host, old: &str, there: &dyn Host, new: &str) -> Result<()> {
+    let tar = |flags: &str| ["tar", flags, "-f", "-", "-C", FOLDER].map(String::from).to_vec();
+    let pack = [tar("-c"), vec![".".to_owned()]].concat();
+    let files = here.exec_stream(old, &pack, None).await?;
+    let files = at_most(there.disk().await?.free_bytes, files);
+    let mut done = there.exec_stream(new, &tar("-xp"), Some(files)).await?;
+    tokio::io::copy(&mut done, &mut tokio::io::sink()).await.map_err(broken)?;
+    read(there, new, "sync").await?;
+    let (before, after) = tokio::try_join!(read(here, old, LIST), read(there, new, LIST))?;
+    if before != after {
+        return Err(Error::conflict("The copy of its data is not the same as the original."));
+    }
+    Ok(())
+}
+
+async fn read(host: &dyn Host, helper: &str, script: &str) -> Result<String> {
+    let command = ["sh", "-c", script].map(String::from);
+    let output = host.exec_stream(helper, &command, None).await?;
+    let mut text = String::new();
+    // A server that is not ours could write without an end.
+    output.take(1024).read_to_string(&mut text).await.map_err(broken)?;
+    Ok(text)
+}
+
+fn broken(error: std::io::Error) -> Error {
+    Error::conflict(format!("Its data could not be copied: {error}"))
+}
+
+async fn volumes_of(engine: &Engine, service_id: &str) -> Result<Vec<String>> {
+    let rows = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(service_id))
+        .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+        .all(engine.cx.db.read())
+        .await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
+/// Removes a service from a server where it is not any more, **with its data**.
+pub(super) async fn remove_all(engine: &Engine, host: &dyn Host, found: &Found) -> Result<()> {
+    let id = &found.service.id;
+    for state in host.list().await? {
+        if state.labels.get(SERVICE) == Some(id) {
+            host.remove(&state.id).await?;
+        }
+    }
+    let there = host.volumes(&found.service.environment_id).await?;
+    for volume in volumes_of(engine, id).await?.iter().filter(|volume| there.contains(volume)) {
+        host.remove_volume(volume).await?;
+    }
+    for image in host.images(&format!("podnest-app/{id}")).await? {
+        host.remove_image(&image).await?;
+    }
+    Ok(())
+}

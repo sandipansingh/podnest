@@ -17,7 +17,9 @@ use machine::{CADDY, Machine, second_docker, there};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::Rollback,
+        compose::{CreateCompose, Stack},
+        databases::{CreateDatabase, NewDatabase},
+        deploys::{CreateDeploy, Rollback},
         gate::SetLoginGate,
         moves::{MoveService, left},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE},
@@ -27,8 +29,11 @@ use podnest_actions::{
 use podnest_core::Secret;
 use podnest_db::{
     entities::{jobs, servers, service_servers, services},
-    kinds::DeployState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    kinds::{DeployState, JobState},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
     testing::both,
     values::Json,
 };
@@ -138,6 +143,9 @@ impl Drop for Second {
         let label = format!("label=dev.podnest.environment={}", self.environment);
         for id in there(&["ps", "-aq", "--filter", &label]).unwrap_or_default().split_whitespace() {
             there(&["rm", "-fv", id]).ok();
+        }
+        for volume in volumes_there(&self.environment) {
+            there(&["volume", "rm", "-f", &volume]).ok();
         }
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
@@ -255,6 +263,18 @@ fn has_its_own_docker() -> bool {
 
 fn runs_there(container: &str) -> bool {
     there(&["ps", "--format", "{{.Names}}"]).unwrap().lines().any(|name| name == container)
+}
+
+fn volumes_there(environment: &str) -> Vec<String> {
+    let label = format!("label=dev.podnest.environment={environment}");
+    let all = there(&["volume", "ls", "-q", "--filter", &label]).unwrap_or_default();
+    all.split_whitespace().map(str::to_owned).collect()
+}
+
+fn volumes_here(environment: &str) -> Vec<String> {
+    let label = format!("label=dev.podnest.environment={environment}");
+    let all = docker(&["volume", "ls", "-q", "--filter", &label]);
+    all.split_whitespace().map(str::to_owned).collect()
 }
 
 fn images_there(app: &App<'_>) -> String {
@@ -446,5 +466,179 @@ fn an_app_that_does_not_work_there_stays() {
         assert!(!runs_there(&one.id));
         assert_eq!(images_there(&app), "");
         assert_eq!(runs(&one.id), Some(true));
+    });
+}
+
+/// Whether the last move of a service worked, and why not.
+async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), String> {
+    world.act(MoveService::new(service_id, server)).await;
+    world.finish().await;
+    let job = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(format!("switch:{service_id}")))
+        .order_by_desc(jobs::Column::Id)
+        .one(world.cx.db.read())
+        .await
+        .unwrap()
+        .unwrap();
+    if job.state == JobState::Done { Ok(()) } else { Err(job.error.unwrap_or_default()) }
+}
+
+async fn a_day_later(world: &World) {
+    world.team.clock.advance(Duration::from_secs(24 * 60 * 60 + 1));
+    end_old(&world.engine).await.unwrap();
+}
+
+async fn postgres(world: &World) -> (String, String) {
+    let name = format!("db-{}", podnest_core::new_id("t").to_lowercase().replace('_', "-"));
+    let new = CreateDatabase::new(NewDatabase {
+        environment_id: world.environment.clone(),
+        server_id: LOCAL_SERVER.into(),
+        name: name.clone(),
+        engine: "postgres".into(),
+        version: Some("17-alpine".into()),
+        ..Default::default()
+    });
+    let id = world.act(new.unwrap()).await.id;
+    world.finish().await;
+    (id, name)
+}
+
+/// The numbers in the database, after one more is added.
+fn add(on: impl Fn(&[&str]) -> String, name: &str, number: u32) -> String {
+    let sql = format!(
+        "CREATE TABLE IF NOT EXISTS t (v int); INSERT INTO t VALUES ({number}); \
+         SELECT string_agg(v::text, ',' ORDER BY v) FROM t"
+    );
+    let psql = "psql -XqAt -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -c \"$1\"";
+    on(&["exec", name, "sh", "-c", &format!("PGPASSWORD=$POSTGRES_PASSWORD {psql}"), "sh", &sql])
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_database_moves_with_its_data_and_back() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let over = |args: &[&str]| there(args).unwrap();
+        let (id, name) = postgres(&world).await;
+        assert_eq!(add(docker, &name, 1), "1");
+
+        moved(&world, &id, &second.id).await.unwrap();
+        assert_eq!(runs(&name), None);
+        assert_eq!(add(over, &name, 2), "1,2");
+        // The old data is only a copy now, and nothing starts it.
+        assert_eq!(volumes_here(&world.environment).len(), 1);
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&name), None);
+
+        // What was written since comes back with it.
+        moved(&world, &id, LOCAL_SERVER).await.unwrap();
+        assert!(!runs_there(&name));
+        assert_eq!(add(docker, &name, 3), "1,2,3");
+        assert_eq!(volumes_there(&world.environment).len(), 1);
+        a_day_later(&world).await;
+        assert!(volumes_there(&world.environment).is_empty());
+        assert!(left(world.cx.db.read(), &id).await.unwrap().is_empty());
+        assert_eq!(add(docker, &name, 4), "1,2,3,4");
+        docker(&["rm", "-f", &name]);
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_database_that_cannot_move_keeps_its_data() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let (id, name) = postgres(&world).await;
+        assert_eq!(add(docker, &name, 1), "1");
+        // Found out only after everything is copied.
+        there(&["run", "-d", "--name", &name, "busybox:1.37", "sleep", "600"]).unwrap();
+        let error = moved(&world, &id, &second.id).await.unwrap_err();
+        assert!(error.contains("already named") || error.contains("old server"), "{error}");
+        there(&["rm", "-f", &name]).unwrap();
+        assert_eq!(add(docker, &name, 2), "1,2");
+        assert!(volumes_there(&world.environment).is_empty());
+        assert!(left(world.cx.db.read(), &id).await.unwrap().is_empty());
+
+        // `engine` dies in the middle, and the queue has given up.
+        world.act(MoveService::new(&id, &second.id)).await;
+        world.work.look().await.unwrap();
+        while volumes_there(&world.environment).is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        world.work.kill();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.restart_with(second.places.clone());
+        end_old(&world.engine).await.unwrap();
+        assert!(volumes_there(&world.environment).is_empty());
+        world.work.look().await.unwrap();
+        for _ in 0..300 {
+            if runs(&name) == Some(true) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(add(docker, &name, 3), "1,2,3");
+        docker(&["rm", "-f", &name]);
+    });
+}
+
+const PROJECT: &str = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    command: httpd -f -p 8000 -h /www
+    volumes: [ "pages:/www", "./index.html:/www/index.html:ro" ]
+    ports: [ "80:8000" ]
+    depends_on: { setup: { condition: service_completed_successfully } }
+  setup:
+    image: busybox:1.37
+    command: sh -c 'echo x >> /www/starts; chown 70:71 /www/starts; ln -sf starts /www/link'
+    volumes: [ "pages:/www" ]
+volumes: { pages: {} }
+"#;
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_compose_project_moves_with_its_volumes() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let mut stack = Stack::new(PROJECT);
+        stack.files.insert("index.html".into(), "hello".into());
+        let id = world.act(CreateCompose::new(&world.environment, "shop", stack)).await.id;
+        world.remember_images(&id);
+        let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+        world.finish().await;
+        let row = world.deploy(&deploy).await;
+        assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+        let web = format!("{id}-web");
+        let look =
+            ["exec", &web, "sh", "-c", "cat /www/index.html /www/link; stat -c %u:%g /www/starts"];
+        assert_eq!(docker(&look), "hellox\n70:71");
+
+        moved(&world, &id, &second.id).await.unwrap();
+        assert_eq!(runs(&web), None);
+        // Its task ran once more, on the data from before.
+        assert_eq!(there(&look).unwrap().trim(), "hellox\nx\n70:71");
+        assert_eq!(second.visit("shop.apps.test"), "hello");
+        repair(&world.engine).await.unwrap();
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&web), None);
+
+        a_day_later(&world).await;
+        assert!(volumes_here(&world.environment).is_empty());
+        assert_eq!(docker(&["images", "-q", &format!("podnest-app/{id}")]), "");
+        moved(&world, &id, LOCAL_SERVER).await.unwrap();
+        assert_eq!(docker(&look), "hellox\nx\nx\n70:71");
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "hello");
     });
 }

@@ -1,6 +1,7 @@
 use podnest_db::{
     entities::environments,
     kinds::{DeployState, DeployTrigger, ServerKind},
+    sea_orm::ActiveModelTrait,
     testing::both,
 };
 
@@ -88,9 +89,7 @@ async fn it_only_asks_engine_to_move() {
         let tx = shop.cx.db.begin_write().await.unwrap();
         let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
         drop(tx);
-        for text in
-            ["Server two (192.0.2.7)", "24 more hours", "their names: Mail.", "runs on both"]
-        {
+        for text in ["Server two (192.0.2.7)", "24 more hours", "any more: Mail.", "runs on both"] {
             assert!(warnings.contains(text), "{warnings}");
         }
 
@@ -169,6 +168,7 @@ async fn a_server_that_still_serves_an_app_cannot_be_deleted() {
             deploy_id: "dep_1".into(),
             until_ms,
             earlier: Vec::new(),
+            data: false,
         };
         let save = async |all: &[Left]| {
             let tx = shop.cx.db.begin_write().await.unwrap();
@@ -184,6 +184,50 @@ async fn a_server_that_still_serves_an_app_cannot_be_deleted() {
         // It has no key in this test, which is only asked for after that.
         let error = delete().await.map(|_| ()).unwrap_err();
         assert!(matches!(error, Error::Internal(_)), "{error:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_keeps_data_stops_and_leaves_a_copy() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        let change = async |kind: ServiceKind, settings: serde_json::Value| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = services::ActiveModel {
+                id: Set(shop.app.clone()),
+                kind: Set(kind),
+                settings: Set(Json(settings)),
+                ..Default::default()
+            };
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        change(ServiceKind::Database, json!({})).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
+        drop(tx);
+        for text in ["It stops while", "keeps a copy", "for 24 hours", "public port"] {
+            assert!(warnings.contains(text), "{warnings}");
+        }
+
+        change(ServiceKind::Compose, json!({ "server_folders": ["/mnt/films"] })).await;
+        assert!(shop.refused("two").await.contains("folders of its server"));
+
+        // A backup that runs, for example.
+        change(ServiceKind::Database, json!({})).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let job = NewJob {
+            kind: JobKind::Update,
+            payload: json!({}),
+            server_id: LOCAL_SERVER.into(),
+            group_key: Some(shop.app.clone()),
+            run_at_ms: 0,
+        };
+        queue::enqueue(&tx, job).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.refused("two").await.contains("last change"));
     })
     .await;
 }
