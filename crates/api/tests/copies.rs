@@ -48,3 +48,28 @@ async fn projects_environments_and_services_are_copied_and_moved() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_service_shows_its_tags() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let new = json!({ "environment_id": list["items"][0]["id"], "kind": "app", "name": "web" });
+        let app = web.call(&owner, "POST /services", new).await.is(200);
+        let new = json!({ "team_id": team.id, "name": "Shop", "color": "#1f6feb" });
+        let tag = web.call(&owner, "POST /tags", new).await.is(200)["id"].clone();
+
+        let line = format!("/services/{}/tags", app["id"].as_str().unwrap());
+        let new = json!({ "tag_ids": [tag] });
+        web.call(&owner, &format!("PUT {line}"), new).await.is(200);
+        let member = web.session(&team.member).await;
+        let tags = web.call(&member, &format!("GET {line}"), Value::Null).await.is(200);
+        assert_eq!(tags[0]["name"], "Shop");
+        let list = web.call(&member, "GET /tags", Value::Null).await.is(200);
+        assert_eq!((&list["items"][0], list["items"].as_array().unwrap().len()), (&tags[0], 1));
+    })
+    .await;
+}

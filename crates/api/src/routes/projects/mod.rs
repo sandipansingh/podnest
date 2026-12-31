@@ -1,6 +1,7 @@
 //! Projects, their environments, and tags.
 
 mod copies;
+mod tags;
 
 use axum::{
     Json,
@@ -12,6 +13,7 @@ use podnest_actions::{
     areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateProject, DuplicateService},
     areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
     areas::projects::{CreateProject, DeleteProject, RenameProject},
+    areas::tags::{ChangeTag, CreateTag, DeleteTag, SetServiceTags},
 };
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
@@ -55,7 +57,13 @@ pub fn routes() -> Routes {
         .change::<CreateEnvironment>(routes!(create_environment))
         .change::<RenameEnvironment>(routes!(rename_environment))
         .change::<DeleteEnvironment>(routes!(delete_environment))
-        .planned(later::crud::<Tag, NewTag, EditTag>("/tags", "tags"))
+        .read(routes!(tags::list))
+        .read(routes!(tags::read))
+        .change::<CreateTag>(routes!(tags::create))
+        .change::<ChangeTag>(routes!(tags::change))
+        .change::<DeleteTag>(routes!(tags::delete))
+        .read(routes!(tags::of))
+        .change::<SetServiceTags>(routes!(tags::set))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -292,25 +300,4 @@ async fn delete_environment(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteEnvironment { id }).await
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Tag {
-    pub id: String,
-    pub team_id: String,
-    pub name: String,
-    pub color: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct NewTag {
-    pub team_id: String,
-    pub name: String,
-    pub color: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct EditTag {
-    pub name: Option<String>,
-    pub color: Option<String>,
 }
