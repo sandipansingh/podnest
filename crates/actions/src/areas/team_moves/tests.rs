@@ -145,7 +145,7 @@ impl Agency {
     }
 
     async fn refused(&self, actor: &Actor) -> (&'static str, String) {
-        let error = run(&self.cx, actor, self.away()).await.err().expect("it moved");
+        let error = run(&self.cx, actor, self.away()).await.err().unwrap();
         assert_eq!(self.team_of_project().await, self.team.id, "a refused move changed something");
         (error.code(), error.public_message())
     }
