@@ -3,6 +3,7 @@
 //! An action only saves what should happen, together with a job. `podnest_engine::backups` does the
 //! work. Files are encrypted before they leave the server, so a store never sees the data.
 
+mod check_store;
 mod make;
 mod plans;
 mod recovery;
@@ -31,6 +32,7 @@ use crate::{
     Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place, instance_team,
 };
 
+pub use check_store::{CHECK_STORE, CheckStore, StoreChecked};
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use recovery::{Recovery, RecoveryFileMade, held_data, hold_data, recovery};
