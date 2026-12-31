@@ -1,6 +1,6 @@
-//! The certificates for all names below the apps domain, and below a domain of a person. Caddy can also give certificates like
-//! Let's Encrypt does, so that is who gives them here. The DNS and the DNS provider are stand-ins.
-//! They need Docker.
+//! The certificates for all names below the apps domain, and below a domain of a person. Caddy can
+//! also give certificates like Let's Encrypt does, so that is who gives them here. The DNS and the
+//! DNS provider are stand-ins. They need Docker.
 
 mod world;
 
@@ -27,7 +27,7 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
-    entities::{projects, servers, settings},
+    entities::{domains, projects, servers, settings},
     kinds::ConnectionKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
@@ -443,11 +443,13 @@ impl Install {
     /// What a person reads at the domain, after everything had its turn.
     async fn problem(&self, id: &str) -> Option<String> {
         let engine = &self.world.engine;
-        look(engine, None).await.unwrap();
+        let row = domains::Entity::find_by_id(id).one(self.world.cx.db.read()).await;
+        let service_id = row.unwrap().unwrap().service_id;
+        look(engine, Some(&service_id)).await.unwrap();
         look_after_records(engine, None).await.unwrap();
         look_after_stars(engine).await.unwrap();
         self.world.team.clock.advance(Duration::from_secs(5 * 60));
-        look(engine, None).await.unwrap();
+        look(engine, Some(&service_id)).await.unwrap();
         checks(self.world.cx.db.read(), [id]).await.unwrap().remove(id).unwrap().problem
     }
 }
