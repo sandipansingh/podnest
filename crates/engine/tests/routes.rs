@@ -287,7 +287,7 @@ fn client() -> Client {
 }
 
 fn site(host: &str, to: SiteTarget) -> Site {
-    Site { host: host.into(), to, headers: BTreeMap::new() }
+    Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
 }
 
 fn page(message: &str) -> SiteTarget {
@@ -531,7 +531,7 @@ async fn text_from_people_stays_text() {
     // Caddy would fill in {…}, and a browser would run <script>.
     let text = r#"<script> {env.PATH} {file./etc/passwd} \{env.PATH} & "é""#;
     let headers = BTreeMap::from([("X-Text".into(), r"{env.PATH} \{env.PATH} a\b".into())]);
-    let sites = [Site { host: "site.test".into(), to: page(text), headers }];
+    let sites = [Site { host: "site.test".into(), to: page(text), headers, gate: None }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     let answer = world.answer("site.test", "/").await.unwrap();
     assert_eq!(answer.headers()["x-text"], r"{env.PATH} \{env.PATH} a\b");
@@ -685,6 +685,41 @@ async fn nobody_else_can_pretend_to_be_the_tunnel() {
     let answer = request.send().await.unwrap();
     assert_eq!(answer.status(), StatusCode::PERMANENT_REDIRECT);
     assert_eq!(answer.headers()["location"], "https://site.test/headers");
+}
+
+/// While the tunnel is away, visitors come directly, and nobody checks what they write.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_its_tunnel_nobody_can_make_up_an_address() {
+    let world = world_with("one").await;
+    let sites = [world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::TunnelAway(Box::new(Tls::Internal))).await.unwrap();
+
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let client = Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .resolve("site.test", address)
+        .build()
+        .unwrap();
+    let ask = async || {
+        // The certificate is made in the first moments.
+        for _ in 0..50 {
+            let request = client
+                .get(format!("https://site.test:{}/headers", address.port()))
+                .header("Cf-Connecting-Ip", "6.6.6.6")
+                .header("X-Forwarded-For", "6.6.6.6")
+                .header("X-Forwarded-Host", "evil.test");
+            if let Ok(answer) = request.send().await {
+                return answer.text().await.unwrap().to_lowercase();
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        panic!("site.test has no certificate");
+    };
+    let seen = ask().await;
+    assert!(seen.contains("x-forwarded-for: "), "{seen}");
+    assert!(!seen.contains("6.6.6.6") && !seen.contains("evil.test"), "{seen}");
+    assert!(!seen.contains("cf-connecting-ip"), "{seen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

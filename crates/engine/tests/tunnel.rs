@@ -181,6 +181,7 @@ impl World {
                 port: 8080,
             },
             headers: BTreeMap::new(),
+            gate: None,
         };
         let start = Instant::now();
         while let Err(error) =
@@ -208,15 +209,26 @@ impl World {
 
     /// Whether Caddy still serves HTTPS itself, for visitors who come without the tunnel.
     fn redirects_itself(&self, host: &str) -> bool {
+        let config = self.config();
+        assert!(config.contains(host), "{config}");
+        config.contains(":443")
+    }
+
+    /// Whether Caddy takes out the address that a visitor wrote.
+    fn removes_made_up_addresses(&self) -> bool {
+        self.config().contains(r#""delete":["Cf-Connecting-Ip""#)
+    }
+
+    /// What Caddy uses now.
+    fn config(&self) -> String {
         let socket = self.dir.path().join("run/admin.sock");
         let out = Command::new("curl")
             .args(["-sS", "http://caddy/config/", "-H", "Host;", "--unix-socket"])
             .arg(socket)
             .output()
             .unwrap();
-        let config = String::from_utf8(out.stdout).unwrap();
-        assert!(config.contains(host), "{config} {}", String::from_utf8_lossy(&out.stderr));
-        config.contains(":443")
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
     }
 
     /// The IDs of the tunnel's containers and networks.
@@ -652,7 +664,7 @@ async fn the_program_starts_and_stops_the_tunnel() {
         let engine = Arc::new(engine.with_tunnel(follower));
         // The world starts with the tunnel's settings in Caddy, which this install never had.
         engine.apply_routes(LOCAL_SERVER).await.unwrap();
-        let work = Work::new(engine);
+        let work = Work::new(engine.clone());
         let finish = async || {
             for _ in 0..300 {
                 work.look().await.unwrap();
@@ -688,8 +700,22 @@ async fn the_program_starts_and_stops_the_tunnel() {
         assert!(tunnel::status(cx.db.read()).await.unwrap().is_used);
         assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
 
+        // It stays away, so visitors come directly. Apps may still believe Cloudflare's header.
+        world.edge.refuse(Some(b"one"));
+        docker(&["restart", &world.container()]);
+        switch_on(&cx, &team, "wrong again").await;
+        finish().await;
+        team.clock.advance(Duration::from_secs(120));
+        switch_on(&cx, &team, "still wrong").await;
+        finish().await;
+        assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert!(world.redirects_itself("panel.shop.test"));
+        assert!(world.removes_made_up_addresses());
+
         switch_off(&cx, &team).await;
         finish().await;
+        engine.apply_routes(LOCAL_SERVER).await.unwrap();
+        assert!(!world.removes_made_up_addresses());
         assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), Status::default());
         assert_eq!(world.left(), "");
         assert!(world.redirects_itself("panel.shop.test"));
