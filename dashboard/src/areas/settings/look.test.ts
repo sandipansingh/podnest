@@ -1,3 +1,4 @@
+// @ts-expect-error The dashboard is for browsers, so it has no types for Node.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { changesOf, COLORS, contrast, hardToSee, logoProblem, lookOf } from './look'
