@@ -433,7 +433,7 @@ impl UpdatePreview {
             kind: Set(service.kind),
             name: Set(service.name.clone()),
             slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
-            settings: Set(service.settings.clone()),
+            settings: Set(without_dockerfile(&service.settings)),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -700,6 +700,15 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     Ok(())
 }
 
+/// A preview shows a branch, so it never uses a pasted text, which is sealed for its app alone.
+fn without_dockerfile(settings: &podnest_db::values::Json) -> podnest_db::values::Json {
+    let mut settings = settings.clone();
+    if let Some(all) = settings.0.as_object_mut() {
+        all.remove("dockerfile");
+    }
+    settings
+}
+
 /// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
 /// whether it may use more than before.
 async fn follow(
@@ -713,7 +722,7 @@ async fn follow(
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
     let grows = limits::grows(&copy.service.settings.0, &from.settings.0);
     let mut service = copy.service.clone().into_active_model();
-    service.settings = Set(from.settings.clone());
+    service.settings = Set(without_dockerfile(&from.settings));
     service.update(&**tx).await?;
 
     // Never off by itself: a person may have switched it on only for the preview.

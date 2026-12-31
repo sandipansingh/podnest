@@ -9,6 +9,7 @@ pub mod check;
 pub(crate) mod facts;
 mod files;
 pub(crate) mod log;
+mod pasted;
 pub(crate) mod ports;
 mod power;
 mod rollback;
@@ -286,7 +287,17 @@ async fn build(
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
     // A person may have changed the source since then, but these files were sent for this deploy.
-    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+    let is_pasted = source.kind == SourceKind::Inline && !upload::has_own(engine, row);
+    let commit = if is_pasted {
+        if row.commit_sha.is_some() {
+            let message = "This app is built from a pasted Dockerfile, which has no commits.";
+            return Err(Error::invalid("commit_sha", message));
+        }
+        log.say("Reading the pasted Dockerfile").await;
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        let message = pasted::get(engine, row, settings, code.path()).await?;
+        Commit { message, ..Default::default() }
+    } else if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
         if row.commit_sha.is_some() {
             return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
         }
@@ -364,7 +375,7 @@ async fn build(
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
-        method: method(&settings.build),
+        method: if is_pasted { pasted::method(settings) } else { method(&settings.build) },
         args: BTreeMap::new(),
         env: env
             .iter()
@@ -379,7 +390,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+    let built = if is_pasted { built.map_err(pasted::explain) } else { built }?;
     Ok(Built::Image { port: built.port })
 }
 

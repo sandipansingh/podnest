@@ -331,6 +331,14 @@ impl World {
         self.app_from(LOCAL_SERVER, name, SourceKind::Upload, None).await
     }
 
+    /// An app from a Dockerfile that a person pasted.
+    pub async fn pasted_app(&self, name: &str, dockerfile: &str) -> App<'_> {
+        let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
+        new.dockerfile = Some(dockerfile.into());
+        let id = self.act(new).await.id;
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
+    }
+
     async fn app_from(
         &self,
         server_id: &str,
