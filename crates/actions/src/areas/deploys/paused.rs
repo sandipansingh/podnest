@@ -13,8 +13,10 @@ use podnest_db::{
 /// does not if somebody asked for it, because visitors have nothing else to see. A push asks for
 /// nothing: an imported app may still run in its old place, with the same database.
 pub fn holds(service: &services::Model, deploy: &deploys::Model) -> bool {
-    let asked =
-        matches!(deploy.trigger, DeployTrigger::Manual | DeployTrigger::Api | DeployTrigger::Schedule);
+    let asked = matches!(
+        deploy.trigger,
+        DeployTrigger::Manual | DeployTrigger::Api | DeployTrigger::Schedule
+    );
     service.auto_deploy_paused_at.is_some() && (service.live_deploy_id.is_some() || !asked)
 }
 

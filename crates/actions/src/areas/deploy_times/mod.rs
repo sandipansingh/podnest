@@ -45,14 +45,14 @@ const KEY: &str = "deploy_times:";
 
 async fn read<T: DeserializeOwned>(db: &impl ConnectionTrait, key: String) -> Result<Option<T>> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?;
-    row.and_then(|row| row.value).map(|value| serde_json::from_value(value.0)).transpose().internal()
+    row.and_then(|row| row.value)
+        .map(|value| serde_json::from_value(value.0))
+        .transpose()
+        .internal()
 }
 
 async fn write(tx: &WriteTx, key: String, value: Option<Value>) -> Result<()> {
-    settings::Entity::delete_many()
-        .filter(settings::Column::Key.eq(&*key))
-        .exec(&**tx)
-        .await?;
+    settings::Entity::delete_many().filter(settings::Column::Key.eq(&*key)).exec(&**tx).await?;
     if let Some(value) = value {
         let row = settings::ActiveModel {
             id: Set(podnest_core::new_id("set")),

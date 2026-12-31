@@ -273,10 +273,7 @@ async fn starting_now_needs_the_right_to_change_the_times() {
             ..Default::default()
         };
         let tx = shop.cx.db.begin_write().await.unwrap();
-        roles::Entity::insert(role)
-            .exec_without_returning(&*tx)
-            .await
-            .unwrap();
+        roles::Entity::insert(role).exec_without_returning(&*tx).await.unwrap();
         members::Entity::update_many()
             .col_expr(
                 members::Column::RoleId,
@@ -288,7 +285,9 @@ async fn starting_now_needs_the_right_to_change_the_times() {
             .unwrap();
         tx.commit().await.unwrap();
         let error = shop.act_as(&shop.team.member, now(&id)).await.err().unwrap();
-        assert!(matches!(error, Error::Forbidden { permission } if permission == "services.update"));
+        assert!(
+            matches!(error, Error::Forbidden { permission } if permission == "services.update")
+        );
 
         shop.act(now(&id)).await;
         assert_eq!((shop.held().await, shop.due().await), (None, vec![START.to_owned()]));

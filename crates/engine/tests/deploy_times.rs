@@ -24,11 +24,8 @@ async fn quiet_around_now(world: &World, service_id: &str) {
     // The clock of the test starts at the real time, so it is moved to 10:00 first.
     let into_day = world.cx.clock.now_ms().rem_euclid(24 * HOUR);
     pass(world, (34 * HOUR - into_day) % (24 * HOUR));
-    let quiet = QuietTime {
-        days: (1..=7).collect(),
-        from: "09:00".to_owned(),
-        until: "17:00".to_owned(),
-    };
+    let quiet =
+        QuietTime { days: (1..=7).collect(), from: "09:00".to_owned(), until: "17:00".to_owned() };
     let times = DeployTimes { time_zone: "UTC".to_owned(), quiet: vec![quiet] };
     world.act(SetDeployTimes { service_id: service_id.to_owned(), times: Some(times) }).await;
 }

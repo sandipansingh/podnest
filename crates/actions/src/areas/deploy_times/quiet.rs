@@ -210,7 +210,8 @@ mod tests {
             assert_eq!(found, field, "{zone} {quiet:?}");
         }
         // One hour in the week is enough.
-        let most: &[(&[u8], &str, &str)] = &[(&[1, 2, 3, 4, 5, 6], "00:00", "00:00"), (&[7], "01:00", "00:00")];
+        let most: &[(&[u8], &str, &str)] =
+            &[(&[1, 2, 3, 4, 5, 6], "00:00", "00:00"), (&[7], "01:00", "00:00")];
         opens("UTC", most, "2027-01-04T00:00:00Z", Some("2027-01-10T00:00:00Z"));
     }
 }

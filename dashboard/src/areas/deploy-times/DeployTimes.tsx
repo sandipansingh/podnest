@@ -35,9 +35,7 @@ export function DeployTimes({ app, project }: { app: Service; project: Project }
       aria-label="Deploy times"
       className="divide-y divide-line rounded-lg border border-line bg-raised shadow-card"
     >
-      {waiting && (
-        <Waiting app={app} waiting={waiting} may={mayDeploy && mayChange} times={data} />
-      )}
+      {waiting && <Waiting app={app} waiting={waiting} may={mayDeploy && mayChange} />}
       {planned && (
         <Planned app={app} planned={planned} may={mayDeploy} again={() => setOpen('plan')} />
       )}
@@ -105,7 +103,6 @@ function Row(props: {
 function Waiting(props: {
   app: Service
   waiting: NonNullable<ReadDeployTimes['waiting']>
-  times: ReadDeployTimes
   may: boolean
 }) {
   const { app, waiting } = props
