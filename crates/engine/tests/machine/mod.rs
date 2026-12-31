@@ -94,6 +94,8 @@ impl Machine {
             network: format!("{}-network", machine.name),
             run: place("run"),
             data: place("data"),
+            gate: place("gate"),
+            web: "127.0.0.1:1".into(),
             ports: "-p 127.0.0.1::80".into(),
             check_ports: String::new(),
         };

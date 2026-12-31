@@ -17,16 +17,17 @@ use crate::network::network_name;
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
-const DASHBOARD: &str = "podnest-web.podnest:3000";
+pub(super) const WEB: &str = "podnest-web.podnest:3000";
 
 /// Cloudflare always writes the visitor's address here, whatever the visitor sent.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
-pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
-    let mut routes = sites.into_iter().map(|site| route(site, tls)).collect::<Result<Vec<_>>>()?;
+    let mut routes =
+        sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -115,13 +116,13 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls) -> Result<Value> {
+fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Before everything else, so that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
-        handle.extend(gate(service_id, tls));
+        handle.extend(gate(service_id, tls, web));
     }
     if !site.headers.is_empty() {
         handle.push(json!({
@@ -143,7 +144,7 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
             proxy(&placeholder(&site.host), tls)
         }
         SiteTarget::Dashboard => {
-            let mut dashboard = proxy(DASHBOARD, tls);
+            let mut dashboard = proxy(WEB, tls);
             // Only the gate may name a service, so `web` can trust the name.
             dashboard["headers"]["request"]["delete"] = json!([SERVICE]);
             dashboard
@@ -187,9 +188,9 @@ const SERVICE: &str = "X-Podnest-Service";
 
 /// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
-fn gate(service_id: &str, tls: &Tls) -> [Value; 3] {
+fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
     let ask = |path: &str| {
-        let mut ask = proxy(DASHBOARD, tls);
+        let mut ask = proxy(web, tls);
         ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
         // Waits while `web` restarts, such as during an update.
         ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
@@ -329,6 +330,10 @@ fn check_name(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+        super::config(sites, tls, WEB)
+    }
 
     fn site(host: &str, to: SiteTarget) -> Site {
         Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }

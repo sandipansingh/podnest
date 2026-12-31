@@ -18,7 +18,7 @@ bytes = "1"
 flate2 = "1"
 futures-util = "0.3"
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
 inventory = "0.3"
 hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }

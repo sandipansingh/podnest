@@ -64,6 +64,8 @@ impl Engine {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
+        let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
+        self.servers.let_ask(server_id, gated).await?;
         self.caddy(server_id).await?.apply(&sites, &self.tls()).await
     }
 
