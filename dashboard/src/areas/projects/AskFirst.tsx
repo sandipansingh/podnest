@@ -38,6 +38,7 @@ export function useAskFirst<Value>({ send, title, action, done }: Options<Value>
     error: look.error ?? (asks ? undefined : take.error),
     question: asks && (
       <Confirm
+        look="warn"
         title={title}
         action={action}
         pending={take.isPending}
