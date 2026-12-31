@@ -151,7 +151,10 @@ impl Action for DeleteDatabase {
         after["in_bin"] = json!(true);
         let file = input::engine(&found.database.engine)?.is_file();
         let warning = if file { STILL_OPEN } else { LOST };
-        Ok(Change { before, after, warnings: vec![warning.to_owned()] })
+        let mut warnings = vec![warning.to_owned()];
+        let start = "These are connected to it, and cannot be deployed without it:";
+        warnings.extend(apps::warning(tx, &self.id, start).await?);
+        Ok(Change { before, after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
