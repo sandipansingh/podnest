@@ -187,7 +187,7 @@ async fn a_copied_project_works_on_its_own() {
         let waits = settings::ActiveModel {
             id: Set("set_waits".into()),
             key: Set(format!("deploy_waits:{}", shop.app)),
-            value: Set(Some(Json(json!({ "without_tests": true })))),
+            value: Set(Some(podnest_db::values::Json(json!({ "without_tests": true })))),
             ..Default::default()
         };
         let tx = db.begin_write().await.unwrap();

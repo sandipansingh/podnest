@@ -64,11 +64,14 @@ pub struct Host {
     pub tests: Tests,
 }
 
+/// The end is empty while the test runs.
+type NameAndEnd = (String, String);
+
 /// The tests that GitHub knows of.
 #[derive(Clone, Default)]
 pub struct Tests {
-    /// By the commit: the name of each test and its end, which is empty while it runs.
-    of: Arc<Mutex<HashMap<String, Vec<(String, String)>>>>,
+    /// By the commit.
+    of: Arc<Mutex<HashMap<String, Vec<NameAndEnd>>>>,
     /// Whether the app at GitHub may not read them.
     pub forbidden: Arc<AtomicBool>,
 }

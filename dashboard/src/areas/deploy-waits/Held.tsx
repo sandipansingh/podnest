@@ -47,7 +47,7 @@ function Version(props: { app: Service; project: Project; held: HeldVersion }) {
         </div>
         {can('deploys.create', { ...app, team_id: project.team_id }) && (
           <Button
-            look="plain"
+            look="go-soft"
             disabled={deploy.isPending}
             onClick={() =>
               deploy.mutate({ params: { path: { id: app.id } }, body: { commit_sha: held.commit } })
