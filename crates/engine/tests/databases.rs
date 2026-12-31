@@ -570,6 +570,11 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
         assert!(start.elapsed() < Duration::from_secs(10), "{} are left", helpers());
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // PostgreSQL gets the processes that others leave behind. It takes a killed one for a crash of
+    // its own, and then ends the connections of every app.
+    let log = Command::new("docker").args(["logs", &shop.name]).output().unwrap().stderr;
+    let log = String::from_utf8_lossy(&log);
+    assert!(!log.contains("terminated by signal"), "{log}");
 
     let refusal = tunnel(&socket, &path("env_other", 5432)).await.unwrap_err();
     assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");

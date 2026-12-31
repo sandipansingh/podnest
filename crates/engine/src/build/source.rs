@@ -3,6 +3,7 @@
 use std::{
     fs::File,
     io::{Read, Seek, Write},
+    net::IpAddr,
     os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -13,9 +14,12 @@ use std::{
 use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_core::{Error, OrInternal, Result, Secret};
+use podnest_integrations::network::{Reach, Unreachable};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use url::Url;
+
+use super::gate::{self, Gate};
 
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
@@ -36,13 +40,12 @@ pub struct Commit {
 }
 
 /// The newest commit of a branch, or of the repository's main branch.
-pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
+///
+/// `reach` says what the team that gave the address may connect to.
+pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<Commit> {
     let remote = Remote::parse(url)?;
-    let mut config = tempfile::NamedTempFile::new()?;
-    config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git =
-        Git { config: config.path(), protocols: PROTOCOLS, folder: folder.path(), remote: &remote };
+    let git = Git::new(&remote, folder.path(), reach).await?;
     let wanted = branch.map_or_else(|| "HEAD".to_owned(), |branch| format!("refs/heads/{branch}"));
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
     let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
@@ -75,17 +78,14 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
 ///
 /// Git servers such as GitHub also give out the commits of forks under the address of the original
 /// repository, so a commit that can be fetched may come from a stranger.
-pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<bool> {
-    let newest = newest(url, branch).await?;
+pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str, reach: Reach) -> Result<bool> {
+    let newest = newest(url, branch, reach).await?;
     if newest.id == commit {
         return Ok(true);
     }
     let remote = Remote::parse(url)?;
-    let mut config = tempfile::NamedTempFile::new()?;
-    config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git =
-        Git { config: config.path(), protocols: PROTOCOLS, folder: folder.path(), remote: &remote };
+    let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
         git.run(&["init", "-q", "--bare"]).await?;
         git.run(&["remote", "add", "origin", &remote.address]).await?;
@@ -102,20 +102,18 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<b
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
-/// Submodules are fetched without the token and without SSH keys. Whoever can push to this repository
-/// chooses their addresses, and could otherwise read everything else that the token can.
+/// Submodules are fetched like a stranger would: without the token, without SSH keys, and never from
+/// a private network. Whoever can push to this repository, or open a pull request, chooses their
+/// addresses, and could otherwise read everything else that Podnest can.
 ///
-/// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.
+/// `url` is `https://`, `http://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
-pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
+pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
     let remote = Remote::parse(url)?;
-    // A file instead of arguments, because every program on the server can read those.
-    let mut config = tempfile::NamedTempFile::new()?;
-    config.write_all(remote.config.expose().as_bytes())?;
-    let git = Git { config: config.path(), protocols: PROTOCOLS, folder: into, remote: &remote };
+    let git = Git::new(&remote, into, reach).await?;
 
     let steps = async {
         git.run(&["init", "-q"]).await?;
@@ -125,10 +123,11 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
             .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
-            let args = ["submodule", "update", "-q", "--init", "--recursive", "--depth=1"];
-            let nothing = tempfile::NamedTempFile::new()?;
-            let without = Git { config: nothing.path(), protocols: "https:http:git", ..git };
-            without.run(&args).await.map_err(GitFailure::explain_submodule)?;
+            let public = remote.without_access();
+            let git = Git::new(&public, into, Reach::new(false)).await?;
+            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"])
+                .await
+                .map_err(|failure| failure.explain_submodule(reach.first_team))?;
         }
         Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
@@ -145,6 +144,8 @@ struct Remote {
     address: String,
     config: Secret,
     hidden: Vec<String>,
+    /// Host and port, if it is reached with SSH.
+    ssh: Option<(String, u16)>,
 }
 
 impl Remote {
@@ -160,13 +161,31 @@ impl Remote {
             if !host_ok || path.starts_with(':') || path.is_empty() {
                 return Err(wrong());
             }
-            return Ok(Self { address: text.into(), config: Secret::default(), hidden: vec![] });
+            let name = host.rsplit('@').next().unwrap_or_default();
+            return Ok(Self {
+                address: text.into(),
+                config: Secret::default(),
+                hidden: vec![],
+                ssh: Some((name.into(), 22)),
+            });
         };
-        if !matches!(parsed.scheme(), "https" | "http" | "git" | "ssh") || !parsed.has_host() {
+        if !matches!(parsed.scheme(), "https" | "http" | "ssh") {
             return Err(wrong());
         }
-        let mut remote =
-            Self { address: String::new(), config: Secret::default(), hidden: vec![text.into()] };
+        let host = parsed.host_str().filter(|host| !host.is_empty()).ok_or_else(wrong)?;
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let ssh = (parsed.scheme() == "ssh").then(|| (host.into(), parsed.port().unwrap_or(22)));
+        // It becomes a part of the command that Git runs.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-:".contains(c);
+        if ssh.is_some() && !host.chars().all(plain) {
+            return Err(wrong());
+        }
+        let mut remote = Self {
+            address: String::new(),
+            config: Secret::default(),
+            hidden: vec![text.into()],
+            ssh,
+        };
         let has_login = !parsed.username().is_empty() || parsed.password().is_some();
         if matches!(parsed.scheme(), "https" | "http") && has_login {
             let decode = |text: &str| -> Vec<u8> {
@@ -202,27 +221,59 @@ impl Remote {
         remote.hidden.retain(|secret| !secret.is_empty());
         Ok(remote)
     }
-}
 
-/// What Git may connect with. Others, such as `ext`, can run commands.
-const PROTOCOLS: &str = "https:http:git:ssh";
+    fn without_access(&self) -> Self {
+        Self {
+            address: self.address.clone(),
+            config: Secret::default(),
+            hidden: self.hidden.clone(),
+            ssh: None,
+        }
+    }
+}
 
 struct Git<'a> {
-    config: &'a Path,
-    protocols: &'a str,
+    config: tempfile::NamedTempFile,
     folder: &'a Path,
     remote: &'a Remote,
+    reach: Reach,
+    gate: Gate,
+    /// What Git uses for SSH. Without it, SSH is switched off.
+    ssh: Option<String>,
 }
 
-impl Git<'_> {
+impl<'a> Git<'a> {
+    async fn new(remote: &'a Remote, folder: &'a Path, reach: Reach) -> Result<Self> {
+        let gate = Gate::open(reach).await?;
+        // A file instead of arguments, because every program on the server can read those. It is a
+        // global setting, so submodules use the gate as well.
+        let mut config = tempfile::NamedTempFile::new()?;
+        write!(config, "[http]\n\tproxy = {}\n{}", gate.url(), remote.config.expose())?;
+        let ssh = match &remote.ssh {
+            None => None,
+            Some((host, port)) => {
+                // The first one that answers, because SSH gets only one.
+                let found = gate::connect(reach, host, *port).await.map_err(unreachable)?;
+                Some(ssh_command(host, *port, found.peer_addr()?.ip()))
+            }
+        };
+        Ok(Self { config, folder, remote, reach, gate, ssh })
+    }
+
     async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
         let mut command = Command::new("git");
         command.env_clear();
+        if let Some(ssh) = &self.ssh {
+            command.env("GIT_SSH_COMMAND", ssh).env("GIT_ALLOW_PROTOCOL", "https:http:ssh");
+        } else {
+            command.env("GIT_ALLOW_PROTOCOL", "https:http");
+        }
         for (name, value) in std::env::vars_os() {
             // Nothing else of Podnest's own settings is Git's business.
             let name_text = name.to_string_lossy().to_lowercase();
+            // A proxy is left out, because "no_proxy" would lead past the gate.
             let keep = ["path", "home", "ssl_cert_file", "ssl_cert_dir", "git_ssl_cainfo"];
-            if keep.contains(&name_text.as_str()) || name_text.ends_with("_proxy") {
+            if keep.contains(&name_text.as_str()) {
                 command.env(name, value);
             }
         }
@@ -230,16 +281,14 @@ impl Git<'_> {
             .args(args)
             .current_dir(self.folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.config)
-            .env("GIT_ALLOW_PROTOCOL", self.protocols)
+            .env("GIT_CONFIG_GLOBAL", self.config.path())
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output()
             .await
-            .map_err(|error| GitFailure(format!("git did not start: {error}")))?;
+            .map_err(|error| self.failure(format!("git did not start: {error}")))?;
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
@@ -247,27 +296,55 @@ impl Git<'_> {
         for secret in &self.remote.hidden {
             text = text.replace(secret, "***");
         }
-        Err(GitFailure(text))
+        Err(self.failure(text))
+    }
+
+    fn failure(&self, text: String) -> GitFailure {
+        GitFailure { text, problem: self.gate.problem(), may_quote: self.reach.first_team }
     }
 }
 
-/// What Git said, with nothing secret in it.
-struct GitFailure(String);
+/// Every connection goes to the one address that was checked, whatever host is asked for.
+fn ssh_command(host: &str, port: u16, ip: IpAddr) -> String {
+    // The name under which SSH keeps the server's key. With an alias it leaves out the port.
+    let name = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
+    format!("ssh -F none -o BatchMode=yes -o HostName={ip} -o 'HostKeyAlias={name}'")
+}
+
+fn unreachable(problem: Unreachable) -> Error {
+    let message = match problem.refusal("The Git server") {
+        Some(refusal) => refusal.public_message(),
+        None => "The Git server could not be reached. Check the address.".into(),
+    };
+    Error::invalid("source", message)
+}
+
+struct GitFailure {
+    /// What Git said, with nothing secret in it.
+    text: String,
+    problem: Option<Unreachable>,
+    /// Others could use Git's words to read what Podnest can reach and they cannot.
+    may_quote: bool,
+}
 
 impl GitFailure {
-    fn explain_submodule(self) -> Error {
-        let last = self.0.lines().last().unwrap_or_default();
-        Error::invalid(
-            "source",
-            format!(
-                "Could not get a submodule. Submodules must be public and use https, because \
-                 Podnest's access is only for the repository itself. Git says: {last}"
-            ),
-        )
+    fn explain_submodule(self, may_quote: bool) -> Error {
+        let mut text = "Could not get a submodule. Submodules must be public and use https, \
+                        because Podnest's access is only for the repository itself."
+            .to_owned();
+        if let Some(Unreachable::Refused(_)) = self.problem {
+            text += " This one is in a private network or on this server.";
+        } else if let (true, Some(last)) = (may_quote, self.text.lines().last()) {
+            text += &format!(" Git says: {last}");
+        }
+        Error::invalid("source", text)
     }
 
     fn explain(self, commit: Option<&str>) -> Error {
-        let text = self.0.to_lowercase();
+        if self.problem.is_some() {
+            return self.into();
+        }
+        let text = self.text.to_lowercase();
         let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
         let gone =
             ["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"];
@@ -299,8 +376,17 @@ impl GitFailure {
 }
 
 impl From<GitFailure> for Error {
-    fn from(GitFailure(text): GitFailure) -> Self {
-        let last = text.lines().last().unwrap_or("Git gave no reason").to_owned();
+    fn from(failure: GitFailure) -> Self {
+        if let Some(problem) = failure.problem {
+            return unreachable(problem);
+        }
+        if !failure.may_quote {
+            return Error::invalid(
+                "source",
+                "Could not get the source code. Check the address and the submodules.",
+            );
+        }
+        let last = failure.text.lines().last().unwrap_or("Git gave no reason");
         Error::invalid("source", format!("Could not get the source code: {last}"))
     }
 }
@@ -481,6 +567,25 @@ mod tests {
             let remote = parse(address);
             assert_eq!(remote.address, address);
             assert_eq!(remote.config.expose(), "");
+        }
+    }
+
+    #[test]
+    fn ssh_goes_only_to_the_address_that_was_checked() {
+        let ssh = |url: &str| parse(url).ssh.unwrap();
+        assert_eq!(ssh("git@git.test:a/b.git"), ("git.test".into(), 22));
+        assert_eq!(ssh("ssh://git@git.test:2222/a.git"), ("git.test".into(), 2222));
+        assert_eq!(ssh("ssh://git@[2606:4700::1]/a.git"), ("2606:4700::1".into(), 22));
+        assert!(parse("https://git.test/a.git").ssh.is_none());
+        assert_eq!(
+            ssh_command("git.test", 22, "1.2.3.4".parse().unwrap()),
+            "ssh -F none -o BatchMode=yes -o HostName=1.2.3.4 -o 'HostKeyAlias=git.test'"
+        );
+        let other_port = ssh_command("git.test", 2222, "1.2.3.4".parse().unwrap());
+        assert!(other_port.ends_with(" -o 'HostKeyAlias=[git.test]:2222'"), "{other_port}");
+        // Git gives the command to a shell.
+        for url in ["ssh://git@a$(id)/b.git", "ssh://git@a;id/b.git", "git@a`id`:b.git"] {
+            assert!(Remote::parse(&url.into()).is_err(), "{url}");
         }
     }
 

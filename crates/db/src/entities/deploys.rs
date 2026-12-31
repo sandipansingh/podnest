@@ -12,6 +12,8 @@ pub struct Model {
     pub number: i64,
     pub state: DeployState,
     pub reason: Option<String>,
+    /// The state it was in when it failed.
+    pub failed_step: Option<DeployState>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,

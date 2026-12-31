@@ -1,0 +1,322 @@
+//! When backups are made by themselves, and how many are kept.
+
+use async_trait::async_trait;
+use podnest_core::{Error, OrInternal, Result, created_at_ms, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{backup_plans, backups},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, ModelTrait,
+        QueryFilter,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{DAY_MS, Schedule, Subject, store_of_team};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+
+const MOST_KEPT: i64 = 10_000;
+
+/// 0 means no limit, as when it is empty.
+fn limit(field: &str, value: Option<i64>) -> Result<Option<i64>> {
+    match value {
+        None | Some(0) => Ok(None),
+        Some(1..=MOST_KEPT) => Ok(value),
+        Some(_) => Err(Error::invalid(field, format!("Use a number from 0 to {MOST_KEPT}."))),
+    }
+}
+
+fn describe(plan: &backup_plans::Model) -> Value {
+    json!({
+        "store_id": plan.store_id,
+        "schedule": plan.schedule,
+        "time_zone": plan.time_zone,
+        "keep_count": plan.keep_count,
+        "keep_days": plan.keep_days,
+        "enabled": plan.enabled,
+    })
+}
+
+/// A plan and what it protects. A plan of a service in the bin counts as missing.
+async fn find(tx: &WriteTx, id: &str) -> Result<(backup_plans::Model, Subject)> {
+    let missing = || Error::not_found("backup plan");
+    let plan = backup_plans::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
+    let service_id = plan.service_id.as_deref().ok_or_else(missing)?;
+    let subject = Subject::find(&**tx, service_id).await?;
+    Ok((plan, subject))
+}
+
+/// Checks everything a person filled in.
+async fn check(tx: &WriteTx, plan: &mut backup_plans::Model, subject: &Subject) -> Result<()> {
+    store_of_team(&**tx, &plan.store_id, &subject.place.project.team_id).await?;
+    plan.schedule = plan.schedule.trim().to_owned();
+    Schedule::parse(&plan.schedule, &plan.time_zone)?;
+    plan.keep_count = limit("keep_count", plan.keep_count)?;
+    plan.keep_days = limit("keep_days", plan.keep_days)?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CreatePlan(backup_plan::Row);
+
+/// The table's row, as it is saved for plans and undo.
+mod backup_plan {
+    use podnest_db::entities::backup_plans::Model;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Serialize, Deserialize)]
+    pub struct Row {
+        pub id: String,
+        pub service_id: String,
+        pub store_id: String,
+        pub schedule: String,
+        pub time_zone: String,
+        pub keep_count: Option<i64>,
+        pub keep_days: Option<i64>,
+        pub enabled: bool,
+    }
+
+    impl From<Row> for Model {
+        fn from(row: Row) -> Self {
+            Self {
+                id: row.id,
+                service_id: Some(row.service_id),
+                store_id: row.store_id,
+                schedule: row.schedule,
+                time_zone: row.time_zone,
+                keep_count: row.keep_count,
+                keep_days: row.keep_days,
+                enabled: row.enabled,
+            }
+        }
+    }
+}
+
+impl CreatePlan {
+    /// Without a time zone, the schedule is read as UTC.
+    pub fn new(
+        service_id: String,
+        store_id: String,
+        schedule: String,
+        time_zone: Option<String>,
+        keep_count: Option<i64>,
+        keep_days: Option<i64>,
+    ) -> Self {
+        Self(backup_plan::Row {
+            id: new_id("bpl"),
+            service_id,
+            store_id,
+            schedule,
+            time_zone: time_zone.unwrap_or_else(|| "UTC".to_owned()),
+            keep_count,
+            keep_days,
+            enabled: true,
+        })
+    }
+
+    async fn row(&self, tx: &WriteTx) -> Result<backup_plans::Model> {
+        let subject = Subject::find(&**tx, &self.0.service_id).await?;
+        let mut row = self.0.clone().into();
+        check(tx, &mut row, &subject).await?;
+        Ok(row)
+    }
+}
+
+register_action!(CreatePlan);
+
+#[async_trait]
+impl Action for CreatePlan {
+    const NAME: &'static str = "backups.plans.create";
+    const PERMISSION: &'static str = "backups.create";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let subject = Subject::find(&**tx, &self.0.service_id).await?;
+        Ok(subject.target("backup plan", &self.0.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        Ok(Change { after: describe(&self.row(tx).await?), ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let row = self.row(tx).await?;
+        let expects = describe(&row);
+        backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
+        let args = json!({ "id": self.0.id });
+        Ok((Ref { id: self.0.id.clone() }, Undo::Run { action: DeletePlan::NAME, args, expects }))
+    }
+}
+
+/// Brings a deleted plan back as it was. Its older backups stay on their own.
+#[derive(Serialize, Deserialize)]
+pub struct PutBackPlan(CreatePlan);
+
+register_action!(PutBackPlan);
+
+#[async_trait]
+impl Action for PutBackPlan {
+    // The bin finds deleted things by this ending.
+    const NAME: &'static str = "backups.plans.restore";
+    const PERMISSION: &'static str = "backups.delete";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        self.0.target(tx).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        self.0.preview(tx).await
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        self.0.apply(cx, tx).await
+    }
+}
+
+/// What to change. What is empty stays as it is, and 0 takes a limit away.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PlanEdit {
+    pub store_id: Option<String>,
+    pub schedule: Option<String>,
+    pub time_zone: Option<String>,
+    pub keep_count: Option<i64>,
+    pub keep_days: Option<i64>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ChangePlan {
+    pub id: String,
+    pub edit: PlanEdit,
+}
+
+impl ChangePlan {
+    async fn rows(&self, tx: &WriteTx) -> Result<(backup_plans::Model, backup_plans::Model)> {
+        let (old, subject) = find(tx, &self.id).await?;
+        let edit = self.edit.clone();
+        let mut new = backup_plans::Model {
+            id: old.id.clone(),
+            service_id: old.service_id.clone(),
+            store_id: edit.store_id.unwrap_or_else(|| old.store_id.clone()),
+            schedule: edit.schedule.unwrap_or_else(|| old.schedule.clone()),
+            time_zone: edit.time_zone.unwrap_or_else(|| old.time_zone.clone()),
+            keep_count: edit.keep_count.or(old.keep_count),
+            keep_days: edit.keep_days.or(old.keep_days),
+            enabled: edit.enabled.unwrap_or(old.enabled),
+        };
+        check(tx, &mut new, &subject).await?;
+        Ok((old, new))
+    }
+}
+
+register_action!(ChangePlan);
+
+#[async_trait]
+impl Action for ChangePlan {
+    const NAME: &'static str = "backups.plans.change";
+    const PERMISSION: &'static str = "backups.update";
+    /// It can switch the backups off, or have older ones deleted.
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find(tx, &self.id).await?.1.target("backup plan", &self.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (old, new) = self.rows(tx).await?;
+        let less = |old: Option<i64>, new: Option<i64>| {
+            new.is_some_and(|new| old.is_none_or(|old| new < old))
+        };
+        let mut warnings = Vec::new();
+        if less(old.keep_count, new.keep_count) || less(old.keep_days, new.keep_days) {
+            warnings.push("Older backups that are over the new limit are deleted.".to_owned());
+        }
+        if old.enabled && !new.enabled {
+            warnings.push("No more backups are made until it is switched on again.".to_owned());
+        }
+        Ok(Change { before: describe(&old), after: describe(&new), warnings })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (old, new) = self.rows(tx).await?;
+        if old.keep_days != new.keep_days {
+            let made = backups::Entity::find().filter(backups::Column::PlanId.eq(&self.id));
+            for backup in made.all(&**tx).await? {
+                let expires_at = expiry(&new, created_at_ms(&backup.id).unwrap_or_default());
+                let mut backup = backup.into_active_model();
+                backup.expires_at = Set(expires_at);
+                backup.update(&**tx).await?;
+            }
+        }
+        let expects = describe(&new);
+        let row = new.into_active_model().reset_all();
+        row.update(&**tx).await?;
+        let edit = PlanEdit {
+            store_id: Some(old.store_id),
+            schedule: Some(old.schedule),
+            time_zone: Some(old.time_zone),
+            keep_count: Some(old.keep_count.unwrap_or(0)),
+            keep_days: Some(old.keep_days.unwrap_or(0)),
+            enabled: Some(old.enabled),
+        };
+        let args = serde_json::to_value(Self { id: self.id.clone(), edit }).internal()?;
+        Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
+    }
+}
+
+/// When a backup of this plan, made at this time, is no longer kept.
+pub fn expiry(plan: &backup_plans::Model, made_at: i64) -> Option<i64> {
+    plan.keep_days.map(|days| made_at + days * DAY_MS)
+}
+
+/// Ends a plan. The backups that it made stay until they expire or are deleted.
+#[derive(Serialize, Deserialize)]
+pub struct DeletePlan {
+    pub id: String,
+}
+
+register_action!(DeletePlan);
+
+#[async_trait]
+impl Action for DeletePlan {
+    const NAME: &'static str = "backups.plans.delete";
+    const PERMISSION: &'static str = "backups.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find(tx, &self.id).await?.1.target("backup plan", &self.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = describe(&find(tx, &self.id).await?.0);
+        let warnings = vec!["No more backups are made by this plan. Those it made stay.".into()];
+        Ok(Change { before, after: Value::Null, warnings })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (plan, subject) = find(tx, &self.id).await?;
+        let again = PutBackPlan(CreatePlan(backup_plan::Row {
+            id: plan.id.clone(),
+            service_id: subject.service.id,
+            store_id: plan.store_id.clone(),
+            schedule: plan.schedule.clone(),
+            time_zone: plan.time_zone.clone(),
+            keep_count: plan.keep_count,
+            keep_days: plan.keep_days,
+            enabled: plan.enabled,
+        }));
+        plan.delete(&**tx).await?;
+        let undo = Undo::Run {
+            action: PutBackPlan::NAME,
+            args: serde_json::to_value(again).internal()?,
+            expects: Value::Null,
+        };
+        Ok((Ref { id: self.id.clone() }, undo))
+    }
+}
