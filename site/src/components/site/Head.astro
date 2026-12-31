@@ -1,11 +1,9 @@
 ---
-// The small label, the title and the text on top of a section.
-const { label, tone = 'blue', title, center = false, level = 2 } = Astro.props;
-const lines: string[] = [title].flat();
+// The title and the text on top of a part.
+const { title, level = 2 } = Astro.props;
 const H = `h${level}`;
 ---
-<div class:list={['head', { center }]}>
-  {label && <p class="eyebrow" style={`--a: var(--tone-${tone})`} data-in>{label}</p>}
-  <H class="title" data-roll aria-label={lines.join(' ')}>{lines.map((line) => <span class="line" aria-hidden="true">{line}</span>)}</H>
+<div class="head">
+  <H class="title words" data-fall>{[title].flat().join(' ')}</H>
   <p class="lead" data-in><slot /></p>
 </div>
