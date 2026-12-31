@@ -276,3 +276,89 @@ fn a_choice_that_nobody_can_read_keeps_visitors_out() {
     assert_eq!(Reach::read(&json!({ "reach": "nobody" })), Reach::Nobody);
     assert_ne!(Reach::read(&json!({ "reach": "from a newer version" })), Reach::Public);
 }
+
+/// The setting with these repositories.
+fn submodules(named: &[(&str, &str)]) -> BTreeMap<String, Value> {
+    let one = |(repo, id): &(&str, &str)| json!({ "repo": repo, "connection_id": id });
+    [("submodules".to_owned(), named.iter().map(one).collect())].into()
+}
+
+#[tokio::test]
+async fn private_submodules_need_a_git_connection_of_the_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = |named: &[(&str, &str)]| {
+            let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Web");
+            new.settings = submodules(named);
+            new
+        };
+        let good = [("acme/lib", "con_github"), ("My Project/My Lib", "con_gitlab")];
+        done(&shop.cx, &shop.team.owner, app(&good)).await;
+        let many: Vec<_> = (0..21).map(|_| ("acme/lib", "con_github")).collect();
+        for bad in [
+            &[("", "con_github")][..],
+            &[(" acme/lib", "con_github")],
+            &[("--upload-pack=x", "con_gitlab")],
+            &[("acme/lib\n", "con_github")],
+            &[("https://github.com/acme/lib", "con_github")],
+            &[("git@github.com:acme/lib", "con_github")],
+            &[("acme/lib", "con_hub")],
+            &[("acme/lib", "con_dns")],
+            &[("acme/lib", "con_nobody")],
+            &many,
+        ] {
+            assert!(run(&shop.cx, &shop.team.owner, app(bad)).await.is_err(), "{bad:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn naming_a_private_submodule_needs_the_right_to_use_its_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = |named: &[(&str, &str)]| {
+            let mut new = shop.app(source(SourceKind::Github, "con_github", "acme/shop"));
+            new.settings = submodules(named);
+            new
+        };
+        let id = done(&shop.cx, &shop.team.owner, new(&[("acme/lib", "con_github")])).await.id;
+        shop.admin_works_on_one_project().await;
+        let admin = &shop.team.admin;
+        let mut create = new(&[("acme/lib", "con_github")]);
+        create.source = None;
+        assert_eq!(run(&shop.cx, admin, create).await.err().unwrap().code(), "forbidden");
+
+        let change = |named: &[(&str, &str)]| {
+            let mut change = ChangeService::new(&id);
+            change.settings = submodules(named);
+            change
+        };
+        let more = change(&[("acme/lib", "con_github"), ("acme/payroll", "con_github")]);
+        assert_eq!(run(&shop.cx, admin, more).await.err().unwrap().code(), "forbidden");
+        done(&shop.cx, admin, change(&[("acme/lib", "con_github")])).await;
+
+        // Their own repository would only have to ask for the named one.
+        let own = SourceSpec {
+            repo: Some("https://git.example/mallory/thief.git".into()),
+            ..SourceSpec::of(SourceKind::Git)
+        };
+        let with = |source: &SourceSpec| {
+            let mut change = ChangeService::new(&id);
+            change.source = Some(source.clone());
+            change
+        };
+        assert_eq!(run(&shop.cx, admin, with(&own)).await.err().unwrap().code(), "forbidden");
+        // Another branch is still the same repository.
+        let next = SourceSpec {
+            branch: Some("next".into()),
+            ..source(SourceKind::Github, "con_github", "acme/shop")
+        };
+        done(&shop.cx, admin, with(&next)).await;
+        // Without the names, there is nothing to read.
+        let mut both = with(&own);
+        both.settings = submodules(&[]);
+        done(&shop.cx, admin, both).await;
+    })
+    .await;
+}

@@ -27,7 +27,7 @@ use crate::{
         env_vars::needs_to_copy,
         environments::{self as environments_area, DeleteEnvironment, Place},
         projects::{self as projects_area, DeleteProject},
-        services::{DeleteService, Found},
+        services::{DeleteService, Found, PrivateSubmodule},
         teams::limits,
     },
     register_action,
@@ -59,7 +59,7 @@ async fn of_original(
         .collect())
 }
 
-/// What it takes to set the values from secret stores that these have.
+/// What it takes to set the values from secret stores and the private submodules that these have.
 async fn of_stores(
     tx: &WriteTx,
     team_id: &str,
@@ -67,7 +67,12 @@ async fn of_stores(
     all: &[services::Model],
 ) -> Result<Vec<(String, Target)>> {
     let services = all.iter().map(|service| service.id.clone());
-    needs_to_copy(tx, team_id, &places.into_iter().chain(services).collect::<Vec<_>>()).await
+    let places = places.into_iter().chain(services).collect::<Vec<_>>();
+    let mut needs = needs_to_copy(tx, team_id, &places).await?;
+    for app in all.iter().filter(|service| service.kind == ServiceKind::App) {
+        needs.extend(PrivateSubmodule::of_copy(&app.settings.0, team_id));
+    }
+    Ok(needs)
 }
 
 /// What it takes to make these services one by one.

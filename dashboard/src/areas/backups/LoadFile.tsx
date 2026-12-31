@@ -61,6 +61,7 @@ export function LoadFile(props: { source: Source; stores: BackupStore[]; close: 
         label="File"
         name="file"
         type="file"
+        className="w-full text-muted file:mr-3 file:h-9 file:cursor-pointer file:rounded-md file:border file:border-line-strong/70 file:bg-raised file:px-3 file:font-medium file:text-text"
         required
         disabled={send.isPending}
         hint={fileHint(source.engine)}

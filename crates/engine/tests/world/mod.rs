@@ -25,6 +25,7 @@ use podnest_actions::{
     areas::{
         deploys::{CreateDeploy, UploadDeploy, upload_file},
         env_vars::{ChangeEnvVar, CreateEnvVar},
+        notifications::only,
         projects::CreateProject,
         services::{ChangeService, CreateService, SourceSpec},
     },
@@ -331,6 +332,14 @@ impl World {
         self.app_from(LOCAL_SERVER, name, SourceKind::Upload, None).await
     }
 
+    /// An app from a Dockerfile that a person pasted.
+    pub async fn pasted_app(&self, name: &str, dockerfile: &str) -> App<'_> {
+        let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
+        new.dockerfile = Some(dockerfile.into());
+        let id = self.act(new).await.id;
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
+    }
+
     async fn app_from(
         &self,
         server_id: &str,
@@ -402,6 +411,16 @@ impl World {
         .exec_without_returning(&*tx)
         .await
         .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// From now on, every place for messages hears only about this app.
+    pub async fn hears_only_about(&self, service_id: &str) {
+        let rows = notification_targets::Entity::find().all(self.cx.db.read()).await.unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        for row in rows {
+            only::save(&tx, &row.id, &[service_id.to_owned()]).await.unwrap();
+        }
         tx.commit().await.unwrap();
     }
 

@@ -21,6 +21,7 @@ import {
   type Source,
   mayDownload,
   mayMove,
+  only,
   targetsOf,
   type useBackups,
   useRefresh,
@@ -107,7 +108,8 @@ function Copy(props: {
     onSettled: () => refresh('/backups'),
   })
   const own = backup.of_podnest === true
-  const source = backup.service_id ? sources.get(backup.service_id) : undefined
+  const whole = backup.service_id ? sources.get(backup.service_id) : undefined
+  const source = whole && only(whole, backup.part)
   const place = source ?? { team_id: store?.team_id ?? '' }
   const at = timeText(backup.created_at)
   const name = backupName(backup, sources)
@@ -115,6 +117,7 @@ function Copy(props: {
   const warning = checkWarning(backup)
   const restored = restoredText(backup)
   const about = [
+    ofOne && backup.part && `Only the database ${backup.part}`,
     reasons[backup.reason],
     store && `kept in ${store.name}`,
     backup.expires_at && `deleted after ${time(backup.expires_at)}`,
@@ -131,7 +134,8 @@ function Copy(props: {
   const mayCheck = can('backups.verify', place) && canBeChecked(backup, source)
   const mayDelete =
     can('backups.delete', place) && (backup.state === 'done' || backup.state === 'failed')
-  const mayTake = !own && backup.state === 'done' && mayDownload(can, place)
+  // No other program can read the copy of a database inside a project.
+  const mayTake = !own && !backup.part && backup.state === 'done' && mayDownload(can, place)
   const close = () => setAsks(undefined)
   return (
     <li className="flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-raised">
@@ -232,7 +236,9 @@ function Copy(props: {
           backup={backup}
           name={name}
           from={at}
-          targets={targetsOf(sources, source, place.team_id).filter((one) => mayMove(can, one))}
+          targets={targetsOf(sources, source, place.team_id, backup.part).filter((one) =>
+            mayMove(can, one),
+          )}
           close={close}
         />
       )}

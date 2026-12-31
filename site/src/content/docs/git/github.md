@@ -31,6 +31,19 @@ For GitHub Enterprise Server or an existing app, open **Connections**, **New con
 | Webhook secret | The same text as in the app's **Webhook** settings |
 | Address | Only for GitHub Enterprise Server |
 
-Give the app read access to contents and pull requests, and write access to commit statuses. Subscribe
+Give the app read access to contents, pull requests, checks and actions, and write access to commit statuses. Subscribe
 it to push and pull request events. Set its webhook address to
 `https://<your dashboard>/api/v1/hooks/github`.
+
+## Let Podnest see your tests
+
+An app can wait until the tests of a push passed. Apps that Podnest makes at GitHub from now on have
+the permission for it. One made earlier needs it once:
+
+1. On GitHub, open **Settings**, **Developer settings**, **GitHub Apps**. For an organization, start
+   in the settings of the organization.
+2. Next to Podnest's app, choose **Edit**, then **Permissions & events**.
+3. Under **Repository permissions**, set **Checks** to **Read-only**.
+4. Choose **Save changes**.
+5. GitHub asks the owner of each account where the app is installed to accept it. Open **Settings**,
+   **Applications**, **Installed GitHub Apps**, choose **Review request** next to the app, and accept.

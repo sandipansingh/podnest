@@ -11,12 +11,12 @@ use podnest_db::{
     queue::{self, Job, JobKind, NewJob},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
 };
-use podnest_integrations::git::{CommitState, CommitStatus};
+use podnest_integrations::git::{CommitState, CommitStatus, OWN_STATUS};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{AGAIN_MS, host};
-use crate::{Engine, work::Handler};
+use crate::{Engine, previews, work::Handler};
 
 const HANDLER: &str = "git.report";
 
@@ -47,6 +47,7 @@ pub async fn tell(engine: &Engine, service_id: &str, deploy_id: &str) {
     if let Err(error) = later(engine, service_id, deploy_id).await {
         tracing::warn!("the Git host does not hear about {deploy_id}: {error}");
     }
+    previews::comment::tell(engine, service_id).await;
 }
 
 /// Only what comes through a connection has a host that Podnest may write to.
@@ -135,7 +136,7 @@ async fn report(engine: &Engine, job: Job) -> Result<()> {
         repo,
         commit,
         // Several apps can come from one repository, also with the same name.
-        context: format!("podnest/{}/{}/{service}", place.project.name, place.environment.name),
+        context: format!("{OWN_STATUS}{}/{}/{service}", place.project.name, place.environment.name),
         state,
         description: description.to_owned(),
         url: engine

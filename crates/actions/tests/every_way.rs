@@ -43,6 +43,8 @@ const FILE: &str = "services: { web: { image: nginx, mem_limit: 512m, cpus: 1 } 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
     App,
+    /// From a pasted Dockerfile.
+    Pasted,
     Compose,
     Database,
     Preview,
@@ -56,8 +58,9 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::App,
+        Self::Pasted,
         Self::Compose,
         Self::Database,
         Self::Preview,
@@ -82,7 +85,7 @@ impl Way {
     /// The folder in `areas` that makes them.
     fn area(self) -> &'static str {
         match self {
-            Self::App => "services",
+            Self::App | Self::Pasted => "services",
             Self::Compose => "compose",
             Self::Database => "databases",
             Self::Preview | Self::PreviewOfBranch => "previews",
@@ -187,6 +190,12 @@ impl Shop {
                 let mut new = CreateService::new(wish.environment, ServiceKind::App, "New");
                 new.server_id = wish.server;
                 new.source = wish.source;
+                run(&self.cx, actor, new).await
+            }
+            Way::Pasted => {
+                let mut new = CreateService::new(wish.environment, ServiceKind::App, "New");
+                new.server_id = wish.server;
+                new.dockerfile = Some("FROM alpine".into());
                 run(&self.cx, actor, new).await
             }
             Way::Compose => {
@@ -374,7 +383,7 @@ impl Shop {
     /// Saves another memory limit for the next deploy.
     async fn resize(&self, way: Way, id: &str, memory_mb: u32) -> Result<()> {
         match way {
-            Way::App => {
+            Way::App | Way::Pasted => {
                 let mut change = ChangeService::new(id);
                 change.settings.insert("memory_mb".into(), json!(memory_mb));
                 self.act(change).await.map(drop)
@@ -462,39 +471,42 @@ async fn no_way_gets_around_the_limits() {
 
 #[tokio::test]
 async fn no_way_out_of_the_bin_gets_around_the_limits() {
-    each(&[Way::App, Way::Compose, Way::Database, Way::Template], async |shop, way| {
-        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
-        let back = match way {
-            Way::App => {
-                shop.act(DeleteService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreService { id }).await
-            }
-            Way::Compose => {
-                shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreCompose { id }).await
-            }
-            Way::Template => {
-                shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreTemplateService { id }).await
-            }
-            _ => {
-                shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreDatabase { id }).await
-            }
-        };
-        assert_eq!(refused(back).code(), "conflict");
-    })
+    each(
+        &[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template],
+        async |shop, way| {
+            let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+            let back = match way {
+                Way::App | Way::Pasted => {
+                    shop.act(DeleteService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreService { id }).await
+                }
+                Way::Compose => {
+                    shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreCompose { id }).await
+                }
+                Way::Template => {
+                    shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreTemplateService { id }).await
+                }
+                _ => {
+                    shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreDatabase { id }).await
+                }
+            };
+            assert_eq!(refused(back).code(), "conflict");
+        },
+    )
     .await;
 }
 
 /// Smaller settings that nobody deployed change nothing about what runs.
 #[tokio::test]
 async fn what_still_runs_counts_in_the_limits() {
-    each(&[Way::App, Way::Compose], async |shop, way| {
+    each(&[Way::App, Way::Pasted, Way::Compose], async |shop, way| {
         let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
         let big = shop.goes_live(way, &id, 512).await;
         shop.limit(None, Some(1100)).await;
@@ -517,7 +529,7 @@ async fn what_still_runs_counts_in_the_limits() {
 /// A deploy keeps the settings it was started with, however long it takes.
 #[tokio::test]
 async fn what_is_about_to_run_counts_in_the_limits() {
-    each(&[Way::App, Way::Compose], async |shop, way| {
+    each(&[Way::App, Way::Pasted, Way::Compose], async |shop, way| {
         let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
         let big = shop.goes_live(way, &id, 512).await;
         shop.resize(way, &id, 16).await.unwrap();
@@ -555,7 +567,7 @@ async fn every_copy_on_another_server_counts_in_the_limits() {
             id: Set("srv_2".into()),
             name: Set("second".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -595,7 +607,7 @@ async fn no_way_reaches_another_team() {
             team_id: Set(Some(other.id.clone())),
             name: Set("theirs".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -605,7 +617,7 @@ async fn no_way_reaches_another_team() {
         .unwrap();
         tx.commit().await.unwrap();
 
-        if [Way::App, Way::Compose, Way::Database, Way::Template].contains(&way) {
+        if [Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template].contains(&way) {
             let wish = Wish { server: "srv_theirs".into(), ..shop.wish() };
             refused(shop.make(way, &shop.team.owner, wish).await);
         }

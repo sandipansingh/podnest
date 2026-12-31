@@ -49,6 +49,9 @@ pub struct Deploy {
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
+    /// Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it
+    #[serde(default)]
+    pub pasted: bool,
     pub trigger: DeployTrigger,
     pub actor_id: Option<String>,
     pub created_at: i64,
@@ -64,6 +67,8 @@ pub struct Deploy {
 pub struct NewDeploy {
     /// Empty means the newest one of the branch
     pub commit_sha: Option<String>,
+    /// Build everything again, instead of using what earlier builds left
+    pub no_cache: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -96,6 +101,8 @@ impl Deploy {
         Self {
             live: service.live_deploy_id.as_ref() == Some(&row.id),
             url: addresses.of(service, &row).map(|host| format!("https://{host}")),
+            // Those of a Compose project are not called this.
+            pasted: row.settings.0["dockerfile"].is_string(),
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             id: row.id,
             service_id: row.service_id,
@@ -184,6 +191,7 @@ async fn create(
     Body(new): Body<NewDeploy>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateDeploy::new(id, new.commit_sha);
+    action.no_cache = new.no_cache.unwrap_or_default();
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;

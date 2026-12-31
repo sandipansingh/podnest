@@ -11,7 +11,7 @@ use podnest_actions::{
     areas::{
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
-            StackSettings, Web, address,
+            StackSettings, Web, address, databases_in,
         },
         services::{BaseImage, Found, SourceSpec},
         swarm,
@@ -19,6 +19,7 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Secret};
 use podnest_db::{entities::deploys, kinds::ServiceKind, sea_orm::EntityTrait};
+use podnest_integrations::databases::Inside;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -108,9 +109,19 @@ pub struct ComposeService {
     pub url: Option<String>,
 }
 
+/// A database that a project brings itself.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ComposeDatabase {
+    /// Its name in the Compose file
+    pub name: String,
+    /// Such as `PostgreSQL`
+    pub engine: String,
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(services))
+        .read(routes!(databases))
         .change::<CreateCompose>(routes!(create))
         .change::<ChangeCompose>(routes!(change))
         .change::<DeleteCompose>(routes!(delete))
@@ -174,6 +185,28 @@ async fn services(
         }
     };
     Ok(Json(Page { items: names.into_iter().map(show).collect(), next: None }))
+}
+
+/// The databases in a Compose project that can be backed up on their own
+///
+/// Those of the live version with an official image of PostgreSQL, MySQL, MariaDB or MongoDB.
+#[utoipa::path(get, path = "/compose/{id}/databases", operation_id = "list_compose_databases",
+    params(("id" = String, Path)), responses((status = 200, body = Page<ComposeDatabase>)))]
+async fn databases(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<ComposeDatabase>> {
+    let db = state.cx.db.read();
+    let Found { service, place } = Found::find_active(db, &id).await?;
+    caller.require("services.read", &place.target("service", &id))?;
+    if !matches!(service.kind, ServiceKind::Compose | ServiceKind::Template) {
+        return Err(Error::not_found("service").into());
+    }
+    let found = databases_in(&state.cx, db, &service).await?.into_iter();
+    let show =
+        |(name, engine): (String, Inside)| ComposeDatabase { name, engine: engine.name().into() };
+    Ok(Json(Page { items: found.map(show).collect(), next: None }))
 }
 
 /// Create a Compose project. It runs with its first deploy
