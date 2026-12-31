@@ -106,11 +106,19 @@ export function Tabs(props: {
       const [outer, inner] = [it.getBoundingClientRect(), current.getBoundingClientRect()]
       it.scrollLeft += inner.left + inner.width / 2 - (outer.left + outer.width / 2)
     }
-    follow()
+    // Also when the row gets narrower, such as after turning a phone. Watching starts with a call.
+    const sizes = new ResizeObserver(() => {
+      before = undefined
+      follow()
+    })
+    sizes.observe(it)
     // The address changes a moment before the mark on the tab does, so this waits for the mark.
     const marks = new MutationObserver(follow)
     marks.observe(it, { childList: true, subtree: true, attributeFilter: ['aria-current'] })
-    return () => marks.disconnect()
+    return () => {
+      sizes.disconnect()
+      marks.disconnect()
+    }
   }, [])
   return (
     <nav aria-label={props.label} className="-mx-6 max-md:-mx-4">
