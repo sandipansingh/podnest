@@ -17,6 +17,7 @@ not with real accounts.
 | Questions about your server | [AI assistant](/docs/tools/assistant/) |
 | Numbers for your own dashboards | [Prometheus metrics](/docs/integrations/metrics/) |
 | Code | [Git hosts](/docs/git/) |
+| Images that need a login | [Private images](/docs/apps/private-images/) |
 | Backups | [Backup stores](/docs/databases/backup-stores/) |
 | Addresses and certificates | [Domains](/docs/domains/own-domain/) |
 
