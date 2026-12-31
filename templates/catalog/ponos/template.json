@@ -12,7 +12,7 @@
     "notion",
     "github"
   ],
-  "docs": "https://github.com/hermez-agency/ponos/blob/main/guide/server.md#install-with-dokploy",
+  "docs": "https://github.com/hermez-agency/ponos",
   "version": "0.2.0",
   "source": {
     "collection": "dokploy",
@@ -93,5 +93,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

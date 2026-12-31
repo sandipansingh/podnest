@@ -56,3 +56,52 @@ test("applies a fix on top, and drops what is no longer listed", () => {
   assert.deepEqual(readdirSync(join(root, "catalog")).sort(), ["both", "checked-elsewhere"]);
   assert.ok(report.skipped.some((s) => s.slug === "only" && s.reason === "image is gone"));
 });
+
+test("leaves out the advertisement at the end of a description", () => {
+  const root = collections();
+  const describe = (description: string) => {
+    writeFileSync(join(root, "dokploy/blueprints/checked-elsewhere/meta.json"), JSON.stringify({ name: "A", description }));
+    run(root);
+    return read(root, "checked-elsewhere").description;
+  };
+  assert.equal(describe("Cal.com books. Self-host it on your own server with Dokploy, which deploys Cal.com as a Docker Compose service."), "Cal.com books.");
+  assert.equal(describe("It counts. Deploy it with Dokploy in a few clicks."), "It counts.");
+  // Some were saved in the wrong encoding.
+  assert.equal(describe("\u00f0\u0178\u2014\u201a\u00ef\u00b8\u008fA file list\u00e2\u20ac\u201dwith caf\u00c3\u00a9s."), "A file list\u2014with caf\u00e9s.");
+  assert.equal(describe("Caf\u00e9 \u2014 3 cups."), "Caf\u00e9 \u2014 3 cups.");
+  assert.equal(describe("It is fast. Self-host it at home."), "It is fast. Self-host it at home.");
+});
+
+// The names belong to other projects. They stay in `source`, `also`, the licenses and the header of
+// each Compose file, which say where a template comes from.
+test("no text that people read names another platform", () => {
+  const catalog = new URL("../../catalog/", import.meta.url).pathname;
+  const found = readdirSync(catalog).flatMap((slug) => {
+    const t = JSON.parse(readFileSync(join(catalog, slug, "template.json"), "utf8"));
+    const texts = [t.slug, t.name, t.description, t.category, t.docs, ...t.tags, ...t.variables.flatMap((v: any) => [v.name, v.value])];
+    return texts.filter((text) => /dokploy|coolify/i.test(text ?? "")).map((text) => `${slug}: ${text}`);
+  });
+  assert.deepEqual(found, []);
+});
+
+test("gives each install its own password, and refuses a template where that is not possible", () => {
+  const root = collections();
+  const put = (id: string, value: string) => {
+    mkdirSync(join(root, "dokploy/blueprints", id));
+    writeFileSync(join(root, "dokploy/blueprints", id, "docker-compose.yml"), `services:\n  a:\n    image: d:1\n    environment:\n      APP_KEY: ${value}\n`);
+    writeFileSync(join(root, "dokploy/blueprints", id, "template.toml"), "");
+  };
+  put("simple", "hunter2");
+  put("long", "k".repeat(44));
+  put("known", "k".repeat(44));
+  put("overruled", "hunter2");
+  mkdirSync(join(root, "fixes"));
+  writeFileSync(join(root, "fixes/overruled.json"), JSON.stringify({ variables: [{ name: "OWN", make: "hex" }], compose: { services: { a: { environment: { APP_KEY: "${OWN}" } } } } }));
+  writeFileSync(join(root, "fixes/known.json"), JSON.stringify({ notSecret: ["kkkk"] }));
+  const report = run(root);
+  assert.deepEqual(read(root, "simple").variables, [{ name: "APP_KEY", make: "password", length: 32 }]);
+  assert.deepEqual(readdirSync(join(root, "catalog")).sort(), ["both", "checked-elsewhere", "known", "only", "overruled", "simple"]);
+  assert.deepEqual(read(root, "overruled").variables, [{ name: "OWN", make: "hex" }], "no password that nothing uses");
+  assert.equal(read(root, "known").notSecret, undefined);
+  assert.equal(report.skipped.find((s) => s.slug === "long")?.reason, "has a fixed secret: APP_KEY in a environment");
+});

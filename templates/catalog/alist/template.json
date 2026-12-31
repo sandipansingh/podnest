@@ -1,7 +1,7 @@
 {
   "slug": "alist",
   "name": "AList",
-  "description": "ðŸ—‚ï¸A file list/WebDAV program that supports multiple storages, powered by Gin and Solidjs.",
+  "description": "A file list/WebDAV program that supports multiple storages, powered by Gin and Solidjs.",
   "category": "file",
   "tags": [
     "file",

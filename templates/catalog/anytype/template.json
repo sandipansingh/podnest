@@ -1,7 +1,7 @@
 {
   "slug": "anytype",
   "name": "Anytype",
-  "description": "Anytype is a private, offline-first app for notes and personal knowledge. Self-host it on your own server with Dokploy, which deploys Anytype as a Docker Compose service in a few clicks.",
+  "description": "Anytype is a private, offline-first app for notes and personal knowledge.",
   "category": "note-taking",
   "tags": [
     "note-taking",

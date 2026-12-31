@@ -29,7 +29,7 @@
     },
     {
       "name": "AUTH_SECRET",
-      "value": "<redacted>"
+      "value": "${auth_secret}"
     },
     {
       "name": "SERVER_BASE_URL",
@@ -44,5 +44,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

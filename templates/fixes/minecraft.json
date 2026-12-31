@@ -1,0 +1,18 @@
+{
+  "variables": [
+    {
+      "name": "MINECRAFT_MOTD",
+      "make": "input",
+      "value": "Minecraft Server"
+    }
+  ],
+  "compose": {
+    "services": {
+      "mc": {
+        "environment": {
+          "MOTD": "${MINECRAFT_MOTD:-Minecraft Server}"
+        }
+      }
+    }
+  }
+}
