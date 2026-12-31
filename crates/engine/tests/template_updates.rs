@@ -569,6 +569,8 @@ fn a_crash_while_it_copies_starts_the_copy_again() {
         world.restart_engine();
         world.finish().await;
         let blog = Blog { world: &world, id };
+        let last = blog.last().await;
+        assert_eq!((last.state, last.reason), (DeployState::Ready, None));
         assert_eq!(blog.page().await, "1 2");
         blog.is_tidy().await;
     });
