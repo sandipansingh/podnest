@@ -14,16 +14,19 @@ use futures_util::{SinkExt, StreamExt};
 use hyper::upgrade::Upgraded;
 use hyper_util::rt::TokioIo;
 use podnest_actions::{
-    Access,
-    areas::{inspect::OpenTerminal, services::Found},
+    Access, Target,
+    areas::{
+        inspect::{OpenTerminal, on_server},
+        services::Found,
+    },
 };
 use podnest_core::{Error, Result as CoreResult};
 use podnest_db::{
     entities::sessions,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, split},
     sync::watch,
@@ -86,12 +89,10 @@ pub async fn open(
     }
     caller.person()?;
     if !is_own_page(&headers) {
-        let message = "Only the dashboard can open a terminal, not another website.";
-        return Ok(answer::error(403, "forbidden", message, None));
+        return Ok(other_page());
     }
     let upgrade = upgrade.map_err(|_| Error::invalid("", "This address needs a WebSocket."))?;
 
-    let size = |size: Option<u16>, usual| size.unwrap_or(usual).clamp(1, 1000).to_string();
     let service = &found.service;
     let address = engine::address(
         &service.server_id,
@@ -100,46 +101,92 @@ pub async fn open(
             ("container", &wanted.container),
             ("service_id", &id),
             ("environment_id", &service.environment_id),
-            ("columns", &size(wanted.columns, 80)),
-            ("rows", &size(wanted.rows, 24)),
+            ("columns", &sized(wanted.columns, 80)),
+            ("rows", &sized(wanted.rows, 24)),
         ],
     )?;
     let record = OpenTerminal { service_id: id.clone(), container: wanted.container };
     podnest_actions::run(&state.cx, &caller.actor, record).await?;
-    Ok(upgrade.max_message_size(LARGEST_MESSAGE).on_upgrade(async move |mut socket| {
-        // A page cannot read why a WebSocket was refused, so it is told inside.
-        match engine::connect(&state.config.engine_socket, &address).await {
-            Ok(shell) => carry(socket, shell, || may_stay(&state, &caller, &id)).await,
-            Err(error) => {
-                if matches!(error, Error::Internal(_)) {
-                    tracing::error!("a terminal did not open: {error}");
-                }
-                let text = json!({ "error": error.public_message() }).to_string();
-                socket.send(Message::Text(text.into())).await.ok();
-                socket.send(Message::Close(None)).await.ok();
+    Ok(start(upgrade, state, caller, Place::Service(id), address))
+}
+
+pub(super) fn other_page() -> Response {
+    let message = "Only the dashboard can open a terminal, not another website.";
+    answer::error(403, "forbidden", message, None)
+}
+
+/// Where a terminal is.
+pub(super) enum Place {
+    Service(String),
+    Server(String),
+}
+
+impl Place {
+    /// What it needs now. An error if it may not be open at all.
+    async fn needs(&self, db: &impl ConnectionTrait) -> CoreResult<Vec<(String, Target)>> {
+        match self {
+            Self::Service(id) => {
+                OpenTerminal::all_needs(db, &Found::find_active(db, id).await?).await
+            }
+            Self::Server(id) => {
+                on_server::check(db, id).await?;
+                on_server::all_needs(db, id).await
             }
         }
-    }))
+    }
+}
+
+/// Connects the browser with `engine`. A page cannot read why a WebSocket was refused, so it is
+/// told inside.
+pub(super) fn start(
+    upgrade: WebSocketUpgrade,
+    state: AppState,
+    caller: Caller,
+    place: Place,
+    address: String,
+) -> Response {
+    upgrade.max_message_size(LARGEST_MESSAGE).on_upgrade(async move |socket| match engine::connect(
+        &state.config.engine_socket,
+        &address,
+    )
+    .await
+    {
+        Ok(shell) => carry(socket, shell, || may_stay(&state, &caller, &place)).await,
+        Err(error) => {
+            if matches!(error, Error::Internal(_)) {
+                tracing::error!("a terminal did not open: {error}");
+            }
+            refuse(socket, json!({ "error": error.public_message() })).await;
+        }
+    })
+}
+
+pub(super) async fn refuse(mut socket: WebSocket, why: Value) {
+    socket.send(Message::Text(why.to_string().into())).await.ok();
+    socket.send(Message::Close(None)).await.ok();
+}
+
+pub(super) fn sized(size: Option<u16>, usual: u16) -> String {
+    size.unwrap_or(usual).clamp(1, 1000).to_string()
 }
 
 /// A browser sends the session cookie also when another website on the same domain opens a
 /// WebSocket, and those can be apps of other people. It always says which website it was.
-fn is_own_page(headers: &HeaderMap) -> bool {
+pub(super) fn is_own_page(headers: &HeaderMap) -> bool {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let origin = text(header::ORIGIN).and_then(|origin| origin.split_once("://"));
     origin.is_some_and(|(_, host)| Some(host) == text(header::HOST))
 }
 
 /// Whether the person with an open terminal may still have it.
-async fn may_stay(state: &AppState, caller: &Caller, id: &str) -> CoreResult<bool> {
+async fn may_stay(state: &AppState, caller: &Caller, place: &Place) -> CoreResult<bool> {
     let (db, now) = (state.cx.db.read(), state.cx.clock.now_ms());
     let session = sessions::Entity::find_by_id(caller.session_id.as_deref().unwrap_or_default())
         .filter(sessions::Column::ExpiresAt.gt(now))
         .one(db)
         .await?;
     let access = Access::load(db, &caller.actor, now).await?;
-    let found = Found::find_active(db, id).await?;
-    let needs = OpenTerminal::all_needs(db, &found).await?;
+    let needs = place.needs(db).await?;
     let allowed = needs.iter().all(|(permission, target)| access.allows(permission, target));
     Ok(session.is_some() && access.is_active() && allowed)
 }

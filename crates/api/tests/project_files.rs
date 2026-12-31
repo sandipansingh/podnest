@@ -117,6 +117,31 @@ async fn an_exported_project_can_be_imported() {
 }
 
 #[tokio::test]
+async fn an_exported_project_leaves_out_the_private_base_images() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let new = json!({ "team_id": team.id, "kind": "registry", "provider": "github",
+            "name": "Images", "settings": { "username": "acme", "password": "hunter2" } });
+        let connection = web.call(&owner, "POST /connections", new).await.is(200);
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let bases = json!([{ "image": "ghcr.io/acme/base", "connection_id": connection["id"] }]);
+        let new = json!({ "environment_id": list["items"][0]["id"], "kind": "app", "name": "web",
+            "source": { "kind": "image", "repo": "nginx" },
+            "settings": { "memory_mb": 300, "base_images": bases } });
+        web.call(&owner, "POST /services", new).await.is(200);
+
+        let line = format!("GET /projects/{project}/export");
+        let file = web.call(&owner, &line, Value::Null).await.is(200);
+        let settings = &file["environments"][0]["services"][0]["settings"];
+        assert_eq!((&settings["memory_mb"], &settings["base_images"]), (&json!(300), &json!([])));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_file_is_only_for_people_who_see_all_of_it() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

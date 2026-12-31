@@ -7,13 +7,14 @@ mod containers;
 mod files;
 mod helper;
 mod jobs;
+mod on_server;
 mod raw;
 mod terminal;
 
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use axum::{
@@ -24,14 +25,17 @@ use axum::{
 };
 use bollard::{Docker, errors::Error as DockerError};
 use podnest_core::Error;
+use podnest_db::Db;
 use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::monitoring::Hosts;
 
 pub use containers::{ContainerInfo, ImageInfo};
 pub use files::{Entry, Files};
+pub(crate) use on_server::OwnShell;
+pub use on_server::{ServerShell, end_lost_shells};
 
 /// Docker itself, on one server. Keep the `Host` that gave it, which holds the way there open.
 #[derive(Clone)]
@@ -85,22 +89,34 @@ struct Inspect {
     helpers: Arc<Semaphore>,
     downloads: Room,
     terminals: Room,
+    /// Empty until the database opens.
+    database: Arc<OnceLock<Db>>,
+    /// The open terminals, each with its clean-up.
+    open: TaskTracker,
     stop: CancellationToken,
 }
 
-/// What `web` can ask for. Everything ends with `stop`.
-pub fn routes(servers: Arc<dyn Hosts>, stop: CancellationToken) -> Router {
+/// What `web` can ask for. Everything ends with `stop`. Wait for `open` after that, or shells stay.
+pub fn routes(
+    servers: Arc<dyn Hosts>,
+    database: Arc<OnceLock<Db>>,
+    open: TaskTracker,
+    stop: CancellationToken,
+) -> Router {
     Router::new()
         .route("/inspect/{server}/containers", get(containers::containers))
         .route("/inspect/{server}/images", get(containers::images))
         .route("/inspect/{server}/files", get(files::list))
         .route("/inspect/{server}/files/content", get(files::read))
         .route("/inspect/{server}/terminal", get(terminal::open))
+        .route("/inspect/{server}/server-terminal", get(on_server::open))
         .with_state(Inspect {
             servers,
             helpers: Arc::new(Semaphore::new(MOST_HELPERS)),
             downloads: Room::new(MOST_DOWNLOADS, MOST_DOWNLOADS_PER_ENVIRONMENT),
             terminals: Room::new(MOST_TERMINALS, MOST_TERMINALS_PER_SERVICE),
+            database,
+            open,
             stop,
         })
 }

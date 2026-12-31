@@ -82,7 +82,11 @@ test('a person adds an own certificate and a domain uses it', async ({ page, pod
   const project = await call(page, 'POST', '/projects', { team_id, name: 'Shop' })
   const environments = await call(page, 'GET', `/environments?project_id=${project.id}`)
   const environment_id = environments.items[0].id
-  const app = await call(page, 'POST', '/services', { environment_id, kind: 'app', name: 'my-shop' })
+  const app = await call(page, 'POST', '/services', {
+    environment_id,
+    kind: 'app',
+    name: 'my-shop',
+  })
   await call(page, 'POST', `/services/${app.id}/domains`, { host: 'www.shop.test' })
   const chosen = async () =>
     (await call(page, 'GET', `/services/${app.id}/domains`)).items[0].certificate_id

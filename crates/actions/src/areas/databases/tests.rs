@@ -764,3 +764,38 @@ async fn a_file_has_no_password_no_internet_and_no_stop() {
     })
     .await;
 }
+
+/// Its data would stay behind on the old server, or be copied while the app writes.
+#[tokio::test]
+async fn no_app_gets_the_folder_while_one_of_them_moves() {
+    use crate::areas::{
+        deploys::switch_group,
+        moves,
+        volumes::{DeleteVolume, RestoreVolume},
+    };
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        let connect = || ConnectApp::new(&shop.id, &app, None);
+        let id = shop.run(connect()).await.0.id;
+        shop.run(DeleteVolume { service_id: app.clone(), id: id.clone() }).await;
+        for moving in [&app, &shop.id] {
+            let job = NewJob {
+                kind: JobKind::Update,
+                payload: json!({ "handler": moves::HANDLER }),
+                server_id: "srv_1".to_owned(),
+                group_key: Some(switch_group(moving)),
+                run_at_ms: 0,
+            };
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            queue::enqueue(&tx, job).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(shop.refused(connect()).await.contains("moving"));
+            assert!(shop.refused(RestoreVolume { id: id.clone() }).await.contains("moving"));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            queue::cancel_waiting(&tx, &switch_group(moving)).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        shop.run(connect()).await;
+    })
+    .await;
+}

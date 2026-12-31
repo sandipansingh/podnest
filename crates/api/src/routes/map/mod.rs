@@ -270,8 +270,12 @@ async fn links(
     let mut by_scope: HashMap<&str, Vec<(&str, BTreeSet<String>)>> = HashMap::new();
     for var in &vars {
         // One that cannot be opened links nothing, but still hides a farther one of its name.
-        let hosts = open(&state.cx, var).map(|value| hosts::hosts(&var.name, value.expose()));
-        by_scope.entry(&var.scope_id).or_default().push((&var.name, hosts.unwrap_or_default()));
+        let hosts = open(&state.cx, var)
+            .map(|value| value.map(|value| hosts::hosts(&var.name, value.expose())));
+        by_scope
+            .entry(&var.scope_id)
+            .or_default()
+            .push((&var.name, hosts.ok().flatten().unwrap_or_default()));
     }
 
     let mut public: HashMap<String, &str> = HashMap::new();
