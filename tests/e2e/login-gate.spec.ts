@@ -88,6 +88,7 @@ class Install {
   port = 0
   browser!: Browser
   log: string[] = []
+  pages: Page[] = []
 
   async start() {
     if (quiet('container', 'inspect', 'podnest-caddy')) throw new Error('Podnest runs here already')
@@ -242,7 +243,12 @@ class Install {
 
   async person() {
     const context = await this.browser.newContext({ ignoreHTTPSErrors: true })
-    return context.newPage()
+    const page = await context.newPage()
+    this.pages.push(page)
+    page.on('requestfailed', (lost) =>
+      this.log.push(`browser: ${lost.method()} ${lost.url()} ${lost.failure()?.errorText}`),
+    )
+    return page
   }
 
   async stop() {
@@ -362,7 +368,10 @@ test('the login gate lets members into a deployed app and nobody else', async ()
     await podnest.start()
     await theWholeStory()
   } catch (error) {
-    console.log(podnest.log.slice(-40).join('\n'))
+    const known = (line: string) => line.includes('is not offered')
+    console.log(podnest.log.filter((line) => !known(line)).slice(-40).join('\n'))
+    for (const page of podnest.pages)
+      console.log(page.url(), await page.locator('body').innerText().catch(String))
     throw error
   }
 })
