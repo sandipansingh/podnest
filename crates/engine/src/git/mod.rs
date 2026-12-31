@@ -26,7 +26,7 @@ use podnest_integrations::git::GitHost;
 use crate::{
     Engine,
     build::{Commit, is_on, newest},
-    deploy::source::address,
+    deploy::source::{address, reach},
     work::{Every, Handler},
 };
 
@@ -69,7 +69,8 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     let history = History::read(engine, &push.service_id).await?;
     let look = async {
         let (url, branch) = (address(engine, &found, &source).await?, source.branch.as_deref());
-        let newest = newest(&url, branch).await?;
+        let reach = reach(engine, &found).await?;
+        let newest = newest(&url, branch, reach).await?;
         let is_new = if !history.has(&newest.id) {
             // Without a push that Podnest knows of, it does not start with a service by itself.
             push.commit.is_some() || history.any()
@@ -79,7 +80,7 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
                 // that is still on the branch, they chose it, and a repeated message changes
                 // nothing about that.
                 Some((last, trigger)) if push.commit.is_some() && *last != newest.id => {
-                    *trigger == DeployTrigger::Push || !is_on(&url, branch, last).await?
+                    *trigger == DeployTrigger::Push || !is_on(&url, branch, last, reach).await?
                 }
                 _ => false,
             }

@@ -3,6 +3,8 @@
 //! The changes here only save what a person wants. `engine` carries it out, because it talks to
 //! Cloudflare and Docker.
 
+#[cfg(test)]
+mod tests;
 mod token;
 
 use async_trait::async_trait;
@@ -10,6 +12,7 @@ use podnest_core::{Error, OrInternal, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{servers, settings},
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
         sea_query::OnConflict,
@@ -25,6 +28,9 @@ pub use token::find as find_token;
 
 /// Its row in `settings`. The value says whether it is on, the sealed value holds the `Login`.
 pub const SETTING: &str = "tunnel";
+
+/// Its row in `settings` says whether visitors may come directly while the tunnel is away.
+const OPEN_WHEN_AWAY: &str = "tunnel.open_when_away";
 
 /// The row that `engine` writes the `Status` to, for `web`, which cannot ask Docker.
 pub const STATUS: &str = "tunnel.status";
@@ -43,6 +49,23 @@ pub enum TunnelState {
 pub struct Status {
     pub state: TunnelState,
     pub problems: Vec<Problem>,
+    /// Visitors come only through it. It starts with the first connection. While the tunnel is
+    /// away it goes on, unless a person allowed direct visits or the token never connected. So a
+    /// lost tunnel opens nothing, and a wrong new token locks nobody out.
+    #[serde(default)]
+    pub is_used: bool,
+    /// Since when it is away after it was connected.
+    #[serde(default)]
+    pub lost_at: Option<i64>,
+    /// The mark of the token that the rest is about, see `describe`.
+    #[serde(default)]
+    pub mark: Option<String>,
+    /// This token has connected at least once.
+    #[serde(default)]
+    pub is_proven: bool,
+    /// The team was told that the tunnel is away.
+    #[serde(default)]
+    pub is_told: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +179,19 @@ async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>, new: Value) -> Resul
     )
     .exec_without_returning(&**tx)
     .await?;
+    tell_engine(cx, tx).await
+}
+
+/// Without it, engine would see a change within a minute.
+async fn tell_engine(cx: &Cx, tx: &WriteTx) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": SETTING }),
+        server_id: LOCAL_SERVER.to_owned(),
+        group_key: Some(SETTING.to_owned()),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
     Ok(())
 }
 
@@ -234,7 +270,10 @@ impl Action for SwitchTunnelOn {
         let after = described(Some(&self.login.checked()?), self.mark.as_deref());
         let warning = "Visitors then reach every site and this dashboard only through Cloudflare. \
                        Addresses that do not lead there stop working.";
-        Ok(Change { before: describe(&**tx).await?, after, warnings: vec![warning.to_owned()] })
+        let until = "If this token does not connect within 2 minutes, visitors can reach the \
+                     server directly until it does, so that a wrong token does not lock you out.";
+        let warnings = vec![warning.to_owned(), until.to_owned()];
+        Ok(Change { before: describe(&**tx).await?, after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
@@ -281,6 +320,80 @@ impl Action for SwitchTunnelOff {
         let new = described(None, None);
         let undo = undo_to_now(cx, tx, &self.server_id, new.clone()).await?;
         save(cx, tx, None, new).await?;
+        Ok(((), undo))
+    }
+}
+
+/// Whether visitors may come to the server directly while the tunnel is away.
+pub async fn opens_when_away(db: &impl ConnectionTrait) -> Result<bool> {
+    let value = row(db, OPEN_WHEN_AWAY).await?.and_then(|row| row.value);
+    Ok(value.is_some_and(|value| value.0 == true))
+}
+
+/// Allows or forbids direct visits while the tunnel is away. Forbidden unless a person allows it,
+/// because the tunnel may be there to hide or close the server.
+#[derive(Serialize, Deserialize)]
+pub struct OpenWhenAway {
+    pub server_id: String,
+    pub allowed: bool,
+}
+
+register_action!(OpenWhenAway);
+
+impl OpenWhenAway {
+    fn shown(allowed: bool) -> Value {
+        json!({ "open_when_away": allowed })
+    }
+}
+
+#[async_trait]
+impl Action for OpenWhenAway {
+    const NAME: &'static str = "tunnel.open_when_away";
+    const PERMISSION: &'static str = "servers.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = ();
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target(&**tx, &self.server_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_server(&self.server_id)?;
+        let warning = if self.allowed {
+            "When the tunnel is away for 2 minutes, everybody who knows this server's address can \
+             visit it directly. Do not allow it if the tunnel hides or closes the server."
+        } else {
+            "When the tunnel is away, nobody can reach the sites and this dashboard until it is \
+             back."
+        };
+        Ok(Change {
+            before: Self::shown(opens_when_away(&**tx).await?),
+            after: Self::shown(self.allowed),
+            warnings: vec![warning.to_owned()],
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
+        let old = opens_when_away(&**tx).await?;
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(OPEN_WHEN_AWAY.to_owned()),
+            value: Set(Some(Json(self.allowed.into()))),
+            value_sealed: Set(None),
+        })
+        .on_conflict(
+            OnConflict::column(settings::Column::Key)
+                .update_column(settings::Column::Value)
+                .to_owned(),
+        )
+        .exec_without_returning(&**tx)
+        .await?;
+        tell_engine(cx, tx).await?;
+        let undo = Undo::Run {
+            action: Self::NAME,
+            args: json!({ "server_id": self.server_id, "allowed": old }),
+            expects: Self::shown(self.allowed),
+        };
         Ok(((), undo))
     }
 }

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { request } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -191,9 +191,13 @@ class Install {
         response.end(all.subarray(end + 4))
       })
     })
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    // Podnest never fetches code from the machine's local address, so this uses its own in the network.
+    const own = Object.values(networkInterfaces()).flat()
+    const address = own.find((one) => one?.family === 'IPv4' && !one.internal)?.address
+    if (!address) throw new Error('this machine has no network address')
+    await new Promise<void>((done) => server.listen(0, address, done))
     this.git = server
-    this.repo = `http://127.0.0.1:${(server.address() as AddressInfo).port}/shop/.git`
+    this.repo = `http://${address}:${(server.address() as AddressInfo).port}/shop/.git`
   }
 
   async push(version: string) {

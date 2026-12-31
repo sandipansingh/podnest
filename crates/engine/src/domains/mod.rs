@@ -232,9 +232,10 @@ impl<'a> Server<'a> {
                 Err(_) => engine.outside.dns.addresses(&host).await.unwrap_or_default(),
             },
         };
-        let tls = engine.tls();
+        let tls = engine.tls(id).await?;
         let certificates = match tls {
-            Tls::Public { .. } | Tls::Internal => Some(caddy.certificates().await?),
+            // A tunnel that is not ready yet changes nothing about them.
+            Tls::Public { .. } | Tls::Internal | Tls::TunnelAway(_) => Some(caddy.certificates().await?),
             Tls::Tunnel { .. } | Tls::Off => None,
         };
         Ok(Self {

@@ -62,6 +62,9 @@ pub enum Tls {
     /// from there is believed about a visitor, and everybody else is led to HTTPS, which means
     /// through the tunnel.
     Tunnel { from: Ipv4Addr },
+    /// Like the one inside, while a Cloudflare Tunnel is switched on but brings no visitors. Apps
+    /// may still believe the address that Cloudflare writes, so a visitor's own is taken out.
+    TunnelAway(Box<Tls>),
     /// Plain HTTP only.
     Off,
 }
