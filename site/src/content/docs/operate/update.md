@@ -12,6 +12,8 @@ own registry, as when you [installed](/docs/get-started/install/), then:
 sudo podnest-admin update
 ```
 
+It only installs a higher version number. Newer code with the same number changes nothing.
+
 Hosted sites keep running. Podnest copies its database first. If the new version does not start, the
 old one comes back by itself. You can also update from **Settings** in the dashboard.
 
