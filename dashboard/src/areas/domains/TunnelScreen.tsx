@@ -312,11 +312,14 @@ function SwitchOn({ isOn, reload, close }: SwitchOnProps) {
   const then = {
     title: 'Visitors come only through Cloudflare',
     children: (
-      <p className="text-muted">
-        Addresses that do not lead there stop working, also the one of this dashboard. If the token
-        does not connect within 2 minutes, visitors can reach the server directly until it does.
-        That way a wrong token does not lock you out.
-      </p>
+      <>
+        {!isOn && <InTheWay byPodnest={way === 'account'} />}
+        <p className="text-muted">
+          Addresses that do not lead there stop working, also the one of this dashboard. If the
+          token does not connect within 2 minutes, visitors can reach the server directly until it
+          does. That way a wrong token does not lock you out.
+        </p>
+      </>
     ),
   }
   return (
@@ -354,6 +357,42 @@ function SwitchOn({ isOn, reload, close }: SwitchOnProps) {
         </div>
       </form>
     </Window>
+  )
+}
+
+/** The addresses that go offline when the tunnel connects, because their DNS record stays. */
+function InTheWay({ byPodnest }: { byPodnest: boolean }) {
+  const addresses = api.useQuery('get', '/servers/{id}/tunnel/addresses', here, { retry: false })
+  if (addresses.isPending)
+    return <p className="text-muted">Looking for DNS records that are in the way…</p>
+  const all = addresses.data ?? []
+  const taken = all.filter(({ leads_to }) => leads_to.length > 0)
+  const unknown = all.filter(({ known }) => !known).map(({ host }) => host)
+  return (
+    <>
+      {taken.length > 0 && (
+        <>
+          <p>
+            <strong>These addresses go offline when the tunnel connects.</strong> Their DNS records
+            lead elsewhere, and Podnest does not change them.{' '}
+            {byPodnest
+              ? 'Delete these records at Cloudflare as soon as the tunnel is connected. Podnest then adds its own within about a minute.'
+              : 'Change them as soon as the tunnel is connected, so that they lead into it.'}
+          </p>
+          <List>
+            {taken.map(({ host, leads_to }) => (
+              <Row key={host} title={host} about={`Leads to ${leads_to.join(', ')}`} />
+            ))}
+          </List>
+        </>
+      )}
+      {(addresses.error || unknown.length > 0) && (
+        <p>
+          Podnest could not look up {unknown.length > 0 ? unknown.join(', ') : 'your addresses'}.
+          Check their DNS records yourself before you switch the tunnel on.
+        </p>
+      )}
+    </>
   )
 }
 

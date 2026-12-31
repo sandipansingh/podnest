@@ -5,7 +5,10 @@ mod monitoring_common;
 use std::time::Duration;
 
 use monitoring_common::{GB, Install};
-use podnest_actions::areas::deploys::set_stopped;
+use podnest_actions::areas::{
+    autoscale::{Choice, choose},
+    deploys::set_stopped,
+};
 use podnest_core::Clock;
 use podnest_db::{
     entities::{alerts, deploys, services},
@@ -210,6 +213,29 @@ async fn each_copy_may_use_the_whole_limit_and_no_limit_means_no_message() {
         app_minutes(&install, 40, 550, 5000).await;
         assert!(install.events().await.is_empty());
         app_minutes(&install, 12, 990, 5000).await;
+        assert_eq!(install.events().await, ["app.memory_high"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_more_copies_when_busy_has_the_limits_of_those_that_run() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        set_live(&install, json!({ "memory_mb": 500, "copies": 1, "most_copies": 4 })).await;
+        let run_copies = async |copies| {
+            let choice = Choice { copies, at_ms: install.clock.now_ms(), problem: None };
+            let tx = install.db.begin_write().await.unwrap();
+            choose(&tx, &install.service_id, &choice).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        run_copies(3).await;
+        app_minutes(&install, 15, 1000, 0).await;
+        // Two went, and the numbers of all three say nothing about the one that is left.
+        run_copies(1).await;
+        app_minutes(&install, 15, 330, 0).await;
+        assert!(install.events().await.is_empty());
+        app_minutes(&install, 15, 490, 0).await;
         assert_eq!(install.events().await, ["app.memory_high"]);
     })
     .await;

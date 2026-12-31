@@ -101,7 +101,10 @@ impl Registry {
         let folder = tempfile::tempdir().unwrap();
         let site = "FROM busybox:1.37\nCOPY index.html /www/\nEXPOSE 3000\n\
                     CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]\n";
-        fs::write(folder.path().join("Dockerfile"), format!("{site}{more}\n")).unwrap();
+        // Different in each test. Docker sees equal ones as one image, and while a test beside this
+        // one removes its last name, the image can go although it just got a new name here.
+        let own = format!("LABEL test={}", self.name);
+        fs::write(folder.path().join("Dockerfile"), format!("{site}{own}\n{more}\n")).unwrap();
         fs::write(folder.path().join("index.html"), text).unwrap();
         let name = format!("{}/{image}", self.address);
         docker(&["build", "-q", "-t", &name, &folder.path().display().to_string()]);

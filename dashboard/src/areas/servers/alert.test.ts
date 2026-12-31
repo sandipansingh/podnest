@@ -76,6 +76,12 @@ test('an alert says what is wrong, also when the name is not known', () => {
     'The Cloudflare Tunnel is away',
   )
   expect(describeAlert({ ...alert, rule: 'app.crashing' }, 'Shop')).toBe('Shop keeps crashing')
+  expect(describeAlert({ ...alert, rule: 'app.restarted' }, 'Shop')).toBe(
+    'Shop hung and was restarted',
+  )
+  expect(describeAlert({ ...alert, rule: 'app.unresponsive' }, 'Shop')).toBe(
+    'Shop does not answer, and restarts do not help',
+  )
   expect(describeAlert({ ...alert, rule: 'app.disk_almost' }, 'Shop')).toBe(
     'Shop almost reached its disk space',
   )

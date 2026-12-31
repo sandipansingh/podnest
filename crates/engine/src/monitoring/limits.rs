@@ -5,9 +5,9 @@ use std::collections::HashSet;
 
 use podnest_actions::areas::{
     app_sleep::asleep_apps,
-    databases,
+    autoscale, databases,
     deploys::stopped_apps,
-    services::{AppSettings, Found, copies},
+    services::{AppSettings, Found},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -230,8 +230,11 @@ impl Limits {
                 let live = deploys::Entity::find_by_id(id).one(watch.db.read()).await?;
                 let Some(live) = live else { return Ok(None) };
                 let settings = AppSettings::read(&live.settings.0)?;
-                let copies = copies(&live.settings.0);
-                let since = live.live_at.unwrap_or_default();
+                let db = watch.db.read();
+                let copies = autoscale::copies_now(db, &service.id, &live.settings.0).await?;
+                // All copies are measured together, so older numbers are of more or fewer.
+                let chosen = autoscale::choice(db, &service.id).await?;
+                let since = live.live_at.max(chosen.map(|choice| choice.at_ms)).unwrap_or_default();
                 Ok(Some(limits(settings.memory_mb, settings.cpu_milli, copies, since)))
             }
             ServiceKind::Database => {
