@@ -4,13 +4,14 @@
 //! does the same work on every server.
 
 mod door;
+mod gate;
 mod host;
 mod link;
 mod set_up;
 mod work;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -106,6 +107,15 @@ impl Servers {
             Some(host) => host.caddy(),
             None => self.local_caddy.clone(),
         })
+    }
+
+    /// Lets the Caddy of another server ask `web` who may open these apps. Podnest's own Caddy
+    /// reaches `web` by itself.
+    pub async fn let_ask(&self, server_id: &str, gated: HashSet<String>) -> Result<()> {
+        if let Some(host) = self.remote(&self.row(server_id).await?)? {
+            host.let_ask(gated);
+        }
+        Ok(())
     }
 
     /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.

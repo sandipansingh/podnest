@@ -59,6 +59,8 @@ struct State {
     program: Mutex<Option<SendRequest<Bytes>>>,
     /// The sign-in messages, which hold the account and the tunnel's secret.
     signed_in_with: Mutex<Vec<Vec<u8>>>,
+    /// Whoever signs in with this secret is sent away.
+    refused: Mutex<Option<Vec<u8>>>,
 }
 
 pub struct Answer {
@@ -132,6 +134,11 @@ impl Edge {
         let messages = self.state.signed_in_with.lock().unwrap();
         messages.iter().any(|message| holds(message, secret))
     }
+
+    /// As if this secret was made invalid at Cloudflare.
+    pub fn refuse(&self, secret: Option<&[u8]>) {
+        *self.state.refused.lock().unwrap() = secret.map(<[u8]>::to_vec);
+    }
 }
 
 fn holds(message: &[u8], secret: &[u8]) -> bool {
@@ -178,6 +185,11 @@ async fn serve(
                 continue;
             };
             welcomed = true;
+            let refused = state.refused.lock().unwrap().clone();
+            if refused.is_some_and(|secret| holds(message, &secret)) {
+                connection.abort();
+                return Ok(());
+            }
             state.signed_in_with.lock().unwrap().push(message.clone());
             send.send_data(answer_to(message, WELCOME), false)?;
             send_settings(&program, settings).await?;

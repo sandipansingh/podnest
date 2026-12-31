@@ -1,0 +1,51 @@
+import type { EditServer, NewServer, Server } from '../../api/schema'
+
+export type Look = 'live' | 'building' | 'failed' | 'asleep'
+
+/** The word for the state of a server, and its color. */
+export function stateOf(status: string, checking = false): { word: string; look: Look } {
+  if (checking) return { word: 'Checking', look: 'building' }
+  // Podnest's own server is `ok` until it was looked at for the first time.
+  if (status === 'online' || status === 'ok') return { word: 'Online', look: 'live' }
+  if (status === 'offline') return { word: 'Offline', look: 'failed' }
+  if (status === 'waiting') return { word: 'Not checked yet', look: 'asleep' }
+  return { word: status, look: 'asleep' }
+}
+
+/** Such as `root@203.0.113.7`. Empty if the person may not see it, or if it has none. */
+export function addressOf({ host, port, username }: Server): string | undefined {
+  if (!host) return undefined
+  const name = host.includes(':') && port !== 22 ? `[${host}]` : host
+  return `${username ?? 'root'}@${name}${port && port !== 22 ? `:${port}` : ''}`
+}
+
+/** What the person wrote, by the name of the field. */
+export type Form = Record<string, string | undefined>
+
+/** `team_id` is empty for a server that every team may use. */
+export function newServerOf(form: Form, team_id: string | null): NewServer {
+  return {
+    team_id,
+    name: form.name ?? '',
+    host: form.host ?? '',
+    port: form.port ? Number(form.port) : null,
+    username: form.username || null,
+    private_key: form.private_key ? `${form.private_key}\n` : null,
+  }
+}
+
+/** The request for what changed, or nothing. */
+export function editOf(server: Server, form: Form): EditServer | undefined {
+  const edit: EditServer = {}
+  if (form.name && form.name !== server.name) edit.name = form.name
+  if (form.host && form.host !== server.host) edit.host = form.host
+  if (form.username && form.username !== server.username) edit.username = form.username
+  if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
+  return Object.keys(edit).length > 0 ? edit : undefined
+}
+
+/** The command that lets Podnest sign in. Run it on the server, as the user Podnest signs in as. */
+export function commandFor(publicKey: string): string {
+  const key = publicKey.trim().replaceAll("'", '')
+  return `umask 077; mkdir -p ~/.ssh && echo '${key}' >> ~/.ssh/authorized_keys`
+}

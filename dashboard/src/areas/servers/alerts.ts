@@ -1,0 +1,63 @@
+import type { Alert } from '../../api/schema'
+
+/** The groups of messages that Podnest sends. */
+export const GROUPS = [
+  { event: 'site.*', label: 'A site is down, or back' },
+  { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
+  { event: 'disk.*', label: 'A disk is almost full, or has space again' },
+  { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
+] as const
+
+export type Choice = 'all' | 'some' | 'none'
+
+export const choiceOf = (events: string[]): Choice =>
+  events.includes('*') ? 'all' : events.length > 0 ? 'some' : 'none'
+
+/** Each event to tick. Those that a script has set, such as `site.down`, are kept. */
+export const eventsToTick = (saved: string[]): { event: string; label: string }[] => [
+  ...GROUPS,
+  ...saved
+    .filter((event) => event !== '*' && !GROUPS.some((group) => group.event === event))
+    .map((event) => ({ event, label: event })),
+]
+
+export const eventsOf = (choice: Choice, ticked: string[]): string[] =>
+  choice === 'all' ? ['*'] : choice === 'none' ? [] : ticked
+
+/** One line about what a place gets. */
+export function describeEvents(events: string[]): string {
+  if (events.includes('*')) return 'Gets everything'
+  if (events.length === 0) return 'Paused, gets nothing'
+  const labels = eventsToTick(events).filter(({ event }) => events.includes(event))
+  return `Gets: ${labels.map(({ label }) => label).join('; ')}`
+}
+
+/** What is wrong, in words. `name` is the site or server. */
+export function describeAlert(alert: Alert, name: string | undefined): string {
+  const closed = alert.state === 'closed'
+  if (alert.rule === 'site.down') return `${name ?? 'A site'} ${closed ? 'was' : 'is'} down`
+  if (alert.rule === 'server.lost') {
+    return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
+  }
+  if (alert.rule === 'disk.full') {
+    return `The disk of ${name ?? 'a server'} ${closed ? 'was' : 'is'} almost full`
+  }
+  if (alert.rule === 'tunnel.lost') return `The Cloudflare Tunnel ${closed ? 'was' : 'is'} away`
+  return name ? `${alert.rule}: ${name}` : alert.rule
+}
+
+/** Such as `2 h 5 min`. */
+export function duration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return 'less than a minute'
+  const parts = [
+    [Math.floor(minutes / 1440), 'd'],
+    [Math.floor(minutes / 60) % 24, 'h'],
+    [minutes % 60, 'min'],
+  ] as const
+  return parts
+    .filter(([count]) => count > 0)
+    .slice(0, 2)
+    .map(([count, unit]) => `${count} ${unit}`)
+    .join(' ')
+}

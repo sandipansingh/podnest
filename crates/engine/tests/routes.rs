@@ -687,6 +687,41 @@ async fn nobody_else_can_pretend_to_be_the_tunnel() {
     assert_eq!(answer.headers()["location"], "https://site.test/headers");
 }
 
+/// While the tunnel is away, visitors come directly, and nobody checks what they write.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_its_tunnel_nobody_can_make_up_an_address() {
+    let world = world_with("one").await;
+    let sites = [world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::TunnelAway(Box::new(Tls::Internal))).await.unwrap();
+
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let client = Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .resolve("site.test", address)
+        .build()
+        .unwrap();
+    let ask = async || {
+        // The certificate is made in the first moments.
+        for _ in 0..50 {
+            let request = client
+                .get(format!("https://site.test:{}/headers", address.port()))
+                .header("Cf-Connecting-Ip", "6.6.6.6")
+                .header("X-Forwarded-For", "6.6.6.6")
+                .header("X-Forwarded-Host", "evil.test");
+            if let Ok(answer) = request.send().await {
+                return answer.text().await.unwrap().to_lowercase();
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        panic!("site.test has no certificate");
+    };
+    let seen = ask().await;
+    assert!(seen.contains("x-forwarded-for: "), "{seen}");
+    assert!(!seen.contains("6.6.6.6") && !seen.contains("evil.test"), "{seen}");
+    assert!(!seen.contains("cf-connecting-ip"), "{seen}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caddy_that_is_down_is_named() {
     let caddy = Caddy::new("/nowhere/admin.sock".into());
