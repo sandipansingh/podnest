@@ -14,7 +14,7 @@ use http_body_util::BodyExt;
 use podnest_api::{EngineClient, app, guard};
 use podnest_core::{Config, new_id};
 use podnest_db::{
-    entities::sessions,
+    entities::{jobs, sessions},
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use podnest_engine::{host::LocalHost, routes::Caddy, servers::Servers, start};
@@ -67,17 +67,19 @@ impl Browser {
     }
 
     /// Waits until engine has done what was asked.
-    async fn becomes(&self, id: &str, state: &str) {
+    async fn becomes(&self, world: &World, id: &str, state: &str) {
+        let mut now = Value::Null;
         for _ in 0..600 {
-            let service = self.ask(&format!("GET /services/{id}"), Value::Null).await;
-            let now = &service["database"];
+            let mut service = self.ask(&format!("GET /services/{id}"), Value::Null).await;
+            now = service["database"].take();
             assert_ne!(now["state"], "failed", "{now}");
             if now["state"] == state {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("it is still not {state}");
+        let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+        panic!("it is still not {state}: {now}, and the jobs are {jobs:#?}");
     }
 }
 
@@ -126,7 +128,7 @@ fn from_a_request_to_a_running_database() {
             .await;
         let id = made["id"].as_str().unwrap();
         let url = made["connection_url"].as_str().unwrap();
-        browser.becomes(id, "running").await;
+        browser.becomes(&world, id, "running").await;
         let network = format!("podnest-{}", world.environment);
         let write = "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')";
         docker(&[
@@ -146,7 +148,7 @@ fn from_a_request_to_a_running_database() {
 
         // Stopped and started again, with the same data.
         browser.ask(&format!("POST /services/{id}/stop"), Value::Null).await;
-        browser.becomes(id, "stopped").await;
+        browser.becomes(&world, id, "stopped").await;
         for _ in 0..200 {
             if runs(&name) != Some(true) {
                 break;
@@ -155,14 +157,14 @@ fn from_a_request_to_a_running_database() {
         }
         assert_ne!(runs(&name), Some(true));
         browser.ask(&format!("POST /services/{id}/start"), Value::Null).await;
-        browser.becomes(id, "running").await;
+        browser.becomes(&world, id, "running").await;
         assert_eq!(app_reads(&inside, url), "kept");
 
         // From the internet, with a certificate that the program checks.
         let public = format!("POST /databases/{id}/public-access");
         let port = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
         browser.ask(&public, json!({ "enabled": true, "port": port })).await;
-        browser.becomes(id, "running").await;
+        browser.becomes(&world, id, "running").await;
         let shown = browser.ask(&format!("GET /databases/{id}/connection"), Value::Null).await;
         let file = folder.path().join("ca.pem");
         std::fs::write(&file, shown["certificate"].as_str().unwrap()).unwrap();

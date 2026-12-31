@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { request } from 'node:https'
@@ -256,13 +257,28 @@ class Install {
       quiet(...args)
         .split(/\s+/)
         .filter(Boolean)
-    for (const id of all('ps', '-aq', '--filter', 'label=dev.podnest.deploy'))
-      quiet('rm', '-f', '-v', id)
-    for (const id of all('images', '-q', '--filter', 'reference=podnest-app/*'))
-      quiet('rmi', '-f', id)
-    for (const id of all('network', 'ls', '-q', '--filter', 'label=dev.podnest.environment'))
-      quiet('network', 'rm', id)
+    // Only its own: other tests may use the same Docker.
+    for (const { id } of this.rows('environments')) {
+      const label = `label=dev.podnest.environment=${id}`
+      for (const one of all('ps', '-aq', '--filter', label)) quiet('rm', '-f', '-v', one)
+      for (const one of all('network', 'ls', '-q', '--filter', label)) quiet('network', 'rm', one)
+    }
+    for (const { id } of this.rows('services'))
+      for (const one of all('images', '-q', '--filter', `reference=podnest-app/${id}`))
+        quiet('rmi', '-f', one)
     if (this.folder) await rm(this.folder, { recursive: true, force: true })
+  }
+
+  /** Nothing if it did not get as far as its database. */
+  private rows(table: 'environments' | 'services') {
+    const file = this.folder && join(this.folder, 'data/podnest.db')
+    if (!file || !existsSync(file)) return []
+    const db = new DatabaseSync(file, { timeout: 5000 })
+    try {
+      return db.prepare(`SELECT id FROM ${table}`).all() as { id: string }[]
+    } finally {
+      db.close()
+    }
   }
 }
 
