@@ -186,6 +186,10 @@ impl Host for SshHost {
         self.there(self.calls.stop(id, grace)).await
     }
 
+    async fn restart(&self, id: &str, grace: Duration) -> Result<()> {
+        self.there(self.calls.restart(id, grace)).await
+    }
+
     async fn rename(&self, id: &str, name: &str) -> Result<()> {
         self.there(self.calls.rename(id, name)).await
     }

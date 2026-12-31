@@ -23,8 +23,8 @@ use bollard::{
         ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
         ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        RenameContainerOptionsBuilder, StatsOptionsBuilder, StopContainerOptionsBuilder,
-        TagImageOptionsBuilder,
+        RenameContainerOptionsBuilder, RestartContainerOptionsBuilder, StatsOptionsBuilder,
+        StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -363,6 +363,14 @@ impl Host for LocalHost {
         let docker = self.docker().await?.clone().with_timeout(grace.saturating_add(TIMEOUT));
         docker.stop_container(&id, Some(options)).await.map_err(|e| explain(e, "container"))?;
         Ok(())
+    }
+
+    async fn restart(&self, id: &str, grace: Duration) -> Result<()> {
+        let (id, _) = self.find_id(id).await?;
+        let seconds = i32::try_from(grace.as_secs()).unwrap_or(i32::MAX);
+        let options = RestartContainerOptionsBuilder::default().t(seconds).build();
+        let docker = self.docker().await?.clone().with_timeout(grace.saturating_add(TIMEOUT));
+        docker.restart_container(&id, Some(options)).await.map_err(|e| explain(e, "container"))
     }
 
     async fn rename(&self, id: &str, name: &str) -> Result<()> {

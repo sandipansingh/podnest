@@ -72,7 +72,8 @@ pub(crate) async fn stop_container(
     stop_one(host, &state.id, row.as_ref().map_or(STOP, stop_time)).await
 }
 
-fn stop_time(row: &deploys::Model) -> Duration {
+/// The time that an app gets to end well.
+pub(crate) fn stop_time(row: &deploys::Model) -> Duration {
     let settings = AppSettings::read(&row.settings.0).ok();
     let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
     seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))

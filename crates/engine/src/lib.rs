@@ -30,6 +30,7 @@ mod request_logs;
 pub mod routes;
 pub mod saml;
 pub mod sandboxes;
+pub mod self_heal;
 pub mod server_moves;
 pub mod server_safety;
 pub mod servers;

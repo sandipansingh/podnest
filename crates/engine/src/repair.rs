@@ -3,7 +3,7 @@
 
 mod crashes;
 mod start;
-mod tell;
+pub(crate) mod tell;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -52,7 +52,7 @@ pub struct Memory {
 }
 
 /// Whether nobody can say how the apps of a server are: it does not answer, or never did.
-fn away(server: &servers::Model) -> bool {
+pub(crate) fn away(server: &servers::Model) -> bool {
     [WAITING, OFFLINE].contains(&&*server.status)
 }
 
