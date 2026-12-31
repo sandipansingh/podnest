@@ -813,3 +813,13 @@ async fn a_backup_can_go_into_another_database() {
     })
     .await;
 }
+
+/// The dashboard offers every provider, so each needs a kind of store to be saved as.
+#[test]
+fn every_place_for_backups_has_a_kind() {
+    let providers = podnest_integrations::all().into_iter();
+    for one in providers.filter(|one| one.kind == podnest_integrations::Kind::BackupStores) {
+        let kind: Result<StoreKind, _> = serde_json::from_value(serde_json::json!(one.id));
+        assert!(kind.is_ok(), "{} has no StoreKind", one.id);
+    }
+}
