@@ -2,6 +2,8 @@
 //!
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
+mod hide;
+
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -15,6 +17,7 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, QueryOrder, sea_query::Expr,
     },
+    values::Sealed,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,6 +32,8 @@ use crate::{
     register_action,
 };
 
+pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
     [DeployState::Queued, DeployState::Building, DeployState::Starting, DeployState::Checking];
@@ -41,6 +46,13 @@ pub struct EnvValue {
     #[serde(with = "for_sealing")]
     pub value: Secret,
     pub build_time: bool,
+    /// Nobody may read it in a log. Deploys from before this was saved count as secret.
+    #[serde(default = "yes")]
+    pub secret: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.
@@ -48,6 +60,11 @@ pub fn open_env(cx: &Cx, deploy: &deploys::Model) -> Result<DeployEnv> {
     let Some(sealed) = &deploy.env_sealed else { return Ok(DeployEnv::new()) };
     let bytes = cx.secrets.open(sealed.as_str(), &env_place(&deploy.id))?;
     serde_json::from_slice(&bytes).internal()
+}
+
+pub(crate) fn seal_env(cx: &Cx, deploy_id: &str, env: &DeployEnv) -> Result<Sealed> {
+    let env = serde_json::to_vec(env).internal()?;
+    Ok(cx.secrets.seal(&env, &env_place(deploy_id))?.into())
 }
 
 fn env_place(deploy_id: &str) -> String {
@@ -102,7 +119,7 @@ impl Action for CreateDeploy {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let service = Found::find_active(&**tx, &self.service_id).await?.service;
-        if service.kind != ServiceKind::App {
+        if !matches!(service.kind, ServiceKind::App | ServiceKind::Compose) {
             return Err(Error::NotBuiltYet);
         }
         let hex = |sha: &String| {
@@ -145,7 +162,7 @@ impl Action for CreateDeploy {
             .exec(&**tx)
             .await?;
 
-        let env = serde_json::to_vec(&current_env(cx, tx, &found).await?).internal()?;
+        let env = current_env(cx, tx, &found).await?;
         deploys::Entity::insert(deploys::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
@@ -155,7 +172,7 @@ impl Action for CreateDeploy {
             commit_message: Set(self.commit_message.clone()),
             branch: Set(source.and_then(|source| source.branch)),
             url_id: Set(self.url_id.clone()),
-            env_sealed: Set(Some(cx.secrets.seal(&env, &env_place(&self.id))?.into())),
+            env_sealed: Set(Some(seal_env(cx, &self.id, &env)?)),
             settings: Set(found.service.settings.clone()),
             trigger: Set(self.trigger),
             actor_id: Set(self.actor_id.clone()),
@@ -392,7 +409,8 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             .all(&**tx)
             .await?;
         for var in vars {
-            let value = EnvValue { value: open(cx, &var)?, build_time: var.build_time };
+            let value =
+                EnvValue { value: open(cx, &var)?, build_time: var.build_time, secret: var.secret };
             env.insert(var.name, value);
         }
     }
@@ -411,7 +429,7 @@ pub fn scopes(found: &Found) -> [(ScopeType, &str); 4] {
 
 /// 10 random characters for the address of one deploy. Whoever has the address can open it, so it
 /// must not be possible to guess.
-fn new_url_id() -> String {
+pub(crate) fn new_url_id() -> String {
     const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     let mut bytes = [0u8; 10];
     getrandom::fill(&mut bytes).expect("the system gives random numbers");

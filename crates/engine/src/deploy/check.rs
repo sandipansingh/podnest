@@ -18,7 +18,7 @@ const LAST_LINES: usize = 10;
 /// Asks for a page again and again until the answer is below 500 or the time is over. Prints the
 /// last status, then what the container listens on. The address is not 127.0.0.1, because visitors
 /// do not come from there.
-const SCRIPT: &str = r#"
+pub(crate) const SCRIPT: &str = r#"
 port=$1 path=$2 end=$(($(date +%s) + $3)) status=
 ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
 while :; do
@@ -93,7 +93,11 @@ fn crashed(state: &ContainerState) -> bool {
     state.restarts > 0 || !state.running
 }
 
-async fn explain_crash(host: &dyn Host, state: &ContainerState, memory_mb: u64) -> Error {
+pub(crate) async fn explain_crash(
+    host: &dyn Host,
+    state: &ContainerState,
+    memory_mb: u64,
+) -> Error {
     if state.out_of_memory {
         return Error::conflict(format!(
             "The app used more than its {memory_mb} MB of memory. Raise the limit in its settings."
@@ -128,16 +132,16 @@ async fn explain_crash(host: &dyn Host, state: &ContainerState, memory_mb: u64) 
 
 /// What the script printed.
 #[derive(Debug, Default, PartialEq)]
-struct Seen {
-    status: Option<u16>,
+pub(crate) struct Seen {
+    pub status: Option<u16>,
     /// Open to visitors.
-    open: Vec<u16>,
+    pub open: Vec<u16>,
     /// Open only inside the container.
-    inside: Vec<u16>,
+    pub inside: Vec<u16>,
 }
 
 impl Seen {
-    fn read(text: &str) -> Self {
+    pub fn read(text: &str) -> Self {
         let mut seen = Self::default();
         for line in text.lines() {
             if let Some(status) = line.strip_prefix("status ") {
