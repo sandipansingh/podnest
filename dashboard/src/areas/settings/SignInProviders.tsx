@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Provider, SignInProviderSettings } from '../../api/schema'
-import { Button, Load, Problem } from '../../ui'
+import { Button, Empty, Load } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Status } from '../../ui/Status'
+import { Row } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
 import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
-import { Copy, List } from '../teams/parts'
+import { Copy, FormWindow, List } from '../teams/parts'
 import { type Entered, returnAddress, signInKinds, startsAt, toSend } from './sign-in-providers'
 
 /** Which accounts, such as Google and GitHub, people of this install can sign in with. */
@@ -14,9 +17,7 @@ export function SignInProviders({ domain }: { domain?: string | null }) {
   const known = api.useQuery('get', '/providers')
   const saved = api.useQuery('get', '/sign-in-providers')
   if (!domain) {
-    return (
-      <p className="text-muted">Signing in with other accounts needs a domain for the dashboard.</p>
-    )
+    return <Empty>Signing in with other accounts needs a domain for the dashboard.</Empty>
   }
   return (
     <>
@@ -29,7 +30,7 @@ export function SignInProviders({ domain }: { domain?: string | null }) {
             {({ items: on }) => (
               <List>
                 {signInKinds(items).map((provider) => (
-                  <Row
+                  <One
                     key={provider.id}
                     provider={provider}
                     saved={on.find((one) => one.provider === provider.id)}
@@ -47,7 +48,7 @@ export function SignInProviders({ domain }: { domain?: string | null }) {
 
 type RowProps = { provider: Provider; saved?: SignInProviderSettings; domain: string }
 
-function Row({ provider, saved, domain }: RowProps) {
+function One({ provider, saved, domain }: RowProps) {
   const { id, name } = provider
   // Whoever chooses the provider decides who comes in, so the server wants every right for it.
   const mayEdit = useCan()('*')
@@ -61,30 +62,30 @@ function Row({ provider, saved, domain }: RowProps) {
     },
   })
   return (
-    <li className="flex flex-col gap-4 px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1 basis-48">
-          <h3 className="font-medium">{name}</h3>
-          <p className="text-muted">
-            {saved ? 'On' : 'Off'}
-            {provider.experimental && ', experimental: not tried with a real account yet'}
-          </p>
-        </div>
-        {mayEdit && open !== 'fields' && (
-          <Button
-            look="plain"
-            aria-label={saved ? `Change ${name}` : `Set up ${name}`}
-            onClick={() => setOpen('fields')}
-          >
-            {saved ? 'Change' : 'Set up'}
-          </Button>
-        )}
-        {mayEdit && saved && (
-          <Button look="plain" aria-label={`Switch ${name} off`} onClick={() => setOpen('off')}>
-            Switch off
-          </Button>
-        )}
-      </div>
+    <Row
+      title={
+        <span className="flex flex-wrap items-center gap-3">
+          <Tile of={[id]} name={name} size="small" />
+          {name}
+          <Status look={saved ? 'live' : 'asleep'}>{saved ? 'On' : 'Off'}</Status>
+        </span>
+      }
+      about={provider.experimental && 'Experimental: not tried with a real account yet'}
+    >
+      {mayEdit && (
+        <Button
+          look="plain"
+          aria-label={saved ? `Change ${name}` : `Set up ${name}`}
+          onClick={() => setOpen('fields')}
+        >
+          {saved ? 'Change' : 'Set up'}
+        </Button>
+      )}
+      {mayEdit && saved && (
+        <Button look="plain" aria-label={`Switch ${name} off`} onClick={() => setOpen('off')}>
+          Switch off
+        </Button>
+      )}
       {open === 'fields' && (
         <Fields
           provider={provider}
@@ -111,7 +112,7 @@ function Row({ provider, saved, domain }: RowProps) {
           </p>
         </Confirm>
       )}
-    </li>
+    </Row>
   )
 }
 
@@ -130,13 +131,15 @@ function Fields({ provider, saved, domain, close }: RowProps & { close: () => vo
   })
   const { settings, moved } = toSend(fields, values, saved)
   return (
-    <form
-      aria-label={name}
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        save.mutate({ params: { path: { provider: id } }, body: { settings } })
-      }}
+    <FormWindow
+      title={`Sign-in with ${name}`}
+      action={saved ? 'Save' : 'Switch on'}
+      wide
+      pending={save.isPending}
+      error={save.error}
+      fields={fields.map((field) => field.id)}
+      send={() => save.mutate({ params: { path: { provider: id } }, body: { settings } })}
+      close={close}
     >
       <Copy
         label={`Return address, to enter at ${name}`}
@@ -151,15 +154,6 @@ function Fields({ provider, saved, domain, close }: RowProps & { close: () => vo
         again={moved}
       />
       {moved && <p>Everyone has to connect their {name} account again after this change.</p>}
-      <Problem error={save.error} fields={fields.map((field) => field.id)} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={save.isPending}>
-          {saved ? 'Save' : 'Switch on'}
-        </Button>
-        <Button look="plain" onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </FormWindow>
   )
 }

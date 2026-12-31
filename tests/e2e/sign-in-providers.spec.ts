@@ -12,7 +12,7 @@ test.describe('with a domain', () => {
     await page.goto(`${podnest.url}/settings`)
     const part = region(page, 'Sign-in with other accounts')
     await part.getByRole('button', { name: 'Set up GitLab' }).click()
-    const form = part.getByRole('form', { name: 'GitLab' })
+    const form = page.getByRole('dialog', { name: 'Sign-in with GitLab' })
     await expect(
       form.getByLabel('Return address, to enter at GitLab', { exact: true }),
     ).toHaveValue(callback)
@@ -30,7 +30,7 @@ test.describe('with a domain', () => {
     const part = await switchOn(page, podnest)
     await page.reload()
     await part.getByRole('button', { name: 'Change GitLab' }).click()
-    const form = part.getByRole('form', { name: 'GitLab' })
+    const form = page.getByRole('dialog', { name: 'Sign-in with GitLab' })
     await expect(form.getByLabel(/ID$/)).toHaveValue('podnest')
     await expect(form.getByLabel(/secret/i)).toHaveValue('')
     await expect(form.getByText('Saved, and never shown again.')).toBeVisible()
@@ -64,8 +64,8 @@ test.describe('with a domain', () => {
     const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
     const team_id = me.teams[0].id
     await page.goto(`${podnest.url}/teams/${team_id}`)
-    const invites = region(page, 'Open invites')
-    await invites.getByRole('button', { name: 'Invite someone' }).click()
+    const invites = page.getByRole('dialog')
+    await page.getByRole('button', { name: 'Invite someone' }).click()
     await invites.getByLabel('Email').fill('bob@example.com')
     await invites.getByLabel('Role', { exact: true }).selectOption({ label: 'Member' })
     await invites.getByRole('button', { name: 'Make invite link' }).click()
