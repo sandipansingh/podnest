@@ -15,11 +15,107 @@ const NEEDS: Record<string, string> = {
 
 export const needText = (need: string) => NEEDS[need] ?? need
 
+/** The collections use about 80 categories, many for one service only. People choose from these. */
+const GROUPS: Record<string, string[]> = {
+  AI: ['ai', 'text-to-speech'],
+  Websites: ['cms', 'blog', 'comments', 'e-commerce', 'php', 'q-and-a', 'wiki', 'documentation'],
+  Work: [
+    'productivity',
+    'automation',
+    'workflow',
+    'finance',
+    'budget',
+    'budgeting',
+    'bookkeeping',
+    'invoicing',
+    'crm',
+    'helpdesk',
+    'marketing',
+    'calendar',
+    'scheduling',
+    'kanban',
+    'tasks',
+    'task-tracking',
+    'project-management',
+    'collaboration',
+    'employee-onboarding',
+    'inventory',
+    'asset-tracking',
+    'lms',
+    'notes',
+    'notepad',
+    'markdown',
+    'whiteboard',
+    'drawing',
+    'diagrams',
+  ],
+  Media: [
+    'media',
+    'music',
+    'books',
+    'photos',
+    'image-hosting',
+    'youtube',
+    'downloads',
+    'torrents',
+    'surveillance',
+    'gaming',
+    'rss',
+    'feed-reader',
+  ],
+  Files: [
+    'file',
+    'files',
+    'file-manager',
+    'file-sharing',
+    'file-storage',
+    'file-sync',
+    'storage',
+    'backup',
+    'archive',
+    'documents',
+    'document-generation',
+    'document-processing',
+    'pdf',
+    'pastebin',
+  ],
+  Databases: ['database', 'databases', 'redis', 'search', 'broker', 'celery'],
+  Developers: [
+    'devtools',
+    'development',
+    'developer',
+    'backend',
+    'api',
+    'git',
+    'python',
+    'crawler',
+    'feature-flag',
+    'url-shortener',
+  ],
+  Monitoring: ['monitoring', 'observability', 'analytics', 'profiling', 'dashboard'],
+  Security: [
+    'security',
+    'authentication',
+    'auth',
+    'privacy',
+    'ssl',
+    'cookies',
+    'proxy',
+    'networking',
+  ],
+  Chat: ['chat', 'messaging', 'email', 'matrix', 'social', 'newsletter'],
+}
+
+export function groupOf({ category }: { category?: string | null }): string {
+  const wanted = category?.toLowerCase() ?? ''
+  return Object.keys(GROUPS).find((group) => GROUPS[group]!.includes(wanted)) ?? 'Other'
+}
+
 /** The same rules as the search of the API, but without waiting for it. */
-export function find(all: Template[], words: string, category: string): Template[] {
+export function find(all: Template[], words: string, group: string): Template[] {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean)
   return all
-    .filter((one) => !category || one.category === category)
+    .filter((one) => !group || groupOf(one) === group)
     .filter(({ slug, name, description, tags }) => {
       const text = [slug, name, description, ...tags].join(' ').toLowerCase()
       return wanted.every((word) => text.includes(word))
@@ -27,10 +123,32 @@ export function find(all: Template[], words: string, category: string): Template
     .toSorted((a, b) => a.name.localeCompare(b.name))
 }
 
-export const categoriesOf = (all: Template[]) =>
-  [...new Set(all.map((one) => one.category).filter(Boolean))].toSorted((a, b) =>
-    a.localeCompare(b),
-  )
+/** The groups that have a service, always in the same order. */
+export const groupsOf = (all: Template[]) =>
+  [...Object.keys(GROUPS), 'Other'].filter((group) => all.some((one) => groupOf(one) === group))
+
+/** What a Compose file starts. `mark` is the end of the image's name, such as `postgres`. */
+export function partsOf(compose: string): { name: string; image: string; mark: string }[] {
+  const found: { name: string; image: string; mark: string }[] = []
+  let inside = false
+  let name = ''
+  for (const line of compose.split('\n')) {
+    if (/^\S/.test(line)) inside = line.startsWith('services:')
+    if (!inside) continue
+    name = /^ {2}["']?([\w.-]+)["']?:/.exec(line)?.[1] ?? name
+    const image = /^ {4}image: ["']?([^\s"']+)/.exec(line)?.[1]
+    if (image)
+      found.push({
+        name,
+        image,
+        mark: image
+          .split('/')
+          .at(-1)!
+          .replace(/[:@].*/, ''),
+      })
+  }
+  return found
+}
 
 /** Only what the person filled in or changed. Podnest knows the defaults. */
 export function valuesOf(asked: TemplateVariable[], form: FormData): Record<string, string> {

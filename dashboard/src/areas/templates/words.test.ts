@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Service, Template } from '../../api/schema'
-import { categoriesOf, find, needText, stateOf, valuesOf, webAddress } from './words'
+import { markFor } from './marks'
+import { find, groupOf, groupsOf, needText, partsOf, stateOf, valuesOf, webAddress } from './words'
 
 const template = (name: string, more: Partial<Template> = {}): Template => ({
   slug: name.toLowerCase(),
@@ -21,8 +22,41 @@ test('the search needs every word, in any place', () => {
   ]
   expect(find(all, ' PHOTOS  share', '').map((one) => one.name)).toEqual(['Alpha', 'Zulu'])
   expect(find(all, 'photos nothing', '')).toEqual([])
-  expect(find(all, '', 'cms').map((one) => one.name)).toEqual(['Other'])
-  expect(categoriesOf(all)).toEqual(['cms', 'media'])
+  expect(find(all, '', 'Websites').map((one) => one.name)).toEqual(['Other'])
+  expect(groupsOf(all)).toEqual(['Websites', 'Media'])
+})
+
+test('a category that nobody knows goes to the others', () => {
+  expect(groupOf({ category: 'RSS' })).toBe('Media')
+  expect(groupOf({ category: 'something new' })).toBe('Other')
+  expect(groupOf({})).toBe('Other')
+})
+
+test('a Compose file says what it starts', () => {
+  const compose = [
+    '# From somewhere',
+    'services:',
+    '  app:',
+    '    image: ghcr.io/acme/app:2@sha256:1',
+    '    environment:',
+    '      image: no',
+    '  db:',
+    '    image: "postgres:16"',
+    'volumes:',
+    '  data:',
+    '    image: no',
+  ].join('\n')
+  expect(partsOf(compose)).toEqual([
+    { name: 'app', image: 'ghcr.io/acme/app:2@sha256:1', mark: 'app' },
+    { name: 'db', image: 'postgres:16', mark: 'postgres' },
+  ])
+})
+
+test('a mark is found for each way to install a service, and is never dark on black', () => {
+  expect(markFor('wordpress-with-mariadb')).toEqual(markFor('wordpress'))
+  expect(markFor('ghost')).toEqual({ path: expect.any(String) })
+  expect(markFor('grafana')?.hex).toBeDefined()
+  expect(markFor('constructor')).toBeUndefined()
 })
 
 test('only what differs from the default is sent', () => {

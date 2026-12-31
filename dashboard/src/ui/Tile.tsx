@@ -41,15 +41,17 @@ const sizes = {
 type TileProps = {
   /** The first that has a mark is drawn, such as the engine or the kind of the source. */
   of?: (string | null | undefined)[]
+  /** A mark that only one area knows, such as the one of a one-click service. */
+  mark?: { path: string; hex?: string }
   /** Without a mark: its first letter, for a project or a team. */
   name?: string
   size?: keyof typeof sizes
 }
 
 /** The small square in front of a name. Its picture is only for the eye, the words say the same. */
-export function Tile({ of = [], name, size = 'middle' }: TileProps) {
+export function Tile({ of = [], mark: own, name, size = 'middle' }: TileProps) {
   const known = of.filter((one) => typeof one === 'string')
-  const mark = known.map((one) => MARKS[one]).find(Boolean)
+  const mark = own ?? known.map((one) => MARKS[one]).find(Boolean)
   return (
     <span
       aria-hidden="true"
