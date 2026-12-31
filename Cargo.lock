@@ -2757,11 +2757,14 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.4",
+ "hex",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2780,6 +2783,7 @@ dependencies = [
  "url",
  "utoipa",
  "utoipa-axum",
+ "wiremock",
 ]
 
 [[package]]

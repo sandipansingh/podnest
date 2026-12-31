@@ -74,9 +74,7 @@ impl Host {
     async fn start(app: &App<'_>) -> Self {
         let down = Arc::new(AtomicBool::new(false));
         let root = app.folder.parent().unwrap().to_owned();
-        let router = Router::new()
-            .fallback(answer)
-            .with_state(Serves { root, down: down.clone() });
+        let router = Router::new().fallback(answer).with_state(Serves { root, down: down.clone() });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -429,8 +427,7 @@ fn every_git_host_is_tested() {
         .map(|provider| provider.id)
         .collect();
     all.sort_unstable();
-    let tested =
-        ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab", "plain"];
+    let tested = ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab", "plain"];
     assert_eq!(all, tested);
 }
 
