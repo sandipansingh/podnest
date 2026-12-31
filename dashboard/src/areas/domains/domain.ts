@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 export type Domain = components['schemas']['Domain']
+export type DomainDns = components['schemas']['DomainDns']
 export type EditDomain = components['schemas']['EditDomain']
 
 /** Where a new domain is on its way to being live. */
@@ -25,6 +26,23 @@ export const stateOf = (status: string): State =>
     step: 'unknown',
     look: 'asleep',
   }
+
+const dnsStates: Record<string, { word: string; look: Look }> = {
+  working: { word: 'Working', look: 'building' },
+  failed: { word: 'Failed', look: 'failed' },
+  made: { word: 'Created', look: 'live' },
+}
+
+/** Without a word while nothing has happened yet at the DNS account. */
+export const dnsStateOf = (state: string): { word?: string; look: Look } =>
+  (Object.hasOwn(dnsStates, state) ? dnsStates[state] : undefined) ?? { look: 'asleep' }
+
+/** The DNS account that already has this record from Podnest, so that nobody adds it by hand. */
+export const madeAt = (
+  { dns_account }: Pick<Domain, 'dns_account'>,
+  record: string | null | undefined,
+): string | undefined =>
+  record && dns_account?.made.includes(record) ? dns_account.account : undefined
 
 /** Who looks after the certificate, or what it waits for. */
 export function certificateOf(domain: Domain, tunnel: boolean): string {

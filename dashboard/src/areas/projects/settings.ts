@@ -41,7 +41,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
 
 /**
  * Empty fields are `null`, which means the default. Without their fields, private base images are
- * left out, because naming them would delete the saved ones.
+ * left out, because naming them would delete the saved ones. The Docker options have a form of their
+ * own.
  */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
@@ -62,13 +63,13 @@ export function settingsOf(form: Form) {
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images'>]: unknown }
+  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'docker'>]: unknown }
 }
 
 /** Each connection has its own field, with one image on each line. */
 export const BASE_IMAGES = 'base_images:'
 
-function baseImagesOf(form: Form): BaseImage[] | undefined {
+export function baseImagesOf(form: Form): BaseImage[] | undefined {
   const fields = Object.entries(form).filter(([name]) => name.startsWith(BASE_IMAGES))
   if (fields.length === 0) return undefined
   const images = fields.flatMap(([name, text = '']) =>
@@ -77,7 +78,7 @@ function baseImagesOf(form: Form): BaseImage[] | undefined {
   return inOrder(images)
 }
 
-const inOrder = (images: BaseImage[]) =>
+export const inOrder = (images: BaseImage[]) =>
   images.toSorted((a, b) => (a.image < b.image ? -1 : a.image > b.image ? 1 : 0))
 
 const linesOf = (text: string) =>

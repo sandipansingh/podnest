@@ -7,7 +7,7 @@ use podnest_core::{Error, OrInternal, Result, new_id};
 use tokio::{io::AsyncReadExt, time::timeout};
 
 use crate::{
-    host::{ExecOutput, Host, Task},
+    host::{ExecOutput, Host, Task, kept_out},
     servers::{Login, SshHost},
 };
 
@@ -48,6 +48,9 @@ async fn run_here(host: &dyn Host, script: &str) -> Result<ExecOutput> {
     let mut said = Vec::new();
     output.take(MOST_OUTPUT).read_to_end(&mut said).await.internal()?;
     read(&said, &mark).ok_or_else(|| {
+        if let Some(why) = kept_out(&said) {
+            return why;
+        }
         let said = String::from_utf8_lossy(&said[..said.len().min(1000)]).into_owned();
         anyhow!("a script on Podnest's own server was cut off: {said}").into()
     })

@@ -6,7 +6,7 @@ use podnest_actions::areas::{
     backups::is_going_back,
     deploys::{RUNNING, WAKE, is_stopped, must_sleep, switch_group},
 };
-use podnest_core::{Error, Result};
+use podnest_core::Result;
 use podnest_db::{
     WriteTx,
     entities::{jobs, services},
@@ -19,12 +19,8 @@ use podnest_db::{
 
 use tokio::time::sleep;
 
-use super::{
-    deploy_id, find, rollback,
-    sleep::{SLEEP, STOP},
-    sleep_later,
-};
-use crate::{Engine, work::Handler};
+use super::{deploy_id, find, rollback, sleep::SLEEP, sleep_later, stop_version};
+use crate::{Engine, compose, work::Handler};
 
 const AWAKE_MS: i64 = 30 * 60_000;
 /// On one server, besides the live ones.
@@ -50,6 +46,10 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
         return Ok(());
     };
     if RUNNING.contains(&row.state) {
+        return Ok(());
+    }
+    // Such as while its files are copied. Whoever waits asks again in a moment, and others go first.
+    if compose::try_lock(&service.id).is_none() {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
@@ -81,10 +81,7 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     };
     // The way back stops every version once, and this one may have started right after that.
     if is_going_back(db, &service.id).await? {
-        return match host.stop(id, STOP).await {
-            Err(Error::NotFound { .. }) => Ok(()),
-            stopped => stopped,
-        };
+        return stop_version(&*host, &row).await;
     }
     woken
 }

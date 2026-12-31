@@ -28,7 +28,7 @@ use tokio::time::sleep;
 use super::Copies;
 use crate::{
     Engine, compose,
-    deploy::{SERVICE, alert},
+    deploy::{SERVICE, alert, source},
     host::Host,
     work::{Every, Handler},
 };
@@ -227,8 +227,13 @@ impl<'a> Start<'a> {
 
     /// Under the name that `compose::up` gives them, so nothing is left if that never comes.
     async fn download(&self, host: &dyn Host) -> Result<()> {
+        let (engine, found) = (self.engine, &self.found);
+        let mut registries = StackSettings::read(&self.deploy.settings.0)?.registries;
+        // One that was taken away since then is not used any more.
+        registries.retain(|id| self.settings.registries.contains(id));
         for (name, image) in self.images()? {
-            host.take_image(&image, None, &name).await?;
+            let login = source::login_among(engine, found, &registries, &image).await?;
+            source::take_image(engine, found, host, &image, login.as_ref(), &name).await?;
         }
         Ok(())
     }
@@ -421,7 +426,8 @@ async fn take_back(engine: &Engine, service_id: &str, mark: &UpdateMark) -> Resu
     if is_busy(engine.cx.db.read(), service_id).await? {
         return Ok(());
     }
-    let _lock = compose::lock(service_id).await;
+    // Such as while its files are copied. It is looked at again in a minute, and the others go on.
+    let Some(_lock) = compose::try_lock(service_id) else { return Ok(()) };
     let found = Found::find(engine.cx.db.read(), service_id).await?;
     let mut start = Start::new(engine, found, &mark.deploy_id).await?;
     // The job may have ended while this waited for the lock.

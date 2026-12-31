@@ -38,7 +38,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::{Instant, sleep};
 use x509_parser::pem::parse_x509_pem;
 
-use super::{Dns, HOUR, MINUTE};
+use super::{Dns, HOUR, MINUTE, records::closest};
 use crate::{Engine, routes::Certificate, work::Every};
 
 /// For each answer of Let's Encrypt that takes time.
@@ -267,7 +267,7 @@ async fn accounts(cx: &Cx) -> Result<Vec<rows::Model>> {
     Ok(all.into_iter().filter(|row| row.team_id == team).collect())
 }
 
-fn fingerprint(accounts: &[rows::Model], domain: &str) -> String {
+pub(super) fn fingerprint(accounts: &[rows::Model], domain: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(domain);
     for row in accounts {
@@ -369,11 +369,7 @@ async fn holder(
                 continue;
             }
         };
-        let holds = |zone: &Zone| {
-            domain == zone.name
-                || domain.strip_suffix(&zone.name).is_some_and(|rest| rest.ends_with('.'))
-        };
-        match zones.into_iter().filter(holds).max_by_key(|zone| zone.name.len()) {
+        match closest(&zones, domain).cloned() {
             Some(zone) => {
                 if best.as_ref().is_none_or(|(_, _, old)| old.name.len() < zone.name.len()) {
                     best = Some((row.clone(), provider, zone));

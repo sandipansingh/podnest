@@ -9,7 +9,7 @@ use podnest_db::{
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
     values::Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 
 /// Its row in `settings` is this and the ID of the domain.
@@ -35,6 +35,9 @@ pub struct Check {
     /// Whether its DNS leads to Cloudflare and nowhere else.
     #[serde(default)]
     pub cloudflare: bool,
+    /// Whether its DNS leads to this server now.
+    #[serde(default)]
+    pub leads_here: bool,
 }
 
 /// The last checks of these domains, by ID. One that nobody looked at yet is missing.
@@ -42,21 +45,55 @@ pub async fn checks(
     db: &impl ConnectionTrait,
     ids: impl IntoIterator<Item = &str>,
 ) -> Result<HashMap<String, Check>> {
-    let keys = ids.into_iter().map(key);
-    let rows = settings::Entity::find().filter(settings::Column::Key.is_in(keys)).all(db).await?;
-    let read = |row: settings::Model| {
-        let id = row.key.strip_prefix(KEY)?.to_owned();
-        Some((id, serde_json::from_value(row.value?.0).ok()?))
-    };
-    Ok(rows.into_iter().filter_map(read).collect())
+    read(db, KEY, ids).await
 }
 
 pub async fn save(tx: &WriteTx, id: &str, check: &Check) -> Result<()> {
-    forget(tx, id).await?;
+    write(tx, KEY, id, check).await
+}
+
+pub async fn forget(tx: &WriteTx, id: &str) -> Result<()> {
+    remove(tx, KEY, id).await
+}
+
+/// What `settings` holds about these domains under the prefix, by ID.
+pub(super) async fn read<T: DeserializeOwned>(
+    db: &impl ConnectionTrait,
+    prefix: &str,
+    ids: impl IntoIterator<Item = &str>,
+) -> Result<HashMap<String, T>> {
+    let keys = ids.into_iter().map(|id| format!("{prefix}{id}"));
+    let rows = settings::Entity::find().filter(settings::Column::Key.is_in(keys)).all(db).await?;
+    Ok(by_id(prefix, rows))
+}
+
+pub(super) async fn read_all<T: DeserializeOwned>(
+    db: &impl ConnectionTrait,
+    prefix: &str,
+) -> Result<HashMap<String, T>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(prefix));
+    Ok(by_id(prefix, rows.all(db).await?))
+}
+
+fn by_id<T: DeserializeOwned>(prefix: &str, rows: Vec<settings::Model>) -> HashMap<String, T> {
+    let read = |row: settings::Model| {
+        let id = row.key.strip_prefix(prefix)?.to_owned();
+        Some((id, serde_json::from_value(row.value?.0).ok()?))
+    };
+    rows.into_iter().filter_map(read).collect()
+}
+
+pub(super) async fn write(
+    tx: &WriteTx,
+    prefix: &str,
+    id: &str,
+    value: &impl Serialize,
+) -> Result<()> {
+    remove(tx, prefix, id).await?;
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set(key(id)),
-        value: Set(Some(Json(json!(check)))),
+        key: Set(format!("{prefix}{id}")),
+        value: Set(Some(Json(json!(value)))),
         ..Default::default()
     })
     .exec_without_returning(&**tx)
@@ -65,11 +102,8 @@ pub async fn save(tx: &WriteTx, id: &str, check: &Check) -> Result<()> {
     .internal()
 }
 
-pub async fn forget(tx: &WriteTx, id: &str) -> Result<()> {
-    let row = settings::Entity::delete_many().filter(settings::Column::Key.eq(key(id)));
+pub(super) async fn remove(tx: &WriteTx, prefix: &str, id: &str) -> Result<()> {
+    let row =
+        settings::Entity::delete_many().filter(settings::Column::Key.eq(format!("{prefix}{id}")));
     row.exec(&**tx).await.map(drop).internal()
-}
-
-fn key(id: &str) -> String {
-    format!("{KEY}{id}")
 }

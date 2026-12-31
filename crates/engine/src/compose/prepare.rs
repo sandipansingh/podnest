@@ -6,6 +6,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{Content, From, MOST_BYTES, StackSettings, check_file},
     deploys::{DeployEnv, RUNNING},
+    previews::is_fork,
     services::{Found, SourceSpec},
 };
 use podnest_core::{Error, Result, Secret};
@@ -151,6 +152,15 @@ async fn images(
     stop: &CancellationToken,
 ) -> Result<BTreeMap<String, String>> {
     let host = engine.host(&found.service.server_id).await?;
+    // Those of the version that the project may still use.
+    let now = StackSettings::read(&found.service.settings.0)?.base_images;
+    let mut bases = version.settings.base_images.clone();
+    bases.retain(|base| now.contains(base));
+    // A stranger's Dockerfile could take the private images with it.
+    if !bases.is_empty() && is_fork(engine.cx.db.read(), &found.service.id).await? {
+        log.say("The code of a fork gets no private base images").await;
+        bases.clear();
+    }
     let mut ids = BTreeMap::new();
     for (name, service) in &version.project.services {
         let own = own_image(&found.service.id, &version.id, name);
@@ -172,7 +182,8 @@ async fn images(
             args: build.args.clone(),
             env: version.env.clone(),
             login: None,
-            bases: vec![],
+            // A login can end after an hour, so each build gets a new one.
+            bases: until(stop, source::bases(engine, found, &bases)).await?,
             image: own,
             memory_mb: build_memory_mb(),
         };

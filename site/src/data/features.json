@@ -382,7 +382,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Move an app between servers (API only, no screen yet)",
+        "name": "Move an app between servers",
         "status": "experimental",
         "proof": "Automatic tests in the repository; not tried on real servers"
       },
