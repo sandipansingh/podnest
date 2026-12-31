@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    API_DEFAULT_VERSION, Docker,
+    Docker,
     models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
@@ -48,7 +48,7 @@ pub struct Caddy {
 const CLOSING_TIME: Duration = Duration::from_secs(1);
 
 /// In seconds.
-const DOCKER_TIMEOUT: u64 = 60;
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
@@ -240,7 +240,9 @@ impl Caddy {
             .to_str()
             .context("its path is not text")
             .and_then(|path| {
-                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+                // It names no version, because an older Docker refuses a newer one than its own.
+                let docker = Docker::connect_with_host(&format!("unix://{path}"))?;
+                Ok(docker.with_timeout(DOCKER_TIMEOUT))
             })
             .with_context(|| format!("Docker at {}", socket.display()))
             .internal()
