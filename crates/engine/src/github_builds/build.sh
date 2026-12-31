@@ -34,10 +34,21 @@ finish() {
 }
 trap finish EXIT
 
+# What the build may know about its deploy, given like the env vars and also as arguments.
+arguments=()
+for fact in "${facts[@]}"; do
+  name="${fact%%=*}"
+  export "$fact"
+  secrets+=(--secret "id=$name,env=$name")
+  names+=("--env=$name")
+  values+=(-e "$fact")
+  arguments+=(--build-arg "$fact")
+done
+
 build() {
   docker buildx build --builder "$builder" --progress plain --provenance=false --sbom=false \
     --output "type=docker,name=$image,compression=uncompressed,dest=$work/image.tar" \
-    "${secrets[@]}" "$@"
+    "${secrets[@]}" "${arguments[@]}" "$@"
 }
 
 with_railpack() {

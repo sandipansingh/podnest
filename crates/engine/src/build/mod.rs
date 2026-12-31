@@ -14,7 +14,7 @@ use podnest_core::{Error, LogLine, Result, Secret};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::{buildpacks, host::Host};
+use crate::{buildpacks, deploy::facts, host::Host};
 pub(crate) use buildkit::Work;
 use buildkit::{BuildKit, OneBuild};
 pub(crate) use output::{BuildLog, port_of};
@@ -73,6 +73,9 @@ pub struct BuildRequest {
     pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
+    /// Those in `env` that are not secret and come from Podnest. A Dockerfile can also ask for them
+    /// as arguments.
+    pub facts: BTreeMap<String, String>,
     /// For downloading one private image. The steps of the build cannot see it.
     pub login: Option<Access>,
     /// The private images that a Dockerfile may use. The steps of the build cannot see the logins.
@@ -203,6 +206,7 @@ impl Builder {
         }
         host.disk().await?.check_room_for_build()?;
         let mut hidden = req.env.clone();
+        hidden.retain(|name, _| !req.facts.contains_key(name));
         let of_login =
             req.login.iter().chain(&req.bases).flat_map(|access| access::secrets(&access.login));
         // An env var cannot have such a name.
@@ -256,12 +260,14 @@ impl Builder {
         };
         // Cache folders, such as npm's, are never shared between apps.
         let app = req.app();
-        recipe.args.extend(build_args(&caches, &req.args)?);
+        let mut args = req.facts.clone();
+        args.extend(req.args.clone());
+        recipe.args.extend(build_args(&caches, &args)?);
 
         // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
         // with the old one. The values are remembered only after a build that worked, because one
         // that failed can leave layers of either kind.
-        let values = fingerprint(&req.env);
+        let values = req.fingerprint();
         let same = self.last_values().remove(app).is_some_and(|last| last == values);
         if recipe.asks_for_secrets && !same {
             recipe.args.push("--no-cache".into());
@@ -312,6 +318,15 @@ impl BuildRequest {
     fn app(&self) -> &str {
         self.image.rsplit_once(':').map_or(self.image.as_str(), |(name, _)| name)
     }
+
+    /// Changes when a value changes, so that no step made with the old one is used again. New code
+    /// mostly has a new commit, and must not lose the steps before it, so that one does not count.
+    pub(crate) fn fingerprint(&self) -> String {
+        let new_each_time = |name: &str| {
+            [facts::COMMIT, facts::BRANCH].contains(&name) && self.facts.contains_key(name)
+        };
+        fingerprint(self.env.iter().filter(|(name, _)| !new_each_time(name)))
+    }
 }
 
 fn check(req: &BuildRequest) -> Result<()> {
@@ -354,11 +369,11 @@ fn cache_name(key: &str, app: &str) -> String {
 }
 
 /// Changes when any value changes, and does not give the values away.
-pub(crate) fn fingerprint(env: &BTreeMap<String, Secret>) -> String {
+fn fingerprint<'a>(env: impl Iterator<Item = (&'a String, &'a Secret)>) -> String {
     // New for each start, so that nobody can find a short value by trying them all.
     static SALT: OnceLock<String> = OnceLock::new();
     let salt = SALT.get_or_init(|| podnest_core::new_id("salt"));
-    let values = env.iter().flat_map(|(name, value)| [name.as_str(), value.expose()]);
+    let values = env.flat_map(|(name, value)| [name.as_str(), value.expose()]);
     hash(std::iter::once(salt.as_str()).chain(values))
 }
 
@@ -390,5 +405,33 @@ mod tests {
         for name in ["BUILDKIT_CACHE_MOUNT_NS", "BUILDKIT_SYNTAX", "buildkit_x"] {
             assert_eq!(args(name).unwrap_err().code(), "invalid");
         }
+    }
+
+    #[test]
+    fn a_new_commit_alone_changes_no_value() {
+        let with = |url: &str, commit: &str, is_fact: bool| {
+            let env = [(facts::URL, url), (facts::COMMIT, commit)];
+            BuildRequest {
+                source: PathBuf::new(),
+                root_dir: String::new(),
+                method: Method::Auto,
+                args: BTreeMap::new(),
+                env: env.map(|(name, value)| (name.to_owned(), value.into())).into(),
+                facts: env
+                    .into_iter()
+                    .filter(|_| is_fact)
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                    .collect(),
+                login: None,
+                bases: vec![],
+                image: "podnest-app/svc_1:dep_1".into(),
+                memory_mb: 512,
+            }
+            .fingerprint()
+        };
+        assert_eq!(with("a", "1", true), with("a", "2", true));
+        assert_ne!(with("a", "1", true), with("b", "1", true));
+        // A person's own value under that name is one like all others.
+        assert_ne!(with("a", "1", false), with("a", "2", false));
     }
 }

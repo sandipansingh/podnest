@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use podnest_core::{Error, Result};
 
-use crate::build::{BuildRequest, Recipe, failed, fingerprint};
+use crate::build::{BuildRequest, Recipe, failed};
 
 mod cloud_native;
 mod nixpacks;
@@ -41,7 +41,7 @@ fn with_dockerfile(
             "--local=dockerfile=extra".into(),
             "--local=podnest=extra".into(),
             "--opt=context:podnest=local:podnest".into(),
-            format!("--opt=build-arg:{VALUES}={}", fingerprint(&req.env)),
+            format!("--opt=build-arg:{VALUES}={}", req.fingerprint()),
             format!("--opt=build-arg:BUILDKIT_CACHE_MOUNT_NS={caches}"),
         ],
         asks_for_secrets: false,

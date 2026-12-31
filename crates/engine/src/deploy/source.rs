@@ -172,6 +172,7 @@ pub async fn take_with_builder(
         method: Method::Dockerfile { path: "Dockerfile".into() },
         args: BTreeMap::new(),
         env: BTreeMap::new(),
+        facts: BTreeMap::new(),
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
         bases: vec![],
         image: name.to_owned(),

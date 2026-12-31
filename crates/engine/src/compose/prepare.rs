@@ -181,6 +181,7 @@ async fn images(
             method: Method::Dockerfile { path: build.dockerfile.clone() },
             args: build.args.clone(),
             env: version.env.clone(),
+            facts: BTreeMap::new(),
             login: None,
             // A login can end after an hour, so each build gets a new one.
             bases: until(stop, source::bases(engine, found, &bases)).await?,

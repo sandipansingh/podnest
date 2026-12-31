@@ -354,7 +354,8 @@ fn github_builds_an_app_and_podnest_starts_it() {
         let github = GitHub::start(&shop).await;
         shop.app.env("GREETING", "it's a \"secret\" $HOME").await;
         let dockerfile = format!(
-            "{}RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n",
+            "{}RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n\
+             ARG PODNEST_COMMIT\nRUN echo $PODNEST_COMMIT >/app/www/commit\n",
             SITE.replace("CMD", "ENV PORT=3210\nCMD"),
         );
         let commit =
@@ -377,6 +378,7 @@ fn github_builds_an_app_and_podnest_starts_it() {
         assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}\n{output}", deploy.reason);
         assert_eq!(deploy.settings.0["port"], 3210);
         shop.shows("/", "from GitHub").await;
+        shop.shows("/commit", &format!("{commit}\n")).await;
         shop.shows("/greeting", "it's a \"secret\" $HOME").await;
 
         // Nothing stays behind, and it cannot be sent twice.
