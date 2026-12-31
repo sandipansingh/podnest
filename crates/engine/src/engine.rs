@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use podnest_actions::Cx;
+use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
 use tokio::sync::Mutex;
 
@@ -11,6 +11,7 @@ use crate::{
     routes::{Caddy, Tls},
     servers::{Places, Servers},
     sites,
+    tunnel::{Follower, Tunnel},
 };
 
 /// The code of running builds, in the data folder.
@@ -23,6 +24,7 @@ pub struct Engine {
     pub builder: Arc<Builder>,
     /// This run of the program, in the job queue.
     pub worker: String,
+    pub(crate) tunnel: Follower,
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
@@ -42,6 +44,7 @@ impl Engine {
         let worker = new_id("engine");
         // Source code that a crash left behind.
         std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
+        let tunnel = Follower::new(Tunnel::new(host.clone(), caddy.clone()), &config);
         let servers = Servers::new(cx.clone(), config.clone(), host, caddy);
         Self {
             cx,
@@ -49,9 +52,16 @@ impl Engine {
             builder,
             worker,
             servers,
+            tunnel,
             memory: Memory::default(),
             routing: Mutex::default(),
         }
+    }
+
+    /// Uses a stand-in for Cloudflare. Only for tests.
+    #[doc(hidden)]
+    pub fn with_tunnel(self, tunnel: Follower) -> Self {
+        Self { tunnel, ..self }
     }
 
     /// Where Podnest puts its files on other servers. For tests.
@@ -76,10 +86,22 @@ impl Engine {
         let sites = sites::of(self, server_id).await?;
         let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
         self.servers.let_ask(server_id, gated).await?;
-        self.caddy(server_id).await?.apply(&sites, &self.tls()).await
+        let tls = self.tls(server_id).await?;
+        self.caddy(server_id).await?.apply(&sites, &tls).await
     }
 
-    fn tls(&self) -> Tls {
-        if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } }
+    async fn tls(&self, server_id: &str) -> Result<Tls> {
+        let direct =
+            if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } };
+        // Only this server can have a tunnel.
+        if server_id != LOCAL_SERVER {
+            return Ok(direct);
+        }
+        let db = self.cx.db.read();
+        if tunnel::status(db).await?.is_used {
+            return Ok(self.tunnel.tls());
+        }
+        let is_on = tunnel::describe(db).await?["on"] == true;
+        Ok(if is_on { Tls::TunnelAway(Box::new(direct)) } else { direct })
     }
 }

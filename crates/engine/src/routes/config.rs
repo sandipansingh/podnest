@@ -39,8 +39,12 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": {}
     });
+    let tls = match tls {
+        Tls::TunnelAway(inside) => inside,
+        tls => tls,
+    };
     match tls {
-        Tls::Off | Tls::Tunnel { .. } => {
+        Tls::Off | Tls::Tunnel { .. } | Tls::TunnelAway(_) => {
             servers["main"] = json!({
                 "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes
             });
@@ -52,7 +56,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
         }
     }
     match tls {
-        Tls::Off | Tls::Public { email: None } => {}
+        Tls::Off | Tls::Public { email: None } | Tls::TunnelAway(_) => {}
         Tls::Tunnel { from } => {
             let main = &mut servers["main"];
             main["trusted_proxies"] = json!({ "source": "static", "ranges": [from] });
@@ -146,7 +150,7 @@ fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
             // Only the gate may name a service, so `web` can trust the name.
-            dashboard["headers"]["request"]["delete"] = json!([SERVICE]);
+            remove(&mut dashboard, SERVICE);
             dashboard
         }
         SiteTarget::Redirect(to) => {
@@ -180,7 +184,20 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
             "X-Forwarded-Proto": ["https"]
         });
     }
+    if let Tls::TunnelAway(_) = tls {
+        // Caddy itself replaces the other headers about the visitor.
+        remove(&mut proxy, VISITOR_ADDRESS);
+    }
     proxy
+}
+
+/// Takes a header out of what visitors send.
+fn remove(proxy: &mut Value, header: &str) {
+    let removed = &mut proxy["headers"]["request"]["delete"];
+    match removed.as_array_mut() {
+        Some(removed) => removed.push(json!(header)),
+        None => *removed = json!([header]),
+    }
 }
 
 /// The header in which the gate tells `web` which service a visitor wants.
@@ -200,7 +217,7 @@ fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
         request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
         request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
         // Meant for the app.
-        request["delete"] = json!(["Authorization"]);
+        remove(&mut ask, "Authorization");
         ask
     };
     let mut check = ask("check");
@@ -376,6 +393,21 @@ mod tests {
         assert_eq!(dashboard["delete"][0], SERVICE);
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
+    }
+
+    #[test]
+    fn without_its_tunnel_nobody_is_told_an_address_that_a_visitor_wrote() {
+        let gated = Site { gate: Some("svc_1".into()), ..site("www.test", SiteTarget::Dashboard) };
+        let away = Tls::TunnelAway(Box::new(Tls::Internal));
+        let made = config(&[gated], &away).unwrap();
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        let deleted = |handler: &Value| handler["headers"]["request"]["delete"].clone();
+        assert_eq!(deleted(&handle[1]), json!([VISITOR_ADDRESS, "Authorization"]));
+        assert_eq!(
+            deleted(&handle[handle.as_array().unwrap().len() - 1]),
+            json!([VISITOR_ADDRESS, SERVICE])
+        );
+        assert_eq!(made["apps"]["tls"], config(&[], &Tls::Internal).unwrap()["apps"]["tls"]);
     }
 
     #[test]

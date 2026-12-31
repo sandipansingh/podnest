@@ -3,6 +3,8 @@
 //! The changes here only save what a person wants. `engine` carries it out, because it talks to
 //! Cloudflare and Docker.
 
+#[cfg(test)]
+mod tests;
 mod token;
 
 use async_trait::async_trait;
@@ -10,6 +12,7 @@ use podnest_core::{Error, OrInternal, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{servers, settings},
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
         sea_query::OnConflict,
@@ -43,6 +46,13 @@ pub enum TunnelState {
 pub struct Status {
     pub state: TunnelState,
     pub problems: Vec<Problem>,
+    /// Visitors come through it, and only through it. It starts with the first connection and ends
+    /// when the tunnel is switched off or stays away, so that a wrong token locks nobody out.
+    #[serde(default)]
+    pub is_used: bool,
+    /// Since when it is used but not connected.
+    #[serde(default)]
+    pub lost_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +166,15 @@ async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>, new: Value) -> Resul
     )
     .exec_without_returning(&**tx)
     .await?;
+    // Without it, engine would see the change within a minute.
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": SETTING }),
+        server_id: LOCAL_SERVER.to_owned(),
+        group_key: Some(SETTING.to_owned()),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
     Ok(())
 }
 

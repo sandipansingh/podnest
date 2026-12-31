@@ -27,7 +27,7 @@ use podnest_db::{
     entities::{jobs, notification_targets, services},
     kinds::DeployState,
     queue,
-    sea_orm::{ActiveValue::Set, EntityTrait, QueryOrder},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
     values::Json,
 };
@@ -67,7 +67,7 @@ async fn target(world: &World) {
 }
 
 fn machine(boot_id: &str) -> Machine {
-    Machine { boot_id: boot_id.into(), booted_at_ms: 1_798_675_200_000, address: None }
+    Machine { boot_id: boot_id.into(), booted_at_ms: 1_798_675_200_000 }
 }
 
 async fn wait_for(what: &str, mut done: impl AsyncFnMut() -> bool) {
@@ -162,10 +162,16 @@ fn an_app_that_starts_before_its_database_comes_up_by_itself() {
         docker(&["start", &live.id]);
         let restarts = || docker(&["inspect", "-f", "{{.RestartCount}}", &live.id]);
         wait_for("some crashes", async || restarts().parse::<u32>().unwrap() >= 4).await;
-        docker(&["start", &base]);
         world.restart_engine();
-        after_start(&world.engine, &machine("second")).await.unwrap();
+        // Podnest looks while the app still waits for its database.
+        for _ in 0..5 {
+            look_for_crashes(&world.engine).await.unwrap();
+            sleep(Duration::from_millis(300)).await;
+        }
+        docker(&["start", &base]);
+        after_start(&world.engine, &machine("second"), async { None }).await.unwrap();
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap(), (200, "one".into()));
+        look_for_crashes(&world.engine).await.unwrap();
         // The crashes of before do not count.
         let told = told(&world).await;
         assert_eq!(told.len(), 1, "{told:?}");
@@ -202,6 +208,45 @@ fn builds_wait_until_live_sites_answer() {
 }
 
 #[test]
+fn only_deploys_of_before_the_restart_are_named_as_interrupted() {
+    run(async {
+        let mut world = World::new().await;
+        target(&world).await;
+        after_start(&world.engine, &machine("first"), async { None }).await.unwrap();
+        let mut ids = vec![];
+        for name in ["new", "once", "twice"] {
+            let app = world.app(name).await;
+            let slow = SITE.replace("COPY", "RUN sleep 20\nCOPY");
+            app.push(&[("Dockerfile", &slow), ("www/index.html", name)]);
+            ids.push(app.queue().await);
+        }
+        // As a power cut leaves them.
+        for (id, tries) in [(&ids[1], 1), (&ids[2], 2)] {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let mut row = world.deploy(id).await.into_active_model();
+            row.state = Set(DeployState::Building);
+            row.tries = Set(tries);
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        world.restart_engine();
+        // Without live sites a new build begins at once, maybe before the message is written.
+        wait_for("the new build", async || {
+            world.work.look().await.unwrap();
+            world.deploy(&ids[0]).await.tries == 1
+        })
+        .await;
+        after_start(&world.engine, &machine("second"), async { None }).await.unwrap();
+        let told = told(&world).await;
+        assert_eq!(
+            told.last().unwrap()["text"],
+            "Podnest is back.\nInterrupted deploys, which run again: once.\n\
+             Stopped, because it was interrupted twice: twice."
+        );
+    });
+}
+
+#[test]
 fn certificates_survive_a_restart() {
     run(async {
         let world = World::new().await;
@@ -230,24 +275,21 @@ fn a_changed_address_is_compared_with_dns() {
         app.domain("localhost").await;
         // Nobody knows this one, which says nothing.
         app.domain("unknown.invalid").await;
-        let at = |last: u8| Machine {
-            address: Some(Ipv4Addr::new(127, 0, 0, last)),
-            ..machine("same boot")
-        };
-        let start = async |world: &mut World, machine: &Machine| {
+        let at = |last: u8| Some(Ipv4Addr::new(127, 0, 0, last));
+        let start = async |world: &mut World, address: Option<Ipv4Addr>| {
             world.restart_engine();
-            after_start(&world.engine, machine).await.unwrap();
+            after_start(&world.engine, &machine("same boot"), async { address }).await.unwrap();
         };
-        start(&mut world, &at(9)).await;
+        start(&mut world, at(9)).await;
         let before = told(&world).await.len();
         // It moved to where the name leads.
-        start(&mut world, &at(1)).await;
+        start(&mut world, at(1)).await;
         assert_eq!(told(&world).await.len(), before);
         // An address that cannot be found out is not a new one.
-        start(&mut world, &machine("same boot")).await;
+        start(&mut world, None).await;
         assert_eq!(told(&world).await.len(), before);
         for _ in 0..2 {
-            start(&mut world, &at(2)).await;
+            start(&mut world, at(2)).await;
         }
         let told = told(&world).await.split_off(before);
         assert_eq!(told.len(), 1, "{told:?}");
@@ -317,13 +359,13 @@ fn the_owner_hears_about_each_restart_of_the_server_once() {
 
         // Podnest alone restarts, such as for an update.
         world.restart_engine();
-        after_start(&world.engine, &Machine::read(false).await.unwrap()).await.unwrap();
+        after_start(&world.engine, &Machine::read().await.unwrap(), async { None }).await.unwrap();
         assert_eq!(told(&world).await.len(), 0);
 
         world.restart_engine();
-        after_start(&world.engine, &machine("second")).await.unwrap();
+        after_start(&world.engine, &machine("second"), async { None }).await.unwrap();
         world.restart_engine();
-        after_start(&world.engine, &machine("second")).await.unwrap();
+        after_start(&world.engine, &machine("second"), async { None }).await.unwrap();
         let told = told(&world).await;
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0]["event"], "server.restarted");

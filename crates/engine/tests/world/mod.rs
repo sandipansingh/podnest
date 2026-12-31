@@ -160,6 +160,8 @@ impl World {
 
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
+        // The old one is gone, and its checks with it.
+        self.work.kill();
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 

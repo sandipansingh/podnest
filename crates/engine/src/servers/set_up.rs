@@ -43,7 +43,7 @@ impl Default for Places {
             run: "/run/caddy".into(),
             data: "/var/lib/podnest/caddy".into(),
             gate: "/run/podnest-gate".into(),
-            web: "podnest-web.podnest_database:3000".into(),
+            web: "podnest-web.podnest-system_database:3000".into(),
             ports: "-p 80:80 -p 443:443 -p 443:443/udp".into(),
             check_ports: "80 443".into(),
         }
@@ -106,4 +106,19 @@ fn start_config() -> serde_json::Value {
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": { "http": { "grace_period": "30s", "servers": { "start": server } } },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_has_the_name_that_the_installer_gives_it() {
+        let file = include_str!("../../../../install/server/compose.yml");
+        let project = file.lines().find_map(|line| line.strip_prefix("name: ")).unwrap();
+        let project = project.split(' ').next().unwrap();
+        assert!(file.contains("container_name: podnest-web\n"));
+        assert!(file.contains("\n  database:\n    internal: true\n"));
+        assert_eq!(Places::default().web, format!("podnest-web.{project}_database:3000"));
+    }
 }

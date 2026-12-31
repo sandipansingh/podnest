@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use podnest_actions::{
     Cx, LOCAL_SERVER, Outcome,
     areas::{
@@ -23,15 +23,18 @@ use podnest_actions::{
 };
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
-    entities::{domains, environments, services},
-    kinds::ServiceKind,
+    entities::{domains, environments, jobs, services},
+    kinds::{JobState, ServiceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use podnest_engine::{
+    Engine,
+    build::{Builder, IDLE},
     host::LocalHost,
     routes::{Caddy, Site, SiteTarget},
     tunnel::{Follower, Tunnel},
+    work::Work,
 };
 use tokio::time::sleep;
 
@@ -202,6 +205,30 @@ impl World {
 
     fn container(&self) -> String {
         format!("podnest-{}", self.id)
+    }
+
+    /// Whether Caddy still serves HTTPS itself, for visitors who come without the tunnel.
+    fn redirects_itself(&self, host: &str) -> bool {
+        let config = self.config();
+        assert!(config.contains(host), "{config}");
+        config.contains(":443")
+    }
+
+    /// Whether Caddy takes out the address that a visitor wrote.
+    fn removes_made_up_addresses(&self) -> bool {
+        self.config().contains(r#""delete":["Cf-Connecting-Ip""#)
+    }
+
+    /// What Caddy uses now.
+    fn config(&self) -> String {
+        let socket = self.dir.path().join("run/admin.sock");
+        let out = Command::new("curl")
+            .args(["-sS", "http://caddy/config/", "-H", "Host;", "--unix-socket"])
+            .arg(socket)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
     }
 
     /// The IDs of the tunnel's containers and networks.
@@ -583,6 +610,115 @@ async fn changes_made_at_cloudflare_are_seen_within_an_hour() {
         let status = follower.look(&cx).await.unwrap();
         assert_eq!(account.hosts(), ["*.apps.shop.test", "panel.shop.test"]);
         assert_eq!(hosts(&status), nowhere);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_that_does_not_come_back_locks_nobody_out() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let follower = Follower::new(world.tunnel.clone(), &Config::default());
+        let use_token = async |secret: &str| {
+            let login = Login::Tunnel { token: token(secret) };
+            run(&cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
+        };
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+
+        world.edge.refuse(Some(b"wrong"));
+        use_token("wrong").await;
+        // It may only be a short interruption.
+        let status = follower.look(&cx).await.unwrap();
+        assert!(status.is_used && status.state == TunnelState::Connecting, "{status:?}");
+        team.clock.advance(Duration::from_secs(60));
+        assert!(follower.look(&cx).await.unwrap().is_used);
+        team.clock.advance(Duration::from_secs(60));
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        // It stays so until the tunnel is connected again.
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+    })
+    .await;
+}
+
+/// The whole program: a person switches the tunnel, and visitors come through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_program_starts_and_stops_the_tunnel() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("one").expose()).await;
+        let config = Config {
+            dashboard_domain: Some("panel.shop.test".into()),
+            tls_internal: true,
+            data_dir: world.dir.path().join("podnest"),
+            ..Config::default()
+        };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+        let host = Arc::new(LocalHost::from_env(&config).unwrap());
+        let builder = Arc::new(Builder::new(&format!("{}-none", world.id), IDLE).unwrap());
+        let engine = Engine::new(cx.clone(), config, host, world.caddy.clone(), builder);
+        let engine = Arc::new(engine.with_tunnel(follower));
+        // The world starts with the tunnel's settings in Caddy, which this install never had.
+        engine.apply_routes(LOCAL_SERVER).await.unwrap();
+        let work = Work::new(engine.clone());
+        let finish = async || {
+            for _ in 0..300 {
+                work.look().await.unwrap();
+                let open = jobs::Entity::find()
+                    .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+                    .all(cx.db.read())
+                    .await
+                    .unwrap();
+                if open.is_empty() {
+                    return;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            panic!("the job does not end");
+        };
+
+        // A wrong token must not lock out people who reach this server directly.
+        switch_on(&cx, &team, "wrong").await;
+        finish().await;
+        assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert!(world.redirects_itself("panel.shop.test"));
+
+        switch_on(&cx, &team, "hunter2").await;
+        finish().await;
+        let status = tunnel::status(cx.db.read()).await.unwrap();
+        assert!(status.is_used && status.state == TunnelState::Connected, "{status:?}");
+        // No dashboard runs here, so Caddy's answer is that it cannot reach it.
+        assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
+
+        // A new token that is wrong changes nothing for the visitors.
+        switch_on(&cx, &team, "wrong").await;
+        finish().await;
+        assert!(tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
+
+        // It stays away, so visitors come directly. Apps may still believe Cloudflare's header.
+        world.edge.refuse(Some(b"one"));
+        docker(&["restart", &world.container()]);
+        switch_on(&cx, &team, "wrong again").await;
+        finish().await;
+        team.clock.advance(Duration::from_secs(120));
+        switch_on(&cx, &team, "still wrong").await;
+        finish().await;
+        assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert!(world.redirects_itself("panel.shop.test"));
+        assert!(world.removes_made_up_addresses());
+
+        switch_off(&cx, &team).await;
+        finish().await;
+        engine.apply_routes(LOCAL_SERVER).await.unwrap();
+        assert!(!world.removes_made_up_addresses());
+        assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), Status::default());
+        assert_eq!(world.left(), "");
+        assert!(world.redirects_itself("panel.shop.test"));
     })
     .await;
 }

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, future::join_all, stream};
+use futures_util::{FutureExt, StreamExt, future::join_all, stream};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{notifications, tunnel},
@@ -23,7 +23,10 @@ use podnest_db::{
 use podnest_integrations::notifications::Level;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::{
+    sync::OnceCell,
+    time::{Instant, sleep, timeout, timeout_at},
+};
 
 use super::{away, tell};
 use crate::{Engine, deploy, sites, sites::live, work::Every};
@@ -32,10 +35,13 @@ use crate::{Engine, deploy, sites, sites::live, work::Every};
 const PATIENCE: Duration = Duration::from_secs(2 * 60);
 /// Each question starts a tiny container, and a small server is busy enough now.
 const AT_ONCE: usize = 4;
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MOST_HOSTS: usize = 50;
 const MOST_NAMES: usize = 10;
+/// The queue stops a deploy that was interrupted so often.
+const MOST_TRIES: i64 = 2;
 
 /// Its row in `settings`, with a `Known`.
 const SETTING: &str = "engine.last_start";
@@ -57,8 +63,9 @@ inventory::submit! {
                 return Ok(());
             }
             // With certificates of its own, nobody outside knows this install by a name.
-            let machine = Machine::read(!engine.config.tls_internal).await?;
-            after_start(&engine, &machine).await
+            let ask = !engine.config.tls_internal;
+            let address = async { if ask { public_address().await } else { None } };
+            after_start(&engine, &Machine::read().await?, address).await
         }),
     }
 }
@@ -69,11 +76,18 @@ pub(super) struct Start {
     /// The servers whose sites answer.
     up: Mutex<HashSet<String>>,
     done: Mutex<bool>,
+    /// Read before the first build of this engine, which would look the same.
+    interrupted: OnceCell<Interrupted>,
 }
 
 impl Default for Start {
     fn default() -> Self {
-        Self { began: Instant::now(), up: Mutex::default(), done: Mutex::default() }
+        Self {
+            began: Instant::now(),
+            up: Mutex::default(),
+            done: Mutex::default(),
+            interrupted: OnceCell::new(),
+        }
     }
 }
 
@@ -97,12 +111,10 @@ pub struct Machine {
     /// New after each start of the server.
     pub boot_id: String,
     pub booted_at_ms: i64,
-    /// Its address on the internet, if that is known.
-    pub address: Option<Ipv4Addr>,
 }
 
 impl Machine {
-    pub async fn read(ask_for_address: bool) -> Result<Self> {
+    pub async fn read() -> Result<Self> {
         // Both are the server's own, also inside a container.
         let boot_id = tokio::fs::read_to_string("/proc/sys/kernel/random/boot_id").await?;
         let stat = tokio::fs::read_to_string("/proc/stat").await?;
@@ -111,7 +123,6 @@ impl Machine {
         Ok(Self {
             boot_id: boot_id.trim().to_owned(),
             booted_at_ms: booted.map_or_else(|| SystemClock.now_ms(), |seconds| seconds * 1000),
-            address: if ask_for_address { public_address().await } else { None },
         })
     }
 }
@@ -152,6 +163,7 @@ struct Known {
 /// Whether a build may take the server's memory now. After a restart, live sites come first.
 pub async fn may_build(engine: &Engine, server_id: &str) -> Result<bool> {
     let start = &engine.memory.start;
+    start.interrupted.get_or_try_init(|| interrupted(engine).boxed()).await?;
     if start.is_up(server_id) {
         return Ok(true);
     }
@@ -163,14 +175,21 @@ pub async fn may_build(engine: &Engine, server_id: &str) -> Result<bool> {
 }
 
 /// Waits for the live sites, then tells the owner about a restart of the server, and about names
-/// that lead to its old address.
-pub async fn after_start(engine: &Engine, machine: &Machine) -> Result<()> {
-    let interrupted = interrupted(engine).await?;
+/// that lead to its old address. `address` finds the server's address on the internet, if it can.
+pub async fn after_start(
+    engine: &Engine,
+    machine: &Machine,
+    address: impl Future<Output = Option<Ipv4Addr>>,
+) -> Result<()> {
+    let start = &engine.memory.start;
+    let interrupted = start.interrupted.get_or_try_init(|| interrupted(engine).boxed()).await?;
     let servers = servers::Entity::find().all(engine.cx.db.read()).await?;
     // The team hears about a lost server from its own alert.
     let there = servers.iter().filter(|server| !away(server));
-    let waited = join_all(there.map(|server| wait_for_sites(engine, &server.id))).await;
-    let mut came = Came { interrupted, ..Default::default() };
+    let sites = join_all(there.map(|server| wait_for_sites(engine, &server.id)));
+    // Without internet the address takes a while, and builds must not wait for it.
+    let (waited, address) = tokio::join!(sites, address);
+    let mut came = Came::default();
     for sites in waited {
         let sites = sites?;
         came.up += sites.up;
@@ -185,12 +204,12 @@ pub async fn after_start(engine: &Engine, machine: &Machine) -> Result<()> {
     };
     let known = Known {
         boot_id: machine.boot_id.clone(),
-        address: machine.address.or(last.as_ref().and_then(|last| last.address)),
+        address: address.or(last.as_ref().and_then(|last| last.address)),
     };
     let mut notices = Vec::new();
     if let Some(last) = &last {
         if last.boot_id != known.boot_id {
-            notices.push(came.notice(engine, machine.booted_at_ms));
+            notices.push(came.notice(engine, interrupted, machine.booted_at_ms));
         }
         if let (Some(old), Some(new)) = (last.address, known.address)
             && old != new
@@ -219,34 +238,48 @@ pub async fn after_start(engine: &Engine, machine: &Machine) -> Result<()> {
         }
         tx.commit().await?;
     }
-    *engine.memory.start.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    *start.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
     Ok(())
 }
 
-/// The apps whose deploy was cut off. The queue runs them again.
-async fn interrupted(engine: &Engine) -> Result<Vec<String>> {
+/// The apps whose deploy was cut off by the end of the last engine.
+#[derive(Debug, Default)]
+struct Interrupted {
+    /// The queue runs these again.
+    again: Vec<String>,
+    /// It was not the first time, so the queue gives them up.
+    stopped: Vec<String>,
+}
+
+async fn interrupted(engine: &Engine) -> Result<Interrupted> {
     let db = engine.cx.db.read();
     let open = deploys::Entity::find()
         .filter(deploys::Column::State.is_in(podnest_actions::areas::deploys::RUNNING))
         .filter(deploys::Column::Tries.gt(0))
         .all(db)
         .await?;
-    let ids: HashSet<String> = open.into_iter().map(|row| row.service_id).collect();
+    let ids: Vec<&str> = open.iter().map(|row| &*row.service_id).collect();
     let services = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
-    Ok(services.into_iter().map(|service| service.name).collect())
+    let mut found = Interrupted::default();
+    for service in services {
+        let again = |row: &deploys::Model| row.service_id == service.id && row.tries < MOST_TRIES;
+        let list = if open.iter().any(again) { &mut found.again } else { &mut found.stopped };
+        list.push(service.name);
+    }
+    Ok(found)
 }
 
 #[derive(Default)]
 struct Came {
     up: usize,
     down: Vec<String>,
-    interrupted: Vec<String>,
 }
 
 impl Came {
     fn notice(
         &self,
         engine: &Engine,
+        interrupted: &Interrupted,
         booted_at_ms: i64,
     ) -> podnest_integrations::notifications::Notice {
         let all = self.up + self.down.len();
@@ -260,9 +293,13 @@ impl Came {
                 names(&self.down)
             ),
         };
-        if !self.interrupted.is_empty() {
-            let names = names(&self.interrupted);
+        if !interrupted.again.is_empty() {
+            let names = names(&interrupted.again);
             text.push_str(&format!("\nInterrupted deploys, which run again: {names}."));
+        }
+        if !interrupted.stopped.is_empty() {
+            let names = names(&interrupted.stopped);
+            text.push_str(&format!("\nStopped, because it was interrupted twice: {names}."));
         }
         let level = if self.down.is_empty() { Level::Info } else { Level::Warning };
         let title = "The server restarted".to_owned();
@@ -287,14 +324,10 @@ async fn wait_for_sites(engine: &Engine, server_id: &str) -> Result<Came> {
     let all = waiting.len();
     let start = &engine.memory.start;
     loop {
-        waiting = stream::iter(waiting)
-            .map(async |(service, row)| {
-                (!answers(engine, server_id, &row).await).then_some((service, row))
-            })
-            .buffer_unordered(AT_ONCE)
-            .filter_map(async |site| site)
-            .collect()
-            .await;
+        // One that begins late still asks each site for a moment.
+        let end = (start.began + PATIENCE).max(Instant::now() + ANSWER_TIMEOUT);
+        let ask = async |(_, row): (_, deploys::Model)| answers(engine, server_id, &row).await;
+        waiting = without_answer(waiting, end, ask).await;
         if waiting.is_empty() || start.began.elapsed() >= PATIENCE {
             break;
         }
@@ -303,7 +336,27 @@ async fn wait_for_sites(engine: &Engine, server_id: &str) -> Result<Came> {
     start.up().insert(server_id.to_owned());
     let mut down: Vec<String> = waiting.into_iter().map(|(service, _)| service.name).collect();
     down.sort();
-    Ok(Came { up: all - down.len(), down, interrupted: Vec::new() })
+    Ok(Came { up: all - down.len(), down })
+}
+
+/// Asks every site once, a few at a time, and gives back those without an answer. After `end`
+/// nobody is asked any more, however long the others took.
+async fn without_answer<T: Clone, F: Future<Output = bool>>(
+    sites: Vec<T>,
+    end: Instant,
+    ask: impl Fn(T) -> F,
+) -> Vec<T> {
+    let ask = &ask;
+    stream::iter(sites)
+        .map(async |site| {
+            let end = end.min(Instant::now() + ANSWER_TIMEOUT);
+            let answer = timeout_at(end, ask(site.clone())).await;
+            (!answer.unwrap_or(false)).then_some(site)
+        })
+        .buffer_unordered(AT_ONCE)
+        .filter_map(async |site| site)
+        .collect()
+        .await
 }
 
 /// How often it crashed before does not matter: many apps do until their database is there.
@@ -319,14 +372,10 @@ async fn answers(engine: &Engine, server_id: &str, row: &deploys::Model) -> bool
         let command = ["sh", "-c", ASK, "sh", &port, &settings.health_path].map(str::to_owned);
         Ok::<_, podnest_core::Error>(host.run_beside(&row.id, &command).await?.out == b"up\n")
     };
-    match timeout(Duration::from_secs(20), ask).await {
-        Ok(Ok(up)) => up,
-        Ok(Err(error)) => {
-            tracing::debug!("{} does not answer yet: {error}", row.id);
-            false
-        }
-        Err(_) => false,
-    }
+    ask.await.unwrap_or_else(|error| {
+        tracing::debug!("{} does not answer yet: {error}", row.id);
+        false
+    })
 }
 
 /// Which names do not lead to the server any more since its address changed.
@@ -393,5 +442,14 @@ mod tests {
         assert!(!start.is_up("srv_1"));
         tokio::time::advance(PATIENCE).await;
         assert!(start.is_up("srv_1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_hanging_sites_do_not_take_longer_than_the_patience() {
+        let start = Instant::now();
+        let sites: Vec<u8> = (0..60).collect();
+        let hang = async |_: u8| std::future::pending().await;
+        assert_eq!(without_answer(sites, start + PATIENCE, hang).await.len(), 60);
+        assert_eq!(start.elapsed(), PATIENCE);
     }
 }
