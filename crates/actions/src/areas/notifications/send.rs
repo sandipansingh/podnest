@@ -63,10 +63,14 @@ pub async fn send(tx: &WriteTx, clock: &dyn Clock, team_id: &str, notice: &Notic
     Ok(())
 }
 
+/// A deploy worked. This is news for some teams and noise for most, so a place gets it only if its
+/// events name it.
+pub const DEPLOY_LIVE: &str = "deploy.live";
+
 /// `events` is a list such as `["*"]` or `["site.*", "deploy.failed"]`.
 fn wants(events: &Value, event: &str) -> bool {
     let matches = |wanted: &str| match wanted.strip_suffix('*') {
-        Some(start) => event.starts_with(start),
+        Some(start) => event != DEPLOY_LIVE && event.starts_with(start),
         None => event == wanted,
     };
     events.as_array().is_some_and(|all| all.iter().filter_map(Value::as_str).any(matches))

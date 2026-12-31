@@ -39,7 +39,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     build::{Access, BuildRequest, Method},
-    deploy::take_with_builder,
+    deploy::{switch_to, take_with_builder},
     repair::repair,
 };
 use podnest_integrations::registries::Login;
@@ -96,6 +96,37 @@ fn a_good_app_goes_live() {
         let log = world.log(&id).await.join("\n");
         assert!(log.contains("COPY . /app"), "{log}");
     }));
+}
+
+#[test]
+fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        // Whoever asked for everything means what goes wrong.
+        world.wants(json!(["*", "deploy.*"])).await;
+        let first = app.deploy().await;
+        assert_eq!(world.told_of("deploy.live").await.len(), 0);
+
+        world.wants(json!(["deploy.live"])).await;
+        app.push_text("version two");
+        let second = app.deploy().await;
+        let told = world.told_of("deploy.live").await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (&told[0]["title"], &told[0]["level"]),
+            (&json!("shop was deployed"), &json!("success"))
+        );
+        assert_eq!(told[0]["text"], "The new version is live.");
+        let number = json!({ "name": "Deploy", "value": format!("#{}", second.number) });
+        assert!(told[0]["facts"].as_array().unwrap().contains(&number));
+
+        // A person who goes back knows it already.
+        switch_to(&world.engine, &app.id, &first.id).await.unwrap();
+        world.finish().await;
+        assert_eq!(world.told_of("deploy.live").await.len(), 1);
+    });
 }
 
 #[test]

@@ -28,7 +28,7 @@ import {
 } from '../connections/form'
 import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
-import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick } from './alert'
+import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick, WORKED } from './alert'
 import { useAlertPlaces, useNotifiers } from './data'
 import { Buttons, Details, Tabs } from './parts'
 
@@ -413,15 +413,20 @@ function Events({ events, change }: { events: string[]; change: (events: string[
   const [choice, setChoice] = useState<Choice>(() => choiceOf(events))
   // Kept while another choice is made, so that nothing is lost by looking around.
   const [options] = useState(() => eventsToTick(events))
-  const [ticked, setTicked] = useState(() => events.filter((event) => event !== '*'))
+  const [ticked, setTicked] = useState(() =>
+    events.filter((event) => event !== '*' && event !== WORKED),
+  )
+  const [worked, setWorked] = useState(() => events.includes(WORKED))
+  const say = (what: Choice, which: string[], also: boolean) =>
+    change([...eventsOf(what, which), ...(also && what !== 'none' ? [WORKED] : [])])
   const choose = (next: Choice) => {
     setChoice(next)
-    change(eventsOf(next, ticked))
+    say(next, ticked, worked)
   }
   const tick = (event: string, on: boolean) => {
     const next = on ? [...ticked, event] : ticked.filter((one) => one !== event)
     setTicked(next)
-    change(next)
+    say(choice, next, worked)
   }
   const choices: [Choice, string][] = [
     ['all', 'Everything'],
@@ -450,13 +455,25 @@ function Events({ events, change }: { events: string[]; change: (events: string[
                   onChange={({ target }) => tick(event, target.checked)}
                 />
               ))}
-              {ticked.length === 0 && (
+              {ticked.length === 0 && !worked && (
                 <p className="text-muted">Choose at least one, or it is paused.</p>
               )}
             </div>
           )}
         </Fragment>
       ))}
+      {choice !== 'none' && (
+        <div className="mt-2 border-t border-line pt-4">
+          <Check
+            label="Also when a deploy worked"
+            checked={worked}
+            onChange={({ target }) => {
+              setWorked(target.checked)
+              say(choice, ticked, target.checked)
+            }}
+          />
+        </div>
+      )}
     </fieldset>
   )
 }
