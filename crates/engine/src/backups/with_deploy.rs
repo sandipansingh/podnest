@@ -480,7 +480,11 @@ impl<'a> Way<'a> {
             }
             let database = row.service_id.as_deref().unwrap_or_default();
             let _held = databases::hold(database).await;
-            backups.load(&backups.service(database).await?, self.before_id).await
+            let database = backups.service(database).await?;
+            if self.tries > 1 {
+                backups.end_old_work(&database).await?;
+            }
+            backups.load(&database, self.before_id).await
         };
         match back.await {
             Ok(()) => Failure {
@@ -609,7 +613,8 @@ impl<'a> Way<'a> {
             url: None,
             at_ms: cx.clock.now_ms(),
         };
-        notifications::send(tx, &*cx.clock, &found.place.project.team_id, &notice).await
+        let team_id = &found.place.project.team_id;
+        notifications::send_about(tx, &*cx.clock, team_id, Some(&found.service.id), &notice).await
     }
 
     /// The job failed before it could say what happens to the app: after two crashes, or with an

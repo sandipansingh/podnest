@@ -100,10 +100,13 @@ pub(crate) async fn renew_for(
     starting: &[String],
 ) -> Result<deploys::Model> {
     let host = engine.host(&found.service.server_id).await?;
-    let mut others = copies::names(row);
-    others.retain(|name| !starting.contains(name));
-    let still = others.len() - copies::missing(&*host, &others).await?.len();
-    if still > 0 { Ok(row.clone()) } else { renew(engine, found, row).await }
+    for name in copies::names(row).iter().filter(|name| !starting.contains(name)) {
+        // One that crashed and is about to start again keeps its values too.
+        if host.state(name).await?.is_some_and(|state| state.running || state.restarting) {
+            return Ok(row.clone());
+        }
+    }
+    renew(engine, found, row).await
 }
 
 /// Saves what `newer_env` gave.
