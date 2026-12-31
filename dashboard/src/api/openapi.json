@@ -754,6 +754,32 @@
         ],
         "type": "object"
       },
+      "BranchPreviews": {
+        "description": "Previews of branches that have no pull request with a preview",
+        "properties": {
+          "most": {
+            "description": "How many may be open at once, from 1 to 10",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "names": {
+            "description": "Only branches that fit one of these, in which `*` is any text and `?` is one character.\nWithout one, every branch except the app's own",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on": {
+            "description": "Whether the next push to a branch gives it a preview",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "most"
+        ],
+        "type": "object"
+      },
       "Branding": {
         "description": "The own name, logo and colors. Whatever is missing is Podnest's own.",
         "properties": {
@@ -917,6 +943,28 @@
           "id",
           "options"
         ],
+        "type": "object"
+      },
+      "ChangePreviewSettings": {
+        "description": "What is left out stays as it is",
+        "properties": {
+          "branches": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BranchPreviews"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ChangedFile": {
@@ -1348,13 +1396,17 @@
         "allOf": [
           {
             "properties": {
+              "branches": {
+                "$ref": "#/components/schemas/BranchPreviews"
+              },
               "on": {
                 "description": "Whether each pull request gets a preview",
                 "type": "boolean"
               }
             },
             "required": [
-              "on"
+              "on",
+              "branches"
             ],
             "type": "object"
           },
@@ -8081,7 +8133,7 @@
                   ]
                 },
                 "commit_sha": {
-                  "description": "The newest commit of the pull request",
+                  "description": "The newest commit of the pull request or branch",
                   "type": "string"
                 },
                 "copy_id": {
@@ -8114,15 +8166,19 @@
                   "type": "boolean"
                 },
                 "pull_request": {
+                  "description": "Empty for the preview of a branch",
                   "format": "int64",
-                  "type": "integer"
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "service_id": {
-                  "description": "The app that the pull request is for",
+                  "description": "The app that the preview is of",
                   "type": "string"
                 },
                 "title": {
-                  "description": "Written by the author of the pull request, who may be a stranger",
+                  "description": "Written by the author of the pull request, who may be a stranger. For a branch, the message\nof its newest commit, if the Git host told it",
                   "type": "string"
                 },
                 "url": {
@@ -8138,7 +8194,6 @@
                 "service_id",
                 "environment_id",
                 "copy_id",
-                "pull_request",
                 "branch",
                 "title",
                 "from_fork",
@@ -9526,7 +9581,7 @@
             ]
           },
           "commit_sha": {
-            "description": "The newest commit of the pull request",
+            "description": "The newest commit of the pull request or branch",
             "type": "string"
           },
           "copy_id": {
@@ -9559,15 +9614,19 @@
             "type": "boolean"
           },
           "pull_request": {
+            "description": "Empty for the preview of a branch",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "service_id": {
-            "description": "The app that the pull request is for",
+            "description": "The app that the preview is of",
             "type": "string"
           },
           "title": {
-            "description": "Written by the author of the pull request, who may be a stranger",
+            "description": "Written by the author of the pull request, who may be a stranger. For a branch, the message\nof its newest commit, if the Git host told it",
             "type": "string"
           },
           "url": {
@@ -9583,7 +9642,6 @@
           "service_id",
           "environment_id",
           "copy_id",
-          "pull_request",
           "branch",
           "title",
           "from_fork",
@@ -9595,13 +9653,17 @@
       },
       "PreviewSettings": {
         "properties": {
+          "branches": {
+            "$ref": "#/components/schemas/BranchPreviews"
+          },
           "on": {
             "description": "Whether each pull request gets a preview",
             "type": "boolean"
           }
         },
         "required": [
-          "on"
+          "on",
+          "branches"
         ],
         "type": "object"
       },
@@ -19619,7 +19681,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Close a preview. The next push to the pull request makes it again",
+        "summary": "Close a preview. The next push to the pull request or branch makes it again",
         "x-podnest-action": "previews.close",
         "x-podnest-permission": "services.delete"
       }
@@ -26427,7 +26489,7 @@
             }
           }
         },
-        "summary": "Whether an app gets previews"
+        "summary": "What of an app gets previews"
       },
       "patch": {
         "operationId": "change_preview_settings",
@@ -26454,7 +26516,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PreviewSettings"
+                "$ref": "#/components/schemas/ChangePreviewSettings"
               }
             }
           },
@@ -26515,7 +26577,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Switch previews on or off. Off removes the open ones",
+        "summary": "Change what of an app gets previews. Open ones that no longer fit are removed",
         "x-podnest-action": "previews.set",
         "x-podnest-permission": "services.update"
       }

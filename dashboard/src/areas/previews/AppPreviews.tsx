@@ -1,13 +1,14 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Preview, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Panel } from '../../ui'
+import { Button, Empty, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Select, TextArea } from '../../ui/fields'
 import { isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
-import { canHear, MOST, originOf, stateOf } from './preview'
+import { canHear, isBranch, linesOf, MOST, nameOf, originOf, stateOf } from './preview'
 
 const LOOKS = {
   live: 'bg-live-bg text-live',
@@ -30,6 +31,7 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
         ) : (
           <div className="flex flex-col gap-8">
             <Switch app={app} project={project} />
+            <OfBranches app={app} project={project} />
             <List app={app} project={project} />
           </div>
         )
@@ -86,8 +88,8 @@ function Switch({ app, project }: { app: Service; project: Project }) {
               <ul className="list-disc pl-5 text-muted">
                 <li>A push updates the copy. Closing the pull request removes it.</li>
                 <li>
-                  At most {MOST} previews run at once. {MOST} more from other repositories can wait
-                  for an approval.
+                  At most {MOST} previews run at once, those of branches too. {MOST} more from other
+                  repositories can wait for an approval.
                 </li>
                 <li>Previews count for the limits of the team and the project.</li>
               </ul>
@@ -141,6 +143,146 @@ function Switch({ app, project }: { app: Service; project: Project }) {
             )}
           </Panel>
         )}
+      </Load>
+    </section>
+  )
+}
+
+/** Whether branches without a pull request get previews too, which ones, and how many. */
+function OfBranches({ app, project }: { app: Service; project: Project }) {
+  const refresh = useRefresh()
+  const mayChange = useMay(app, project)('services.update')
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const here = { params: { path: { id: app.id } } }
+  const settings = api.useQuery('get', '/services/{id}/previews/settings', here)
+  const change = api.useMutation('patch', '/services/{id}/previews/settings', {
+    onSuccess: async (answer, { body }) => {
+      setOpen(false)
+      setRemoving(false)
+      const now = body.branches?.on ? 'saved' : 'switched off'
+      offerUndo(`Previews of branches of ${app.name} were ${now}.`, answer)
+      await refresh()
+    },
+  })
+  const close = () => {
+    setOpen(false)
+    setRemoving(false)
+    change.reset()
+  }
+
+  return (
+    <section aria-labelledby="previews-branches" className="flex flex-col gap-3">
+      <h2 id="previews-branches" className="font-medium">
+        Previews of branches
+      </h2>
+      <Load query={settings}>
+        {({ branches }) => {
+          const { names = [], most } = branches
+          const save = (event: FormEvent<HTMLFormElement>) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            const body = {
+              branches: {
+                on: true,
+                names: linesOf(String(form.get('names'))),
+                most: Number(form.get('most')),
+              },
+            }
+            change.mutate({ ...here, body })
+          }
+          return (
+            <Panel>
+              <div className="flex flex-col items-start gap-3">
+                <p className="wrap-anywhere">
+                  <strong className="font-medium">{branches.on ? 'On' : 'Off'}: </strong>
+                  {!branches.on && 'a branch without a pull request gets no copy of this app.'}
+                  {branches.on && names.length === 0 && 'every branch gets its own copy, '}
+                  {branches.on && names.length > 0 && (
+                    <>
+                      branches with these names get their own copy:{' '}
+                      <span className="font-mono">{names.join(', ')}</span>,{' '}
+                    </>
+                  )}
+                  {branches.on && `at most ${most} at once.`}
+                </p>
+                <ul className="list-disc pl-5 text-muted">
+                  <li>
+                    The next push to a branch makes the copy. Deleting the branch at your Git host
+                    removes it.
+                  </li>
+                  <li>The branch that the app itself follows gets none.</li>
+                  <li>
+                    When a pull request of the branch gets a preview, that one replaces the copy.
+                  </li>
+                </ul>
+                {mayChange && !open && (branches.on || canHear(app.source)) && (
+                  <span className="flex flex-wrap gap-2">
+                    <Button look="plain" onClick={() => setOpen(true)}>
+                      {branches.on ? 'Change which branches' : 'Choose branches'}
+                    </Button>
+                    {branches.on && (
+                      <Button look="plain" onClick={() => setRemoving(true)}>
+                        Switch branches off
+                      </Button>
+                    )}
+                  </span>
+                )}
+                {open && (
+                  <form onSubmit={save} className="flex w-full max-w-120 flex-col gap-4">
+                    <TextArea
+                      label="Branch names"
+                      name="names"
+                      rows={3}
+                      defaultValue={names.join('\n')}
+                      placeholder={'feature/*\nfix/*'}
+                      hint="One in each line. * is any text and ? is one character. Empty means every branch. Open previews that no longer fit are removed."
+                      error={change.error}
+                    />
+                    <Select label="Most at once" name="most" defaultValue={most}>
+                      {Array.from({ length: MOST }, (_, index) => (
+                        <option key={index}>{index + 1}</option>
+                      ))}
+                    </Select>
+                    {!branches.on && (
+                      <p className="text-muted">
+                        Everyone who can push to the repository can then run code with the env vars
+                        of this app. This can change live data, because a preview gets the same
+                        database address.
+                      </p>
+                    )}
+                    <Problem error={change.error} fields={['names']} />
+                    <span className="flex flex-wrap gap-2">
+                      <Button type="submit" disabled={change.isPending}>
+                        {branches.on ? 'Save' : 'Switch on'}
+                      </Button>
+                      <Button look="plain" onClick={close}>
+                        Cancel
+                      </Button>
+                    </span>
+                  </form>
+                )}
+              </div>
+              {removing && (
+                <Confirm
+                  title={`Switch previews of branches of ${app.name} off?`}
+                  action="Switch off"
+                  pending={change.isPending}
+                  error={change.error}
+                  onConfirm={() =>
+                    change.mutate({ ...here, body: { branches: { ...branches, on: false } } })
+                  }
+                  close={close}
+                >
+                  <p>
+                    All open previews of branches are removed, with what they saved. Undo does not
+                    bring them back: each comes again with the next push to its branch.
+                  </p>
+                </Confirm>
+              )}
+            </Panel>
+          )
+        }}
       </Load>
     </section>
   )
@@ -202,8 +344,10 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
     { refetchInterval: ({ state }) => (state.data?.items.some(isRunning) ? 2_000 : 10_000) },
   ).data?.items[0]
   const state = stateOf(preview, newest)
-  const name = `pull request ${preview.pull_request}`
-  const facts = [originOf(preview), preview.branch].filter(Boolean).join(' · ')
+  const name = nameOf(preview)
+  const facts = [originOf(preview), !isBranch(preview) && preview.branch]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <li className="flex flex-col gap-2 px-4 py-3">
@@ -215,11 +359,12 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
               params={{ projectId, serviceId: preview.copy_id }}
               className="font-medium hover:underline"
             >
-              #{preview.pull_request} {preview.title}
+              {isBranch(preview) ? preview.branch : `#${preview.pull_request} ${preview.title}`}
             </Link>
           </h3>
           <p className="text-muted wrap-anywhere">
-            {facts} · <code className="font-mono">{preview.commit_sha.slice(0, 7)}</code>
+            {facts || preview.title || 'Branch'} ·{' '}
+            <code className="font-mono">{preview.commit_sha.slice(0, 7)}</code>
           </p>
           {preview.url && (
             <a
@@ -280,7 +425,7 @@ function Approve({ preview, close }: { preview: Preview; close: () => void }) {
   })
   return (
     <Confirm
-      title={`Run the code of pull request ${preview.pull_request} on your server?`}
+      title={`Run the code of ${nameOf(preview)} on your server?`}
       action="Approve and build"
       pending={approve.isPending}
       error={approve.error}
@@ -324,7 +469,7 @@ function Remove({ preview, close }: { preview: Preview; close: () => void }) {
   })
   return (
     <Confirm
-      title={`Remove the preview of pull request ${preview.pull_request}?`}
+      title={`Remove the preview of ${nameOf(preview)}?`}
       action="Remove preview"
       pending={remove.isPending}
       error={remove.error}
@@ -332,8 +477,9 @@ function Remove({ preview, close }: { preview: Preview; close: () => void }) {
       close={close}
     >
       <p>
-        Its address stops, and what it saved is deleted. You cannot undo this. The pull request
-        itself stays open, and the next push to it makes a new preview.
+        Its address stops, and what it saved is deleted. You cannot undo this. The{' '}
+        {isBranch(preview) ? 'branch itself stays' : 'pull request itself stays open'}, and the next
+        push to it makes a new preview.
       </p>
     </Confirm>
   )
