@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use http::HeaderMap;
 use podnest_core::{Result, Secret};
+use serde::Deserialize;
 
 automod::dir!("src/git");
 
@@ -30,6 +31,51 @@ pub trait GitHost: Send + Sync {
 
     /// Shows a deploy's state next to its commit. Does nothing if the host cannot show it.
     async fn report(&self, status: &CommitStatus) -> Result<()>;
+
+    /// `None` if Podnest cannot run this host's automatic jobs, such as GitHub Actions.
+    fn jobs(&self) -> Option<&dyn JobHost> {
+        None
+    }
+}
+
+/// A Git host whose jobs can run on own machines. A program there, the runner, asks the host for
+/// work, and the host picks the job. So nobody can say which of the waiting jobs a runner gets.
+#[async_trait]
+pub trait JobHost: Send + Sync {
+    /// The jobs of a repository that wait for a machine.
+    async fn waiting(&self, repo: &str) -> Result<Vec<WaitingJob>>;
+
+    async fn runners(&self, repo: &str) -> Result<Vec<Runner>>;
+
+    /// Announces a runner that gets one job and is then forgotten by the host.
+    async fn add_runner(&self, repo: &str, name: &str, labels: &[String]) -> Result<NewRunner>;
+
+    /// Removing a missing one is fine. It fails while the runner works on a job.
+    async fn remove_runner(&self, repo: &str, id: u64) -> Result<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingJob {
+    pub id: u64,
+    /// A runner needs all of these to get the job.
+    pub labels: Vec<String>,
+    /// Whether the code comes from another repository, or nobody knows from where.
+    pub from_fork: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Runner {
+    pub id: u64,
+    pub name: String,
+    /// It works on a job.
+    pub busy: bool,
+}
+
+#[derive(Debug)]
+pub struct NewRunner {
+    pub id: u64,
+    /// Lets the runner's program sign in, once.
+    pub config: Secret,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
