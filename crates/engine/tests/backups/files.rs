@@ -121,7 +121,7 @@ async fn a_file_that_cannot_be_read_changes_nothing_and_says_why() {
     shop.write("first");
     let made = shop.backup().await;
     let sealed = fs::read(shop.file(&made)).unwrap();
-    let sql = b"CREATE TABLE t (v text); INSERT INTO t VALUES ('from a file');\n".repeat(1);
+    let sql = b"CREATE TABLE t (v text); INSERT INTO t VALUES ('from a file');\n".to_vec();
     let half = gzip(&sql.repeat(1000));
     for (file, reason) in [
         (&half[..half.len() / 2], "damaged or not complete"),
