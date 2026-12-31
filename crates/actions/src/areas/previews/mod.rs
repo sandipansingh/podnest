@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use crate::{Actor, Cx, areas::services::Found, run};
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
-pub use branches::{BRANCHES, BranchJob, look_later, open_of_branches, pushed, save_job};
+pub use branches::{
+    BRANCHES, BranchJob, BranchPush, look_later, open_of_branches, pushed, save_job,
+};
 pub use state::{
     Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, forget_lost, is_fork,
 };

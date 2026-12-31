@@ -19,7 +19,8 @@ copy at `https://<app>-git-<branch>.<apps domain>`.
   such as `feature/*`. Without a name, every branch except the app's own gets a preview.
 - Choose how many may be open at once, from 1 to 10. At the limit, a new branch gets none.
 - Deleting the branch at your Git host removes its preview.
-- When a pull request of the branch gets a preview, that one replaces the preview of the branch.
+- When a pull request of the branch gets a preview, it takes over the one of the branch, with what you
+  set on it and at the same address.
 
 ## Read this before you switch them on
 

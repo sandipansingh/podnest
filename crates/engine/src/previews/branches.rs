@@ -4,7 +4,7 @@ use podnest_actions::{
     Actor,
     areas::{
         previews::{
-            BRANCHES, BranchJob, ClosePreview, UpdatePreview, Wanted, all_details,
+            BRANCHES, BranchJob, BranchPush, ClosePreview, UpdatePreview, Wanted, all_details,
             open_of_branches, save_job,
         },
         services::{Found, SourceSpec},
@@ -19,7 +19,7 @@ use podnest_db::{
 
 use crate::{
     Engine,
-    build::{Commit, heads},
+    build::{Commit, Heads, heads},
     deploy::source::{address, reach},
     git::AGAIN_MS,
     work::{Every, Handler},
@@ -47,7 +47,7 @@ inventory::submit! {
 const MISSING_MS: i64 = 10_000;
 
 async fn look(engine: &Engine, job: Job) -> Result<()> {
-    let job: BranchJob = serde_json::from_value(job.payload).internal()?;
+    let mut job: BranchJob = serde_json::from_value(job.payload).internal()?;
     let db = engine.cx.db.read();
     // It may be gone or changed since the push.
     let Ok(found) = Found::find_active(db, &job.service_id).await else { return Ok(()) };
@@ -58,73 +58,114 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
     let list = async {
         heads(&address(engine, &found, &source).await?, reach(engine, &found).await?).await
     };
-    let (main, heads) = match list.await {
-        Ok(list) => list,
+    let now = engine.cx.clock.now_ms();
+    let done = match list.await {
+        Ok(heads) => compare(engine, &found, &source, &mut job, &heads, now).await,
         Err(error) => {
-            return if job.branch.is_some() && again(engine, &found, job).await? {
-                Ok(())
-            } else {
-                Err(error)
-            };
+            job.pushes.retain_mut(|push| wait(push, now));
+            // An unreachable host says nothing about what is gone.
+            if job.pushes.is_empty() {
+                return Err(error);
+            }
+            Ok(())
         }
     };
-    let mut open = open_of_branches(&engine.cx).await?;
-    open.retain(|row| row.service_id == job.service_id);
-    let Some(branch) = &job.branch else {
-        return look_at_open(engine, &found, &source, job, open, &heads).await;
-    };
-    // With a pattern for tags, the app itself follows no branch.
-    let own = source.branch.as_ref().or(main.as_ref());
-    if source.tag_pattern.is_none() && own == Some(branch) {
-        return Ok(());
+    let due = job.pushes.iter().map(|push| push.at);
+    let missing = job.missing.values().map(|since| since + MISSING_MS);
+    if let Some(at) = due.chain(missing).min() {
+        let tx = engine.cx.db.begin_write().await?;
+        save_job(&tx, &found.service.server_id, job, at).await?;
+        tx.commit().await?;
     }
-    let Some(newest) = heads.iter().find(|head| head.branch == *branch) else {
-        return again(engine, &found, job).await.map(drop);
-    };
-    let known = job.commit.as_ref().is_none_or(|commit| *commit == newest.id);
-    let old = open.iter().find(|row| row.branch == *branch);
-    if known || commit_of(engine, old).await?.as_ref() != Some(&newest.id) {
-        let title = job.message.as_deref().filter(|_| known).unwrap_or_default();
-        update(engine, &found, &source, newest, title).await?;
-    }
-    if !known {
-        again(engine, &found, job).await?;
-    }
-    Ok(())
+    done
 }
 
-/// Closes the previews of branches that are gone, and brings the others up to date.
-async fn look_at_open(
+/// Brings all previews of the app's branches in line with what the host lists. Leaves in the job what
+/// has to be looked for again. One that fails does not stop the others.
+async fn compare(
     engine: &Engine,
     found: &Found,
     source: &SourceSpec,
-    job: BranchJob,
-    open: Vec<previews::Model>,
-    heads: &[Commit],
+    job: &mut BranchJob,
+    heads: &Heads,
+    now: i64,
 ) -> Result<()> {
-    let mut missing = false;
-    for row in open {
-        match heads.iter().find(|head| head.branch == row.branch) {
-            Some(newest) => {
-                if commit_of(engine, Some(&row)).await?.as_ref() != Some(&newest.id) {
-                    update(engine, found, source, newest, "").await?;
-                }
+    // With a pattern for tags, the app itself follows no branch.
+    let follows = source.tag_pattern.is_none();
+    let own = source.branch.as_ref().or(heads.main.as_ref()).filter(|_| follows);
+    // Without knowing which branch is the app's own, none gets a new preview.
+    let unclear = follows && own.is_none();
+    let newest = |branch: &str| heads.branches.iter().find(|head| head.branch == branch);
+    let mut open = open_of_branches(&engine.cx).await?;
+    open.retain(|row| row.service_id == found.service.id);
+    let mut done = Ok(());
+
+    let before = std::mem::take(&mut job.missing);
+    for row in &open {
+        let one = if own == Some(&row.branch) {
+            close(engine, row).await
+        } else if let Some(newest) = newest(&row.branch) {
+            let pushed = job.pushes.iter().any(|push| push.branch == row.branch);
+            let old = commit_of(engine, Some(row)).await?;
+            if pushed || old.as_ref() == Some(&newest.id) {
+                continue;
             }
-            None if job.tries == 0 => missing = true,
-            None => {
-                let close = ClosePreview { id: row.id, changed_at: None };
-                run(&engine.cx, &Actor::system("previews"), close).await?;
+            update(engine, found, source, newest, "").await
+        } else if !heads.whole || heads.branches.is_empty() {
+            // A list like this proves nothing.
+            continue;
+        } else {
+            let since = *before.get(&row.branch).unwrap_or(&now);
+            if now - since < MISSING_MS {
+                job.missing.insert(row.branch.clone(), since);
+                continue;
+            }
+            close(engine, row).await
+        };
+        done = done.and(one);
+    }
+
+    let mut later = Vec::new();
+    for mut push in std::mem::take(&mut job.pushes) {
+        if unclear || own == Some(&push.branch) {
+            continue;
+        }
+        let newest = newest(&push.branch);
+        let known = newest.is_some_and(|newest| newest.id == push.commit);
+        if let Some(newest) = newest {
+            let old = open.iter().find(|row| row.branch == push.branch);
+            if known || commit_of(engine, old).await?.as_ref() != Some(&newest.id) {
+                let title = push.message.as_deref().filter(|_| known).unwrap_or_default();
+                done = done.and(update(engine, found, source, newest, title).await);
             }
         }
+        if !known && wait(&mut push, now) {
+            later.push(push);
+        }
     }
-    if missing {
-        let job = BranchJob { tries: 1, ..job };
-        let tx = engine.cx.db.begin_write().await?;
-        let at = engine.cx.clock.now_ms() + MISSING_MS;
-        save_job(&tx, &found.service.server_id, &job, at).await?;
-        tx.commit().await?;
+    job.pushes = later;
+    done
+}
+
+/// Says when to look for a push again. `false` if that was done often enough.
+fn wait(push: &mut BranchPush, now: i64) -> bool {
+    // Another push brought the job forward.
+    if push.at > now {
+        return true;
     }
-    Ok(())
+    let Some(wait) = AGAIN_MS.get(push.tries) else { return false };
+    push.tries += 1;
+    push.at = now + wait;
+    true
+}
+
+async fn close(engine: &Engine, row: &previews::Model) -> Result<()> {
+    let close = ClosePreview { id: row.id.clone(), changed_at: None };
+    match run(&engine.cx, &Actor::system("previews"), close).await {
+        // A person may have closed it at this moment.
+        Err(Error::Conflict { .. } | Error::NotFound { .. }) => Ok(()),
+        done => done.map(drop),
+    }
 }
 
 /// The commit that a preview has now.
@@ -154,17 +195,6 @@ async fn update(
     }
 }
 
-/// Looks again later. `false` if that was done often enough.
-async fn again(engine: &Engine, found: &Found, mut job: BranchJob) -> Result<bool> {
-    let Some(wait) = AGAIN_MS.get(job.tries) else { return Ok(false) };
-    job.tries += 1;
-    let tx = engine.cx.db.begin_write().await?;
-    let at = engine.cx.clock.now_ms() + wait;
-    save_job(&tx, &found.service.server_id, &job, at).await?;
-    tx.commit().await?;
-    Ok(true)
-}
-
 async fn look_at_all(engine: &Engine) -> Result<()> {
     let mut apps: Vec<_> =
         open_of_branches(&engine.cx).await?.into_iter().map(|row| row.service_id).collect();
@@ -176,7 +206,7 @@ async fn look_at_all(engine: &Engine) -> Result<()> {
         };
         let job = BranchJob { service_id, ..Default::default() };
         let tx = engine.cx.db.begin_write().await?;
-        save_job(&tx, &found.service.server_id, &job, engine.cx.clock.now_ms()).await?;
+        save_job(&tx, &found.service.server_id, job, engine.cx.clock.now_ms()).await?;
         tx.commit().await?;
     }
     Ok(())

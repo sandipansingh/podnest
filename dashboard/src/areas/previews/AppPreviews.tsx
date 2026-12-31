@@ -212,9 +212,7 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
                     removes it.
                   </li>
                   <li>The branch that the app itself follows gets none.</li>
-                  <li>
-                    When a pull request of the branch gets a preview, that one replaces the copy.
-                  </li>
+                  <li>When the branch gets a pull request, that one takes over the copy.</li>
                 </ul>
                 {mayChange && !open && (branches.on || canHear(app.source)) && (
                   <span className="flex flex-wrap gap-2">

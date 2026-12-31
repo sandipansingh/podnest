@@ -29,9 +29,15 @@ to 10. A branch gets its copy at `https://<app>-git-<branch>.<apps domain>`.
 - In the filter `*` is any text and `?` is one character. Without a filter, every branch counts. The
   branch that the app itself follows never gets one.
 - Deleting the branch at the Git host removes the preview. Podnest looks twice, 10 seconds apart, and
-  also once an hour, because a message can get lost.
-- When a pull request of the branch gets a preview, that one replaces the preview of the branch. What
-  the old one saved is removed. After the pull request is closed, the next push brings a new one.
+  also once an hour, because a message can get lost. It removes nothing if the host lists no branch
+  at all, or more than 4 MB of them.
+- When a pull request of the branch gets a preview, it takes over the one of the branch: the same
+  copy, at the same address, with what you set on it. After the pull request is closed, the next push
+  to the branch brings it back.
+- If the app itself changes to the branch, the preview is removed.
+- An old Git server may not say which branch is the main one. Name the branch in the app then, or no
+  branch gets a preview.
+- Of one app, 20 pushed branches can wait for a look. Further ones are dropped until their next push.
 - At the limit, further branches get none until one is free and they are pushed again.
 - They get the env vars of the app, like pull requests from the same repository. Forks have no part in
   this: only branches of the repository itself count.

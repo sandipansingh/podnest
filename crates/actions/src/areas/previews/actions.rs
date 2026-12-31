@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
@@ -6,7 +8,7 @@ use podnest_db::{
     kinds::{DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
-        QueryFilter, QueryOrder, sea_query::Expr,
+        QueryFilter, sea_query::Expr,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -207,17 +209,44 @@ impl UpdatePreview {
         self.pull.number.try_into().map_err(|_| Error::invalid("number", "It is too large."))
     }
 
-    /// Nothing if its copy was removed from the bin for good.
+    /// The preview to go on with, which can also be the one that the same code had until now: a
+    /// pull request takes over the preview of its branch, and the branch the one of its closed pull
+    /// request. So what a person set on it stays. Nothing if no copy is left.
     async fn existing(&self, tx: &WriteTx) -> Result<Option<Existing>> {
-        let row =
-            previews::Entity::find().filter(self.own_rows()?).order_by_desc(previews::Column::Id);
-        let Some(row) = row.one(&**tx).await? else { return Ok(None) };
-        let details = Details::find(&**tx, &row.id).await?;
-        match Found::find(&**tx, &details.copy_id).await {
-            Ok(copy) => Ok(Some(Existing { row, details, copy })),
-            Err(Error::NotFound { .. }) => Ok(None),
-            Err(error) => Err(error),
+        let number = self.number()?;
+        let mut same = Condition::any().add(self.own_rows()?);
+        if !self.pull.from_fork {
+            let mut of_code = Condition::all()
+                .add(previews::Column::ServiceId.eq(&*self.service_id))
+                .add(previews::Column::Branch.eq(&*self.pull.branch));
+            of_code = of_code.add(if number == OF_BRANCH {
+                previews::Column::ClosedAt.is_not_null()
+            } else {
+                previews::Column::PullRequest.eq(OF_BRANCH)
+            });
+            same = same.add(of_code);
         }
+        let mut found = Vec::new();
+        for row in previews::Entity::find().filter(same).all(&**tx).await? {
+            let details = Details::find(&**tx, &row.id).await?;
+            // Nothing of a fork may come near the env vars, so it is no other one's preview, and
+            // what was a fork once stays one.
+            if !details.from_fork || row.pull_request == number {
+                found.push((row, details));
+            }
+        }
+        found.sort_by_key(|(row, details)| {
+            let (open, own) = (row.closed_at.is_none(), row.pull_request == number);
+            Reverse((details.from_fork, open, open && own, row.closed_at))
+        });
+        for (row, details) in found {
+            match Found::find(&**tx, &details.copy_id).await {
+                Ok(copy) => return Ok(Some(Existing { row, details, copy })),
+                Err(Error::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -280,12 +309,7 @@ impl Action for UpdatePreview {
         if !is_open {
             // Strangers have places of their own, so they cannot take those of the team.
             let most = of_branch.then_some(wanted.branches.most);
-            // The preview of the branch makes room for the one of its pull request.
-            let own = |row: &previews::Model| {
-                let same = !self.pull.from_fork && row.branch == *branch;
-                row.pull_request == number && (!of_branch || same)
-                    || row.pull_request == OF_BRANCH && same
-            };
+            let own = |row: &previews::Model| row.pull_request == number && !of_branch;
             free_place(tx, &self.service_id, own, self.pull.from_fork, most).await?;
         }
         Ok(Change {
@@ -305,8 +329,9 @@ impl Action for UpdatePreview {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let original = Found::find_active(&**tx, &self.service_id).await?;
         let (row, mut details, added, again) = match self.existing(tx).await? {
-            Some(old) => {
+            Some(mut old) => {
                 let again = !old.is_open();
+                self.take_over(tx, &mut old.row).await?;
                 if again {
                     bring_back(cx, tx, &old.copy, &old.row).await?;
                 }
@@ -323,9 +348,6 @@ impl Action for UpdatePreview {
         details.changed_at = self.pull.changed_at.or(details.changed_at);
         details.save(tx, &row.id).await?;
         let (id, environment_id) = (row.id.clone(), row.environment_id.clone());
-        let mut row = row.into_active_model();
-        row.branch = Set(self.pull.branch.clone());
-        row.update(&**tx).await?;
 
         let branch = if details.from_fork {
             // Never set for the other hosts, so approving can say that it does not work there.
@@ -365,6 +387,24 @@ impl Action for UpdatePreview {
 }
 
 impl UpdatePreview {
+    /// Makes it the preview of this pull request or branch.
+    async fn take_over(&self, tx: &WriteTx, row: &mut previews::Model) -> Result<()> {
+        let number = self.number()?;
+        if row.pull_request != number && number != OF_BRANCH {
+            // A pull request has one. What it had before belongs to the branch again.
+            previews::Entity::update_many()
+                .col_expr(previews::Column::PullRequest, Expr::value(OF_BRANCH))
+                .filter(self.own_rows()?)
+                .exec(&**tx)
+                .await?;
+        }
+        let mut new = row.clone().into_active_model();
+        new.pull_request = Set(number);
+        new.branch = Set(self.pull.branch.clone());
+        *row = new.update(&**tx).await?;
+        Ok(())
+    }
+
     fn details(&self) -> Details {
         Details { copy_id: self.copy_id.clone(), ..Default::default() }
     }

@@ -192,8 +192,12 @@ async fn branches_have_settings_of_their_own() {
         web.call(&shop.owner, &change, body).await.is(200);
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
         assert_eq!(now, json!({ "on": false, "branches": wanted }));
-        let wrong = json!({ "branches": { "on": true, "most": 11 } });
+        let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
         web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
+        // Leaving the names out would mean every branch.
+        let wrong = json!({ "branches": { "on": true, "most": 2 } });
+        web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
+        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200), now);
 
         let new = UpdatePreview::of_branch(&shop.app, "acme/shop", "fix/a", ONE, "Fix it");
         run(&web.cx, &Actor::system("git"), new).await.unwrap();

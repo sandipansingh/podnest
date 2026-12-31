@@ -12,13 +12,13 @@ use podnest_actions::{
     areas::{
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
-        previews::{ApprovePreview, Branches, Details, SetPreviews, all_details},
+        previews::{ApprovePreview, BRANCHES, Branches, Details, SetPreviews, all_details},
     },
     run as act,
 };
 use podnest_core::Secret;
 use podnest_db::{
-    entities::{deploys, environments, previews},
+    entities::{deploys, environments, jobs, previews},
     kinds::{DeployState, ScopeType},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
@@ -489,5 +489,82 @@ fn a_message_about_a_branch_is_only_a_hint() {
         assert_eq!(shop.send(gone).await.0, 200);
         shop.wait().await;
         assert!(preview(&shop).await.0.closed_at.is_none());
+    }));
+}
+
+/// Everything in a repository, as its host lists it.
+fn list_branches(shop: &Shop<'_>, names: impl Iterator<Item = String>, commit: &str) {
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    let lines: String = names.iter().map(|name| format!("{commit} refs/heads/{name}\n")).collect();
+    let header = "# pack-refs with: peeled fully-peeled sorted \n";
+    let folder = shop.app.folder.join(".git");
+    fs::remove_dir_all(folder.join("refs/heads")).unwrap();
+    fs::create_dir(folder.join("refs/heads")).unwrap();
+    fs::write(folder.join("packed-refs"), format!("{header}{lines}")).unwrap();
+}
+
+#[test]
+fn a_strange_list_of_branches_removes_nothing() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = shop(&world, "github").await;
+        want_branches(&shop, &["blue", "main"]).await;
+        let one = change(&shop, "blue one");
+        git(&shop.app.folder, &["checkout", "-q", "main"]);
+        push(&shop, "blue", &one).await;
+        remember(&shop).await;
+        let gone = async || {
+            let gone = deleted_message("github", HOOK_SECRET, &shop.repo, "blue");
+            assert_eq!(shop.send(gone).await.0, 200);
+            world.finish().await;
+            shop.wait().await;
+            preview(&shop).await.0.closed_at.is_some()
+        };
+        // None at all, and more than Podnest reads.
+        list_branches(&shop, [].into_iter(), &one);
+        assert!(!gone().await);
+        let many = |last: &str| {
+            let filler = "a".repeat(200);
+            (0..20_000).map(move |n| format!("{filler}{n:05}")).chain([last.to_owned()])
+        };
+        list_branches(&shop, many("main"), &one);
+        assert!(!gone().await);
+
+        // The app follows it itself now, so a copy is of no use.
+        list_branches(&shop, ["main".to_owned(), "blue".to_owned()].into_iter(), &one);
+        shop.follow(|source| source.branch = Some("blue".into())).await;
+        assert!(gone().await);
+
+        // An old Git server does not say which one is the main branch.
+        shop.follow(|source| source.branch = None).await;
+        git(&shop.app.folder, &["symbolic-ref", "HEAD", "refs/heads/nowhere"]);
+        push(&shop, "main", &one).await;
+        assert_eq!(all(&shop).await.len(), 1);
+        assert!(preview(&shop).await.0.closed_at.is_some());
+    }));
+}
+
+#[test]
+fn many_made_up_branches_take_one_place() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = shop(&world, "github").await;
+        want_branches(&shop, &[]).await;
+        let main = git(&shop.app.folder, &["rev-parse", "main"]);
+        for number in 0..100 {
+            let message = shop.message(&format!("made-up-{number}"), &main);
+            assert_eq!(shop.send(message).await.0, 200);
+        }
+        let looks = async || {
+            let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+            jobs.iter().filter(|job| job.payload.0["handler"] == BRANCHES).count()
+        };
+        assert_eq!(looks().await, 1);
+        world.finish().await;
+        shop.wait().await;
+        // One look for all of them, and four more for the case that the host is late.
+        assert_eq!(looks().await, 5);
+        assert!(all(&shop).await.is_empty());
     }));
 }

@@ -73,8 +73,8 @@ pub struct BranchPreviews {
     /// Whether the next push to a branch gives it a preview
     pub on: bool,
     /// Only branches that fit one of these, in which `*` is any text and `?` is one character.
-    /// Without one, every branch except the app's own
-    #[serde(default)]
+    /// Without one, every branch except the app's own. Always say them, so that nothing empties
+    /// the list by accident
     pub names: Vec<String>,
     /// How many may be open at once, from 1 to 10
     pub most: usize,

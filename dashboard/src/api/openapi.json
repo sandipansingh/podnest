@@ -763,7 +763,7 @@
             "type": "integer"
           },
           "names": {
-            "description": "Only branches that fit one of these, in which `*` is any text and `?` is one character.\nWithout one, every branch except the app's own",
+            "description": "Only branches that fit one of these, in which `*` is any text and `?` is one character.\nWithout one, every branch except the app's own. Always say them, so that nothing empties\nthe list by accident",
             "items": {
               "type": "string"
             },
@@ -776,6 +776,7 @@
         },
         "required": [
           "on",
+          "names",
           "most"
         ],
         "type": "object"

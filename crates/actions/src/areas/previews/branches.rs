@@ -1,13 +1,18 @@
 //! Pushes to branches without a pull request. A message only says that it is time to look: `engine`
 //! asks the host which branches there are, and makes, updates or closes the previews.
 
+use std::collections::BTreeMap;
+
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
     WriteTx,
     entities::{connections, jobs, previews},
     kinds::JobState,
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,23 +26,59 @@ use crate::{
 /// The name of the job's handler in `engine`.
 pub const BRANCHES: &str = "previews.branches";
 
-/// What to look at. Without a branch, it is every one that has an open preview.
+/// How many pushed branches of an app may wait for a look. Without a limit, made-up names could fill
+/// the queue that all teams share.
+const MOST_WAITING: usize = 20;
+/// No host allows longer ones.
+const LONGEST_NAME: usize = 250;
+
+/// A look at the branches of one app. There is never more than one that runs and one that waits, so
+/// an app holds at most one place in the queue, however many messages arrive.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchJob {
     /// The app that gets the previews.
     pub service_id: String,
-    pub branch: Option<String>,
-    pub commit: Option<String>,
+    pub pushes: Vec<BranchPush>,
+    /// Branches with an open preview that the host did not list, and since when.
+    pub missing: BTreeMap<String, i64>,
+}
+
+/// What a message said about a branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPush {
+    pub branch: String,
+    pub commit: String,
     pub message: Option<String>,
-    /// How often it was looked for already.
-    #[serde(default)]
+    /// How often it was looked for already, and when it is due again.
     pub tries: usize,
+    pub at: i64,
+}
+
+impl BranchJob {
+    /// Takes over what already waits. A new push replaces an older one of the same branch, and one
+    /// that is only looked for again gives way.
+    fn join(&mut self, waiting: Self) {
+        let new = std::mem::replace(&mut self.pushes, waiting.pushes);
+        for push in new {
+            let same = self.pushes.iter().position(|old| old.branch == push.branch);
+            match same {
+                Some(index) if push.tries == 0 => self.pushes[index] = push,
+                Some(_) => {}
+                None if self.pushes.len() < MOST_WAITING => self.pushes.push(push),
+                None => tracing::warn!("too many branches of {} wait already", self.service_id),
+            }
+        }
+        for (branch, since) in waiting.missing {
+            self.missing.entry(branch).or_insert(since);
+        }
+    }
 }
 
 /// Saves a job for every app that wants a preview of this branch, and says how many there are. Wake
 /// `engine` afterwards.
 pub async fn pushed(cx: &Cx, connection: &connections::Model, pushed: &Pushed) -> Result<usize> {
-    if pushed.branch.starts_with(TAGS) {
+    let too_long = pushed.branch.len() > LONGEST_NAME || pushed.commit.len() > LONGEST_NAME;
+    if pushed.branch.starts_with(TAGS) || too_long {
         return Ok(0);
     }
     let mut wants = Vec::new();
@@ -50,16 +91,19 @@ pub async fn pushed(cx: &Cx, connection: &connections::Model, pushed: &Pushed) -
         }
     }
     if !wants.is_empty() {
+        let now = cx.clock.now_ms();
+        let push = BranchPush {
+            branch: pushed.branch.clone(),
+            commit: pushed.commit.clone(),
+            message: pushed.message.as_deref().and_then(first_line),
+            tries: 0,
+            at: now,
+        };
         let tx = cx.db.begin_write().await?;
         for service in &wants {
-            let job = BranchJob {
-                service_id: service.id.clone(),
-                branch: Some(pushed.branch.clone()),
-                commit: Some(pushed.commit.clone()),
-                message: pushed.message.as_deref().and_then(first_line),
-                tries: 0,
-            };
-            save_job(&tx, &service.server_id, &job, cx.clock.now_ms()).await?;
+            let pushes = vec![push.clone()];
+            let job = BranchJob { service_id: service.id.clone(), pushes, ..Default::default() };
+            save_job(&tx, &service.server_id, job, now).await?;
         }
         tx.commit().await?;
     }
@@ -85,7 +129,7 @@ pub async fn look_later(cx: &Cx, connection: &connections::Model) -> Result<usiz
     let tx = cx.db.begin_write().await?;
     for (found, _) in &apps {
         let job = BranchJob { service_id: found.service.id.clone(), ..Default::default() };
-        save_job(&tx, &found.service.server_id, &job, cx.clock.now_ms()).await?;
+        save_job(&tx, &found.service.server_id, job, cx.clock.now_ms()).await?;
     }
     tx.commit().await?;
     Ok(apps.len())
@@ -99,27 +143,32 @@ pub async fn open_of_branches(cx: &Cx) -> Result<Vec<previews::Model>> {
     Ok(rows.all(cx.db.read()).await?)
 }
 
-/// Saves the job. Of those for the same branch only one waits: a new push replaces it, and a look
-/// gives way.
+/// Saves the job, together with the one of the same app that waits already.
 pub async fn save_job(
     tx: &WriteTx,
     server_id: &str,
-    job: &BranchJob,
+    mut job: BranchJob,
     run_at_ms: i64,
 ) -> Result<()> {
-    let branch = job.branch.as_deref().unwrap_or_default();
-    let group = format!("{BRANCHES}:{}:{branch}", job.service_id);
-    if job.commit.is_none() || job.tries > 0 {
-        let waits = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.eq(&group))
-            .filter(jobs::Column::State.eq(JobState::Waiting));
-        if waits.one(&**tx).await?.is_some() {
-            return Ok(());
-        }
+    let group = format!("{BRANCHES}:{}", job.service_id);
+    let waiting = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(&group))
+        .filter(jobs::Column::State.eq(JobState::Waiting))
+        .one(&**tx)
+        .await?;
+    if let Some(row) = &waiting {
+        job.join(serde_json::from_value(row.payload.0.clone()).internal()?);
     }
-    queue::cancel_waiting(tx, &group).await?;
     let mut payload = serde_json::to_value(job).internal()?;
     payload["handler"] = json!(BRANCHES);
+    if let Some(row) = waiting {
+        let run_at_ms = run_at_ms.min(row.run_at);
+        let mut row = row.into_active_model();
+        row.payload = Set(Json(payload));
+        row.run_at = Set(run_at_ms);
+        row.update(&**tx).await?;
+        return Ok(());
+    }
     let new = NewJob {
         kind: JobKind::Check,
         payload,
