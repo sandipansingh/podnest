@@ -125,33 +125,51 @@ services:
     command:
       - "serve --port $$PORT"
     environment:
-      API_KEY: "${WEB_API_KEY?Fill in WEB_API_KEY in .env}"
+      API_KEY: "${APP_WEB_API_KEY?Fill in APP_WEB_API_KEY in .env}"
       MOTTO: "5$$ off \"today\""
-      SHARED: "${SHARED?Fill in SHARED in .env}"
+      SHARED: "${SHARED_SHARED?Fill in SHARED_SHARED in .env}"
       PORT: "3000"
     ports:
       - "127.0.0.1:8080:3000"
     mem_limit: "256m"
     cpus: "1.500"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "NET_RAW"
+      - "MKNOD"
+    pids_limit: 4096
     restart: unless-stopped
   api:
     image: "nginx:1"
     environment:
-      SHARED: "${SHARED?Fill in SHARED in .env}"
+      SHARED: "${SHARED_SHARED?Fill in SHARED_SHARED in .env}"
       PORT: "8080"
     ports:
       - "127.0.0.1:8081:8080"
     mem_limit: "512m"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "NET_RAW"
+      - "MKNOD"
+    pids_limit: 4096
     restart: unless-stopped
   web-db:
     image: "postgres:18"
     environment:
       POSTGRES_USER: "app"
-      POSTGRES_PASSWORD: "${WEB_DB_PASSWORD:?Fill in WEB_DB_PASSWORD in .env}"
+      POSTGRES_PASSWORD: "${APP_WEB_DB_PASSWORD:?Fill in APP_WEB_DB_PASSWORD in .env}"
       POSTGRES_DB: "app"
     volumes:
       - "web-db-data:/var/lib/postgresql"
     mem_limit: "1024m"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "NET_RAW"
+      - "MKNOD"
+    pids_limit: 4096
     restart: unless-stopped
 volumes:
   web-db-data: {}
@@ -180,14 +198,14 @@ async fn a_project_becomes_files_without_secrets() {
         assert_eq!(names, ["README.md", "production/.env.example", "production/compose.yaml"]);
         let compose = &files["production/compose.yaml"];
         let expected = COMPOSE.replace(
-            "      SHARED: \"${SHARED?Fill in SHARED in .env}\"\n      PORT: \"8080\"",
-            "      API_KEY: \"${API_KEY?Fill in API_KEY in .env}\"\n      \
-             SHARED: \"${SHARED?Fill in SHARED in .env}\"\n      PORT: \"8080\"",
+            "      SHARED: \"${SHARED_SHARED?Fill in SHARED_SHARED in .env}\"\n      PORT: \"8080\"",
+            "      API_KEY: \"${SHARED_API_KEY?Fill in SHARED_API_KEY in .env}\"\n      \
+             SHARED: \"${SHARED_SHARED?Fill in SHARED_SHARED in .env}\"\n      PORT: \"8080\"",
         );
         assert_eq!(*compose, expected);
 
         let env = &files["production/.env.example"];
-        for line in ["WEB_API_KEY=", "API_KEY=", "SHARED=", "WEB_DB_PASSWORD="] {
+        for line in ["APP_WEB_API_KEY=", "SHARED_API_KEY=", "SHARED_SHARED=", "APP_WEB_DB_PASSWORD="] {
             assert_eq!(env.lines().filter(|found| *found == line).count(), 1, "{line} in {env}");
         }
         assert!(env.contains("postgres://app:PASSWORD@web-db:5432/app"), "{env}");
@@ -233,17 +251,67 @@ async fn previews_and_empty_environments_have_no_folder() {
 async fn names_in_env_never_mix_two_values() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        // Both would be WEB_DB_PASSWORD.
+        // Both would be APP_WEB_DB_PASSWORD.
         let web = shop.app("Web", Some("nginx:1"), json!({})).await;
         shop.var(ScopeType::Service, &web, "DB_PASSWORD", "one", true).await;
         shop.database("Web DB", "postgres").await;
         let files = shop.export().await;
         let env = &files["production/.env.example"];
-        assert!(env.contains("\nWEB_DB_PASSWORD=\n") && env.contains("\nWEB_DB_PASSWORD_2=\n"));
+        assert!(
+            env.contains("\nAPP_WEB_DB_PASSWORD=\n") && env.contains("\nAPP_WEB_DB_PASSWORD_2=\n")
+        );
         let compose = &files["production/compose.yaml"];
-        assert!(compose.contains("DB_PASSWORD: \"${WEB_DB_PASSWORD?"), "{compose}");
-        assert!(compose.contains("POSTGRES_PASSWORD: \"${WEB_DB_PASSWORD_2:?"), "{compose}");
+        assert!(compose.contains("DB_PASSWORD: \"${APP_WEB_DB_PASSWORD?"), "{compose}");
+        assert!(compose.contains("POSTGRES_PASSWORD: \"${APP_WEB_DB_PASSWORD_2:?"), "{compose}");
         assert_eq!(prefix("3d-shop"), "APP_3D_SHOP");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_secret_in_another_text_stays_out() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.database("DB", "postgres").await;
+        let row = database_rows::Entity::find().one(shop.cx.db.read()).await.unwrap().unwrap();
+        let password = shop
+            .cx
+            .secrets
+            .open(row.password_sealed.unwrap().as_str(), &database_area::password_place(&row.id));
+        let password = String::from_utf8(password.unwrap()).unwrap();
+
+        let command = "serve --token hidden+1 --port $PORT";
+        let web = shop.app("Web", Some("nginx:1"), json!({ "start_command": command })).await;
+        let address = format!("postgres://app:{password}@db:5432/app");
+        shop.var(ScopeType::Service, &web, "DATABASE_URL", &address, false).await;
+        shop.var(ScopeType::Service, &web, "HOOK", "https://x.test/?t=hidden%2B1", false).await;
+        // The secret is one of another service, and marked as secret only there.
+        let api = shop.app("API", Some("nginx:1"), json!({ "start_command": "serve" })).await;
+        shop.var(ScopeType::Service, &api, "TOKEN", "hidden+1", true).await;
+
+        let files = shop.export().await;
+        let everything = format!("{files:?}");
+        assert!(!everything.contains("hidden") && !everything.contains(&password), "{everything}");
+        let compose = &files["production/compose.yaml"];
+        for name in ["START_COMMAND", "DATABASE_URL", "HOOK"] {
+            let wanted = format!("\"${{APP_WEB_{name}?Fill in APP_WEB_{name} in .env}}\"");
+            assert!(compose.contains(&wanted), "{compose}");
+            assert!(files["production/.env.example"].contains(&format!("\nAPP_WEB_{name}=\n")));
+        }
+        assert!(compose.contains("- \"serve\"\n"), "{compose}");
+    })
+    .await;
+}
+
+#[test]
+fn the_address_of_a_repo_has_no_password() {
+    for (repo, shown) in [
+        ("ssh://git:secret@host.test:22/a.git", "ssh://git@host.test:22/a.git"),
+        ("https://token@host.test/a.git", "https://host.test/a.git"),
+        ("https://host.test/a.git?token=1", "https://host.test/a.git"),
+        ("ssh://git@host.test/a.git", "ssh://git@host.test/a.git"),
+        ("git@host.test:a/b.git", "git@host.test:a/b.git"),
+    ] {
+        assert_eq!(without_password(repo), shown);
+    }
 }

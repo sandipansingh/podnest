@@ -1,11 +1,12 @@
 //! Turns a project into plain Docker Compose files that run without Podnest.
 //!
 //! There is one folder for each environment, with a `compose.yaml` and an `.env.example`. No file
-//! holds a secret: a secret value is only named in `.env.example`, and its owner fills it in.
+//! holds a secret that Podnest knows: it is only named in `.env.example`, and its owner fills it in.
 
 mod databases;
 #[cfg(test)]
 mod docker_tests;
+mod known;
 #[cfg(test)]
 mod tests;
 mod yaml;
@@ -22,8 +23,12 @@ use podnest_db::{
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use podnest_integrations::databases::DatabaseEngine;
+use url::Url;
 
-use self::yaml::{Yaml, plain};
+use self::{
+    known::Known,
+    yaml::{Yaml, plain},
+};
 use super::{
     databases as database_area,
     deploys::scopes,
@@ -40,6 +45,8 @@ const OWN_IMAGES: &str = "podnest-app/";
 const FIRST_PORT: u16 = 8080;
 /// Where an app listens if its deploy does not say, as in `engine`.
 const APP_PORT: u16 = 8080;
+/// As many processes and threads as in `engine`, against programs that start others without end.
+const MOST_PROCESSES: u32 = 4096;
 
 /// The files of an export: the text by its path.
 pub type Files = BTreeMap<String, String>;
@@ -52,6 +59,7 @@ pub const NEEDS: [&str; 5] =
 /// Exports these environments, which belong to one project and are not in the bin. Previews are
 /// left out, because they can hold a stranger's code. The caller checks `NEEDS`.
 pub async fn export(cx: &Cx, places: &[Place]) -> Result<Files> {
+    let known = Known::find(cx, places).await?;
     let mut files = Files::new();
     let mut read_me = String::from(READ_ME);
     let mut folders = BTreeSet::new();
@@ -63,7 +71,7 @@ pub async fn export(cx: &Cx, places: &[Place]) -> Result<Files> {
         }
         let folder = slug(&place.environment.name, |name| folders.contains(name));
         folders.insert(folder.clone());
-        let mut writer = Writer::new(cx, place, next_port);
+        let mut writer = Writer::new(cx, &known, place, next_port);
         let services = services_of(cx.db.read(), &place.environment).await?;
         for service in services {
             writer.service(service).await?;
@@ -98,7 +106,9 @@ Good to know:
 - The apps answer only on this computer (127.0.0.1). To open them to the internet, put a web server
   with HTTPS in front, such as Caddy. The login gate, passwords for visitors, IP rules, headers,
   redirects and cron jobs of Podnest are not in this export.
-- The compose files have the values of env vars that are not marked as secret.
+- The compose files have the start commands, and the values of env vars that are not marked as
+  secret. One that holds a secret Podnest knows is in `.env` instead. It cannot know a password that
+  is only typed into a start command, so read the files before you share them.
 ";
 
 async fn services_of(
@@ -116,6 +126,7 @@ async fn services_of(
 /// Collects the files of one environment.
 struct Writer<'a> {
     cx: &'a Cx,
+    known: &'a Known,
     place: &'a Place,
     services: Vec<(String, Yaml)>,
     volumes: Vec<(String, Yaml)>,
@@ -128,9 +139,10 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(cx: &'a Cx, place: &'a Place, next_port: u16) -> Self {
+    fn new(cx: &'a Cx, known: &'a Known, place: &'a Place, next_port: u16) -> Self {
         Self {
             cx,
+            known,
             place,
             services: Vec::new(),
             volumes: Vec::new(),
@@ -202,7 +214,17 @@ impl<'a> Writer<'a> {
         self.about_domains(&service).await?;
         if let Some(command) = &settings.start_command {
             entries.push(("entrypoint".to_owned(), Yaml::texts(["/bin/sh", "-c"])));
-            entries.push(("command".to_owned(), Yaml::texts([plain(command)])));
+            let command = if self.known.is_in(command) {
+                let id = format!("start command of {}", service.id);
+                let about = format!(
+                    "The start command of {}. It has a secret in it. Copy it from the settings",
+                    service.slug
+                );
+                self.asked(&id, &format!("{}_START_COMMAND", prefix(&service.slug)), &about)
+            } else {
+                plain(command)
+            };
+            entries.push(("command".to_owned(), Yaml::texts([command])));
         }
         let mut env = self.env_of(&service).await?;
         env.retain(|(name, _)| name != "PORT");
@@ -220,6 +242,7 @@ impl<'a> Writer<'a> {
         if let (Some(repo), Some(commit)) =
             (source.and_then(|source| source.repo), &live.commit_sha)
         {
+            let repo = self.shown(&without_password(&repo));
             let _ = writeln!(self.about, "  - Its code: `{repo}`, commit `{commit}`");
         }
         Ok(())
@@ -232,7 +255,8 @@ impl<'a> Writer<'a> {
             .all(self.cx.db.read())
             .await?;
         for row in rows {
-            let _ = writeln!(self.about, "  - Its address was `{}{}`", row.host, row.path);
+            let address = self.shown(&format!("{}{}", row.host, row.path));
+            let _ = writeln!(self.about, "  - Its address was `{address}`");
         }
         Ok(())
     }
@@ -252,24 +276,38 @@ impl<'a> Writer<'a> {
         }
         let mut env = Vec::new();
         for (name, var) in vars {
-            let value = if var.secret {
+            let open = open(self.cx, &var)?;
+            let value = if var.secret || self.known.is_in(open.expose()) {
                 // Services that share an env var share its line too.
-                let wanted = match var.scope_type {
-                    ScopeType::Service => format!("{}_{name}", prefix(&service.slug)),
-                    _ => name.clone(),
+                let start = match var.scope_type {
+                    ScopeType::Service => prefix(&service.slug),
+                    _ => "SHARED".to_owned(),
                 };
-                let known = self.names.contains_key(&var.id);
-                let key = self.name(&var.id, &wanted);
-                if !known {
-                    let _ = writeln!(self.env_example, "\n# {name} of {}\n{key}=", service.slug);
-                }
-                Yaml::text(format!("${{{key}?Fill in {key} in .env}}"))
+                let why = if var.secret { "" } else { ". It has a secret in it" };
+                let about = format!("{name} of {}{why}", service.slug);
+                self.asked(&var.id, &format!("{start}_{name}"), &about)
             } else {
-                Yaml::text(plain(open(self.cx, &var)?.expose()))
+                plain(open.expose())
             };
+            let value = Yaml::text(value);
             env.push((name, value));
         }
         Ok(env)
+    }
+
+    /// Asks for a value in `.env`, once for each ID, and returns what stands for it.
+    fn asked(&mut self, id: &str, wanted: &str, about: &str) -> String {
+        let known = self.names.contains_key(id);
+        let key = self.name(id, wanted);
+        if !known {
+            let _ = writeln!(self.env_example, "\n# {about}\n{key}=");
+        }
+        format!("${{{key}?Fill in {key} in .env}}")
+    }
+
+    /// For the README, which cannot ask for a value.
+    fn shown(&self, text: &str) -> String {
+        if self.known.is_in(text) { "left out, it has a secret in it".into() } else { text.into() }
     }
 
     /// A name for `.env` that nothing else has.
@@ -354,10 +392,27 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// `shop-db` becomes `SHOP_DB`. A name in `.env` cannot start with a digit.
+/// `shop-db` becomes `APP_SHOP_DB`. Docker Compose prefers a variable of the person's own terminal to
+/// the one in `.env`, so no name may be a usual one, such as `HOME` or `COMPOSE_FILE`.
 fn prefix(slug: &str) -> String {
-    let name = slug.to_ascii_uppercase().replace('-', "_");
-    if name.starts_with(|c: char| c.is_ascii_digit()) { format!("APP_{name}") } else { name }
+    format!("APP_{}", slug.to_ascii_uppercase().replace('-', "_"))
+}
+
+/// The address of a repo without what may be a password or token. The user of `ssh://` stays,
+/// because it does not work without one.
+fn without_password(repo: &str) -> String {
+    let Ok(mut url) = Url::parse(repo) else { return repo.to_owned() };
+    let is_ssh = url.scheme() == "ssh";
+    if url.password().is_none() && url.query().is_none() && (is_ssh || url.username().is_empty()) {
+        return repo.to_owned();
+    }
+    // Both only fail for an address without a host, which has neither.
+    let _ = url.set_password(None);
+    if !is_ssh {
+        let _ = url.set_username("");
+    }
+    url.set_query(None);
+    url.into()
 }
 
 fn how_it_runs(memory_mb: u64, cpu_milli: Option<u64>) -> Vec<(String, Yaml)> {
@@ -366,6 +421,10 @@ fn how_it_runs(memory_mb: u64, cpu_milli: Option<u64>) -> Vec<(String, Yaml)> {
         let cores = format!("{}.{:03}", cpu / 1000, cpu % 1000);
         entries.push(("cpus".to_owned(), Yaml::text(cores)));
     }
+    // The same protection as in Podnest.
+    entries.push(("security_opt".to_owned(), Yaml::texts(["no-new-privileges:true"])));
+    entries.push(("cap_drop".to_owned(), Yaml::texts(["NET_RAW", "MKNOD"])));
+    entries.push(("pids_limit".to_owned(), Yaml::Plain(MOST_PROCESSES.to_string())));
     entries.push(("restart".to_owned(), Yaml::Plain("unless-stopped".to_owned())));
     entries
 }

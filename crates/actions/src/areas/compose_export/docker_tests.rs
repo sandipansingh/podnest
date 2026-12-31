@@ -102,6 +102,12 @@ async fn runs(project: &'static str, engines: &[&str]) {
     docker(&["tag", "busybox:1.37", &image]);
     let web = shop.app("Web", Some(&image), settings).await;
     shop.var(super::ScopeType::Service, &web, "TEXT", "one $PORT", true).await;
+    // Names that YAML or a terminal could take for something else.
+    let odd =
+        shop.app("123", Some(&image), json!({ "port": 3000, "start_command": command })).await;
+    for name in ["TEXT", "TRUE", "HOME"] {
+        shop.var(super::ScopeType::Service, &odd, name, "one $PORT", true).await;
+    }
 
     let files = shop.export().await;
     write(&files, folder.path());
@@ -110,8 +116,9 @@ async fn runs(project: &'static str, engines: &[&str]) {
     let out = folder.compose(&["config"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("in .env"), "{out:?}");
 
-    let value =
-        |key: &str| if key == "WEB_TEXT" { "'one $PORT'".into() } else { format!("'{PASSWORD}'") };
+    let value = |key: &str| {
+        if !key.ends_with("_PASSWORD") { "'one $PORT'".into() } else { format!("'{PASSWORD}'") }
+    };
     let env: String = files["production/.env.example"]
         .lines()
         .map(|line| match line.strip_suffix('=') {
@@ -123,13 +130,22 @@ async fn runs(project: &'static str, engines: &[&str]) {
     // The usual port may be taken on the computer of the test, so any free one is used.
     let file = folder.path.join("compose.yaml");
     let text = fs::read_to_string(&file).unwrap();
-    fs::write(&file, text.replace("127.0.0.1:8080:", "127.0.0.1::")).unwrap();
+    fs::write(
+        &file,
+        text.replace("127.0.0.1:8080:", "127.0.0.1::").replace("127.0.0.1:8081:", "127.0.0.1::"),
+    )
+    .unwrap();
 
     let up = folder.compose(&["up", "-d", "--quiet-pull"]);
     assert!(up.status.success(), "{}", String::from_utf8_lossy(&up.stderr));
 
-    let page = "wget -qO- http://web:3000 | grep -Fx 'one $PORT'";
-    folder.wait(&["exec", "-T", "web", "sh", "-c", page]);
+    // Programs take the name 123 for an IP address, so that one asks itself.
+    for (from, name) in [("123", "web"), ("123", "localhost")] {
+        let page = format!("wget -qO- http://{name}:3000 | grep -Fx 'one $PORT'");
+        folder.wait(&["exec", "-T", from, "sh", "-c", &page]);
+    }
+    let home = folder.compose(&["exec", "-T", "123", "sh", "-c", "echo $HOME $TRUE"]);
+    assert_eq!(String::from_utf8_lossy(&home.stdout).trim(), "one $PORT one $PORT");
 
     let db = shop.cx.db.read();
     let mut checks = Vec::new();

@@ -8,7 +8,7 @@ pub enum Yaml {
     Plain(String),
     Text(String),
     List(Vec<Yaml>),
-    /// In this order. The keys are names that need no quotes.
+    /// In this order.
     Map(Vec<(String, Yaml)>),
 }
 
@@ -38,7 +38,7 @@ fn block(yaml: &Yaml, depth: usize, out: &mut String) {
     match yaml {
         Yaml::Map(entries) => {
             for (key, value) in entries {
-                let _ = write!(out, "{space}{key}:");
+                let _ = write!(out, "{space}{}:", name(key));
                 after(value, depth, out);
             }
         }
@@ -89,6 +89,15 @@ fn is_odd(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}')
 }
 
+/// A key, in quotes only if it could be read as something else, such as `123` or `true`.
+fn name(key: &str) -> String {
+    let word = key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    let lower = key.to_ascii_lowercase();
+    let odd = ["true", "false", "null", "yes", "no", "on", "off", "y", "n"];
+    if word && !odd.contains(&lower.as_str()) { key.to_owned() } else { quoted(key) }
+}
+
 fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
@@ -109,6 +118,16 @@ fn quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_stay_text() {
+        for key in ["123", "1e3", "0x1f", "null", "true", "TRUE", "No", "y", "", "a b", "a: b"] {
+            assert_eq!(name(key), format!("\"{key}\""));
+        }
+        for key in ["web", "web-2", "API_KEY", "_x", "nobody"] {
+            assert_eq!(name(key), key);
+        }
+    }
 
     #[test]
     fn it_is_easy_to_read() {
