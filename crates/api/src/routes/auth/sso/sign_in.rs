@@ -712,3 +712,55 @@ async fn has_no_other_team(
         .filter(members::Column::TeamId.ne(&row.team_id));
     if others.count(&**tx).await? > 0 { Err(Problem::OtherTeams) } else { Ok(()) }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use podnest_actions::testing::Team;
+    use podnest_core::Config;
+    use podnest_db::{testing::both, values::Json};
+
+    use super::*;
+    use crate::EngineClient;
+
+    #[tokio::test]
+    async fn only_the_first_teams_provider_may_be_in_a_private_network() {
+        both(|db| async move {
+            let (cx, first) = Team::new(db).await;
+            let second = Team::add(&cx, "second").await;
+            let config = Config::default();
+            let state = AppState::new(cx, EngineClient::new(&config.engine_socket), &config);
+            let settings: Settings = [
+                ("issuer", "http://10.255.255.1:1"),
+                ("client_id", "podnest"),
+                ("client_secret", "hunter2"),
+            ]
+            .map(|(name, value)| (name.to_owned(), Secret::from(value)))
+            .into();
+            let refused = async |team: &Team| {
+                let row = sso_connections::Model {
+                    id: "sso_test".into(),
+                    team_id: team.id.clone(),
+                    kind: SsoKind::Oidc,
+                    name: "Acme".into(),
+                    settings_sealed: String::new().into(),
+                    domains: Json(json!([])),
+                    enabled: true,
+                };
+                let provider = provider(&state, &row, &settings).await.unwrap();
+                let start = provider.start("https://deploy.example.com/callback");
+                // Nobody answers there. Some networks say so at once, and others never do.
+                match tokio::time::timeout(Duration::from_secs(1), start).await {
+                    Ok(answer) => {
+                        answer.err().unwrap().public_message().contains("private network")
+                    }
+                    Err(_) => false,
+                }
+            };
+            assert!(refused(&second).await);
+            assert!(!refused(&first).await);
+        })
+        .await;
+    }
+}

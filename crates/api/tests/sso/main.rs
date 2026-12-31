@@ -852,26 +852,6 @@ async fn a_provider_that_refuses_or_is_away_is_explained() {
     .await;
 }
 
-#[tokio::test]
-async fn only_the_first_teams_provider_may_be_in_a_private_network() {
-    both(|db| async move {
-        let (web, first) = Web::with_team(db).await;
-        let second = Team::add(&web.cx, "second").await;
-        let start = async |team: &Team| {
-            // Nobody answers there, so it takes long if Podnest tries.
-            let mut new = new_oidc(team, "http://10.255.255.1:1");
-            new["domains"] = json!([]);
-            let id = create(&web, team, new).await;
-            let browser = Browser::default();
-            let path = format!("/sso/{id}/start");
-            tokio::time::timeout(Duration::from_secs(2), browser.get(&web, &path)).await
-        };
-        assert_eq!(start(&second).await.expect("refused at once").problem(), "unavailable");
-        assert!(start(&first).await.is_err(), "it was not tried");
-    })
-    .await;
-}
-
 /// The person trusted the company's provider with all their teams. Whoever owns the connected team
 /// must not be able to put their own key in its place and sign in as that person.
 #[tokio::test]
