@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.8.1",
+  "checked_at": "2026-12-30T23:54:21.299Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for DATABASE_URL"
+}

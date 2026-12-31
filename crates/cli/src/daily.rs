@@ -296,6 +296,20 @@ pub async fn undo(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Prints nothing to the output by itself, because the AI app reads that.
+pub async fn mcp(server: Option<String>) -> Result<()> {
+    // Not the key of `podnest login`: with that one, changes would not wait for approval. And not
+    // an argument, because others on this computer can see those.
+    let key = env::var("PODNEST_API_KEY").context(
+        "Set PODNEST_API_KEY to a key that was made for an AI in the dashboard. The key of podnest \
+         login is never used here.",
+    )?;
+    let server = server.or_else(|| env::var("PODNEST_URL").ok());
+    let server = server.context("Add the address of your dashboard, or set PODNEST_URL.")?;
+    let server = address(&server, false)?;
+    Ok(podnest_mcp::run(&server, key.into()).await?)
+}
+
 pub async fn api(method: &str, path: &str, body: Option<&str>) -> Result<()> {
     let method = Method::from_bytes(method.to_uppercase().as_bytes())?;
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
