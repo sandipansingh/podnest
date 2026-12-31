@@ -129,7 +129,7 @@ const facts: [LucideIcon, string, string][] = [
   [
     Hourglass,
     'The first visitor waits',
-    'They see a short page until the app has started. What a form or a program sends waits for up to 30 seconds and then reaches the app.',
+    'They see a short page until the app has started. What a form or a program sends waits with them. If the app needs more than 30 seconds, they are asked to send it again.',
   ],
   [
     Clock,
