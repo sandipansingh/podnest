@@ -19,7 +19,7 @@ flate2 = "1"
 futures-util = "0.3"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
 instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "rcgen"] }
 inventory = "0.3"
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -41,6 +41,10 @@ tokio-util = { version = "0.7", features = ["io", "io-util", "rt"] }
 tracing = "0.1"
 url = "2"
 x509-parser = "0.18"
+aes-gcm = "0.11"
+
+[build-dependencies]
+serde_json = "1"
 
 [dev-dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }

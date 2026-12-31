@@ -177,7 +177,7 @@ impl Install {
     /// Like a browser that trusts the authority.
     async fn visit(&self, host: &str) -> Result<String, reqwest::Error> {
         let root = std::fs::read(self.authority.root()).unwrap();
-        let address = self.world.caddy(443);
+        let address = self.world.caddy_at(443);
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve(host, address)

@@ -352,6 +352,16 @@ lives in `/var/lib/podnest`.
   Projects cannot reach each other, Podnest's database or `engine`. Docker runs out of
   addresses after about 30 networks with its default settings, so `engine` gives each network a
   small range of its own (a `/26` from `10.211.0.0/16`, room for 1,024). **(call)**
+- Apps and builds never reach the server's own programs or the address where a cloud hands out its
+  keys. Only apps of the first team, whose owner owns the server, reach other machines in the
+  server's private network, but not its previews, which may run a stranger's code. Builds never do,
+  because all teams share the builder, so a private registry or package server inside that network
+  does not work in a build. `engine` names each network's bridge after what it may reach, and
+  firewall rules on the server go by that name. **(call)**
+- Before Docker downloads an image, `engine` checks where its registry is: never on this server, and
+  in the private network only for the first team. **Known limit:** Docker looks the name up again by
+  itself and follows where the registry sends it. So somebody with their own registry and DNS server
+  can still make Docker ask a private address. They never see the answer.
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
 - `engine` reaches Docker through one server interface with a local implementation.
@@ -452,6 +462,8 @@ their code as trusted. Pull requests from forks never build.
   and apart from the audit record, so secrets never appear in the log. Undo is a new change with its
   own permission check and record. It refuses, with a reason, if something newer depends on the
   change. Deleting moves an item to a bin for 7 days; its containers stop and its data is kept.
+  After that, its containers, images, networks and volumes are removed. Folders of the server and
+  volumes that Podnest did not name stay on the disk.
 - **Plans (foundation).** A change can be prepared without being made: the function returns what
   would happen. The dashboard, CLI and MCP server use this to ask for approval first.
 - Audit records store who, what, when, from where, and before/after values with secrets
@@ -465,6 +477,13 @@ Env vars, the GitHub key and DNS tokens are encrypted in the database (AES-256-G
 key is a root-only file on the server, outside the database, so a leaked database copy is
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
+
+Logs show `***` in place of the values of secret env vars and database passwords, also inside
+JSON or an address. This catches mistakes, not intent: an app can always write a secret in a
+form that nobody recognizes. These are not hidden: values that are very short or very common
+(like `true`, `3000` or `production`), a value that the app cuts in two over several lines or
+that lies across the cut of a line longer than 256 KB, and one that it encodes, shortens or
+changes, for example as Base64.
 
 ## Main data
 

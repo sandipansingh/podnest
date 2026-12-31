@@ -38,11 +38,7 @@ use tokio::time::{Instant, sleep};
 use x509_parser::pem::parse_x509_pem;
 
 use super::{Dns, HOUR, MINUTE};
-use crate::{
-    Engine,
-    routes::{Certificate, Tls},
-    work::Every,
-};
+use crate::{Engine, routes::Certificate, work::Every};
 
 /// For each answer of Let's Encrypt that takes time.
 const PATIENCE: RetryPolicy = RetryPolicy::new().timeout(Duration::from_secs(120));
@@ -106,10 +102,16 @@ struct Challenge {
     value: String,
 }
 
+/// The apps domain, if it needs a public certificate. Also while this server has a tunnel: other
+/// servers have none, and this one can lose it.
+fn needs_one(engine: &Engine) -> Option<&String> {
+    engine.config.apps_domain.as_ref().filter(|_| !engine.config.tls_internal)
+}
+
 /// Gets the certificate, or a new one when it gets old.
 pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
-    let (Some(domain), Tls::Public { .. }) = (&engine.config.apps_domain, engine.tls()) else {
+    let Some(domain) = needs_one(engine) else {
         return Ok(());
     };
     let accounts = accounts(cx).await?;
@@ -165,7 +167,7 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
 
 /// The certificate for `*.<apps domain>`, if there is one that is still good.
 pub(crate) async fn certificate(engine: &Engine) -> Result<Option<Certificate>> {
-    let (Some(domain), Tls::Public { .. }) = (&engine.config.apps_domain, engine.tls()) else {
+    let Some(domain) = needs_one(engine) else {
         return Ok(None);
     };
     let made = load(&engine.cx).await?.certificate;

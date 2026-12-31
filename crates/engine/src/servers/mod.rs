@@ -4,13 +4,15 @@
 //! does the same work on every server.
 
 mod door;
+mod gate;
 mod host;
 mod link;
+mod rent;
 mod set_up;
 mod work;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -32,6 +34,7 @@ use podnest_db::{
 use tokio::time::timeout;
 
 pub use host::SshHost;
+pub(crate) use link::quote;
 pub use link::{Login, first_contact};
 #[doc(hidden)]
 pub use set_up::Places;
@@ -107,6 +110,20 @@ impl Servers {
         })
     }
 
+    /// Lets the Caddy of another server ask `web` who may open these apps. Podnest's own Caddy
+    /// reaches `web` by itself.
+    pub async fn let_ask(&self, server_id: &str, gated: HashSet<String>) -> Result<()> {
+        if let Some(host) = self.remote(&self.row(server_id).await?)? {
+            host.let_ask(gated);
+        }
+        Ok(())
+    }
+
+    /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
+    pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
+        self.remote(&self.row(server_id).await?)
+    }
+
     async fn row(&self, server_id: &str) -> Result<servers::Model> {
         let row = servers::Entity::find_by_id(server_id).one(self.cx.db.read()).await?;
         row.ok_or_else(|| Error::not_found("server"))
@@ -142,9 +159,13 @@ impl Servers {
             self.local.disk().await?;
             return self.save(&row, ONLINE).await;
         }
-        if Credentials::open(&self.cx.secrets, &row)?.host_key.is_none() {
-            let (host, port) = address(&row)?;
-            let host_key = first_contact(host, port).await?;
+        if row.host.is_none() {
+            self.rent(server_id).await?;
+            row = self.row(server_id).await?;
+        }
+        let credentials = Credentials::open(&self.cx.secrets, &row)?;
+        if credentials.host_key.is_none() {
+            let host_key = self.contact(&row, credentials.rented.is_some()).await?;
             let save = SaveHostKey { id: row.id.clone(), host_key };
             run(&self.cx, &Actor::system("engine"), save).await?;
             let now = self.row(server_id).await?;

@@ -6,6 +6,7 @@ mod check;
 mod exec;
 mod local;
 mod logs;
+mod on_server;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
@@ -15,6 +16,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
 
@@ -65,6 +67,14 @@ pub trait Host: Send + Sync {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
+    /// The newest lines that are there now, oldest first. It does not wait for more.
+    async fn last_logs(
+        &self,
+        _id: &str,
+        _lines: u32,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
@@ -91,17 +101,52 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Runs a command on the server itself, outside of every container and as its most powerful
+    /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
+    /// does not stop the command. Whoever calls this must know that the owner of the install asked
+    /// for it.
+    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
+    ///
+    /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
+    /// that is already on the server, and that can be private to another team.
     async fn pull_image(&self, image: &str) -> Result<()>;
+    /// Downloads what an image such as `nginx:latest` is now, gives it a second name that no later
+    /// download can move, and returns the port it says it listens on.
+    ///
+    /// It never uses a copy that is only on the server, because that can be another team's app.
+    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Changes when the image behind this name does. `None` if the server has none.
+    async fn image_id(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
     /// one is fine. `Error::Conflict` while a container uses it, even a stopped one.
     async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// The names of the volumes Podnest made for an environment.
+    async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Every version of an image that is on the server, such as `shop:1` and `shop:2` for `shop`.
+    async fn images(&self, _name: &str) -> Result<Vec<String>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Removes the network of an environment. `caddy` is the name of Podnest's own Caddy, which is
+    /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
+    /// `Error::Conflict` while any other container is in it, even a stopped one.
+    async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
     /// What each running container Podnest made uses now.
@@ -123,7 +168,17 @@ pub struct ContainerState {
     pub exit_code: Option<i64>,
     pub restarts: u32,
     pub out_of_memory: bool,
+    /// Empty while it does not run, or when it has no test.
+    pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// What the test of a container says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

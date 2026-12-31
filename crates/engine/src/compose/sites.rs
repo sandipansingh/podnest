@@ -1,0 +1,113 @@
+//! The addresses of Compose projects.
+
+use std::collections::BTreeMap;
+
+use podnest_actions::areas::{
+    compose::{StackSettings, Web, address},
+    gate,
+};
+use podnest_core::Result;
+use podnest_db::{
+    entities::{deploys, domains, services},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
+
+use super::{plan::container_name, repair::live};
+use crate::{
+    Engine,
+    routes::{Site, SiteTarget, StaticPage},
+};
+
+/// The pages of a live version. They were worked out when it was deployed.
+fn pages(deploy: &deploys::Model) -> Vec<Web> {
+    StackSettings::read(&deploy.settings.0).map(|settings| settings.web).unwrap_or_default()
+}
+
+fn target(service: &services::Model, web: &Web) -> SiteTarget {
+    if StackSettings::read(&service.settings.0).is_ok_and(|settings| settings.stopped) {
+        return SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This site is stopped".into(),
+            message: "Its owner can start it again.".into(),
+            refresh_seconds: None,
+        });
+    }
+    SiteTarget::App {
+        environment_id: service.environment_id.clone(),
+        container: container_name(&service.id, &web.service),
+        port: web.port,
+    }
+}
+
+/// The page a domain leads to: the one that names it, then the one with its port, then the first.
+fn choose<'a>(webs: &'a [Web], host: &str, port: Option<i64>) -> Option<&'a Web> {
+    let named = webs.iter().find(|web| web.host.as_deref() == Some(host));
+    let by_port = || webs.iter().find(|web| Some(i64::from(web.port)) == port);
+    named.or_else(by_port).or(webs.first())
+}
+
+/// The domains people added to their projects.
+pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+    let live = live(engine, server_id).await?;
+    let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
+    let rows = domains::Entity::find()
+        .filter(domains::Column::ServiceId.is_in(ids))
+        // The other states wait for the person to prove that the domain is theirs.
+        .filter(domains::Column::Status.eq("active"))
+        .all(engine.cx.db.read())
+        .await?;
+    let gated = gate::all_on(engine.cx.db.read()).await?;
+    let mut sites = Vec::new();
+    for domain in rows {
+        let Some((service, deploy)) = live.iter().find(|(s, _)| s.id == domain.service_id) else {
+            continue;
+        };
+        let to = match domain.redirect_to {
+            Some(to) => SiteTarget::Redirect(to),
+            None => match choose(&pages(deploy), &domain.host, domain.port) {
+                Some(web) => target(service, web),
+                None => continue,
+            },
+        };
+        let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
+        let gate = gated.get(&service.id).cloned();
+        let path = Some(domain.path).filter(|path| path != "/");
+        sites.push(Site { host: domain.host, path, to, headers, gate });
+    }
+    Ok(sites)
+}
+
+/// The addresses below the apps domain. Every page has one, also if it has a domain too.
+pub(crate) async fn addresses(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+    let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
+    let gated = gate::all_on(engine.cx.db.read()).await?;
+    let mut sites = Vec::new();
+    for (service, deploy) in live(engine, server_id).await? {
+        for (number, web) in pages(&deploy).into_iter().enumerate() {
+            let web = Web { host: None, ..web };
+            if let Some(host) = address(&service.slug, apps_domain, &web, number) {
+                let (to, headers) = (target(&service, &web), BTreeMap::new());
+                let gate = gated.get(&service.id).cloned();
+                sites.push(Site { host, path: None, to, headers, gate });
+            }
+        }
+    }
+    Ok(sites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_domain_finds_its_page() {
+        let mut webs = vec![Web::new("web", 80), Web::new("api", 90), Web::new("docs", 90)];
+        webs[2].host = Some("docs.example.com".into());
+        let name = |host: &str, port| choose(&webs, host, port).map(|web| web.service.as_str());
+        assert_eq!(name("docs.example.com", Some(80)), Some("docs"));
+        assert_eq!(name("a.example.com", Some(90)), Some("api"));
+        assert_eq!(name("a.example.com", Some(1)), Some("web"));
+        assert_eq!(name("a.example.com", None), Some("web"));
+        assert_eq!(choose(&[], "a", None), None);
+    }
+}

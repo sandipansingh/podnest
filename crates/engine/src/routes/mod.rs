@@ -73,3 +73,12 @@ pub enum Tls {
     /// Plain HTTP only.
     Off,
 }
+
+/// Whom to believe about a visitor's address on some sites.
+#[derive(Clone, Debug)]
+struct Cloudflare {
+    /// Its networks, such as `173.245.48.0/20`.
+    from: Vec<String>,
+    /// The names whose DNS leads to Cloudflare and nowhere else.
+    hosts: Vec<String>,
+}

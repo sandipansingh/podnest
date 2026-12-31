@@ -1,7 +1,11 @@
 import type { Page } from '@playwright/test'
 import { expect, setUp, test } from './podnest.ts'
 
-type Domain = Record<string, unknown> & { id: string; host: string; status: string }
+type Domain = Record<string, unknown> & {
+  id: string
+  host: string
+  status: string
+}
 
 /** An app made through the real API. */
 async function makeApp(page: Page, url: string) {
@@ -15,10 +19,17 @@ async function makeApp(page: Page, url: string) {
   }
   const get = async (path: string) => (await page.request.get(`${url}/api/v1${path}`)).json()
   const me = await get('/me')
-  const project = await post('/projects', { team_id: me.teams[0].id, name: 'Shop' })
+  const project = await post('/projects', {
+    team_id: me.teams[0].id,
+    name: 'Shop',
+  })
   const environments = await get(`/environments?project_id=${project.id}`)
   const environment_id = environments.items[0].id
-  const app = await post('/services', { environment_id, kind: 'app', name: 'Web' })
+  const app = await post('/services', {
+    environment_id,
+    kind: 'app',
+    name: 'Web',
+  })
   return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
 }
 
@@ -46,7 +57,9 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
     }
     if (method === 'PATCH') Object.assign(domains[index] ?? {}, body)
     if (method === 'DELETE') domains.splice(index, 1)
-    await route.fulfill({ json: { id: id ?? 'dom_new', audit_event_id: 'aud_1' } })
+    await route.fulfill({
+      json: { id: id ?? 'dom_new', audit_event_id: 'aud_1' },
+    })
   })
   return { domains, sent }
 }
@@ -60,7 +73,6 @@ test('domains say "Planned" while the server has no routes for them', async ({ p
   await expect(page.getByRole('heading', { name: 'Your domains' })).toBeVisible()
   await expect(page.getByText('Planned').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add domain' })).toHaveCount(0)
-  await expect(page.getByRole('switch')).toHaveCount(0)
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
@@ -92,7 +104,9 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
 
   for (const domain of domains) domain.status = 'live'
-  await expect(page.getByText('Live', { exact: true })).toHaveCount(2, { timeout: 15_000 })
+  await expect(page.getByText('Live', { exact: true })).toHaveCount(2, {
+    timeout: 15_000,
+  })
   await expect(page.getByText('Add this record')).toHaveCount(0)
 })
 
@@ -108,9 +122,11 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
       headers: {},
       access_rules: {},
       status: 'live',
+      problem: 'blog.shop.example leads to 198.51.100.7, which is not this server.',
     },
   ])
   await page.goto(podnest.url + app.path)
+  await expect(page.getByText('leads to 198.51.100.7')).toBeVisible()
   await page.getByRole('button', { name: 'Change blog.shop.example' }).click()
   await page.getByLabel('see this app').check()
   await page.getByLabel('Headers').fill('X-Frame-Options')
@@ -120,7 +136,10 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0)
   expect(sent).toEqual([
-    { method: 'PATCH', body: { redirect_to: null, headers: { 'X-Frame-Options': 'DENY' } } },
+    {
+      method: 'PATCH',
+      body: { redirect_to: null, headers: { 'X-Frame-Options': 'DENY' } },
+    },
   ])
 
   await page.getByRole('button', { name: 'Remove blog.shop.example' }).click()
@@ -151,4 +170,39 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await page.getByRole('button', { name: 'Switch off' }).click()
   await page.getByRole('button', { name: 'Switch off' }).last().click()
   await expect(page.getByText('Off', { exact: true })).toBeVisible()
+})
+
+test('the login gate of an app is switched on, undone and switched off', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  const isOn = async () =>
+    (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/login-gate`)).json())
+      .on
+  await page.goto(podnest.url + app.path)
+  const gate = page.getByRole('region', { name: 'Login gate' })
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await expect(page.getByRole('dialog')).toContainText('up to an hour')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  expect(await isOn()).toBe(false)
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await page.getByRole('button', { name: 'Switch on', exact: true }).click()
+  await expect(gate.getByText('only people of your team')).toBeVisible()
+  expect(await isOn()).toBe(true)
+
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  expect(await isOn()).toBe(false)
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await page.getByRole('button', { name: 'Switch on', exact: true }).click()
+  await gate.getByRole('button', { name: 'Switch the gate off' }).click()
+  await page.getByRole('button', { name: 'Switch off', exact: true }).click()
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  expect(await isOn()).toBe(false)
 })

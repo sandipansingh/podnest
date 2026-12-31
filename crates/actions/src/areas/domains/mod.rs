@@ -227,12 +227,18 @@ impl Action for DeleteDomain {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
-        let warning = format!("Visitors of {} no longer reach the app.", row.host);
-        Ok(Change {
-            before: Wanted::of(&row).describe(),
-            warnings: (row.status == ACTIVE).then_some(warning).into_iter().collect(),
-            ..Default::default()
-        })
+        let mut warnings = Vec::new();
+        if row.status == ACTIVE {
+            warnings.push(format!("Visitors of {} no longer reach the app.", row.host));
+            if needs_proof(&**tx).await? {
+                warnings.push(format!(
+                    "To add {} again, your team needs its TXT record at {}.",
+                    row.host,
+                    proof_name(&row.host)
+                ));
+            }
+        }
+        Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -303,6 +309,8 @@ impl Wanted {
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
+                // One that only waits says nothing about the name.
+                .filter(domains::Column::Status.eq(ACTIVE))
                 .filter(domains::Column::RedirectTo.is_not_null());
             if there.one(&**tx).await?.is_some() {
                 let message = format!("{to} leads to another domain itself. Enter the last one.");
@@ -316,11 +324,10 @@ impl Wanted {
 
 fn has_visitors(kind: ServiceKind) -> Result<()> {
     match kind {
-        ServiceKind::App => Ok(()),
+        ServiceKind::App | ServiceKind::Compose | ServiceKind::Template => Ok(()),
         ServiceKind::Database => {
             Err(Error::conflict("A database has no website, so it cannot have a domain."))
         }
-        _ => Err(Error::NotBuiltYet),
     }
 }
 

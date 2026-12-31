@@ -13,8 +13,8 @@ use serde_json::Value;
 use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
-    Certificate, Site, Tls,
-    config::{self, config},
+    Certificate, Cloudflare, Site, Tls,
+    config::{self, WEB, config},
     targets,
 };
 use crate::network::network_name;
@@ -30,6 +30,9 @@ pub struct Caddy {
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
     here: String,
+    /// Where the login gate asks. Empty means `web` itself.
+    web: Option<String>,
+    cloudflare: Option<Cloudflare>,
     certificates: Vec<Certificate>,
 }
 
@@ -44,6 +47,8 @@ impl Caddy {
             changing: Arc::default(),
             docker: None,
             here: String::new(),
+            web: None,
+            cloudflare: None,
             certificates: Vec::new(),
         }
     }
@@ -75,14 +80,29 @@ impl Caddy {
         Self { docker: Some(socket), ..self }
     }
 
+    /// For a Caddy that cannot reach `web` by its name. `dial` is what Caddy connects to.
+    pub fn with_web(self, dial: String) -> Self {
+        Self { web: Some(dial), ..self }
+    }
+
+    /// Believes what comes from these networks about the visitors of these names. Each name must
+    /// lead to Cloudflare and nowhere else, or others can make up an address there.
+    #[must_use]
+    pub fn with_cloudflare(self, from: Vec<String>, hosts: Vec<String>) -> Self {
+        let cloudflare = (!hosts.is_empty()).then_some(Cloudflare { from, hosts });
+        Self { cloudflare, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) =
-            (config(sites, tls, &self.here, &self.certificates)?, config::targets(sites));
+        let web = self.web.as_deref().unwrap_or(WEB);
+        let config =
+            config(sites, tls, web, &self.here, &self.certificates, self.cloudflare.as_ref())?;
+        let targets = config::targets(sites);
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.

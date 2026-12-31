@@ -1,3 +1,4 @@
+use super::cloud::Rented;
 use anyhow::{Context, anyhow};
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, secret::for_sealing};
 use podnest_db::{entities::servers, values::Sealed};
@@ -18,6 +19,9 @@ pub struct Credentials {
     /// The fingerprint of the only key to accept while `host_key` is empty. A person confirmed it.
     #[serde(default)]
     pub confirmed: Option<String>,
+    /// If Podnest ordered it from a cloud.
+    #[serde(default)]
+    pub rented: Option<Rented>,
 }
 
 impl Credentials {
@@ -52,6 +56,7 @@ impl Credentials {
             public_key: public.to_openssh().internal()?,
             host_key: None,
             confirmed: None,
+            rented: None,
         })
     }
 

@@ -44,7 +44,7 @@ async fn world() -> (World, Names) {
     let (names, address) = Names::start().await;
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
-    let (port, secure_port) = (world.caddy(80).port(), world.caddy(443).port());
+    let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
     world.see(Outside {
         dns: Dns::only(address),
         port,
@@ -280,7 +280,7 @@ fn a_proxy_that_always_uses_https_is_followed() {
             }
         });
         let secure = TcpListener::bind(SocketAddr::new(proxy, outside.secure_port)).await.unwrap();
-        let caddy = world.caddy(443);
+        let caddy = world.caddy_at(443);
         tokio::spawn(async move {
             while let Ok((mut visitor, _)) = secure.accept().await {
                 let mut there = TcpStream::connect(caddy).await.unwrap();
@@ -295,6 +295,31 @@ fn a_proxy_that_always_uses_https_is_followed() {
         let db = world.cx.db.read();
         let id = domains::Entity::find().one(db).await.unwrap().unwrap().id;
         assert_eq!(row(&world, &id).await.1.problem, None);
+    });
+}
+
+#[test]
+fn caddy_learns_which_names_lead_to_cloudflare() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        app.domain("shop.test").await;
+        let believed =
+            || world.caddy_config().contains(r#""{http.request.header.Cf-Connecting-Ip}""#);
+        for (to, expected) in [
+            (&["127.0.0.1"][..], false),
+            (&["104.16.0.1", "2606:4700::1"], true),
+            // One way around Cloudflare is enough to write anything.
+            (&["104.16.0.1", "198.51.100.1"], false),
+            (&["104.16.0.1"], true),
+            (&[], false),
+        ] {
+            names.leads("shop.test", to);
+            look(&world.engine, Some(&app.id)).await.unwrap();
+            assert_eq!(believed(), expected, "{to:?}");
+        }
     });
 }
 
@@ -317,7 +342,7 @@ fn a_redirect_and_headers_work_and_the_way_to_https_too() {
         world.act(change).await;
         world.finish().await;
 
-        let (secure, plain) = (world.caddy(443), world.caddy(80));
+        let (secure, plain) = (world.caddy_at(443), world.caddy_at(80));
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve("shop.test", secure)
