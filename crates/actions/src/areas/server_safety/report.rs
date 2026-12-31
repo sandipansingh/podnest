@@ -3,12 +3,13 @@
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::Protocol;
 
-/// The words are kept in `settings`, so a new field needs `#[serde(default)]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+/// One that an older Podnest saved in another form counts as missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = SafetyReport)]
 pub struct Report {
     /// When it was made, in milliseconds.
     pub at: i64,
@@ -26,8 +27,8 @@ pub struct Report {
     pub pending: Option<Pending>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = SafetyOfSsh)]
 pub struct Ssh {
     pub ports: Vec<u16>,
     /// Whether anybody may sign in with a password. Empty if it could not be found out.
@@ -41,14 +42,15 @@ pub struct Ssh {
     pub working_keys: Vec<WorkingKey>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = WorkingSshKey)]
 pub struct WorkingKey {
     pub user: String,
     pub fingerprint: String,
 }
 
 /// A port on which something listens for others.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 pub struct OpenPort {
     pub port: u16,
     pub protocol: Protocol,
@@ -60,14 +62,14 @@ pub struct OpenPort {
     pub closed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 pub struct NamedPort {
     pub protocol: Protocol,
     pub port: u16,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = ServerFirewall)]
 pub struct Firewall {
     pub on: bool,
     /// Open besides SSH, 80 and 443.
@@ -77,16 +79,17 @@ pub struct Firewall {
 }
 
 /// Fail2ban.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = Fail2ban)]
 pub struct Guard {
     pub on: bool,
     /// Addresses that are blocked now.
+    #[schema(value_type = Vec<String>)]
     pub blocked: Vec<IpAddr>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = ServerUpdates)]
 pub struct Updates {
     /// When the server last asked which versions there are. The list is as old as this.
     pub checked_at: Option<i64>,
@@ -99,7 +102,8 @@ pub struct Updates {
     pub restart_needed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = ServerUpdate)]
 pub struct Update {
     pub name: String,
     pub from: String,
@@ -110,15 +114,17 @@ pub struct Update {
 }
 
 /// A change that takes itself back unless it is kept.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = PendingSafetyChange)]
 pub struct Pending {
     pub kind: PendingKind,
     pub since: i64,
     pub until: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = PendingSafetyKind)]
 pub enum PendingKind {
     Firewall,
     Passwords,

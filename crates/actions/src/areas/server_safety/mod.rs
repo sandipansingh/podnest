@@ -26,6 +26,7 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
 
@@ -40,7 +41,7 @@ pub const PERMISSION: &str = "servers.protect";
 pub const KEEP_WITHIN_MINUTES: u32 = 10;
 const MOST_PORTS: usize = 100;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
     Tcp,
@@ -70,9 +71,7 @@ pub fn group(server_id: &str) -> String {
 pub async fn read(db: &impl ConnectionTrait, server_id: &str) -> Result<Option<Report>> {
     let row =
         settings::Entity::find().filter(settings::Column::Key.eq(key(server_id))).one(db).await?;
-    row.and_then(|row| row.value)
-        .map(|value| serde_json::from_value(value.0).internal())
-        .transpose()
+    Ok(row.and_then(|row| row.value).and_then(|value| serde_json::from_value(value.0).ok()))
 }
 
 /// For `engine`, after it looked at the server.
@@ -152,8 +151,9 @@ impl Action for LookAtServer {
 }
 
 /// What can be changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "what", rename_all = "snake_case")]
+#[schema(as = SafetyChange)]
 pub enum Step {
     /// Closes every port except SSH, 80, 443 and the ones named here. It takes itself back unless
     /// it is kept.
@@ -171,6 +171,7 @@ pub enum Step {
         on: bool,
     },
     Unblock {
+        #[schema(value_type = String)]
         address: IpAddr,
     },
     /// Whether security updates install themselves.
@@ -257,8 +258,9 @@ impl Step {
             return no("This works only on Ubuntu and Debian.");
         }
         let takes_itself_back = format!(
-            "It takes itself back after {KEEP_WITHIN_MINUTES} minutes unless you keep it. Open a \
-             new terminal and sign in over SSH first, to be sure that you can still get in."
+            "It takes itself back after {KEEP_WITHIN_MINUTES} minutes unless you keep it. When it is \
+             done, sign in over SSH in a new terminal, to be sure that you can still get in. Then \
+             keep it."
         );
         Ok(match self {
             Self::Firewall { on: true, ports } => {

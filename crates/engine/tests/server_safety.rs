@@ -4,16 +4,36 @@ use std::{
     net::SocketAddr,
     path::Path,
     process::Command,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
-use podnest_actions::areas::server_safety::{NamedPort, PendingKind, Protocol, Report, Step};
+use podnest_actions::{
+    Cx,
+    areas::{
+        server_safety::{
+            self, ChangeServerSafety, LookAtServer, NamedPort, PendingKind, Protocol, Report, Step,
+        },
+        servers::{AddServer, SaveHostKey},
+    },
+    run,
+    testing::Team,
+};
 use podnest_core::{Config, Result, Secret, new_id};
+use podnest_db::{
+    entities::jobs,
+    kinds::JobState,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    testing::both,
+};
 use podnest_engine::{
-    host::Host,
+    Engine,
+    build::{Builder, IDLE},
+    host::{Host, LocalHost},
+    routes::Caddy,
     server_safety::{Here, Safety, Shell, sign_in_again},
     servers::{Login, SshHost, first_contact},
+    work::Work,
 };
 use tokio::{
     net::TcpStream,
@@ -284,6 +304,77 @@ async fn automatic_updates_never_restart_the_server() {
     assert_eq!(docker(&dump), restart);
     change(&safety, Step::AutomaticUpdates { on: false }).await.unwrap();
     assert!(!report(&safety).await.updates.automatic);
+}
+
+/// Ordered by a person, done by engine, and read by `web`.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_all_works_through_the_queue() {
+    let server = Server::start().await;
+    both(async |db| {
+        let (cx, team) = Team::new(db).await;
+        let Login { host, private_key, host_key, .. } =
+            server.host("/podnest").await.login().clone();
+        let add = AddServer::new(None, "Second", host, 22, "root", Some(private_key)).unwrap();
+        let id = add.id().to_owned();
+        run(&cx, &team.owner, add).await.unwrap();
+        run(&cx, &team.owner, SaveHostKey { id: id.clone(), host_key }).await.unwrap();
+
+        let work = work(&cx);
+        let look = LookAtServer { server_id: id.clone(), refresh: false };
+        run(&cx, &team.owner, look).await.unwrap();
+        assert_eq!(finish(&cx, &work).await, None);
+        let read = async || server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+        assert!(read().await.system.starts_with("Debian"));
+
+        let order = async |step| {
+            let change = ChangeServerSafety { server_id: id.clone(), step };
+            run(&cx, &team.owner, change).await.unwrap();
+            finish(&cx, &work).await
+        };
+        assert_eq!(order(firewall(&[])).await, None);
+        assert!(read().await.pending.is_some());
+        // Podnest signs in once more by itself, but in the same second that would not count.
+        sleep(Duration::from_millis(1100)).await;
+        assert_eq!(order(Step::Keep).await, None);
+        let now = read().await;
+        assert!(now.firewall.on && now.pending.is_none(), "{now:?}");
+        assert_eq!(order(Step::Firewall { on: false, ports: vec![] }).await, None);
+
+        docker(&["exec", &server.0, "systemctl", "stop", "fail2ban"]);
+        let nobody = Step::Unblock { address: "192.0.2.1".parse().unwrap() };
+        let problem = order(nobody).await.expect("it fails");
+        assert!(problem.contains("not blocked"), "{problem}");
+        docker(&["exec", &server.0, "sh", "-c", "rm -r /var/lib/podnest-safety"]);
+    })
+    .await;
+}
+
+fn work(cx: &Cx) -> Work {
+    let config = Config::from_env().unwrap();
+    let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config));
+    let caddy = Caddy::new("/nowhere/admin.sock");
+    // Nothing is built here, so its container is never started.
+    let builder = Arc::new(Builder::new(&new_id("podnest-test-none"), IDLE).unwrap());
+    Work::new(Arc::new(Engine::new(cx.clone(), config, host, caddy, builder)))
+}
+
+/// Works until nothing is due, and tells why the last job failed.
+async fn finish(cx: &Cx, work: &Work) -> Option<String> {
+    let since = Instant::now();
+    loop {
+        work.look().await.unwrap();
+        let all = jobs::Entity::find()
+            .filter(jobs::Column::RunAt.lte(cx.clock.now_ms()))
+            .order_by_desc(jobs::Column::Id)
+            .all(cx.db.read())
+            .await
+            .unwrap();
+        if all.iter().all(|job| matches!(job.state, JobState::Done | JobState::Failed)) {
+            return all[0].error.clone();
+        }
+        assert!(since.elapsed() < Duration::from_secs(100), "still open: {all:?}");
+        sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

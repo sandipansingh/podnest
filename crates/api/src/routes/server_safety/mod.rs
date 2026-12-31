@@ -1,0 +1,106 @@
+//! How safe a server is, and making it safer. Only for the Owner of the first team.
+
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use podnest_actions::areas::server_safety::{
+    self, ChangeServerSafety, LookAtServer, PERMISSION, Report, Step,
+};
+use podnest_db::{
+    entities::jobs,
+    kinds::JobState,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::routes;
+
+use super::settings::SettingsChanged;
+use crate::{Answer, ApiError, AppState, Body, Caller, ChangeAnswer, PlanOnly, Query, Routes};
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .read(routes!(read))
+        .change::<LookAtServer>(routes!(look))
+        .change::<ChangeServerSafety>(routes!(change))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ServerSafety {
+    /// What the last look found. Empty if nobody looked yet.
+    pub report: Option<Report>,
+    /// A look or a change was ordered and has not ended.
+    pub working: bool,
+    /// Why the last look or change failed, for people.
+    pub problem: Option<String>,
+}
+
+/// How safe a server is
+#[utoipa::path(get, path = "/servers/{id}/safety", operation_id = "read_server_safety",
+    params(("id" = String, Path)), responses((status = 200, body = ServerSafety)))]
+async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<ServerSafety> {
+    let db = state.cx.db.read();
+    caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
+    let mine = || jobs::Entity::find().filter(jobs::Column::GroupKey.eq(server_safety::group(&id)));
+    let now = state.cx.clock.now_ms();
+    // One for later only looks whether a change took itself back.
+    let working = mine()
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .filter(jobs::Column::RunAt.lte(now))
+        .one(db)
+        .await?
+        .is_some();
+    let last = mine()
+        .filter(jobs::Column::State.is_in([JobState::Done, JobState::Failed]))
+        .order_by_desc(jobs::Column::FinishedAt)
+        .order_by_desc(jobs::Column::Id)
+        .one(db)
+        .await?;
+    let failed = last.filter(|job| !working && job.state == JobState::Failed);
+    Ok(Json(ServerSafety {
+        report: server_safety::read(db, &id).await?,
+        working,
+        problem: failed.and_then(|job| job.error),
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SafetyLook {
+    /// Also asks which new versions of programs there are.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// Look at a server again. It changes nothing there
+#[utoipa::path(post, path = "/servers/{id}/safety/look", operation_id = "look_at_server_safety",
+    params(("id" = String, Path)), request_body = SafetyLook,
+    responses((status = 200, body = SettingsChanged)))]
+async fn look(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(server_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(look): Body<SafetyLook>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    caller.change(&state, plan, LookAtServer { server_id, refresh: look.refresh }).await
+}
+
+/// Change the firewall, SSH, Fail2ban or updates. A new firewall and SSH without passwords take
+/// themselves back after 10 minutes unless they are kept
+#[utoipa::path(post, path = "/servers/{id}/safety/changes", operation_id = "change_server_safety",
+    params(("id" = String, Path)), request_body = Step,
+    responses((status = 200, body = SettingsChanged)))]
+async fn change(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(server_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(step): Body<Step>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    caller.change(&state, plan, ChangeServerSafety { server_id, step }).await
+}
