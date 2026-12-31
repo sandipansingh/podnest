@@ -73,15 +73,17 @@ const KINDS: Record<string, [one: string, many: string]> = {
 /** The server may know more kinds than this page. */
 export const kindInWords = (kind: string) => KINDS[kind]?.[0] ?? kind
 
-/** Such as `1 project, 2 environments, 8 apps`. */
+/** Such as `1 project, 2 environments and 8 apps`. */
 export function countInWords(items: ImportItem[]): string {
   const counts = new Map<string, number>()
   for (const { kind, state } of items) {
     if (state !== 'left_out') counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
-  return [...counts]
-    .map(([kind, count]) => `${count} ${(KINDS[kind] ?? [kind, kind])[count === 1 ? 0 : 1]}`)
-    .join(', ')
+  const words = [...counts].map(
+    ([kind, count]) => `${count} ${(KINDS[kind] ?? [kind, kind])[count === 1 ? 0 : 1]}`,
+  )
+  const last = words.pop() ?? ''
+  return words.length > 0 ? `${words.join(', ')} and ${last}` : last
 }
 
 /** What visitors of the site get. */

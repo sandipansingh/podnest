@@ -39,7 +39,7 @@ async function startOrder(page: Page) {
   await page.getByLabel('Provider').selectOption('cloud/hetzner')
   await page.getByLabel(/token/i).fill('not a real token')
   await page.getByRole('button', { name: 'Save connection' }).click()
-  await expect(page.getByLabel('Account')).toBeVisible()
+  await expect(page.getByLabel('Account', { exact: true })).toBeVisible()
   await page.getByLabel('Name', { exact: true }).fill('Berlin')
 }
 
@@ -59,11 +59,19 @@ test('a server is ordered once, after its price was shown', async ({ page, podne
 
   const sizes = page.getByRole('radio')
   await expect(sizes).toHaveCount(2)
-  await expect(sizes.first()).toHaveAccessibleName('CX23: 3.79 EUR a month, without tax')
-  await sizes.first().check()
+  await expect(page.getByRole('row').nth(1)).toHaveText(
+    'CX232 CPUs, 4 GB memory, 40 GB disk24 GB40 GB3.79 EUR',
+  )
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  await page.getByRole('row').nth(1).click()
+  await expect(sizes.first()).toBeChecked()
+  const order = page.getByRole('region', { name: 'Your order' })
+  await expect(order.getByText('3.79 EUR a month, without tax')).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
-  const question = page.getByRole('dialog', { name: 'Order the server Berlin?' })
+  const question = page.getByRole('dialog', {
+    name: 'Order the server Berlin?',
+  })
   await expect(question.getByText('3.79 EUR a month, without tax', { exact: true })).toBeVisible()
   await expect(question.getByText(/This costs money/)).toBeVisible()
   expect(sent).toHaveLength(0)
@@ -74,7 +82,11 @@ test('a server is ordered once, after its price was shown', async ({ page, podne
   await question.getByRole('button', { name: 'Order and pay' }).dblclick()
   await expect(page.getByRole('heading', { name: 'Berlin', level: 1 })).toBeVisible()
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ size: 'small', location: 'fsn', monthly_price: '3.79 EUR' })
+  expect(sent[0]).toMatchObject({
+    size: 'small',
+    location: 'fsn',
+    monthly_price: '3.79 EUR',
+  })
   // Only `web` runs in this test, so the order is never sent to the cloud host.
   await expect(page.getByText('Will be sent in a moment')).toBeVisible()
   await expect(page.getByText('Let Podnest sign in')).toHaveCount(0)

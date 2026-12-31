@@ -5,7 +5,10 @@ use podnest_actions::{Cx, areas::system::DatabaseCopied, instance_team};
 use podnest_core::{Config, Error, Result};
 use podnest_db::{
     Db, WriteTx,
-    sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, TransactionTrait, Value},
+    entities::users,
+    sea_orm::{
+        ConnectionTrait, DbBackend, EntityTrait, QueryResult, Statement, TransactionTrait, Value,
+    },
 };
 
 /// The new address has a password in it, so it is not an argument that `ps` would show.
@@ -24,11 +27,18 @@ pub async fn run(config: &Config, old: &Cx) -> Result<()> {
             format!("Set {NEW_URL} to the address of the new database, starting with postgres://."),
         ));
     }
-    instance_team(old.db.read()).await?;
+    // Many people move right after the install. Without an account there is no team yet, and so no
+    // records that this one could go into.
+    let is_new = users::Entity::find().one(old.db.read()).await?.is_none();
+    if !is_new {
+        instance_team(old.db.read()).await?;
+    }
 
     let new = Db::connect(&url).await?;
     let rows = copy(&old.db, &new).await?;
-    super::change(&crate::cx(config, new)?, DatabaseCopied { rows }).await?;
+    if !is_new {
+        super::change(&crate::cx(config, new)?, DatabaseCopied { rows }).await?;
+    }
     println!("Copied {rows} rows to PostgreSQL. The SQLite files are still there.");
     Ok(())
 }

@@ -6,3 +6,4 @@ the date. Nothing here is started before the beta is out. The bigger ideas alrea
 
 | Idea | From | Date |
 |---|---|---|
+| Fields of a provider that offer a choice, such as the security of a mail server, instead of a word to type | Screens of alerts | 2026-12-31 |

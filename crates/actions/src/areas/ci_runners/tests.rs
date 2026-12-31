@@ -1,7 +1,16 @@
-use podnest_db::{entities::connections, testing::both};
+use podnest_db::{
+    entities::{connections, members},
+    testing::both,
+};
 
 use super::*;
-use crate::{Actor, ActorKind, Outcome, preview, run, testing::Team, undo};
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::teams::{members::ChangeMember, roles::CreateRole},
+    preview, run,
+    testing::Team,
+    undo,
+};
 
 async fn connection(cx: &Cx, team_id: &str, provider: &str) -> String {
     let id = new_id("con");
@@ -120,6 +129,45 @@ async fn what_cannot_work_is_refused() {
             run(&cx, &team.owner, ChangeCiRunner::create(next)).await.unwrap();
         }
         assert!(try_with(&|s| s.label = "f".into()).await.contains("at most 5"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn using_a_connection_needs_the_right_to_it() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let first = setup(&connection(&cx, &team.id, "github").await);
+        let create = ChangeCiRunner::create(first.clone());
+        let id = create.id.clone();
+        run(&cx, &team.owner, create.clone()).await.unwrap();
+
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(cx.db.read()).await.unwrap().unwrap();
+        let give = async |permissions: &[&str]| {
+            let permissions = permissions.iter().map(ToString::to_string).collect();
+            let role = CreateRole::new(&team.id, new_id("name"), permissions);
+            let role = run(&cx, &team.owner, role).await.unwrap();
+            let Outcome::Done { value, .. } = role else { panic!("it waits") };
+            let role_id = Some(value.id);
+            let change = ChangeMember { role_id, ..ChangeMember::new(&member.id) };
+            run(&cx, &team.owner, change).await.unwrap();
+        };
+        let more = CiRunnerSetup { at_once: 3, ..first.clone() };
+        let other_repo = CiRunnerSetup { repo: "acme/secret".into(), ..first.clone() };
+        let new = CiRunnerSetup { label: "second".into(), ..first };
+        give(&[PERMISSION]).await;
+        for refused in
+            [ChangeCiRunner::update(&id, other_repo), ChangeCiRunner::create(new.clone())]
+        {
+            let error = run(&cx, &team.member, refused).await.unwrap_err();
+            assert_eq!(error.code(), "forbidden", "{error}");
+        }
+        // What already runs may be changed without it.
+        run(&cx, &team.member, ChangeCiRunner::update(&id, more)).await.unwrap();
+        give(&[PERMISSION, "connections.read"]).await;
+        run(&cx, &team.member, ChangeCiRunner::create(new)).await.unwrap();
+        run(&cx, &team.member, ChangeCiRunner::delete(&id)).await.unwrap();
     })
     .await;
 }
