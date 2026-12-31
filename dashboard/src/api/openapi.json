@@ -3759,6 +3759,13 @@
       },
       "EditService": {
         "properties": {
+          "dockerfile": {
+            "description": "The text of a Dockerfile, only for an app. It takes the place of the source",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -7009,6 +7016,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "dockerfile": {
+            "description": "The text of a Dockerfile, only for an app. It takes the place of a source: there are no\nfiles beside it. It is saved as a secret",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "environment_id": {

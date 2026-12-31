@@ -21,4 +21,5 @@ services are not copied: install them again.
 
 **Export this project** gives a file that another Podnest can import with **Import from Podnest**.
 The file has no values of secret env vars, and no domains, limits or backup plans. An app that had a
-password gets the login gate on, so it stays closed.
+password gets the login gate on, so it stays closed. A pasted Dockerfile is not in the file either:
+paste it again in the settings of the new app.

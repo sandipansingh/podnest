@@ -119,6 +119,8 @@ export function VersionDockerfile(props: { app: Service; deployId: string; numbe
   const [text, setText] = useState<string>()
   const refresh = useRefresh()
   const show = useShow(setText)
+  const { reset } = show
+  const problem: unknown = show.error
   const use = api.useMutation('patch', '/services/{id}', {
     gcTime: 0,
     onSuccess: async (answer) => {
@@ -143,9 +145,9 @@ export function VersionDockerfile(props: { app: Service; deployId: string; numbe
       >
         Dockerfile
       </Button>
-      {show.error && (
-        <Window title="The Dockerfile was not opened" close={() => show.reset()}>
-          <Problem error={show.error} />
+      {problem !== null && (
+        <Window title="The Dockerfile was not opened" close={reset}>
+          <Problem error={problem} />
         </Window>
       )}
       {text !== undefined && (
