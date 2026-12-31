@@ -520,36 +520,74 @@ site-search button[data-open-modal] {
 }
 .toc div {
   position: relative;
-  margin-inline: -0.625rem;
 }
+.toc svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.toc path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.toc path + path {
+  stroke: var(--pod-green);
+}
+/* The pod that rides on the line */
 .toc i {
   position: absolute;
-  inset: 0 0 auto;
-  border-radius: 12px;
-  background: var(--selected);
-  opacity: 0;
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), height 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  width: 14px;
+  height: 14px;
+  padding-top: 4px;
+  border-radius: 5px 5px 4px 4px;
+  background: var(--pod-green);
+  box-shadow: 0 0 0 3px var(--page), 0 0 14px 3px color-mix(in srgb, var(--pod-green) 35%, transparent);
+  pointer-events: none;
+}
+.toc b {
+  width: 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--page);
+  transform: translateY(var(--look, 0));
+  animation: toc-blink 4.6s infinite;
+}
+@keyframes toc-blink {
+  0%, 95%, 100% { scale: 1; }
+  97.5% { scale: 1 0.1; }
 }
 .toc ul {
-  position: relative;
   padding: 0;
   list-style: none;
 }
 .toc a {
   display: block;
-  padding: 0.375rem 0.625rem 0.375rem calc(0.625rem + var(--depth) * 0.875rem);
-  border-radius: 12px;
+  padding: 0.4375rem 0 0.4375rem calc(1.75rem + var(--depth) * 0.75rem);
   color: var(--text-muted);
   font-size: 0.8125rem;
   line-height: 1.125rem;
   text-decoration: none;
-  transition: color 0.25s;
+  transition: color 0.3s, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .toc a:is(:hover, .on) {
   color: var(--text);
 }
+.toc a.on {
+  transform: translateX(3px);
+}
 @media (prefers-reduced-motion: reduce) {
-  .toc i,
+  .toc :is(a, b),
   .expressive-code .copy button {
     transition: none;
     animation: none !important;
