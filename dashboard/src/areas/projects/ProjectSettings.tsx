@@ -6,6 +6,7 @@ import type { Environment, Project } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus } from '../../ui/fields'
+import { CopyEnvironment, ProjectCopies } from '../copies/ProjectCopies'
 import { useEnvironments, useRefresh } from './data'
 
 export default function ProjectSettings({ project }: { project: Project }) {
@@ -15,6 +16,7 @@ export default function ProjectSettings({ project }: { project: Project }) {
     <>
       {can('projects.update', place) && <Rename project={project} />}
       <Environments project={project} />
+      <ProjectCopies project={project} />
       {can('projects.delete', place) && <Delete project={project} />}
     </>
   )
@@ -136,11 +138,14 @@ function Environments({ project }: { project: Project }) {
 }
 
 function Row({ environment, team_id }: { environment: Environment; team_id: string }) {
-  const [open, setOpen] = useState<'rename' | 'delete'>()
+  const [open, setOpen] = useState<'rename' | 'copy' | 'delete'>()
   const refresh = useRefresh()
   const can = useCan()
   const { id, name } = environment
   const place = { team_id, project_id: environment.project_id, environment_id: id }
+  const mayCopy =
+    environment.kind !== 'preview' &&
+    can('environments.create', { team_id, project_id: environment.project_id })
   const done = (text: string) => async (answer: unknown) => {
     offerUndo(text, answer)
     await refresh()
@@ -174,12 +179,18 @@ function Row({ environment, team_id }: { environment: Environment; team_id: stri
       </NameForm>
     )
   }
+  if (open === 'copy') return <CopyEnvironment environment={environment} close={close} />
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="mr-auto break-words">{name}</span>
       {can('environments.update', place) && (
         <Button look="plain" aria-label={`Rename ${name}`} onClick={() => setOpen('rename')}>
           Rename
+        </Button>
+      )}
+      {mayCopy && (
+        <Button look="plain" aria-label={`Copy ${name}`} onClick={() => setOpen('copy')}>
+          Copy
         </Button>
       )}
       {environment.kind !== 'production' && can('environments.delete', place) && (
