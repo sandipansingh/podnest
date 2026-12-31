@@ -46,6 +46,7 @@ pub mod sites;
 pub mod spread;
 pub mod start;
 pub mod swarm;
+pub mod team_moves;
 pub mod templates;
 pub mod tunnel;
 pub mod updates;
