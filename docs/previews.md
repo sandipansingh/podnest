@@ -53,7 +53,8 @@ Previews that are already open stay as they are.
 How it works:
 
 1. The preview gets a new, empty database with its own password. Env vars that lead to the real
-   database, also those of the project and the team, lead to the new one from the start.
+   database, also those of the project and the team, lead to the new one from the start. So does the
+   app's connection to it.
 2. Podnest loads the newest finished backup into a container without a network, hides the data
    there, and looks at every row again.
 3. Only then is the result copied into the database of the preview, and the preview is built.
@@ -88,6 +89,7 @@ Good to know:
   same text.
 - Only one database is copied. If the env vars lead to further ones, the preview gets their real
   login. A private database cannot be reached from a preview, but one that is open to the internet can.
+  A database that the app is connected to in Podnest is left out instead, unless it is the copied one.
 - Hiding may take an hour and needs free space on the server, about as much as the database, twice.
 - Tables in which frameworks note their migrations stay. So do the names of tables and columns,
   comments, and the code of functions, triggers and views.

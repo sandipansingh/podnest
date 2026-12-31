@@ -32,6 +32,10 @@ pub const MAIN: &[Step] = &[
         name: "m0007_env_from_stores",
         sql: |_| include_str!("m0007_env_from_stores.sql").to_owned(),
     },
+    Step {
+        name: "m0008_env_from_databases",
+        sql: |_| include_str!("m0008_env_from_databases.sql").to_owned(),
+    },
     Step { name: "m0010_command_runs", sql: |_| include_str!("m0010_command_runs.sql").to_owned() },
 ];
 
