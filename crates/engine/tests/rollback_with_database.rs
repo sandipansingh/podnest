@@ -5,7 +5,6 @@ mod world;
 
 use std::{
     fs,
-
     time::{Duration, Instant},
 };
 
@@ -21,7 +20,9 @@ use podnest_core::{Secret, new_id};
 use podnest_db::{
     entities::{audit_events, backups, databases, deploys, jobs, notification_targets, services},
     kinds::{BackupReason, BackupState, DeployState, JobKind, StoreKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+    },
     testing::both,
     values::Json,
 };
@@ -84,25 +85,22 @@ impl<'a> Shop<'a> {
         let store =
             CreateStore::new(self.world.team.id.clone(), StoreKind::Local, "Disk".into(), settings);
         let store = self.world.act(store).await.id;
-        let plan = CreatePlan::new(
-            self.database.clone(),
-            store,
-            "0 0 1 1 *".into(),
-            None,
-            Some(7),
-            None,
-        );
+        let plan =
+            CreatePlan::new(self.database.clone(), store, "0 0 1 1 *".into(), None, Some(7), None);
         self.world.act(plan).await;
         self.app.set("save_database", json!(true)).await;
     }
 
     async fn push(&self, prepare: &str, column: &str) -> deploys::Model {
-        self.app.push(&[("Dockerfile", &version(prepare, column))]);
+        // Tests at the same time would otherwise share an image, and the first to end removes it.
+        let file = format!("{}LABEL shop={}\n", version(prepare, column), self.name);
+        self.app.push(&[("Dockerfile", &file)]);
         self.app.deploy().await
     }
 
     fn sql(&self, sql: &str) -> String {
-        let script = r#"psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1""#;
+        let script =
+            r#"psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1""#;
         docker(&["exec", &self.name, "sh", "-c", script, "sql", sql])
     }
 
@@ -230,9 +228,8 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         assert_eq!(runs(&one.id), None);
         shop.shows("old,new").await;
         let all = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
-        let told = all.iter().filter(|job| {
-            job.payload.0["notice"]["event"] == "deploy.rollback_failed"
-        });
+        let told =
+            all.iter().filter(|job| job.payload.0["notice"]["event"] == "deploy.rollback_failed");
         assert_eq!(told.count(), 1);
 
         // The copy itself is damaged.
@@ -264,9 +261,12 @@ fn a_crash_on_the_way_back_is_finished_later() {
             world.act(GoBackWithDatabase::new(&one.id)).await;
             world.work.look().await.unwrap();
             let start = Instant::now();
-            while !shop.backups(BackupReason::BeforeRestore).await.iter().any(|copy| {
-                copy.state == BackupState::Done
-            }) {
+            while !shop
+                .backups(BackupReason::BeforeRestore)
+                .await
+                .iter()
+                .any(|copy| copy.state == BackupState::Done)
+            {
                 assert!(start.elapsed() < Duration::from_secs(60));
                 sleep(Duration::from_millis(5)).await;
             }

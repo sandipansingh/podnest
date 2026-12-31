@@ -239,12 +239,12 @@ async fn copy_for(
 
     let own = next.filter(|next| {
         // If the structure was already another one, something else changed it before this copy.
-        Mark::before(next).is_some_and(|before| {
-            before.database == mark.database && !before.differs(mark)
-        })
+        Mark::before(next)
+            .is_some_and(|before| before.database == mark.database && !before.differs(mark))
     });
     if let Some(id) = own.and_then(|next| next.database_backup_id.as_ref()) {
-        let copy = good_copies(&mark.database).filter(backups::Column::Id.eq(id)).one(&**tx).await?;
+        let copy =
+            good_copies(&mark.database).filter(backups::Column::Id.eq(id)).one(&**tx).await?;
         if copy.is_some() {
             return Ok(copy);
         }
@@ -252,9 +252,9 @@ async fn copy_for(
     let from = deploy.ready_at.unwrap_or(i64::MAX);
     let until = next.and_then(|next| next.started_at).unwrap_or(i64::MAX);
     let copies = good_copies(&mark.database).all(&**tx).await?;
-    Ok(copies.into_iter().find(|copy| {
-        created_at_ms(&copy.id).is_some_and(|made| made >= from && made <= until)
-    }))
+    Ok(copies
+        .into_iter()
+        .find(|copy| created_at_ms(&copy.id).is_some_and(|made| made >= from && made <= until)))
 }
 
 /// For people, such as `2027-01-04 09:30 UTC`.
@@ -306,7 +306,9 @@ impl Action for GoBackWithDatabase {
             .one(&**tx)
             .await?;
         if running.is_some() {
-            return Err(Error::conflict("A deploy of this app is running. Wait for it, or stop it."));
+            return Err(Error::conflict(
+                "A deploy of this app is running. Wait for it, or stop it.",
+            ));
         }
         if is_going_back(&**tx, &app.service.id).await? {
             return Err(Error::conflict("This app is already being taken back."));

@@ -28,7 +28,13 @@ use tokio::time::sleep;
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source};
-use crate::{Engine, databases::{self, Databases}, deploy, host::Host, work::Handler};
+use crate::{
+    Engine,
+    databases::{self, Databases},
+    deploy,
+    host::Host,
+    work::Handler,
+};
 
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STOP: Duration = Duration::from_secs(10);
@@ -147,9 +153,9 @@ async fn database_of(
 
 /// Whether a value, such as an address, has this host name in it as a whole word.
 fn names(value: &str, slug: &str) -> bool {
-    value.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))).any(|word| {
-        word.eq_ignore_ascii_case(slug)
-    })
+    value
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))
+        .any(|word| word.eq_ignore_ascii_case(slug))
 }
 
 /// A fingerprint of a database's structure. Empty if it has none, or if it cannot be read now.
@@ -186,11 +192,7 @@ async fn save(engine: &Engine, id: &str, mut change: deploys::ActiveModel) -> Re
     tx.commit().await
 }
 
-async fn start_copy(
-    engine: &Engine,
-    deploy_id: &str,
-    database_id: &str,
-) -> Result<Option<String>> {
+async fn start_copy(engine: &Engine, deploy_id: &str, database_id: &str) -> Result<Option<String>> {
     let tx = engine.cx.db.begin_write().await?;
     let id = save_before_deploy(&engine.cx, &tx, database_id).await?;
     if id.is_some() {
@@ -345,7 +347,9 @@ mod tests {
         ] {
             assert!(names(value, "shop-db"), "{value}");
         }
-        for value in ["postgres://x@old-shop-db:5432/a", "shop-db-2", "shop", "", "shop-db.example.com"] {
+        for value in
+            ["postgres://x@old-shop-db:5432/a", "shop-db-2", "shop", "", "shop-db.example.com"]
+        {
             assert!(!names(value, "shop-db"), "{value}");
         }
     }

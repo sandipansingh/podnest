@@ -154,10 +154,14 @@ async fn going_back_with_the_database_says_what_is_lost_and_can_be_undone() {
         shop.state(&saved.id, BackupState::Done).await;
         let tx = shop.cx.db.begin_write().await.unwrap();
         let live = Set(Some(one.clone()));
-        services::ActiveModel { id: Set(site.id.clone()), live_deploy_id: live, ..Default::default() }
-            .update(&*tx)
-            .await
-            .unwrap();
+        services::ActiveModel {
+            id: Set(site.id.clone()),
+            live_deploy_id: live,
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         shop.undo(&event).await;
         let job = shop.job().await.payload.0;
