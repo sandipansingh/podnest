@@ -64,22 +64,18 @@ export function CopyEnvironment(props: { environment: Environment; close: () => 
   const { id, name } = props.environment
   const refresh = useRefresh()
   return (
-    <>
-      {/* The window lies over the list, so the name stays in its row. */}
-      <span className="wrap-anywhere">{name}</span>
-      <CopyForm
-        kind="environment"
-        name={name}
-        send={(body, query) =>
-          client.POST('/environments/{id}/duplicate', { params: { path: { id }, query }, body })
-        }
-        done={async () => {
-          await refresh()
-          props.close()
-        }}
-        close={props.close}
-      />
-    </>
+    <CopyForm
+      kind="environment"
+      name={name}
+      send={(body, query) =>
+        client.POST('/environments/{id}/duplicate', { params: { path: { id }, query }, body })
+      }
+      done={async () => {
+        await refresh()
+        props.close()
+      }}
+      close={props.close}
+    />
   )
 }
 
