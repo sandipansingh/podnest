@@ -51,18 +51,12 @@ The restore goes on without it.
 
 ## What does not come back
 
-- Files that apps wrote to volumes. They are not in any backup yet.
+- Files in volumes that had no [backup](/docs/apps/volumes/). Volume backups come back, from version
+  0.1.5-preview.2.
 - A database that had no backup. It starts empty.
 - Apps you sent from a folder on your computer. Run `podnest up` in the folder again.
-- Databases inside a Compose project, usage numbers and request logs.
+- Usage numbers and request logs.
 - Restoring works with SQLite only. Move to PostgreSQL afterwards, if you want it.
-
-## A known problem with SQLite
-
-After a restore, an app that has the folder of a [SQLite database](/docs/databases/sqlite/) does not
-start, and the server log says that the database is not there any more. The data is fine. Open the
-app's volumes, take that folder away, then give the folder to the app again from the database's page.
-Deploy the app once more.
 
 ## Afterwards
 
