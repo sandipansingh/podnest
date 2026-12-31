@@ -120,7 +120,7 @@ async fn steps(
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
-        until(stop, source::take(&*host, &source, commit, &image)).await?
+        until(stop, source::take(engine, found, &*host, &source, commit, &image)).await?
     } else {
         build(engine, found, &row, source, env, log, stop).await?
     };

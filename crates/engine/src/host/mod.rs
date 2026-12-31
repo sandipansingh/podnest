@@ -6,6 +6,7 @@ mod check;
 mod exec;
 mod local;
 mod logs;
+pub mod registry;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};

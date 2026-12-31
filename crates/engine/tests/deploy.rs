@@ -452,6 +452,18 @@ fn only_images_of_a_registry_can_be_used() {
 }
 
 #[test]
+fn an_image_cannot_name_an_address_that_only_this_server_reaches() {
+    run(async {
+        let world = World::new().await;
+        // A cloud hands out the server's own keys here.
+        let app = world.image_app("shop", "169.254.169.254/latest/meta-data:1").await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        assert!(deploy.reason.unwrap().contains("on this server itself"));
+    });
+}
+
+#[test]
 fn an_image_has_no_commits() {
     run(async {
         let world = World::new().await;

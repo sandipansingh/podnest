@@ -155,7 +155,7 @@ async fn images(
         let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
             log.say(&format!("Downloading {image}")).await;
-            until(stop, host.take_image(image, &own)).await?;
+            until(stop, source::take_image(engine, found, &*host, image, &own)).await?;
             ids.extend(host.image_id(&own).await?.map(|id| (name.clone(), id)));
             continue;
         };
