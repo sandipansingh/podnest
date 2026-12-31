@@ -83,7 +83,7 @@ impl Action for ChangeEnvironment {
             .filter(previews::Column::ServiceId.eq(&*service.id))
             .filter(previews::Column::ClosedAt.is_null());
         if open.count(&**tx).await? > 0 {
-            return Err(Error::conflict("Close its previews of pull requests first."));
+            return Err(Error::conflict("Close its previews first."));
         }
         let running = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.eq(&*service.id))
