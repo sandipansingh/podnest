@@ -311,6 +311,8 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
 
 - Moves the pointer to an earlier deploy, waking and checking it first.
 - A deploy keeps the env vars it was built with, so rolling back restores those too.
+  That counts also for values from a secret store: they are read once at the start of a deploy and
+  saved with it, encrypted. If the store does not answer, the deploy fails and the site stays.
 - After a rollback, new pushes still build but do not go live until the user presses
   "Resume automatic deploys" **(call)**. Otherwise the next push could bring the bug back.
 - **Resume** asks: publish the newest ready build now, or wait for the next push.

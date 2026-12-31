@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{connections, sources},
+    entities::{connections, env_vars, sources},
     kinds::ConnectionKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
@@ -338,6 +338,20 @@ impl Action for DeleteConnection {
             .count(&**tx)
             .await?
             + projects_with_registry(tx, &self.id).await?;
+        let values = env_vars::Entity::find()
+            .filter(env_vars::Column::ConnectionId.eq(&self.id))
+            .count(&**tx)
+            .await?;
+        if values > 0 {
+            return Err(Error::conflict(format!(
+                "{} from this store, counting the bin. Change that first.",
+                if values == 1 {
+                    "1 env var still comes".into()
+                } else {
+                    format!("{values} env vars still come")
+                }
+            )));
+        }
         let services = match used {
             0 => return Ok(Change { before, ..Default::default() }),
             1 => "1 service still gets".to_owned(),

@@ -23,7 +23,7 @@ use podnest_actions::{
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
-        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
+        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
         templates::{DeleteTemplateService, RenameTemplateService},
@@ -116,6 +116,9 @@ pub struct EnvVar {
     pub name: String,
     /// Empty if it is secret
     pub value: Option<String>,
+    /// Where the value is, if it is in a secret store
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<FromStore>,
     pub secret: bool,
     pub build_time: bool,
     pub scope_type: ScopeType,
@@ -125,8 +128,12 @@ pub struct EnvVar {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewEnvVar {
     pub name: String,
-    #[schema(value_type = String)]
-    pub value: Secret,
+    /// Left out if it comes from a store
+    #[schema(value_type = Option<String>)]
+    pub value: Option<Secret>,
+    /// For a value that is read from a secret store at each deploy. It is always secret, and takes
+    /// the permission to read the connection
+    pub store: Option<FromStore>,
     /// On by default
     pub secret: Option<bool>,
     /// On by default
@@ -139,6 +146,8 @@ pub struct NewEnvVar {
 pub struct EditEnvVar {
     #[schema(value_type = Option<String>)]
     pub value: Option<Secret>,
+    /// Takes the place of the value, and a new value takes the place of it
+    pub store: Option<FromStore>,
     pub secret: Option<bool>,
     pub build_time: Option<bool>,
 }
@@ -454,10 +463,12 @@ async fn start(
 
 impl EnvVar {
     fn new(state: &AppState, row: env_vars::Model) -> podnest_core::Result<Self> {
-        let value = if row.secret { None } else { Some(open(&state.cx, &row)?) };
+        let value = if row.secret { None } else { open(&state.cx, &row)? };
+        let store = FromStore::of(&row);
         Ok(Self {
             id: row.id,
             name: row.name,
+            store,
             value: value.map(|value| value.expose().to_owned()),
             secret: row.secret,
             build_time: row.build_time,
@@ -534,7 +545,13 @@ async fn create_env_var(
     let wanted = new.scope_type.unwrap_or(ScopeType::Service);
     let scope_id = scopes(&found).into_iter().find(|(kind, _)| *kind == wanted);
     let scope_id = scope_id.map(|(_, id)| id.to_owned()).unwrap_or(id);
-    let mut action = CreateEnvVar::new(wanted, scope_id, new.name, new.value);
+    let value = match (new.value, &new.store) {
+        (Some(value), _) => value,
+        (None, Some(_)) => Secret::from(""),
+        (None, None) => return Err(Error::invalid("value", "Enter a value.").into()),
+    };
+    let mut action = CreateEnvVar::new(wanted, scope_id, new.name, value);
+    action.store = new.store;
     action.secret = new.secret.unwrap_or(true);
     action.build_time = new.build_time.unwrap_or(true);
     caller.change(&state, plan, action).await
@@ -553,6 +570,7 @@ async fn change_env_var(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = ChangeEnvVar::new(item);
     action.value = edit.value;
+    action.store = edit.store;
     action.secret = edit.secret;
     action.build_time = edit.build_time;
     caller.change(&state, plan, action).await
