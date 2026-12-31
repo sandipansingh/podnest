@@ -559,6 +559,12 @@ async fn enqueue(
 /// What a deploy made now would get. The nearest one wins: service, environment, project, team.
 async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
+    // First, so that what a person sets wins.
+    if let Some(number) = previews::number_of(&**tx, &found.service.environment_id).await? {
+        let value = number.to_string().into();
+        let value = EnvValue { value, build_time: true, secret: false, store: None };
+        env.insert(previews::NUMBER.to_owned(), value);
+    }
     let fork = previews::is_fork(&**tx, &found.service.id).await?;
     let swap = previews::Swap::find(cx, tx, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {

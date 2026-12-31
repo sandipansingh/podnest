@@ -19,6 +19,21 @@ open previews, and is where a person approves one from a fork.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
 
+## The number of the pull request
+
+The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number, such
+as `7`. The app itself and previews of branches do not have it. An env var of yours with the same name
+wins. A Dockerfile asks for it with `ARG PODNEST_PULL_REQUEST`, except in a build on GitHub's machines,
+where it is a build secret like every other env var.
+
+With it, a frontend finds the backend of the same pull request. If both apps come from one repository
+and have previews on, the backend `api` is at `https://api-pr-7.<apps domain>`:
+
+```js
+const number = process.env.PODNEST_PULL_REQUEST
+const api = number ? `https://api-pr-${number}.apps.example.com` : 'https://api.example.com'
+```
+
 ## A comment on the pull request
 
 Podnest writes one comment on each pull request with a preview, and changes the same one later. It

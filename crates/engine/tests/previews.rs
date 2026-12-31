@@ -29,7 +29,7 @@ use world::{SITE, World, docker, git, run};
 const ADDRESS: &str = "shop-pr-7.apps.test";
 
 /// Shows what a build can see.
-const SPY: &str = "FROM busybox:1.37\nARG OF_TEAM\nARG OF_APP\nCOPY . /app\n\
+const SPY: &str = "FROM busybox:1.37\nARG OF_TEAM\nARG OF_APP\nARG PODNEST_PULL_REQUEST\nCOPY . /app\n\
                    RUN env > /app/www/build.txt\nCMD env > /app/www/run.txt; \
                    exec httpd -f -p $PORT -h /app/www\n";
 
@@ -146,6 +146,14 @@ async fn follows_its_pull_request(provider: &'static str) {
     // The code is as trusted as the app itself, so it gets the same.
     let env = visit(&shop, "/run.txt").await.1;
     assert!(env.contains("OF_APP=app-hunter2") && env.contains("OF_TEAM=team-hunter2"), "{env}");
+
+    // The build and the container know the number, and the app itself has none.
+    for file in ["/build.txt", "/run.txt"] {
+        let env = visit(&shop, file).await.1;
+        assert!(env.contains("PODNEST_PULL_REQUEST=7\n"), "{file}: {env}");
+        let (_, env) = shop.app.visit(file).await;
+        assert!(env.contains("PATH=") && !env.contains("PULL_REQUEST"), "{file}: {env}");
+    }
 
     let ready = |commit: &str| {
         let commit = &commit[..7];

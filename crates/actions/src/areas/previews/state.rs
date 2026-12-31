@@ -39,6 +39,9 @@ const DETAILS: &str = "preview:";
 /// the service, so the rule stays when the service moves.
 const FORK: &str = "preview_fork:";
 
+/// The env var with the number of the pull request, in the builds and containers of its preview.
+pub const NUMBER: &str = "PODNEST_PULL_REQUEST";
+
 /// The number in `previews.pull_request` for a preview of a branch. No host starts at it.
 pub const OF_BRANCH: i64 = 0;
 
@@ -118,6 +121,17 @@ pub(crate) async fn is_of_branch(db: &impl ConnectionTrait, environment_id: &str
         .filter(previews::Column::EnvironmentId.eq(environment_id))
         .filter(previews::Column::PullRequest.eq(OF_BRANCH));
     Ok(row.one(db).await?.is_some())
+}
+
+/// The pull request that an environment is the preview of. `None` for every other environment.
+pub(crate) async fn number_of(
+    db: &impl ConnectionTrait,
+    environment_id: &str,
+) -> Result<Option<i64>> {
+    let row = previews::Entity::find()
+        .filter(previews::Column::EnvironmentId.eq(environment_id))
+        .filter(previews::Column::PullRequest.ne(OF_BRANCH));
+    Ok(row.one(db).await?.map(|row| row.pull_request))
 }
 
 /// What Podnest knows about the pull request or branch of a preview.
