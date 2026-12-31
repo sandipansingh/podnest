@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stops a pull request from changing a shared part by accident. See "Shared parts" in docs/areas.md.
 # Usage: git diff --name-only <base>...HEAD | scripts/check-shared.sh "<pull request title>"
+# With SHARED=note it only says so. GitHub uses that for pull requests that are not a batch, because
+# an Integrator still has to accept those files. For a batch, the last step before main, it fails.
 set -euo pipefail
 
 title="${1:-}"
@@ -22,6 +24,8 @@ if [ ${#found[@]} -eq 0 ]; then
   echo "shared parts: not touched"
 elif [[ "$title" == "[shared]"* ]]; then
   echo "shared parts: ${#found[@]} files changed, allowed by the title"
+elif [ "${SHARED:-}" = note ]; then
+  echo "::warning title=An Integrator has to accept this::Shared files are changed: ${found[*]}"
 else
   echo "These files are shared, and only an Integrator changes them:" >&2
   printf '  %s\n' "${found[@]}" >&2
