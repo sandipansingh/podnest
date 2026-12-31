@@ -61,7 +61,7 @@ pub struct Host {
 
 #[derive(Clone)]
 pub struct Serves {
-    root: PathBuf,
+    pub root: PathBuf,
     pub down: Arc<AtomicBool>,
 }
 
