@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -120,11 +123,13 @@ impl ContainerCommand {
     }
 }
 
-/// A TCP port of a container that is opened on all addresses of the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A port of a container that is opened on all addresses of the server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Port {
     pub container: u16,
     pub server: u16,
+    /// Otherwise it is TCP.
+    pub udp: bool,
 }
 
 /// A volume or folder that a container can use.
@@ -134,6 +139,54 @@ pub struct Mount {
     pub source: String,
     pub target: String,
     pub read_only: bool,
+}
+
+/// Folders of the server that lead to control of it, or to the data of other apps.
+const PRIVATE: &[&str] = &[
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib64",
+    "/opt/podnest",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var/lib/containerd",
+    "/var/lib/docker",
+    "/var/lib/podnest",
+    "/var/spool/cron",
+];
+
+/// Whether no app may have this folder of the server. `more` are private too.
+pub fn is_private_folder(source: &str, more: &[PathBuf]) -> bool {
+    let Some(folder) = plain_path(source) else { return true };
+    let private = PRIVATE.iter().map(PathBuf::from).chain(more.iter().cloned());
+    // A folder around a private one shows it too.
+    private
+        .filter_map(|path| plain_path(path.to_str()?))
+        .any(|private| folder.starts_with(&private) || private.starts_with(&folder))
+}
+
+/// The path without `.` and double slashes, or `None` if it goes upwards. The usual links are
+/// followed by hand, because the server's folders cannot be seen from inside engine's container.
+fn plain_path(path: &str) -> Option<PathBuf> {
+    let mut plain = PathBuf::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::ParentDir => return None,
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    match plain.strip_prefix("/var/run") {
+        Ok(rest) => Some(Path::new("/run").join(rest)),
+        Err(_) => Some(plain),
+    }
 }
 
 /// One line of a build log or an app log.

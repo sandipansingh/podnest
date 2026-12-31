@@ -109,4 +109,10 @@ test('on a phone, the chosen tab is in view', async ({ page, podnest }) => {
   const chosen = page.getByRole('main').getByRole('link', { name: 'Settings', exact: true })
   await expect(chosen).toHaveAttribute('aria-current', 'page')
   await expect(chosen).toBeInViewport({ ratio: 1 })
+
+  // Also when the row gets narrower while the page is open, such as after turning the phone.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(chosen).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(chosen).toBeInViewport({ ratio: 1 })
 })

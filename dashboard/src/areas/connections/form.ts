@@ -1,5 +1,6 @@
-import type { ConnectionKind, Provider, ProviderField } from '../../api/schema'
+import type { Connection, ConnectionKind, Provider, ProviderField } from '../../api/schema'
 import type { Look } from '../../ui/Status'
+import { when } from '../teams/when'
 
 /**
  * The kinds that can be saved here, in the order people see them. `providers` is what
@@ -92,4 +93,14 @@ export function statusOf(status: string): { text: string; look: Look } {
   if (status === 'ok') return { text: 'Works', look: 'live' }
   if (status === 'unchecked') return { text: 'Not used yet', look: 'asleep' }
   return { text: 'Does not work', look: 'failed' }
+}
+
+/** Under the status of a Git connection: whether pushes arrive here. */
+export function messagesOf(
+  { kind, last_message_at }: Pick<Connection, 'kind' | 'last_message_at'>,
+  now: number,
+): string | undefined {
+  if (kind !== 'git') return undefined
+  if (last_message_at == null) return 'No message about a push yet'
+  return `Last message ${when(last_message_at, now)}`
 }

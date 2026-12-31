@@ -148,7 +148,8 @@
       },
       {
         "name": "Deploys that undo themselves when errors jump",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Undo for settings changes, and a 7-day bin for deleted items",
@@ -182,7 +183,8 @@
       },
       {
         "name": "Volumes, mounts, ports and private networks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "A command that runs before a deploy goes live, such as a migration",
@@ -260,7 +262,12 @@
         "proof": "Automatic tests in the repository; sample builds on x86-64 and ARM64"
       },
       {
-        "name": "A preview for every pull request or branch, with a masked copy of the database",
+        "name": "A preview for every pull request or branch",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "A masked copy of the database for previews",
         "status": "planned"
       },
       {
@@ -369,7 +376,8 @@
       },
       {
         "name": "DNS records at Cloudflare, Route 53 and other providers",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Teams, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
@@ -382,7 +390,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Move an app between servers (API only, no screen yet)",
+        "name": "Move an app between servers",
         "status": "experimental",
         "proof": "Automatic tests in the repository; not tried on real servers"
       },

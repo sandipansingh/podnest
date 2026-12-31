@@ -42,11 +42,18 @@ Write one image on each line, in small letters and without a version, such as `g
 In the project, tick the connection under **Registries of its private images**.
 
 **Everyone who can deploy the project, push to its repository or change its env vars can use every
-image that the login can read.** This does not work for the base image of a `Dockerfile`.
+image that the login can read.**
+
+If a `Dockerfile` of the project starts from a private image, list it in `base_images` of the project
+over the [API](/docs/tools/api/), as `{"image": "ghcr.io/acme/base", "connection_id": "CONNECTION-ID"}`.
+There is no field for it in the dashboard yet. This is newer than 0.1.5-preview.2.
+
+## For a one-click service
+
+See [private images of one-click services](/docs/compose/one-click/#private-images).
 
 ## Limits
 
-- One-click services cannot use private images.
 - A wrong or missing login can show as "was not found".
 - While a private image downloads, a build of another team on the same server that already knows the
   image's full digest could get it. Do not share a server with teams you do not trust.

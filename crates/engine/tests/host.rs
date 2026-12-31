@@ -969,7 +969,7 @@ async fn a_port_can_be_opened_to_the_outside() {
     // A port that is free now.
     let server = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
     let mut spec = env.web("db");
-    spec.ports = vec![Port { container: 8080, server }];
+    spec.ports = vec![Port { container: 8080, server, udp: false }];
     let id = host.start(&spec).await.unwrap();
     let bindings = inspect(&id, "{{json .HostConfig.PortBindings}}");
     assert!(bindings.contains(&server.to_string()), "{bindings}");
@@ -987,7 +987,7 @@ async fn a_port_can_be_opened_to_the_outside() {
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     for taken in [server, listener.local_addr().unwrap().port()] {
         let mut second = env.web("second");
-        second.ports = vec![Port { container: 8080, server: taken }];
+        second.ports = vec![Port { container: 8080, server: taken, udp: false }];
         let error = host.start(&second).await.unwrap_err();
         assert_eq!(error.code(), "conflict");
         assert!(error.public_message().contains(&format!("port {taken} ")), "{error}");
@@ -996,7 +996,7 @@ async fn a_port_can_be_opened_to_the_outside() {
     // Caddy's own, even while Caddy is stopped.
     for port in [0, 80, 443] {
         let mut second = env.web("second");
-        second.ports = vec![Port { container: 8080, server: port }];
+        second.ports = vec![Port { container: 8080, server: port, udp: false }];
         assert_eq!(host.start(&second).await.unwrap_err().code(), "invalid", "{port}");
     }
 }

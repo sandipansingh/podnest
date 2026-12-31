@@ -75,6 +75,25 @@ test('registries are sent only when others are chosen', () => {
   expect(editOf(saved, form, pages, [])).toEqual({ registries: [] })
 })
 
+test('private base images are sent only when they changed', () => {
+  const [a, b] = ['ghcr.io/acme/a', 'ghcr.io/acme/b'].map((image) => ({
+    image,
+    connection_id: 'con_1',
+  }))
+  const saved = {
+    ...service,
+    settings: { ...settings, base_images: [b, a] },
+  } as unknown as Service
+  // Without the fields, such as while the connections load, they stay.
+  expect(editOf(saved, form, pages, [])).toBeUndefined()
+  const written = { ...form, 'base_images:con_1': 'ghcr.io/acme/a\n\nghcr.io/acme/b' }
+  expect(editOf(saved, written, pages, [])).toBeUndefined()
+  expect(editOf(service, written, pages, [])).toEqual({ base_images: [a, b] })
+  expect(editOf(saved, { ...form, 'base_images:con_1': '' }, pages, [])).toEqual({
+    base_images: [],
+  })
+})
+
 test('folders that the person may not see as a field stay as they are', () => {
   const { server_folders: _, ...rest } = form
   expect(editOf(service, rest, pages, [])).toBeUndefined()

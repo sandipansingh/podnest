@@ -6,7 +6,7 @@ use futures_util::{Stream, StreamExt, stream};
 use http_body_util::{BodyExt, BodyStream, Empty, Limited};
 use hyper::{Method, Request, Response, body::Bytes, body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
-use podnest_actions::areas::compose::PartNow;
+use podnest_actions::areas::{compose::PartNow, swarm::OnServer};
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{net::UnixStream, time::timeout};
@@ -15,6 +15,9 @@ use utoipa::ToSchema;
 const WAIT: Duration = Duration::from_secs(3);
 /// The first connection to another server takes longer.
 const WAIT_FOR_SERVER: Duration = Duration::from_secs(20);
+
+/// Before the servers of a Docker Swarm, where one is asked for: all copies there are read as one.
+pub const ON_SWARM: &str = "swarm:";
 
 #[derive(Clone, Debug)]
 pub struct EngineClient {
@@ -94,6 +97,16 @@ impl EngineClient {
         }
     }
 
+    /// What the containers of a project do on each of its servers in a Docker Swarm.
+    pub async fn swarm(&self, servers: &[String], service_id: &str) -> Result<Vec<OnServer>> {
+        let path = format!("/swarm/{}/{service_id}", servers.join(","));
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
+        match answer.status().as_u16() {
+            200 => read(answer).await,
+            status => Err(anyhow::anyhow!("engine answered {status} for a Docker Swarm").into()),
+        }
+    }
+
     async fn read_logs(
         &self,
         server_id: &str,
@@ -103,13 +116,21 @@ impl EngineClient {
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
         // They go into an address, so nothing else may be in them.
         let safe = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
-        if ![container, server_id].into_iter().chain(service_id).all(safe) {
+        // Several servers are those of a Docker Swarm.
+        let (kind, mut servers) = match server_id.strip_prefix(ON_SWARM) {
+            Some(servers) => ("swarm", servers.split(',')),
+            None => ("servers", server_id.split(',')),
+        };
+        let is_one = kind == "swarm" || !server_id.contains(',');
+        let names_are_safe = safe(container) && service_id.is_none_or(safe) && servers.all(safe);
+        if !is_one || !names_are_safe {
             return Err(Error::not_found("container"));
         }
         if let Some(id) = service_id {
             query.push_str(&format!("&service_id={id}"));
         }
-        let path = format!("/servers/{server_id}/containers/{container}/logs?{query}");
+        let server_id = server_id.trim_start_matches(ON_SWARM);
+        let path = format!("/{kind}/{server_id}/containers/{container}/logs?{query}");
         let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
         match answer.status().as_u16() {
             200 => Ok(lines(answer.into_body())),
