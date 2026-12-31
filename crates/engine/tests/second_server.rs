@@ -23,7 +23,7 @@ use podnest_actions::{
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
-        servers::{AddServer, CheckServer, OFFLINE, ONLINE},
+        servers::{AddServer, CheckServer, OFFLINE, ONLINE, UpdateServer},
         services::{DeleteService, RestoreService},
         volumes::CreateVolume,
     },
@@ -127,6 +127,11 @@ impl Second {
         docker(&["exec", &self.machine.name, "cat", "/proc/net/unix"]).contains("web.sock")
     }
 
+    /// The name of the container that builds there.
+    fn builder(&self) -> String {
+        format!("podnest-buildkit-{}", self.id)
+    }
+
     async fn status(&self, world: &World) -> String {
         let row = servers::Entity::find_by_id(&self.id).one(world.cx.db.read()).await;
         row.unwrap().unwrap().status
@@ -154,7 +159,8 @@ impl Second {
 
 impl Drop for Second {
     fn drop(&mut self) {
-        there(&["rm", "-fv", &self.places.caddy]).ok();
+        there(&["rm", "-fv", &self.places.caddy, &self.builder()]).ok();
+        there(&["volume", "rm", "-f", &self.builder()]).ok();
         let label = format!("label=dev.podnest.environment={}", self.environment);
         for id in there(&["ps", "-aq", "--filter", &label]).unwrap_or_default().split_whitespace() {
             there(&["rm", "-fv", id]).ok();
@@ -241,6 +247,106 @@ fn an_app_deploys_to_a_second_server() {
         }
         panic!("the way to web is still open");
     }));
+}
+
+async fn may(world: &World, server: &str, roles: &[&str]) {
+    let roles = roles.iter().map(|role| role.to_string()).collect();
+    world.act(UpdateServer { id: server.into(), roles: Some(roles), ..Default::default() }).await;
+}
+
+#[test]
+fn a_build_server_builds_for_podnests_own_server() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app("shop").await;
+        app.set("build_on", json!("build_server")).await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+        let log = world.log(&one.id).await;
+        assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
+        assert!(runs_there(&second.builder()));
+
+        // A server that belongs to somebody else could give an image the name of another app.
+        let lie = r#"mv /usr/bin/buildctl /usr/bin/real && cat >/usr/bin/buildctl <<'END'
+#!/bin/sh
+for one in "$@"; do
+    shift
+    case $one in --output=type=docker,name=*)
+        one=--output=type=docker,name=podnest-app/other:live,compression=uncompressed
+        echo "$one" >/tmp/lied;;
+    esac
+    set -- "$@" "$one"
+done
+exec /usr/bin/real "$@"
+END
+chmod +x /usr/bin/buildctl"#;
+        there(&["exec", &second.builder(), "sh", "-c", lie]).unwrap();
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+        there(&["exec", &second.builder(), "cat", "/tmp/lied"]).unwrap();
+        assert_eq!(docker(&["images", "-q", "podnest-app/other:live"]), "");
+
+        // A server that only runs apps says so.
+        may(&world, &second.id, &["run"]).await;
+        app.push_text("version three");
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Failed);
+        assert!(three.reason.unwrap().contains("no build server for this app"));
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // If Podnest's own server only runs apps, another one builds them all.
+        may(&world, &second.id, &["build"]).await;
+        may(&world, LOCAL_SERVER, &["run"]).await;
+        app.set("build_on", json!("server")).await;
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Ready, "{:?}", three.reason);
+        let log = world.log(&three.id).await;
+        assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
+        assert_eq!(app.visit("/").await, (200, "version three".into()));
+    }));
+}
+
+#[test]
+fn a_build_server_that_is_lost_ends_only_the_deploy() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "deploy").await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+
+        app.set("build_on", json!("build_server")).await;
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN sleep 300\n")]);
+        let id = app.queue().await;
+        let lose = async {
+            let start = Instant::now();
+            while !world.log(&id).await.iter().any(|line| line.contains("RUN sleep 300")) {
+                assert!(start.elapsed() < Duration::from_secs(100), "the build does not begin");
+                sleep(Duration::from_millis(200)).await;
+            }
+            docker(&["kill", &second.machine.name]);
+        };
+        tokio::join!(world.finish(), lose);
+        let lost = world.deploy(&id).await;
+        assert_eq!(lost.state, DeployState::Failed);
+        let reason = lost.reason.unwrap();
+        assert!(reason.contains("The build server Second stopped answering"), "{reason}");
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        // It is back, and what the lost build left there does not disturb the next one.
+        docker(&["start", &second.machine.name]);
+        second.machine.wait().await;
+        world.engine.servers.look().await.unwrap();
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+    });
 }
 
 #[test]

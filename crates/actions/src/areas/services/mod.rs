@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, projects::move_services, teams::limits},
+    areas::{environments::Place, projects::move_services, servers::check_place, teams::limits},
     register_action,
 };
 
@@ -123,9 +123,7 @@ impl Action for CreateService {
         }
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        server
-            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        check_place(server, &team_id)?;
         if let Some(source) = &self.source {
             source.check(tx, &team_id).await?;
         }

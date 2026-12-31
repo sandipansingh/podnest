@@ -939,6 +939,7 @@
         "description": "Whose machines do the work of a build.",
         "enum": [
           "server",
+          "build_server",
           "github"
         ],
         "type": "string"

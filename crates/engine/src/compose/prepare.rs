@@ -21,6 +21,7 @@ use super::{count, remove_images, save, version::Version};
 use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
+    build_servers,
     deploy::{advance, build_memory_mb, find, log, ran_before, source, until, values},
     engine::BUILDS,
 };
@@ -176,7 +177,7 @@ async fn images(
             image: own,
             memory_mb: build_memory_mb(),
         };
-        let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await;
+        let built = build_servers::build(engine, found, false, &*host, request, log, stop).await;
         built.map_err(|error| match error {
             Error::Invalid { field, message } => {
                 Error::Invalid { field, message: format!("{name}: {message}") }

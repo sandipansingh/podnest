@@ -48,7 +48,7 @@ use crate::{
     Engine,
     backups::with_deploy,
     build::{BuildRequest, Commit, Method},
-    compose,
+    build_servers, compose,
     engine::BUILDS,
     git,
     github_builds::{self, Progress},
@@ -356,7 +356,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let elsewhere = settings.build_on == BuildPlace::BuildServer;
+    let built = build_servers::build(engine, found, elsewhere, host, request, log, stop).await?;
     Ok(Built::Image { port: built.port })
 }
 
@@ -575,12 +576,17 @@ fn method(method: &BuildMethod) -> Method {
     }
 }
 
-/// Half of the server's memory, so that live sites keep the other half.
+/// For builds on Podnest's own server.
 pub(crate) fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info
         .lines()
         .find_map(|line| line.strip_prefix("MemTotal:"))
         .and_then(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok());
-    total.map_or(2048, |kb| kb / 1024 / 2).clamp(1024, 8192)
+    half_of_memory(total.map_or(4096, |kb| kb / 1024))
+}
+
+/// Live sites keep the other half.
+pub(crate) fn half_of_memory(total_mb: u64) -> u64 {
+    (total_mb / 2).clamp(1024, 8192)
 }

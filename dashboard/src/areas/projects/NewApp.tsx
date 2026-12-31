@@ -10,6 +10,7 @@ import { Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { type Created, createApp, type Plan } from './create'
+import { LOCAL_SERVER } from '../domains/tunnel'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
 import { FieldGroup, Pick } from './parts'
@@ -244,7 +245,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                 error={create.error}
               />
               {connection && <Repos query={repos} written={repo} choose={setRepo} />}
-              {connection?.provider === 'github' && <BuildPlace error={create.error} />}
+              <BuildPlace
+                key={connection?.provider}
+                github={connection?.provider === 'github'}
+                teamId={project.team_id}
+                runsOn={LOCAL_SERVER}
+                error={create.error}
+              />
             </div>
           )}
         </Panel>

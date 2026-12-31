@@ -21,7 +21,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
-        servers::{OFFLINE, WAITING},
+        servers::{OFFLINE, WAITING, check_place},
         services::Found,
         templates::TemplateSettings,
     },
@@ -234,9 +234,7 @@ impl Action for MoveService {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        let to = to
-            .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        let to = check_place(to, &place.project.team_id)?;
         if to.id == service.server_id {
             return Err(Error::conflict(format!(
                 "This app is already on {}.",

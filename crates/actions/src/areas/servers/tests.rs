@@ -240,6 +240,23 @@ async fn the_local_server_stays() {
 }
 
 #[tokio::test]
+async fn a_build_server_gets_no_new_services() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, Some(&team.id), "a.com").await;
+        let place = async |team: &str| check_place(Some(row(&cx, &id).await), team).map(|it| it.id);
+        assert_eq!(place(&team.id).await.unwrap(), id);
+        assert_eq!(place("team_other").await.unwrap_err().code(), "not_found");
+        let builds = UpdateServer { roles: Some(vec!["build".into()]), ..edit(&id) };
+        done(run(&cx, &team.owner, builds).await);
+        let error = place(&team.id).await.unwrap_err().to_string();
+        assert!(error.contains("only builds apps"), "{error}");
+        assert_eq!(check_place(None, &team.id).unwrap_err().code(), "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_server_with_services_is_not_deleted() {
     both(|db| async move {
         let (cx, team) = Team::new(db).await;

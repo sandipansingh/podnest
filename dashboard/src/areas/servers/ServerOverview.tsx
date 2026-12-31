@@ -15,7 +15,7 @@ import { Chart } from './Chart'
 import { useUsage } from './data'
 import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
-import { commandFor } from './server'
+import { commandFor, workOf } from './server'
 import { mayChange, mayMeasure } from './tabs'
 import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf } from './usage'
 
@@ -67,6 +67,7 @@ function Summary({ server }: { server: ServerDetails }) {
             value: server.team_id ? (team?.name ?? 'One team') : 'Every team',
           },
           ...(size ? [{ title: 'Size', value: size }] : []),
+          { title: 'Work', value: workOf(server) },
           { title: 'Builds side by side', value: builds },
           ...(seen
             ? [

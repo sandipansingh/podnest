@@ -92,14 +92,15 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
           )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
           {git && app.source && <DeployWhen source={app.source} error={error} />}
-          {(connected || settings.build_on === 'github') && (
-            <div className="@xl:col-span-2">
-              <BuildPlace
-                saved={settings.build_on ?? 'server'}
-                appId={connected ? app.id : undefined}
-                error={error}
-              />
-            </div>
+          {kind !== 'image' && (
+            <BuildPlace
+              saved={settings.build_on ?? 'server'}
+              appId={connected ? app.id : undefined}
+              github={connected}
+              teamId={teamId}
+              runsOn={app.server_id}
+              error={error}
+            />
           )}
         </FieldGroup>
         <AppFields teamId={teamId} settings={settings} error={error} builds={kind !== 'image'} />
