@@ -31,7 +31,10 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   return Object.keys(edit).length > 0 ? edit : undefined
 }
 
-/** Empty fields are `null`, which means the default. */
+/**
+ * Empty fields are `null`, which means the default. Private base images have no fields here yet, and
+ * naming them would delete the saved ones.
+ */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
   const cores = number(form.cpu_milli)
@@ -48,7 +51,7 @@ export function settingsOf(form: Form) {
     save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof AppSettings]: unknown }
+  } satisfies { [name in keyof Omit<AppSettings, 'base_images'>]: unknown }
 }
 
 export function buildOf(method: string, path: string): BuildMethod {

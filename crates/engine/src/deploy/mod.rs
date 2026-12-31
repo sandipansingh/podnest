@@ -23,6 +23,7 @@ use podnest_actions::{
     areas::{
         databases,
         deploys::{DeployEnv, RUNNING, is_stopped, open_env},
+        previews::is_fork,
         services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
         volumes,
     },
@@ -298,7 +299,17 @@ async fn build(
     }
     // Uploaded files have no commit, so GitHub does not have them.
     let possible = has_commit && github_builds::is_possible(&source);
-    let wanted = settings.build_on == BuildPlace::Github;
+    let mut wanted = settings.build_on == BuildPlace::Github;
+    let mut in_dockerfile = !settings.base_images.is_empty();
+    // A stranger's Dockerfile could take the private images with it.
+    if in_dockerfile && is_fork(engine.cx.db.read(), &row.service_id).await? {
+        log.say("The code of a fork gets no private base images").await;
+        in_dockerfile = false;
+    }
+    if in_dockerfile && wanted {
+        log.say("GitHub has no login for the private base images, so this server builds it").await;
+        wanted = false;
+    }
     if wanted && !possible {
         log.say("GitHub can only build a branch of the repository, so this server builds it").await;
     }
@@ -315,6 +326,10 @@ async fn build(
         github_builds::wait(engine, found, &row).await?;
         return Ok(Built::Later);
     }
+    let bases = match in_dockerfile {
+        true => until(stop, source::bases(engine, found, settings)).await?,
+        false => vec![],
+    };
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
@@ -326,6 +341,7 @@ async fn build(
             .map(|(name, value)| (name.clone(), value.value.clone()))
             .collect(),
         login: None,
+        bases,
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };

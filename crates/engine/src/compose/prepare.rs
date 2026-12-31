@@ -169,6 +169,7 @@ async fn images(
             args: build.args.clone(),
             env: version.env.clone(),
             login: None,
+            bases: vec![],
             image: own,
             memory_mb: build_memory_mb(),
         };

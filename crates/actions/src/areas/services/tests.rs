@@ -54,6 +54,19 @@ impl Shop {
         Self { cx, team, project, environment }
     }
 
+    async fn admin_works_on_one_project(&self) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let row = members::Entity::find()
+            .filter(members::Column::RoleId.eq(ROLE_ADMIN))
+            .one(&*tx)
+            .await
+            .unwrap();
+        let mut row = row.unwrap().into_active_model();
+        row.project_id = Set(Some(self.project.clone()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     fn app(&self, source: SourceSpec) -> CreateService {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, "Web");
         new.source = Some(source);
@@ -113,18 +126,7 @@ async fn somebody_with_one_project_cannot_read_code_through_the_teams_connection
         let private = || source(SourceKind::Github, "con_github", "acme/shop");
         let id = done(&shop.cx, &shop.team.owner, shop.app(private())).await.id;
 
-        // The admin now works on this one project only.
-        let tx = shop.cx.db.begin_write().await.unwrap();
-        let row = members::Entity::find()
-            .filter(members::Column::RoleId.eq(ROLE_ADMIN))
-            .one(&*tx)
-            .await
-            .unwrap();
-        let mut row = row.unwrap().into_active_model();
-        row.project_id = Set(Some(shop.project.clone()));
-        row.update(&*tx).await.unwrap();
-        tx.commit().await.unwrap();
-
+        shop.admin_works_on_one_project().await;
         let admin = &shop.team.admin;
         let error = run(&shop.cx, admin, shop.app(private())).await.err().unwrap();
         assert_eq!(error.code(), "forbidden");
@@ -140,6 +142,68 @@ async fn somebody_with_one_project_cannot_read_code_through_the_teams_connection
         let everyone = SourceSpec { connection_id: None, ..private() };
         open.source = Some(everyone);
         done(&shop.cx, admin, open).await;
+    })
+    .await;
+}
+
+/// The setting with these images.
+fn bases(images: &[(&str, &str)]) -> (String, Value) {
+    let one = |(image, id): &(&str, &str)| json!({ "image": image, "connection_id": id });
+    ("base_images".into(), images.iter().map(one).collect())
+}
+
+#[tokio::test]
+async fn private_base_images_need_a_registry_of_the_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = |images: &[(&str, &str)]| {
+            let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Web");
+            new.settings = [bases(images)].into();
+            new
+        };
+        let good = [("ghcr.io/acme/base", "con_hub"), ("127.0.0.1:5000/a/b", "con_hub")];
+        done(&shop.cx, &shop.team.owner, app(&good)).await;
+        for bad in [
+            &[("ghcr.io/acme/base:1", "con_hub")][..],
+            &[("ghcr.io/acme/base@sha256:00", "con_hub")],
+            &[("ghcr.io/acme/*", "con_hub")],
+            &[("ghcr.io/", "con_hub")],
+            &[("", "con_hub")],
+            &[("ghcr.io/acme/base", "con_dns")],
+            &[("ghcr.io/acme/base", "con_nobody")],
+            // One registry gets one login.
+            &[("ghcr.io/acme/a", "con_hub"), ("GHCR.io/acme/b", "con_other")],
+        ] {
+            assert!(run(&shop.cx, &shop.team.owner, app(bad)).await.is_err(), "{bad:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_base_image_needs_the_right_to_use_its_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Web");
+        new.settings = [bases(&[("ghcr.io/acme/a", "con_hub")])].into();
+        shop.admin_works_on_one_project().await;
+        let admin = &shop.team.admin;
+        let refused = run(&shop.cx, admin, new).await.err().unwrap();
+        assert_eq!(refused.code(), "forbidden");
+
+        let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Web");
+        new.settings = [bases(&[("ghcr.io/acme/a", "con_hub")])].into();
+        let id = done(&shop.cx, &shop.team.owner, new).await.id;
+        let change = |images: &[(&str, &str)]| {
+            let mut change = ChangeService::new(&id);
+            change.settings = [bases(images), ("memory_mb".into(), json!(300))].into();
+            change
+        };
+        let more = change(&[("ghcr.io/acme/a", "con_hub"), ("ghcr.io/acme/b", "con_hub")]);
+        assert_eq!(run(&shop.cx, admin, more).await.err().unwrap().code(), "forbidden");
+        // What an owner chose may stay, and anyone who changes the app may take it away.
+        done(&shop.cx, admin, change(&[("ghcr.io/acme/a", "con_hub")])).await;
+        done(&shop.cx, admin, change(&[])).await;
     })
     .await;
 }

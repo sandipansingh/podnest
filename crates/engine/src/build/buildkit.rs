@@ -24,8 +24,8 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
         DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, InspectImageOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
-        UploadToContainerOptionsBuilder,
+        ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveVolumeOptions, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
     },
 };
 use bytes::Bytes;
@@ -106,8 +106,16 @@ impl BuildKit {
         let state = self.0.state.lock().await;
         if state.builds.is_empty() && !state.ours {
             self.0.stop().await?;
+            self.0.delete_one_builds().await?;
         }
         Ok(())
+    }
+
+    /// Another builder that lives for one build. What it downloads with a login is never in a cache
+    /// that somebody else's build can use.
+    pub fn for_one_build(&self) -> Result<OneBuild> {
+        let name = format!("{}{}", one_builds(&self.0.name), new_id("one"));
+        Ok(OneBuild(Some(Self::new(&name, self.0.idle)?)))
     }
 
     pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
@@ -136,6 +144,35 @@ impl BuildKit {
     }
 }
 
+/// A builder for one build. Dropping it deletes it with all it has, also when the program was not
+/// able to call `delete`.
+pub struct OneBuild(Option<BuildKit>);
+
+impl OneBuild {
+    pub fn work(&self) -> Option<Work> {
+        self.0.as_ref().map(BuildKit::work)
+    }
+
+    pub async fn delete(mut self) {
+        if let Some(kit) = self.0.take() {
+            kit.0.delete().await;
+        }
+    }
+}
+
+impl Drop for OneBuild {
+    fn drop(&mut self) {
+        if let (Some(kit), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move { kit.0.delete().await });
+        }
+    }
+}
+
+/// How the names of all such builders start. The "_" that follows is in no database's name.
+fn one_builds(shared: &str) -> String {
+    format!("{shared}-for-")
+}
+
 /// One build inside BuildKit. Dropping it ends the build and cleans up, also when the program was
 /// not able to call `finish`.
 pub struct Work {
@@ -157,6 +194,10 @@ impl Work {
     pub async fn finish(mut self) {
         self.kit.0.clone().finish(&self.id).await;
         self.finished = true;
+    }
+
+    pub fn container(&self) -> &str {
+        &self.kit.0.name
     }
 
     /// Wakes BuildKit and gives it the memory for this build. `railpack` is the image that may read
@@ -210,11 +251,16 @@ impl Work {
             command.push(format!("--secret=id={name},env=PODNEST_VALUE_{index}"));
         }
         if let Some(access) = &req.login {
-            env.push(access.login_file());
+            env.push(access::login_file([&access.login]));
             let policy = format!("work/{}/{POLICY}", self.id);
             inner.put(&inner.name, &policy, &access.policy()).await?;
             let note = format!("{}/{}", PRIVATE.trim_start_matches('/'), self.id);
             inner.put(&inner.name, &note, access.name().as_bytes()).await?;
+            command.push(format!("--source-policy-file={POLICY}"));
+        } else if !req.bases.is_empty() {
+            env.push(access::login_file(req.bases.iter().map(|base| &base.login)));
+            let policy = format!("work/{}/{POLICY}", self.id);
+            inner.put(&inner.name, &policy, &access::policy_for(&req.bases)).await?;
             command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
@@ -586,6 +632,16 @@ impl Inner {
                  \"# syntax=docker/dockerfile:1\".",
             );
         }
+        if !req.bases.is_empty() && error.contains("denied by policy") {
+            let image = error.split("docker-image://").nth(1).unwrap_or_default();
+            let image = image.split(['@', '"', '\\']).next().unwrap_or_default();
+            return failed(format!(
+                "The Dockerfile uses {}, which is not one of this app's private base images. \
+                 Because one of those is in the same registry, the build gets no others from \
+                 there. Add it to the list in the app's settings.",
+                if image.is_empty() { "an image" } else { image }
+            ));
+        }
         if req.login.is_some() && error.contains("denied by policy") {
             return failed(
                 "It has ONBUILD lines that take files from somewhere else. With the login of a \
@@ -697,6 +753,38 @@ impl Inner {
             Err(error) if !is_missing(&error) => Err(error).internal(),
             _ => Ok(()),
         }
+    }
+
+    /// Deletes the container and its cache.
+    async fn delete(&self) {
+        // Twice, because a build that was just stopped may still have asked Docker to make it.
+        for wait in [0, 5] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if let Err(error) = self.delete_named(&self.name).await {
+                tracing::warn!(%error, "a builder for one build could not be deleted yet");
+            }
+        }
+    }
+
+    async fn delete_named(&self, name: &str) -> Result<()> {
+        self.remove(name).await?;
+        match self.docker.remove_volume(name, None::<RemoveVolumeOptions>).await {
+            Err(error) if !is_missing(&error) => Err(error).internal(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those that a crash left behind.
+    async fn delete_one_builds(&self) -> Result<()> {
+        let start = one_builds(&self.name);
+        let filters = HashMap::from([("name", vec![start.as_str()])]);
+        let options = ListVolumesOptionsBuilder::default().filters(&filters).build();
+        let found = self.docker.list_volumes(Some(options)).await.internal()?.volumes;
+        // The volume is made first and deleted last, so none is missed.
+        for volume in found.into_iter().flatten().filter(|it| it.name.starts_with(&start)) {
+            self.delete_named(&volume.name).await?;
+        }
+        Ok(())
     }
 
     async fn remove(&self, container: &str) -> Result<()> {

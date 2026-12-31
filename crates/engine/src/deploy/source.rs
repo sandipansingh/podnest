@@ -6,7 +6,7 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         git::fits,
-        services::{Found, SourceSpec},
+        services::{AppSettings, BaseImage, Found, SourceSpec},
     },
     instance_team,
 };
@@ -84,6 +84,16 @@ pub(crate) async fn take_image(
     }
 }
 
+/// The private images that the app's Dockerfile may use, with the login for each.
+pub async fn bases(engine: &Engine, found: &Found, settings: &AppSettings) -> Result<Vec<Access>> {
+    let mut bases = vec![];
+    for BaseImage { image, connection_id } in &settings.base_images {
+        let login = login(engine, found, connection_id, image).await?;
+        bases.push(Access { login, image: image.clone() });
+    }
+    Ok(bases)
+}
+
 /// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
 /// the internet, so it does not matter where the registry sends it. If the image has ONBUILD lines,
 /// they run now, also behind the firewall. With a login, they can take nothing from elsewhere.
@@ -112,6 +122,7 @@ pub async fn take_with_builder(
         args: BTreeMap::new(),
         env: BTreeMap::new(),
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
+        bases: vec![],
         image: name.to_owned(),
         memory_mb: DOWNLOAD_MEMORY_MB,
     };

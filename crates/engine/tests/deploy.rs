@@ -4,7 +4,7 @@ mod world;
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -34,7 +34,11 @@ use podnest_db::{
     },
     testing::both,
 };
-use podnest_engine::{deploy::take_with_builder, repair::repair};
+use podnest_engine::{
+    build::{Access, BuildRequest, Method},
+    deploy::take_with_builder,
+    repair::repair,
+};
 use podnest_integrations::registries::Login;
 use serde_json::json;
 use tokio::{
@@ -794,6 +798,28 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
     });
 }
 
+/// Saves a connection to a registry. Not with the action, because that refuses the address of this
+/// machine.
+async fn connect(world: &World, address: &str, password: &str) -> String {
+    let id = new_id("con");
+    let settings = json!({ "address": address, "username": USERNAME, "password": password });
+    let settings = settings.to_string();
+    let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+    let row = connections::ActiveModel {
+        id: Set(id.clone()),
+        team_id: Set(world.team.id.clone()),
+        kind: Set(ConnectionKind::Registry),
+        provider: Set("plain".into()),
+        name: Set("Our registry".into()),
+        settings_sealed: Set(sealed.unwrap().into()),
+        status: Set("unchecked".into()),
+    };
+    let tx = world.cx.db.begin_write().await.unwrap();
+    connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
 #[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {
@@ -805,25 +831,8 @@ fn a_private_image_needs_the_login_of_its_connection() {
         let without = reason().await;
         assert!(without.contains("connection"), "{without}");
 
-        // Not with the action, because that refuses the address of this machine.
         let connection = async |address: &str, password: &str| {
-            let id = new_id("con");
-            let settings =
-                json!({ "address": address, "username": USERNAME, "password": password });
-            let settings = settings.to_string();
-            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-            let row = connections::ActiveModel {
-                id: Set(id.clone()),
-                team_id: Set(world.team.id.clone()),
-                kind: Set(ConnectionKind::Registry),
-                provider: Set("plain".into()),
-                name: Set("Our registry".into()),
-                settings_sealed: Set(sealed.unwrap().into()),
-                status: Set("unchecked".into()),
-            };
-            let tx = world.cx.db.begin_write().await.unwrap();
-            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
+            let id = connect(&world, address, password).await;
             let mut source = SourceSpec::of(SourceKind::Image);
             source.repo = Some(image.clone());
             source.connection_id = Some(id);
@@ -940,6 +949,147 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
         let notes = ["exec", &bench.0, "ls", "/var/lib/buildkit/podnest-private"];
         assert_eq!(docker(&notes), "");
+    });
+}
+
+#[test]
+fn a_dockerfile_gets_the_private_images_of_its_app_and_no_others() {
+    run(async {
+        let world = World::new().await;
+        let outside = Arc::new(Registry::private().await);
+        outside.publish("acme/base:1", "from the base");
+        outside.publish("acme/payroll:1", "secret numbers");
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        // Each such build has a builder of its own, so the registry follows it there.
+        let (images, seen) = (outside.clone(), Arc::new(Mutex::new(Vec::new())));
+        let inside = seen.clone();
+        let follow = move |builder: &str| {
+            inside.lock().unwrap().push((builder.to_owned(), images.private_inside(builder, free)));
+        };
+        assert!(world.engine.builder.awake.set(Box::new(follow)).is_ok());
+
+        let address = format!("127.0.0.1:{free}");
+        let base = format!("{address}/acme/base");
+        let app = world.app("shop").await;
+        let start = format!(
+            "FROM {base}:1\nRUN env && ls -la / /root && ! env | grep -i auth\n\
+             ENV PORT=3000\n"
+        );
+        app.push(&[("Dockerfile", &start)]);
+        assert_eq!(app.deploy().await.state, DeployState::Failed, "without a login");
+
+        let connection = connect(&world, &address, PASSWORD).await;
+        app.set("base_images", json!([{ "image": base, "connection_id": connection }])).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        assert!(app.visit("/").await.1.contains("from the base"));
+        let log = world.log(&deploy.id).await.join("\n");
+        assert!(log.contains("PATH="), "{log}");
+        for secret in [PASSWORD, "ZGFuYTpodW50ZXIy", "DOCKER_AUTH"] {
+            assert!(!log.contains(secret), "{secret}: {log}");
+            let image = deploy.image.as_deref().unwrap();
+            assert!(!docker(&["image", "inspect", image]).contains(secret));
+            assert!(!docker(&["history", "--no-trunc", image]).contains(secret));
+        }
+
+        // Whoever can push writes this. The login could read the other image too.
+        let other = format!("{address}/acme/payroll:1");
+        for way in [
+            format!("COPY --from={other} /www/index.html /www/"),
+            format!("RUN --mount=from={other},target=/other cat /other/www/index.html"),
+        ] {
+            app.push(&[("Dockerfile", &format!("{start}{way}\n"))]);
+            let failed = app.deploy().await;
+            assert_eq!(failed.state, DeployState::Failed);
+            let why = failed.reason.unwrap();
+            assert!(why.contains("not one of this app's private base images"), "{why}");
+            assert!(why.contains("acme/payroll:1"), "{why}");
+        }
+
+        // An approved commit of a fork is still a stranger's.
+        let commit = app.push(&[("Dockerfile", &start)]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let row = settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(format!("preview_fork:{}", app.id)),
+            value: Set(Some(podnest_db::values::Json(json!(commit)))),
+            ..Default::default()
+        };
+        settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let fork = app.deploy_commit(&commit).await;
+        assert_eq!(fork.state, DeployState::Failed);
+        let log = world.log(&fork.id).await.join("\n");
+        assert!(log.contains("The code of a fork gets no private base images"), "{log}");
+
+        // Nothing of these builders stays.
+        let used: Vec<_> = seen.lock().unwrap().drain(..).map(|(builder, _)| builder).collect();
+        assert_eq!(used.len(), 3);
+        sleep(Duration::from_secs(8)).await;
+        for name in used {
+            assert_eq!(runs(&name), None);
+            assert_eq!(docker(&["volume", "ls", "-q", "--filter", &format!("name={name}")]), "");
+        }
+    });
+}
+
+#[test]
+fn no_other_name_of_docker_hub_gets_around_the_list() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let bench = Bench::new();
+        // BuildKit refuses each before it asks anyone, so nobody gets this login.
+        let login = Login {
+            registry: "docker.io".into(),
+            username: "nobody".into(),
+            password: PASSWORD.into(),
+        };
+        for from in [
+            "acme/payroll",
+            "docker.io/acme/payroll:1",
+            "index.docker.io/acme/payroll:1",
+            "registry-1.docker.io/acme/payroll:1",
+            "REGISTRY-1.docker.io:443/acme/payroll:1",
+            "acme/base-of-others:1",
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            std::fs::write(folder.path().join("Dockerfile"), format!("FROM {from}\n")).unwrap();
+            let request = BuildRequest {
+                source: folder.path().to_owned(),
+                root_dir: String::new(),
+                method: Method::Auto,
+                args: [].into(),
+                env: [].into(),
+                login: None,
+                bases: vec![Access { login: login.clone(), image: "acme/base".into() }],
+                image: format!("podnest-app/{}:one", world.environment),
+                memory_mb: 1024,
+            };
+            let (log, _) = tokio::sync::mpsc::channel(1);
+            let built = bench.1.build(&*host, &request, log, Default::default()).await;
+            let why = built.unwrap_err().public_message().to_owned();
+            assert!(why.contains("not one of this app's private base images"), "{from}: {why}");
+        }
+    });
+}
+
+#[test]
+fn a_builder_for_one_build_does_not_outlive_a_crash() {
+    run(async {
+        let bench = Bench::new();
+        let (left, other) = (format!("{}-for-one_x", bench.0), format!("{}-other", bench.0));
+        for name in [&left, &other] {
+            docker(&["volume", "create", name]);
+            let volume = format!("{name}:/var/lib/buildkit");
+            docker(&["create", "--name", name, "-v", &volume, "busybox:1.37"]);
+        }
+        bench.1.stop_leftovers().await.unwrap();
+        let volumes = docker(&["volume", "ls", "-q", "--filter", &format!("name={}", bench.0)]);
+        assert_eq!((runs(&left), volumes), (None, other.clone()));
+        assert_eq!(runs(&other), Some(false));
+        docker(&["rm", &other]);
+        docker(&["volume", "rm", &other]);
     });
 }
 
