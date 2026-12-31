@@ -4,6 +4,7 @@ import Site from '../../layouts/Site.astro';
 import PageTop from '../../components/site/PageTop.astro';
 import Head from '../../components/site/Head.astro';
 import Icon from '../../components/site/Icon.astro';
+import Go from '../../components/site/Go.astro';
 import Cta from '../../components/site/Cta.astro';
 import { features } from '../../data/features';
 import stages from '../../data/features.json';
@@ -21,7 +22,7 @@ const others = features.filter((other) => other !== feature);
 ---
 <Site title={`${feature.name} in Podnest`} description={feature.lead}>
   <PageTop label={feature.name} tone={feature.tone} title={feature.title} center>{feature.lead}
-    <Fragment slot="after"><div class="actions"><a class="btn solid" href="/docs/">Read the docs<Icon name="chevron-right" /></a><a class="btn line" href="/features/">All features</a></div></Fragment>
+    <Fragment slot="after"><div class="actions"><a class="btn solid" href="/docs/">Read the docs<Go /></a><a class="btn line" href="/features/">All features</a></div></Fragment>
   </PageTop>
   <section class="shot"><div class="wrap window up" style="--d: 320ms"><div class="window-bar"><i></i><i></i><i></i><p><b>{feature.shows}</b></p><small>Sample data</small></div><Image src={feature.shot} alt={feature.shows} widths={[720, 1440]} sizes="(max-width: 1264px) 100vw, 1200px" loading="eager" /></div></section>
   <section class="part"><div class="lines r" aria-hidden="true"></div><div class="wrap">
@@ -37,7 +38,7 @@ const others = features.filter((other) => other !== feature);
     <ul class="states" data-in>{states.map((state) => <li>{state.name}<span class={`badge ${{ stable: 'ok', experimental: 'wait', planned: '' }[state.status]}`}>{words[state.status]}</span></li>)}</ul>
   </div></section>
   <section class="part"><div class="wrap"><Head label="More" tone="white" title="The other parts">They all work together, and none costs extra.</Head>
-    <ul class="also" data-in>{others.map((other) => <li><a href={`/features/${other.slug}/`}><Icon name={other.icon} />{other.name}<Icon name="arrow-right" size={14} class="end" /></a></li>)}</ul>
+    <ul class="also" data-in>{others.map((other) => <li><a href={`/features/${other.slug}/`}><Icon name={other.icon} />{other.name}<Go class="end" /></a></li>)}</ul>
   </div></section>
   <Cta />
 </Site>

@@ -1,26 +1,29 @@
 ---
-import Icon from '../site/Icon.astro';
+import CopyIcon from '../site/CopyIcon.astro';
 const { entry } = Astro.locals.starlightRoute;
 const { title, description } = entry.data;
 ---
 <div class="docs-title">
   <div><h1 id="_top">{title}</h1>
-  {entry.body && <button type="button" data-markdown={`/${entry.id}.md`}><Icon name="copy" size={14} /><span aria-live="polite">Copy as Markdown</span></button>}</div>
+  {entry.body && <button type="button" data-markdown={`/${entry.id}.md`}><CopyIcon size={14} /><span aria-live="polite" data-words>Copy as Markdown</span></button>}</div>
   {description && <p>{description}</p>}
 </div>
 <script>
+  import { copy } from '../../scripts/copy';
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-markdown]')) {
-    const words = button.querySelector('span')!;
-    button.addEventListener('click', async () => {
-      try {
-        const answer = await fetch(button.dataset.markdown!);
-        if (!answer.ok) throw new Error();
-        await navigator.clipboard.writeText(await answer.text());
-        words.textContent = 'Copied';
-      } catch {
-        words.textContent = 'Could not copy';
-      }
-      setTimeout(() => (words.textContent = 'Copy as Markdown'), 1600);
+    const words = button.querySelector('[data-words]')!;
+    // The button keeps its width, so that nothing jumps.
+    button.addEventListener('click', () => {
+      button.style.minWidth = `${button.offsetWidth}px`;
+      copy(
+        button,
+        async () => {
+          const answer = await fetch(button.dataset.markdown!);
+          if (!answer.ok) throw new Error();
+          return answer.text();
+        },
+        (result) => (words.textContent = result === 'yes' ? 'Copied' : result === 'no' ? 'Could not copy' : 'Copy as Markdown'),
+      );
     });
   }
 </script>

@@ -1,5 +1,6 @@
 /* The look: black and white, dark only. Every color comes from dashboard/design/tokens.css. */
 @import '../../../dashboard/design/tokens.css';
+@import './shared.css';
 
 :root {
   --sl-font: 'Inter Variable', var(--font);
@@ -66,6 +67,9 @@
 .feature-list td:last-child {
   width: 8rem;
 }
+.sl-badge {
+  white-space: nowrap;
+}
 
 /* The frame, with the sizes of the website (site.css). */
 :root {
@@ -122,7 +126,7 @@ body {
 .docs-brand .mono,
 .docs-title button,
 .sidebar-content .large,
-.right-sidebar h2 {
+.toc h2 {
   font-family: var(--sl-font-mono);
   font-size: 0.6875rem;
   font-weight: 400;
@@ -362,10 +366,9 @@ site-search button[data-open-modal] {
   border: 0 !important;
 }
 .starlight-aside {
-  border: 1px solid var(--line);
-  border-inline-start: 2px solid var(--aside, var(--line-strong));
+  border: 1px solid color-mix(in srgb, var(--aside, var(--text)) 22%, var(--page));
   border-radius: 8px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--aside, var(--text)) 7%, var(--panel)), var(--panel));
+  background: color-mix(in srgb, var(--aside, var(--text)) 6%, var(--page));
 }
 .starlight-aside--tip {
   --aside: var(--live);
@@ -376,7 +379,7 @@ site-search button[data-open-modal] {
 .starlight-aside--danger {
   --aside: var(--failed);
 }
-.starlight-aside__title {
+.sl-markdown-content .starlight-aside .starlight-aside__title:not(#x) {
   color: var(--aside, var(--text));
   font-size: 0.875rem;
   font-weight: 500;
@@ -387,48 +390,161 @@ site-search button[data-open-modal] {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
-  box-shadow: none;
-  transition: border-color 0.2s, background 0.2s;
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
 }
 .sl-link-card:hover,
 .pagination-links a:hover {
   border-color: var(--line-strong);
   background: var(--raised);
 }
-.sl-link-card .title,
-.pagination-links .link-title {
+.sl-link-card:hover .arrow,
+.pagination-links a:hover .arrow {
+  color: var(--text);
+}
+/* The arrow is as high as the line of the title, so both have the same middle. */
+.sl-link-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  padding: 1rem 1.125rem;
+}
+.sl-link-card span {
+  color: var(--text-muted);
+  grid-column: 1;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+.sl-link-card b,
+.pagination-links b {
   color: var(--text);
   font-size: 0.9375rem;
   font-weight: 500;
+  line-height: 1.375rem;
 }
-.sl-link-card .description {
+.pagination-links {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.pagination-links a {
+  display: flex;
+  align-items: end;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.875rem 1.125rem;
+}
+.pagination-links .arrow {
+  margin-block: 0.1875rem;
+}
+.pagination-links small,
+.pagination-links b {
+  display: block;
+}
+.pagination-links small {
+  margin-bottom: 0.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.pagination-links [rel='next'] {
+  grid-column: 2;
+  justify-content: end;
+  text-align: end;
+}
+
+/* Things that open, and quotes: a frame, no bar at the side */
+.sl-markdown-content details:not(.not-content *) {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sl-markdown-content details > summary:not(.not-content *) {
+  margin-inline-start: 0;
+}
+.sl-markdown-content blockquote:not(.not-content *) {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+/* The copy button of a code block turns into a green check */
+.expressive-code .copy .feedback {
+  display: none;
+}
+.expressive-code .copy button {
   color: var(--text-muted);
-  font-size: 0.875rem;
+}
+.expressive-code .copy:has(.feedback.show) button {
+  background: var(--live-bg);
+  opacity: 1 !important;
+  animation: copied 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.expressive-code .copy:has(.feedback.show) button::before {
+  border-color: var(--live);
+  opacity: 0.45;
+}
+.expressive-code .copy:has(.feedback.show) button::after {
+  background-color: var(--live);
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+@keyframes copied {
+  from {
+    transform: scale(0.8);
+  }
+}
+.docs-title button {
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
 
 /* On this page */
 .right-sidebar {
   border: 0;
+  scrollbar-width: none;
 }
-.right-sidebar h2 {
+.toc h2 {
   margin-bottom: 0.75rem;
   color: var(--text-muted);
 }
-.right-sidebar ul {
-  border-inline-start: 1px solid var(--line);
+.toc div {
+  position: relative;
+  margin-inline: -0.625rem;
 }
-.right-sidebar ul ul {
-  border: 0;
+.toc i {
+  position: absolute;
+  inset: 0 0 auto;
+  border-radius: 8px;
+  background: var(--selected);
+  opacity: 0;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), height 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s;
 }
-.right-sidebar a {
-  margin-inline-start: -1px;
-  border-inline-start: 1px solid transparent;
+.toc ul {
+  position: relative;
+  padding: 0;
+  list-style: none;
+}
+.toc a {
+  display: block;
+  padding: 0.375rem 0.625rem 0.375rem calc(0.625rem + var(--depth) * 0.875rem);
+  border-radius: 8px;
   color: var(--text-muted);
   font-size: 0.8125rem;
+  line-height: 1.125rem;
+  text-decoration: none;
+  transition: color 0.25s;
 }
-.right-sidebar a[aria-current='true'] {
-  border-color: var(--text);
+.toc a:is(:hover, .on) {
   color: var(--text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toc i,
+  .expressive-code .copy button {
+    transition: none;
+    animation: none !important;
+  }
 }
 
 @media (min-width: 50rem) {
@@ -465,10 +581,30 @@ site-search button[data-open-modal] {
   }
 }
 @media (max-width: 40rem) {
+  .pagination-links {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pagination-links [rel='next'] {
+    grid-column: 1;
+  }
   .docs-top {
     padding: 0 1rem;
   }
-  .docs-title button span {
+  .docs-title button {
+    position: relative;
+    padding: 0 0.5rem;
+  }
+  .sl-markdown-content table:not(.not-content *) {
+    display: block;
+    overflow-x: auto;
+  }
+  .sl-markdown-content :is(th, td):not(.not-content *) {
+    padding-inline: 0.75rem;
+    overflow-wrap: break-word;
+  }
+  .docs-title button [data-words] {
+    width: 1px;
+    overflow: hidden;
     position: absolute;
     clip-path: inset(50%);
   }
