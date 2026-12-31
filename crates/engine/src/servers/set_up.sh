@@ -36,6 +36,26 @@ install_docker() {
   $apt install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
 }
 
+# Keeps apps away from this server's private network and its own programs. "set -e" does not work in
+# a function whose result is asked for.
+set_firewall() {
+  folder=/usr/local/lib/podnest units=/etc/systemd/system
+  mkdir -p "$folder" &&
+    printf %s "$FIREWALL" >"$folder/podnest-firewall.new" &&
+    chmod 755 "$folder/podnest-firewall.new" &&
+    mv "$folder/podnest-firewall.new" "$folder/podnest-firewall" || return 1
+  if [ -d /run/systemd/system ]; then
+    # So that the rules are there after a restart, before any app starts.
+    printf %s "$FIREWALL_SERVICE" >"$units/podnest-firewall.service" &&
+      printf %s "$FIREWALL_PATH" >"$units/podnest-firewall.path" &&
+      printf %s "$FIREWALL_TIMER" >"$units/podnest-firewall.timer" &&
+      systemctl daemon-reload &&
+      systemctl -q enable podnest-firewall.service &&
+      systemctl -q enable --now podnest-firewall.path podnest-firewall.timer || return 1
+  fi
+  "$folder/podnest-firewall" find-old
+}
+
 command -v docker >/dev/null || install_docker
 if [ -d /run/systemd/system ]; then systemctl -q enable --now docker || true; fi
 case $(readlink -f "$(command -v docker)") in
@@ -44,6 +64,8 @@ esac
 version=$(docker version -f '{{.Server.Version}}' 2>/dev/null) || fail "Docker is installed on this server but not running. See: journalctl -u docker"
 [ "${version%%.*}" -ge 28 ] || fail "This server has Docker $version. Podnest needs 28 or newer."
 [ -z "$(docker ps -q --filter name='^podnest-engine$')" ] || fail "Podnest itself is installed on this server. Add a server without it."
+
+said=$(set_firewall 2>&1) || fail "The firewall that protects your private network from apps could not start on this server: $(echo "$said" | tail -1)"
 
 if ! docker inspect "$CADDY" >/dev/null 2>&1; then
   for port in $CHECK_PORTS; do

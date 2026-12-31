@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -92,10 +92,9 @@ exec "$@"
 /// starts it again, and `START` puts the copy in place. The stop waits a moment, so that this
 /// command ends before the container does.
 ///
-/// Its arguments are the database's user, the password and the program that checks the copy.
+/// Its arguments are the database's user and the program that checks the copy.
 const RESTORE: &str = r#"
 set -e
-export REDISCLI_AUTH="$2"
 exec setpriv --reuid="$1" --regid="$1" --clear-groups sh -c '
     set -e
     cat > /data/podnest-restore.tmp
@@ -106,14 +105,14 @@ exec setpriv --reuid="$1" --regid="$1" --clear-groups sh -c '
     fi
     mv /data/podnest-restore.tmp /data/podnest-restore.rdb
     (sleep 1; redis-cli shutdown nosave) < /dev/null > /dev/null 2>&1 &
-' restore "$3"
+' restore "$2"
 "#;
 
-/// The arguments are the password. A restored copy that waits for the next start, "not yet" and a
+/// `redis-cli` reads the password from `REDISCLI_AUTH`, here and in all other commands. A restored copy that waits for the next start, "not yet" and a
 /// wrong password all count as not ready.
 pub(super) const READY: &str = r#"
 [ ! -e /data/podnest-restore.rdb ] || exit 1
-keys=$(REDISCLI_AUTH="$1" redis-cli -h 127.0.0.1 dbsize 2>/dev/null)
+keys=$(redis-cli -h 127.0.0.1 dbsize 2>/dev/null)
 case "$keys" in
     '' | *[!0-9]*) exit 1 ;;
 esac
@@ -125,39 +124,44 @@ const DUMP: &str = r#"
 set -e
 copy=$(mktemp)
 trap 'rm -f "$copy"' EXIT
-REDISCLI_AUTH="$1" redis-cli --rdb "$copy" > /dev/null
+redis-cli --rdb "$copy" > /dev/null
 cat "$copy"
 "#;
 
-/// The arguments are the password and the program that checks the copy.
+/// The argument is the program that checks the copy.
 const CHECK: &str = r#"
 set -e
 copy=$(mktemp)
 trap 'rm -f "$copy" "$copy.log"' EXIT
-REDISCLI_AUTH="$1" redis-cli --rdb "$copy" > /dev/null
-if ! "$2" "$copy" > "$copy.log" 2>&1; then
+redis-cli --rdb "$copy" > /dev/null
+if ! "$1" "$copy" > "$copy.log" 2>&1; then
     tail -n 5 "$copy.log" >&2
     exit 1
 fi
 "#;
 
-/// The arguments are the old password, the user and the new password. The user's own password
+/// The argument is the user. The user's own password
 /// changes first: if this stops in between, the old password still works for `default`.
 const SET_PASSWORD: &str = r#"
-export REDISCLI_AUTH="$1"
 change() {
-    reply=$(redis-cli acl setuser "$1" resetpass ">$2")
+    # `-x` reads the last argument from the input, where nobody else sees it.
+    reply=$(printf '>%s' "$PODNEST_NEW_PASSWORD" | redis-cli -x acl setuser "$1" resetpass)
     if [ "$reply" != OK ]; then
         echo "$reply" >&2
         exit 1
     fi
 }
-[ "$2" = default ] || change "$2" "$3"
-change default "$3"
+[ "$1" = default ] || change "$1"
+change default
 "#;
 
-pub(super) fn script(script: &str, args: &[&str]) -> Vec<String> {
+fn script(script: &str, args: &[&str]) -> Vec<String> {
     ["sh", "-c", script, "podnest"].iter().chain(args).map(|&arg| arg.to_owned()).collect()
+}
+
+/// A script that `redis-cli` can sign in from.
+pub(super) fn signed_in(body: &str, db: &DbSpec, args: &[&str]) -> ContainerCommand {
+    ContainerCommand::new(script(body, args)).env("REDISCLI_AUTH", db.password.clone())
 }
 
 /// The users of the database, as lines of a configuration. They hold only a fingerprint of the
@@ -206,8 +210,8 @@ pub(super) fn url(db: &DbSpec) -> Secret {
     Secret::from(String::from(url))
 }
 
-pub(super) fn set_password(db: &DbSpec, new: &Secret) -> Vec<String> {
-    script(SET_PASSWORD, &[db.password.expose(), &db.username, new.expose()])
+pub(super) fn set_password(db: &DbSpec, new: &Secret) -> ContainerCommand {
+    signed_in(SET_PASSWORD, db, &[&db.username]).env("PODNEST_NEW_PASSWORD", new.clone())
 }
 
 impl DatabaseEngine for Flavor {
@@ -256,23 +260,23 @@ impl DatabaseEngine for Flavor {
         Ok(container(db, image, self.user, "appendonly.aof", command, files))
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
-        script(READY, &[db.password.expose()])
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
+        signed_in(READY, db, &[])
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
-        script(DUMP, &[db.password.expose()])
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
+        signed_in(DUMP, db, &[])
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
-        script(RESTORE, &[self.user, db.password.expose(), self.checker])
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
+        signed_in(RESTORE, db, &[self.user, self.checker])
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
-        script(CHECK, &[db.password.expose(), self.checker])
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
+        signed_in(CHECK, db, &[self.checker])
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         set_password(db, new)
     }
 
@@ -344,10 +348,14 @@ pub(super) mod tests {
             panic!("it did not start:\n{}", text(&docker(&["logs", &self.name]).stdout));
         }
 
-        pub fn run(&self, command: &[String], input: &[u8]) -> Output {
+        pub fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.name])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.name)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -358,7 +366,7 @@ pub(super) mod tests {
             child.wait_with_output().unwrap()
         }
 
-        pub fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        pub fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout

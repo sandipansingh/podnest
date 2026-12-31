@@ -1,16 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
+import { KeyRound, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
 import type { ScimGroup, ScimToken, Team } from '../../api/schema'
-import { Button, Empty, Load, Problem } from '../../ui'
+import { Button, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { Select } from '../../ui/fields'
+import { Table } from '../../ui/Table'
 import { closeUndo } from '../../ui/undo'
 import { readAll, useRefresh } from '../projects/data'
 import { rolesForGroups } from './connection'
 import { useRoles } from './data'
-import { Copy, List, OnlyOnce, Section, time } from './parts'
+import { Copy, Face, Filter, IconButton, Named, OnlyOnce, Section, When } from './parts'
 
 const useTokens = () =>
   useQuery({
@@ -64,6 +65,7 @@ export default function UserSync({ team }: { team: Team }) {
       )}
       <Section
         title="User sync (SCIM)"
+        about="Your provider adds and removes the people of this team by itself. It never changes an Owner."
         actions={
           can('*', { team_id: team.id }) && (
             <Button
@@ -76,31 +78,41 @@ export default function UserSync({ team }: { team: Team }) {
           )
         }
       >
-        <p className="text-muted">
-          Your provider adds and removes the people of this team by itself. It never changes an
-          Owner.
-        </p>
         <Problem error={create.error} />
-        <div className="max-w-xl">
+        <Panel>
           <Copy
             label="Address for your provider"
             text={`${window.location.origin}/api/v1/scim/v2`}
           />
-        </div>
+        </Panel>
         <Load query={tokens}>
-          {(items) => {
-            const here = items.filter((token) => token.team_id === team.id)
-            if (here.length === 0) return <Empty>There is no token, so nothing is synced.</Empty>
-            return (
-              <List>
-                {here.map((token) => (
-                  <li key={token.id} className="px-4 py-3">
-                    <Token token={token} />
-                  </li>
-                ))}
-              </List>
-            )
-          }}
+          {(items) => (
+            <Table
+              label="Tokens"
+              rows={items.filter((token) => token.team_id === team.id)}
+              id={(token) => token.id}
+              empty="There is no token, so nothing is synced."
+              columns={[
+                {
+                  title: 'Token',
+                  cell: (token) => (
+                    <Named icon={<Face icon={KeyRound} />}>
+                      <span className="font-mono font-normal">{token.id}</span>
+                    </Named>
+                  ),
+                },
+                {
+                  title: 'Last used',
+                  cell: ({ last_used_at }) => (
+                    <span className="text-muted">
+                      {last_used_at ? <When at={last_used_at} /> : 'Never'}
+                    </span>
+                  ),
+                },
+              ]}
+              actions={(token) => <DeleteToken token={token} />}
+            />
+          )}
         </Load>
       </Section>
       <Groups team={team} />
@@ -108,7 +120,7 @@ export default function UserSync({ team }: { team: Team }) {
   )
 }
 
-function Token({ token }: { token: ScimToken }) {
+function DeleteToken({ token }: { token: ScimToken }) {
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
   const can = useCan()
@@ -120,21 +132,13 @@ function Token({ token }: { token: ScimToken }) {
     },
   })
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-0 flex-1 basis-60">
-        <p className="font-mono break-all">{token.id}</p>
-        <p className="text-muted">
-          {token.last_used_at ? `Last used ${time(token.last_used_at)}` : 'Never used'}
-        </p>
-      </div>
+    <>
       {can('sso.update', { team_id: token.team_id }) && (
-        <Button
-          look="plain"
-          aria-label={`Delete the token ${token.id}`}
+        <IconButton
+          icon={Trash2}
+          label={`Delete the token ${token.id}`}
           onClick={() => setAsking(true)}
-        >
-          Delete
-        </Button>
+        />
       )}
       {asking && (
         <Confirm
@@ -155,38 +159,37 @@ function Token({ token }: { token: ScimToken }) {
           </p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
 
 function Groups({ team }: { team: Team }) {
   const groups = useGroups()
   return (
-    <Section title="Groups of your company">
-      <p className="text-muted">
-        Pick a role for each group. In several groups, Admin counts first, then the team’s own
-        roles. Without a role from a group, people are Members.
-      </p>
+    <Section
+      title="Groups of your company"
+      about="Pick a role for each group. In several groups, Admin counts first, then the team’s own roles. Without a role from a group, people are Members."
+    >
       <Load query={groups}>
-        {(items) => {
-          const here = items.filter((group) => group.team_id === team.id)
-          if (here.length === 0) return <Empty>Your provider has not sent any groups.</Empty>
-          return (
-            <List>
-              {here.map((group) => (
-                <li key={group.id} className="px-4 py-3">
-                  <Group group={group} team={team} />
-                </li>
-              ))}
-            </List>
-          )
-        }}
+        {(items) => (
+          <Table
+            label="Groups of your company"
+            rows={items.filter((group) => group.team_id === team.id)}
+            id={(group) => group.id}
+            empty="Your provider has not sent any groups."
+            columns={[
+              { title: 'Group', cell: (group) => group.name },
+              { title: 'Role', cell: (group) => <GroupRole group={group} team={team} /> },
+              { title: 'People', right: true, wideOnly: true, cell: (group) => group.people },
+            ]}
+          />
+        )}
       </Load>
     </Section>
   )
 }
 
-function Group({ group, team }: { group: ScimGroup; team: Team }) {
+function GroupRole({ group, team }: { group: ScimGroup; team: Team }) {
   // Chosen, but not saved: it changes at once what all these people may do.
   const [chosen, setChosen] = useState<string>()
   const refresh = useRefresh()
@@ -205,13 +208,9 @@ function Group({ group, team }: { group: ScimGroup; team: Team }) {
     id ? (roles.data?.find((role) => role.id === id)?.name ?? id) : 'No role'
   const people = `${group.people} ${group.people === 1 ? 'person' : 'people'}`
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-1 basis-60">
-        <h3 className="font-medium break-words">{group.name}</h3>
-        <p className="text-muted">{people}</p>
-      </div>
+    <>
       {can('sso.update', { team_id: team.id }) ? (
-        <Select
+        <Filter
           label={`Role of ${group.name}`}
           value={group.role_id ?? ''}
           onChange={(event) => setChosen(event.target.value)}
@@ -225,9 +224,9 @@ function Group({ group, team }: { group: ScimGroup; team: Team }) {
               {role.name}
             </option>
           ))}
-        </Select>
+        </Filter>
       ) : (
-        <p>{nameOf(group.role_id)}</p>
+        nameOf(group.role_id)
       )}
       {chosen !== undefined && (
         <Confirm
@@ -248,6 +247,6 @@ function Group({ group, team }: { group: ScimGroup; team: Team }) {
           </p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }

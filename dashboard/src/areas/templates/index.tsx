@@ -1,3 +1,4 @@
+import { LayoutGrid } from 'lucide-react'
 import { lazy } from 'react'
 import type { Area } from '..'
 
@@ -7,6 +8,7 @@ export const area: Area = {
   path: '/templates',
   title: 'One-click services',
   nav: 'main',
+  icon: LayoutGrid,
   order: 2,
   Component: lazy(() => import('./Templates')),
   pages: [

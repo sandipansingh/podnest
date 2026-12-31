@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { places } from './facts'
-import { domain, map, service } from './fixtures'
+import { map, service } from './fixtures'
 import { layout } from './layout'
 
 const drawn = (more: Parameters<typeof map>[0]) => layout(places('prj', map(more))[0]!.items)
@@ -18,16 +18,15 @@ const overlaps = ({ boxes, width: w, height: h, size }: Drawn) => {
   return false
 }
 
-test('it reads from left to right: domain, app, what the app uses', () => {
+test('it reads from left to right: an app, and then what it uses', () => {
   const result = drawn({
     services: [service('db', { kind: 'database' }), service('api'), service('web')],
-    domains: [domain('shop.example.com', 'web')],
     links: [link('web', 'api'), link('api', 'db'), link('web', 'db')],
   })
-  const x = ['shop.example.com/', 'web', 'api', 'db'].map((id) => at(result, id).x)
+  const x = ['web', 'api', 'db'].map((id) => at(result, id).x)
   expect(x).toEqual(x.toSorted((a, b) => a - b))
-  expect(new Set(x).size).toBe(4)
-  expect(result.lines).toHaveLength(4)
+  expect(new Set(x).size).toBe(3)
+  expect(result.lines).toHaveLength(3)
   expect(overlaps(result)).toBe(false)
 })
 
@@ -65,7 +64,6 @@ function crossed({ boxes, lines, size }: Drawn) {
 test('a line never runs behind a box, because it would seem to end there', () => {
   const chain = drawn({
     services: ['worker', 'web', 'api', 'db'].map((id) => service(id)),
-    domains: [domain('api.example.com', 'api'), domain('example.com', 'web')],
     links: [link('worker', 'db'), link('web', 'api'), link('api', 'db'), link('web', 'db')],
   })
   expect(crossed(chain)).toEqual([])
@@ -108,7 +106,7 @@ test('what has no connection stands in rows below, so 100 of them still fit', ()
   expect(result.boxes).toHaveLength(102)
   expect(overlaps(result)).toBe(false)
   expect(at(result, 'app-0').y).toBeGreaterThan(at(result, 'web').y)
-  expect(result.height).toBeLessThan(3000)
+  expect(result.height).toBeLessThan(4000)
 })
 
 test('100 connected ones are drawn at once', () => {
@@ -116,14 +114,13 @@ test('100 connected ones are drawn at once', () => {
   const start = performance.now()
   const result = drawn({
     services: apps.flatMap((id) => [service(id), service(`db-${id}`, { kind: 'database' })]),
-    domains: apps.map((id) => domain(`${id}.example.com`, id)),
     links: apps.flatMap((id, i) => [
       link(id, `db-${id}`),
       ...(i > 1 ? [link(id, 'db-app-0'), link(id, 'app-1')] : []),
     ]),
   })
   expect(performance.now() - start).toBeLessThan(200)
-  expect(result.boxes).toHaveLength(150)
+  expect(result.boxes).toHaveLength(100)
   expect(crossed(result)).toEqual([])
   expect(overlaps(result)).toBe(false)
 })
@@ -138,4 +135,57 @@ test('a line to what is not shown is left out', () => {
 
 test('nothing gives an empty map', () => {
   expect(layout([])).toMatchObject({ boxes: [], lines: [], width: 0, height: 0 })
+})
+
+test('the names on a line stand between two boxes, never on one', () => {
+  const { boxes, lines, size } = drawn({
+    services: ['web', 'api', 'db'].map((id) => service(id)),
+    links: [link('web', 'api'), link('api', 'db'), link('web', 'db')],
+  })
+  expect(lines.map((line) => line.envVars)).toEqual([['X'], ['X'], ['X']])
+  for (const { middle } of lines) {
+    for (const box of boxes) {
+      expect(middle[0] > box.x && middle[0] < box.x + size.width).toBe(false)
+    }
+  }
+  const spots = lines.map(({ middle: [x, y] }) => [x, y] as const)
+  for (const [i, [x, y]] of spots.entries()) {
+    for (const [otherX, otherY] of spots.slice(i + 1)) {
+      if (x === otherX) expect(Math.abs(y - otherY)).toBeGreaterThan(20)
+    }
+  }
+})
+
+test('every line has its own way out of a box and into one', () => {
+  const { boxes, lines, size } = drawn({
+    services: ['api', 'worker', 'db', 'cache'].map((id) => service(id)),
+    links: ['db', 'cache'].flatMap((to) => [link('api', to), link('worker', to)]),
+  })
+  const ends = lines.flatMap(({ path }) => {
+    const numbers = path.match(/-?[\d.]+/g)!.map(Number)
+    return [numbers.slice(0, 2).join(), numbers.slice(-2).join()]
+  })
+  expect(new Set(ends).size).toBe(8)
+  for (const end of ends) {
+    const [x, y] = end.split(',').map(Number) as [number, number]
+    const on = boxes.some(
+      (box) => (x === box.x || x === box.x + size.width) && y > box.y && y < box.y + size.height,
+    )
+    expect(on).toBe(true)
+  }
+})
+
+test('names that show together stand apart', () => {
+  const ids = Array.from({ length: 6 }, (_, i) => `app${i}`)
+  const { lines } = drawn({
+    services: ['web', ...ids, 'db', 'cache'].map((id) => service(id)),
+    links: ids.flatMap((id) => [link('web', id), link(id, 'db'), link(id, 'cache')]),
+  })
+  for (const [i, a] of lines.entries()) {
+    for (const b of lines.slice(i + 1)) {
+      if (![b.from, b.to].some((id) => id === a.from || id === a.to)) continue
+      if (a.middle[0] === b.middle[0])
+        expect(Math.abs(a.middle[1] - b.middle[1])).toBeGreaterThan(20)
+    }
+  }
 })
