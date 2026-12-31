@@ -862,7 +862,7 @@ mod tests {
         let mut expected = settings(Some(&server.uri()));
         let install = "https://github.com/apps/podnest-acme/installations/new";
         expected.insert("install_url".into(), Secret::from(install));
-        assert_eq!(app.settings, expected);
+        assert_eq!(*app.settings, *expected);
         assert!(open::<dyn GitHost>("github", app.settings.clone()).is_ok());
         // The dashboard shows it as a link.
         expected.insert("install_url".into(), Secret::from("javascript:alert(1)"));
