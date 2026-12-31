@@ -25,7 +25,7 @@ use crate::{
 const TIMEOUT: Duration = Duration::from_secs(20);
 const SERVERS_AT_ONCE: usize = 8;
 const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Each row has 9 values, and SQLite takes at most 32,766 in one statement.
+/// Each row has 12 values, and SQLite takes at most 32,766 in one statement.
 const ROWS_AT_ONCE: usize = 1000;
 
 /// Docker only counts up, so what is used now is the difference to the reading before, which this
@@ -118,6 +118,9 @@ impl Last {
             disk_bytes: Set(0),
             net_in: Set(sum.net_in as i64),
             net_out: Set(sum.net_out as i64),
+            cpu_total_milli: Set(None),
+            memory_total_bytes: Set(None),
+            disk_total_bytes: Set(None),
         };
         sums.into_iter().map(sample).collect()
     }
@@ -130,16 +133,21 @@ impl Last {
         disk: DiskSpace,
     ) -> Option<usage_samples::ActiveModel> {
         let last = self.server.replace(Reading { at, value: usage })?;
+        let busy_ns = grown(last.value.cpu_busy_ns, usage.cpu_busy_ns);
+        let idle_ns = grown(last.value.cpu_idle_ns, usage.cpu_idle_ns);
         Some(usage_samples::ActiveModel {
             id: Set(new_id("usg")),
             service_id: Set(None),
             server_id: Set(Some(server_id)),
             at: Set(at),
-            cpu_milli: Set(milli(grown(last.value.cpu_busy_ns, usage.cpu_busy_ns), at - last.at)),
+            cpu_milli: Set(milli(busy_ns, at - last.at)),
             memory_bytes: Set(usage.memory_used_bytes as i64),
             disk_bytes: Set(disk.total_bytes.saturating_sub(disk.free_bytes) as i64),
             net_in: Set(0),
             net_out: Set(0),
+            cpu_total_milli: Set(Some(cores(busy_ns + idle_ns, at - last.at) * 1000)),
+            memory_total_bytes: Set(Some(usage.memory_total_bytes as i64)),
+            disk_total_bytes: Set(Some(disk.total_bytes as i64)),
         })
     }
 }
@@ -152,6 +160,11 @@ fn grown(before: u64, now: u64) -> u64 {
 /// 1000 is one core that was busy all the time.
 fn milli(cpu_ns: u64, elapsed_ms: i64) -> i64 {
     (cpu_ns / 1000) as i64 / elapsed_ms.max(1)
+}
+
+/// How many cores were busy or idle. The two clocks differ a little, so it is rounded.
+fn cores(cpu_ns: u64, elapsed_ms: i64) -> i64 {
+    ((milli(cpu_ns, elapsed_ms) + 500) / 1000).max(1)
 }
 
 async fn read(watch: &Watch<'_>, server_id: &str) -> Found {

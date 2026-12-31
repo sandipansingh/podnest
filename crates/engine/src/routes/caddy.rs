@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    API_DEFAULT_VERSION, Docker,
+    Docker,
     models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
@@ -48,7 +48,7 @@ pub struct Caddy {
 const CLOSING_TIME: Duration = Duration::from_secs(1);
 
 /// In seconds.
-const DOCKER_TIMEOUT: u64 = 60;
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
@@ -141,26 +141,25 @@ impl Caddy {
         while current.as_ref() != Some(&config) {
             if !closing && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
-                sleep(CLOSING_TIME).await;
                 closing = true;
+                sleep(CLOSING_TIME).await;
             }
             let Err(error) = self.load(&config).await else { break };
-            let refused = refused_pair(&error).filter(|number| *number < certificates.len());
-            let Some(number) = refused else {
-                // The first error is the one that helps.
-                if closing
-                    && let Err(also) = targets::keep_connections(&docker, &self.container).await
-                {
-                    tracing::warn!("Caddy still closes each connection after an answer: {also}");
-                }
-                return Err(error);
-            };
-            let id = certificates.remove(number).id;
-            tracing::error!("Caddy refuses the certificate {id}");
-            left_out.push(id);
-            config = new(&certificates)?;
+            if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
+            {
+                let id = certificates.remove(number).id;
+                tracing::error!("Caddy refuses the certificate {id}");
+                left_out.push(id);
+                config = new(&certificates)?;
+                continue;
+            }
+            // The first error is the one that helps.
+            if closing && let Err(also) = targets::keep_connections(&docker, &self.container).await
+            {
+                tracing::warn!("Caddy still closes each connection after an answer: {also}");
+            }
+            return Err(error);
         }
-        // This also ends the closing.
         targets::replace(&docker, &self.container, &targets).await?;
         Ok(left_out)
     }
@@ -265,7 +264,9 @@ impl Caddy {
             .to_str()
             .context("its path is not text")
             .and_then(|path| {
-                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+                // It names no version, because an older Docker refuses a newer one than its own.
+                let docker = Docker::connect_with_host(&format!("unix://{path}"))?;
+                Ok(docker.with_timeout(DOCKER_TIMEOUT))
             })
             .with_context(|| format!("Docker at {}", socket.display()))
             .internal()

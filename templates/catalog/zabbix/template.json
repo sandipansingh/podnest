@@ -46,7 +46,7 @@
     },
     {
       "name": "ZBX_SERVER_NAME",
-      "value": "Dokploy Zabbix Monitoring"
+      "value": "Zabbix"
     }
   ],
   "web": [
@@ -57,5 +57,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

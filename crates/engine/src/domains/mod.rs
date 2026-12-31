@@ -364,7 +364,7 @@ impl<'a> Server<'a> {
         };
         let new = self.save(&row, active, check).await?;
         // Caddy may still have the one that ends. It ignores a config that changes nothing.
-        Ok(new || unused || changed)
+        Ok(new || changed || unused)
     }
 
     async fn see(&self, host: &str) -> Seen {

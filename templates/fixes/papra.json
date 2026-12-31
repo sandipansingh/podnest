@@ -1,0 +1,18 @@
+{
+  "variables": [
+    {
+      "name": "AUTH_SECRET",
+      "value": "${auth_secret}"
+    }
+  ],
+  "compose": {
+    "services": {
+      "papra": {
+        "environment": {
+          "AUTH_SECRET": "${AUTH_SECRET}",
+          "SERVER_BASE_URL": "${SERVER_BASE_URL}"
+        }
+      }
+    }
+  }
+}

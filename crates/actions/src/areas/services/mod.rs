@@ -29,7 +29,7 @@ use crate::{
     register_action,
 };
 
-pub use settings::{AppSettings, BuildMethod};
+pub use settings::{AppSettings, BuildMethod, BuildPlace};
 pub use source::SourceSpec;
 
 /// A service with everything around it.

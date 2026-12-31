@@ -1,7 +1,7 @@
 {
   "slug": "typecho",
   "name": "Typecho",
-  "description": "Typecho æ˜¯ä¸€ä¸ªè½»é‡çº§çš„å¼€æºåšå®¢ç¨‹åºï¼ŒåŸºäºŽ PHP å¼€å‘ï¼Œæ”¯æŒå¤šç§æ•°æ®åº“ï¼Œç®€æ´è€Œå¼ºå¤§ã€‚",
+  "description": "Typecho 是一个轻量级的开源博客程序，基于 PHP 开发，支持多种数据库，简洁而强大。",
   "category": "blog",
   "tags": [
     "blog",
@@ -31,6 +31,16 @@
       "name": "root_password",
       "make": "password",
       "length": 16
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

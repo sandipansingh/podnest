@@ -290,7 +290,7 @@ services:
       DB_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
       DB_NAME: ${POSTGRES_DB:-postgres}
       DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
-      DB_ENC_KEY: ${REALTIME_DB_ENC_KEY:-supabaserealtime}
+      DB_ENC_KEY: ${REALTIME_DB_ENC_KEY}
       API_JWT_SECRET: ${SERVICE_PASSWORD_JWT}
       API_JWT_JWKS: ${JWT_JWKS:-{"keys":[]}}
       SECRET_KEY_BASE: ${SERVICE_PASSWORD_64_REALTIME}

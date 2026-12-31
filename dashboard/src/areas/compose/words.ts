@@ -1,11 +1,12 @@
-import type { ComposeService, PartState } from '../../api/schema'
-import type { Look } from '../deploys/words'
+import type { ComposeService, Deploy, PartState, Service } from '../../api/schema'
+import { isRunning, type Look } from '../deploys/words'
+import { settingsOf } from './form'
 
 const STATES: Record<PartState, { word: string; look: Look }> = {
   running: { word: 'Running', look: 'live' },
   starting: { word: 'Starting', look: 'building' },
   unhealthy: { word: 'Running, but its health check fails', look: 'failed' },
-  restarting: { word: 'Crashed, starting again', look: 'failed' },
+  restarting: { word: 'Crashed', look: 'failed' },
   finished: { word: 'Finished', look: 'asleep' },
   failed: { word: 'Ended with an error', look: 'failed' },
   stopped: { word: 'Not running', look: 'asleep' },
@@ -20,10 +21,30 @@ export function partOf({ state, exit_code, restarts }: ComposeService) {
     return { word: `Ended with exit code ${exit_code}`, look }
   }
   if (state === 'restarting' && restarts > 0) {
-    return { word: `Crashed ${times}, starting again`, look }
+    return { word: `Crashed ${times}`, look }
   }
   if (state === 'running' && restarts > 0) {
     return { word: `Running, crashed ${times} before`, look }
   }
   return { word, look }
+}
+
+/** The whole project in one word. What needs a look comes first. */
+export function stateOf(
+  service: Service,
+  newest: Deploy | undefined,
+  parts: ComposeService[],
+): { word: string; look: Look } {
+  if (newest && isRunning(newest)) return { word: 'Deploying', look: 'building' }
+  if (!service.live_deploy_id) {
+    return newest?.state === 'failed'
+      ? { word: 'Failed', look: 'failed' }
+      : { word: 'Not live', look: 'asleep' }
+  }
+  if (settingsOf(service).stopped) return { word: 'Stopped', look: 'asleep' }
+  const looks = parts.map((part) => partOf(part).look)
+  const failed = looks.filter((look) => look === 'failed').length
+  if (failed > 0) return { word: `${failed} of ${parts.length} failed`, look: 'failed' }
+  if (looks.includes('building')) return { word: 'Starting', look: 'building' }
+  return { word: 'Live', look: 'live' }
 }
