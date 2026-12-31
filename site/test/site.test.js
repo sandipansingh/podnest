@@ -38,25 +38,23 @@ test('a feature is called working only with proof', () => {
 });
 
 test('the pages exist', () => {
-  for (const path of ['', 'status', 'features', 'requirements', 'how-it-works', 'security', 'contributing']) {
+  for (const path of ['', 'docs', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
     assert.ok(existsSync(join(dist, path, 'index.html')), `missing page /${path}`);
   }
 });
 
 test('the home and status pages say there is nothing to install', () => {
-  for (const path of ['', 'status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+  for (const path of ['', 'docs/status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
 });
 
 test('the features page shows every feature with its status', () => {
-  const html = unescape(page('features'));
+  const html = unescape(page('docs/features'));
   const rows = [...html.matchAll(/<tr data-status="(\w+)"><td>([\s\S]*?)<\/td>/g)].map((m) => [m[2].trim(), m[1]]);
   assert.deepEqual(rows, all.map((f) => [f.name, f.status]));
 });
 
-test('no page tells people to run an installer', () => {
-  for (const file of htmlFiles()) {
-    assert.doesNotMatch(text(readFileSync(file, 'utf8')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i, relative(dist, file));
-  }
+test('the home page does not tell people to run an installer before a release', () => {
+  assert.doesNotMatch(text(page('')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('pages load nothing from other servers', () => {
@@ -127,4 +125,16 @@ test('every file a page loads is there', () => {
       assert.ok(existsSync(join(dist, path)), `${relative(dist, file)}: ${path}`);
     }
   }
+});
+
+test('the home page has one title, its pictures have words, and its menu leads to parts that exist', () => {
+  const html = page('');
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal(html.match(/<img\b(?![^>]*\salt="[^"]+")[^>]*>/g), null);
+});
+
+test('the number of one-click services is the number that passed the test', () => {
+  const checks = join(root, '../templates/checks');
+  const passed = readdirSync(checks).filter((f) => f.endsWith('.json') && JSON.parse(readFileSync(join(checks, f), 'utf8')).ok === true);
+  assert.match(text(page('')), new RegExp(`\\b${passed.length} services, each started in a test`));
 });

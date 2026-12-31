@@ -1,0 +1,15 @@
+---
+import Mark from './Mark.astro';
+import { footer } from '../../data/menu';
+import { REPO } from '../../data/site';
+const { logo } = Astro.props;
+---
+<footer class="foot">
+  <div class="wrap foot-grid">
+    <div class="foot-brand"><img src={logo.src} alt="Podnest" width="99" height="24" /><p>Your apps, on your own server.</p></div>
+    {footer.map((group) => (
+      <div><h3>{group.title}</h3><ul>{group.links.map((link) => <li><a href={link.href}>{link.text}</a></li>)}</ul></div>
+    ))}
+  </div>
+  <div class="wrap foot-end"><p>Podnest is open source, under the Apache 2.0 license.</p><a href={REPO} aria-label="Podnest on GitHub"><Mark of="siGithub" size={16} /></a></div>
+</footer>
