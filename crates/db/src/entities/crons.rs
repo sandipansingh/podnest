@@ -13,6 +13,14 @@ pub struct Model {
     pub command: String,
     pub run_if_missed: bool,
     pub enabled: bool,
+    /// The service inside a Compose project.
+    pub part: Option<String>,
+    /// Whether a run may start while the last one still goes on.
+    pub overlap: bool,
+    /// A run that takes longer is stopped.
+    pub limit_minutes: i64,
+    /// When it is due. Empty while it is switched off.
+    pub next_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]
