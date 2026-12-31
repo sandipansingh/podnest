@@ -2082,6 +2082,26 @@
         ],
         "type": "string"
       },
+      "Fail2ban": {
+        "description": "Fail2ban.",
+        "properties": {
+          "blocked": {
+            "description": "Addresses that are blocked now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "FileEntry": {
         "properties": {
           "changed_at": {
@@ -2803,6 +2823,23 @@
           "name",
           "role",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "NamedPort": {
+        "properties": {
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          }
+        },
+        "required": [
+          "protocol",
+          "port"
         ],
         "type": "object"
       },
@@ -3669,6 +3706,39 @@
           "name",
           "events",
           "settings"
+        ],
+        "type": "object"
+      },
+      "OpenPort": {
+        "description": "A port on which something listens for others.",
+        "properties": {
+          "by": {
+            "description": "The program, or the container if Docker opened it.",
+            "type": "string"
+          },
+          "closed": {
+            "description": "Whether the firewall that Podnest switched on closes it.",
+            "type": "boolean"
+          },
+          "docker": {
+            "description": "Docker leads these past the firewall of the server.",
+            "type": "boolean"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          }
+        },
+        "required": [
+          "port",
+          "protocol",
+          "by",
+          "docker",
+          "closed"
         ],
         "type": "object"
       },
@@ -5620,6 +5690,35 @@
         ],
         "type": "object"
       },
+      "PendingSafetyChange": {
+        "description": "A change that takes itself back unless it is kept.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PendingSafetyKind"
+          },
+          "since": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "since",
+          "until"
+        ],
+        "type": "object"
+      },
+      "PendingSafetyKind": {
+        "enum": [
+          "firewall",
+          "passwords"
+        ],
+        "type": "string"
+      },
       "Plan": {
         "properties": {
           "action": {
@@ -5854,6 +5953,13 @@
         ],
         "type": "object"
       },
+      "Protocol": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "type": "string"
+      },
       "Provider": {
         "properties": {
           "experimental": {
@@ -6060,6 +6166,272 @@
           "name",
           "permissions",
           "built_in"
+        ],
+        "type": "object"
+      },
+      "SafetyChange": {
+        "description": "What can be changed.",
+        "oneOf": [
+          {
+            "description": "Closes every port except SSH, 80, 443 and the ones named here. It takes itself back unless\nit is kept.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "ports": {
+                "items": {
+                  "$ref": "#/components/schemas/NamedPort"
+                },
+                "type": "array"
+              },
+              "what": {
+                "enum": [
+                  "firewall"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Whether SSH takes passwords. Switching them off takes itself back unless it is kept.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "passwords"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Fail2ban blocks addresses that try many passwords.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "guard"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "what": {
+                "enum": [
+                  "unblock"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "address",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Whether security updates install themselves.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "automatic_updates"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "docker": {
+                "description": "Also Docker, which restarts every app.",
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "install_updates"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Keeps the change that would take itself back.",
+            "properties": {
+              "what": {
+                "enum": [
+                  "keep"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "what": {
+                "enum": [
+                  "take_back"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SafetyLook": {
+        "properties": {
+          "refresh": {
+            "description": "Also asks which new versions of programs there are.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "SafetyOfSsh": {
+        "properties": {
+          "managed": {
+            "description": "Whether it was Podnest that switched passwords off.",
+            "type": "boolean"
+          },
+          "passwords": {
+            "description": "Whether anybody may sign in with a password. Empty if it could not be found out.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ports": {
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "root_login": {
+            "description": "As OpenSSH calls it, such as `yes`, `no` or `without-password`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "working_keys": {
+            "description": "Keys that signed in as an administrator in the last 90 days and still may. Podnest's own\nkey is not one of them.",
+            "items": {
+              "$ref": "#/components/schemas/WorkingSshKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ports",
+          "managed",
+          "working_keys"
+        ],
+        "type": "object"
+      },
+      "SafetyReport": {
+        "description": "One that an older Podnest saved in another form counts as missing.",
+        "properties": {
+          "at": {
+            "description": "When it was made, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "can_change": {
+            "description": "Whether Podnest can change anything here. That needs systemd.",
+            "type": "boolean"
+          },
+          "can_update": {
+            "description": "Whether it can look after the installed programs. That needs apt.",
+            "type": "boolean"
+          },
+          "firewall": {
+            "$ref": "#/components/schemas/ServerFirewall"
+          },
+          "guard": {
+            "$ref": "#/components/schemas/Fail2ban"
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPort"
+            },
+            "type": "array"
+          },
+          "pending": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingSafetyChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ssh": {
+            "$ref": "#/components/schemas/SafetyOfSsh"
+          },
+          "system": {
+            "description": "Such as \"Ubuntu 24.04.3 LTS\".",
+            "type": "string"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/ServerUpdates"
+          }
+        },
+        "required": [
+          "at",
+          "system",
+          "can_change",
+          "can_update",
+          "ssh",
+          "open",
+          "firewall",
+          "guard",
+          "updates"
         ],
         "type": "object"
       },
@@ -6283,12 +6655,138 @@
           }
         ]
       },
+      "ServerFirewall": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "other": {
+            "description": "Another one that already looks after this server, such as `ufw`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ports": {
+            "description": "Open besides SSH, 80 and 443.",
+            "items": {
+              "$ref": "#/components/schemas/NamedPort"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "ports"
+        ],
+        "type": "object"
+      },
       "ServerKind": {
         "enum": [
           "local",
           "ssh"
         ],
         "type": "string"
+      },
+      "ServerSafety": {
+        "properties": {
+          "available": {
+            "description": "Whether Podnest can look after this server. Its own is still to come.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why the last look or change failed, for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SafetyReport",
+                "description": "What the last look found. Empty if nobody looked yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "working": {
+            "description": "A look or a change was ordered and has not ended.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "working"
+        ],
+        "type": "object"
+      },
+      "ServerUpdate": {
+        "properties": {
+          "docker": {
+            "description": "A new version of Docker restarts every app.",
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "security": {
+            "type": "boolean"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "from",
+          "to",
+          "security",
+          "docker"
+        ],
+        "type": "object"
+      },
+      "ServerUpdates": {
+        "properties": {
+          "automatic": {
+            "description": "Whether security updates install themselves.",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "description": "When the server last asked which versions there are. The list is as old as this.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "known": {
+            "description": "Whether `waiting` could be found out.",
+            "type": "boolean"
+          },
+          "restart_needed": {
+            "description": "Some updates count only after a restart. Podnest never restarts a server by itself.",
+            "type": "boolean"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/ServerUpdate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "known",
+          "waiting",
+          "automatic",
+          "restart_needed"
+        ],
+        "type": "object"
       },
       "ServerUsage": {
         "properties": {
@@ -7159,6 +7657,21 @@
           "file"
         ],
         "type": "string"
+      },
+      "WorkingSshKey": {
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "fingerprint"
+        ],
+        "type": "object"
       }
     }
   },
@@ -15994,6 +16507,217 @@
         },
         "summary": "Images on it",
         "x-podnest-planned": true
+      }
+    },
+    "/servers/{id}/safety": {
+      "get": {
+        "operationId": "read_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSafety"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How safe a server is"
+      }
+    },
+    "/servers/{id}/safety/changes": {
+      "post": {
+        "operationId": "change_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change the firewall, SSH, Fail2ban or updates. A new firewall and SSH without passwords take\nthemselves back after 10 minutes unless they are kept",
+        "x-podnest-action": "server_safety.change",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
+    "/servers/{id}/safety/look": {
+      "post": {
+        "operationId": "look_at_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look at a server again. It changes nothing there",
+        "x-podnest-action": "server_safety.look",
+        "x-podnest-permission": "servers.protect"
       }
     },
     "/servers/{id}/terminal": {
