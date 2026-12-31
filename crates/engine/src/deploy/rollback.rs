@@ -52,14 +52,16 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
 /// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added
 /// to its log. `goal` completes "It could not …".
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
+    let service_id = find(engine, deploy_id).await?.service_id;
+    // Before the look: a backup stops the app while its files are copied, and a move takes it to
+    // another server.
+    let held = compose::lock_soon(&service_id).await?;
     let row = find(engine, deploy_id).await?;
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
-    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    let found = Found::find_active(engine.cx.db.read(), &service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
-    // Before the look: a backup stops the app while its files are copied.
-    let held = compose::lock_soon(&row.service_id).await?;
     let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
     let result = async {
         if !awake {
