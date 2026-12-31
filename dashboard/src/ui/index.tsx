@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Eye, EyeOff } from 'lucide-react'
+import { Check, Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId, useState } from 'react'
 import { ApiError, codeOf } from '../api/client'
 import { useTitle } from './branding'
@@ -25,6 +25,27 @@ export function Button({
   ...props
 }: ComponentProps<'button'> & { look?: Look }) {
   return <button type="button" className={`${buttonLook(look)} ${className}`} {...props} />
+}
+
+/** The button that sends a form. It turns while it waits, and answers with a green check. */
+export function Submit(props: { pending: boolean; done?: boolean; children: ReactNode }) {
+  const { pending, done, children } = props
+  const Icon = done ? Check : pending ? LoaderCircle : undefined
+  return (
+    <Button
+      type="submit"
+      disabled={pending || done}
+      className={`relative h-10 ${done ? 'bg-live! opacity-100!' : ''}`}
+    >
+      <span className={Icon && 'opacity-0'}>{children}</span>
+      {Icon && (
+        <Icon
+          size={18}
+          className={`absolute ${done ? 'motion-safe:animate-pop' : 'motion-safe:animate-spin'}`}
+        />
+      )}
+    </Button>
+  )
 }
 
 type FieldProps = ComponentProps<'input'> & { label: string; hint?: string; error?: unknown }

@@ -2,10 +2,10 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api, client, codeOf } from '../../api/client'
 import type { InviteDetails } from '../../api/schema'
-import { Button, buttonLook, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem, Submit } from '../../ui'
 import { openLoginPage } from '../sign-in/leave'
 import { keepNext } from '../sign-in/next'
-import { SignedOutFrame } from '../../ui/SignedOutFrame'
+import { SignedOutFrame, welcome } from '../../ui/SignedOutFrame'
 
 export default function Join() {
   const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
@@ -16,7 +16,7 @@ export default function Join() {
     queryFn: async () => (await client.POST('/sign-in/invite/check', { body: { token } })).data!,
   })
   return (
-    <SignedOutFrame title="Join a team">
+    <SignedOutFrame title="Join a team" word="COME IN" welcomes>
       {token === '' || codeOf(invite.error) === 'not_found' ? (
         <p>
           This invite does not work. It may be too old, used already or taken back. Ask for a new
@@ -44,7 +44,10 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
   })
   const join = api.useMutation('post', '/sign-in/invite', {
     // A full load, so that nothing of the time before stays in memory.
-    onSuccess: () => window.location.replace('/teams'),
+    onSuccess: async () => {
+      await welcome()
+      window.location.replace('/teams')
+    },
   })
   // The browser sends the token back to this page after signing in.
   const signIn = `/sign-in?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`
@@ -171,9 +174,7 @@ function NewAccount(props: {
         error={wrong}
       />
       <Problem error={wrong} fields={['name', 'password']} />
-      <Button type="submit" disabled={props.pending}>
-        Create account and join
-      </Button>
+      <Submit pending={props.pending}>Create account and join</Submit>
       <OtherAccounts
         token={props.token}
         disabled={props.pending}
