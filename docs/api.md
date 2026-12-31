@@ -46,7 +46,7 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `PATCH /me` · `POST /me/email` and `/me/email/confirm` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET` and `POST /sign-in/forgot-password` · `POST /sign-in/new-password` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
@@ -65,7 +65,7 @@ saved and deleted with `?path=`.
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.
@@ -93,6 +93,18 @@ back together with its database, and after that until automatic deploys are resu
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
   `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+- **Forgotten password:** `GET /sign-in/forgot-password` says whether Podnest can send a link.
+  `POST /sign-in/forgot-password` with an `email` always answers 202, whether or not there is an
+  account. The link leads to `/sign-in/new-password#ticket=…`, and the ticket goes with the new `password` to
+  `POST /sign-in/new-password`. It works once, for 30 minutes, ends all sessions and signs nobody in.
+  So a two-factor code is still asked for. Accounts that a company manages get no link.
+- **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
+  address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
+  go to `POST /me/email/confirm` within 15 minutes.
+- **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
+  first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
+  shows where it sends emails. It needs every right in the first team. If the settings of that target
+  change, nothing is sent until somebody looks at it and chooses it again.
 - **Google, GitHub and others:** `GET /sign-in/providers` gives the buttons to show. Send the browser
   to `/sign-in/with/{provider}/start`. It comes back signed in at `/`. If a two-factor code is
   needed, it comes back at `/sign-in#ticket=…`, and the ticket goes to `POST /sign-in/two-factor`.

@@ -26,6 +26,51 @@
         ],
         "type": "object"
       },
+      "AccountMailId": {
+        "properties": {
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AccountMailSettings": {
+        "properties": {
+          "choices": {
+            "description": "The email connections of the first team",
+            "items": {
+              "$ref": "#/components/schemas/EmailConnection"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountMailState"
+          },
+          "target_id": {
+            "description": "The notification target that was chosen",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "choices"
+        ],
+        "type": "object"
+      },
+      "AccountMailState": {
+        "enum": [
+          "off",
+          "on",
+          "changed"
+        ],
+        "type": "string"
+      },
       "Alert": {
         "properties": {
           "closed_at": {
@@ -1067,6 +1112,17 @@
         ],
         "type": "object"
       },
+      "ChangeMe": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ChangePreviewSettings": {
         "description": "What is left out stays as it is",
         "properties": {
@@ -1105,6 +1161,34 @@
           "done"
         ],
         "type": "object"
+      },
+      "Changed_AccountMailId": {
+        "allOf": [
+          {
+            "properties": {
+              "target_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
       "Changed_Answered": {
         "allOf": [
@@ -1158,6 +1242,39 @@
             "required": [
               "id",
               "done"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_CodeSent": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "ticket": {
+                "description": "For `POST /me/email/confirm`, with the code. It works for 15 minutes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "ticket"
             ],
             "type": "object"
           },
@@ -2008,6 +2125,22 @@
         ],
         "type": "object"
       },
+      "CodeSent": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ticket": {
+            "description": "For `POST /me/email/confirm`, with the code. It works for 15 minutes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ticket"
+        ],
+        "type": "object"
+      },
       "ComposeFiles": {
         "description": "One folder for each environment, and a README. Secret values are only named, in `.env.example`.",
         "properties": {
@@ -2073,6 +2206,22 @@
         },
         "required": [
           "content"
+        ],
+        "type": "object"
+      },
+      "ConfirmEmail": {
+        "properties": {
+          "code": {
+            "description": "From the email",
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "code"
         ],
         "type": "object"
       },
@@ -3875,6 +4024,50 @@
         },
         "type": "object"
       },
+      "EmailConnection": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mark": {
+            "description": "For `PUT /account-mail`. It changes with the settings, also with the secret ones",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "settings": {
+            "description": "Where it sends emails and as whom. Without the secret settings",
+            "items": {
+              "$ref": "#/components/schemas/EmailConnectionSetting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "settings",
+          "mark"
+        ],
+        "type": "object"
+      },
+      "EmailConnectionSetting": {
+        "properties": {
+          "name": {
+            "description": "Such as \"Server\"",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
       "EngineChoice": {
         "description": "A kind of database that this install offers",
         "properties": {
@@ -4507,6 +4700,29 @@
         "required": [
           "id",
           "code"
+        ],
+        "type": "object"
+      },
+      "ForgotPassword": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "ForgotPasswordChoice": {
+        "properties": {
+          "available": {
+            "description": "Whether Podnest can send an email with a link for a new password",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
         ],
         "type": "object"
       },
@@ -6312,6 +6528,17 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "NewEmail": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
         ],
         "type": "object"
       },
@@ -11411,6 +11638,22 @@
         ],
         "type": "object"
       },
+      "ResetPassword": {
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The part of the link after `#ticket=`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "password"
+        ],
+        "type": "object"
+      },
       "Resume": {
         "properties": {
           "publish_newest": {
@@ -12763,6 +13006,25 @@
           "last_seen_at",
           "current"
         ],
+        "type": "object"
+      },
+      "SetAccountMailTo": {
+        "properties": {
+          "mark": {
+            "description": "The mark of that connection from `GET /account-mail`. If somebody changed the connection\nsince you looked, the answer is 409",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_id": {
+            "description": "An email connection of the first team. Empty switches it off",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SetSignInProvider": {
@@ -14118,6 +14380,106 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/account-mail": {
+      "get": {
+        "operationId": "read_account_mail",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMailSettings"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which email connection writes to people about their account"
+      },
+      "put": {
+        "description": "It switches on \"Forgot password\" and changing one's own email. It needs every right in the first\nteam. If the connection is changed later, choose it again.",
+        "operationId": "set_account_mail",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAccountMailTo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_AccountMailId"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose which email connection writes to people about their account",
+        "x-podnest-action": "account_mail.set",
+        "x-podnest-permission": "settings.update"
+      }
+    },
     "/alerts": {
       "get": {
         "operationId": "list_alerts",
@@ -20116,6 +20478,257 @@
           }
         },
         "summary": "Who you are and what you may do"
+      },
+      "patch": {
+        "operationId": "change_my_name",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change your name",
+        "x-podnest-action": "me.change_name",
+        "x-podnest-permission": "me.update"
+      }
+    },
+    "/me/email": {
+      "post": {
+        "description": "The code goes to the new address, to show that it is yours. Nothing changes before\n`POST /me/email/confirm`. It needs a sign-in from the last 10 minutes.",
+        "operationId": "ask_for_new_email",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_CodeSent"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Ask for a code to change your email",
+        "x-podnest-action": "me.ask_new_email",
+        "x-podnest-permission": "me.update"
+      }
+    },
+    "/me/email/confirm": {
+      "post": {
+        "operationId": "change_my_email",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change your email, with the code that was sent to the new address",
+        "x-podnest-action": "me.change_email",
+        "x-podnest-permission": "me.update"
       }
     },
     "/me/linked-accounts": {
@@ -32952,6 +33565,41 @@
         "x-podnest-permission": "settings.update"
       }
     },
+    "/sign-in/forgot-password": {
+      "get": {
+        "operationId": "can_reset_password",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForgotPasswordChoice"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the sign-in page offers \"Forgot password\""
+      },
+      "post": {
+        "description": "The answer is the same whether or not there is an account.",
+        "operationId": "forgot_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {}
+        },
+        "summary": "Ask for an email with a link for a new password"
+      }
+    },
     "/sign-in/invite": {
       "post": {
         "description": "Someone who has an account signs in first, so an invite never replaces a password or a second\nfactor. Everyone else gets an account and is signed in.",
@@ -33034,6 +33682,26 @@
           }
         },
         "summary": "Join with an invite and an account from elsewhere, instead of a password"
+      }
+    },
+    "/sign-in/new-password": {
+      "post": {
+        "description": "It signs the person out everywhere, and in nowhere: sign in with the new password afterwards.",
+        "operationId": "reset_forgotten_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        },
+        "summary": "Set a new password with the link from the email"
       }
     },
     "/sign-in/passkey": {
