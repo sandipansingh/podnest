@@ -79,9 +79,9 @@ export const features: Feature[] = [
   {
     slug: 'monitoring', name: 'Monitoring and logs', icon: 'activity', tone: 'orange', shot: server, shows: 'One server at a glance',
     title: ['Know it', 'before your visitors do.'],
-    lead: 'Processor, memory and disk of every server and app, live logs, and a message where you read it.',
+    lead: 'What every server and app uses, live logs, and a message where you read it.',
     cards: [
-      ['chart-line', 'Usage', 'Live numbers and a history for each server and app.'],
+      ['chart-line', 'Usage', 'Graphs for each server, and the latest numbers of each app.'],
       ['scroll-text', 'Live logs', 'Search them, filter them, or download them. Known secrets are hidden.'],
       ['bell', 'Alerts', 'Email, Slack, Discord, Telegram, webhooks and more.'],
       ['hard-drive', 'A full disk', 'Podnest warns you early, and keeps room so that you can still clean up.'],
@@ -89,7 +89,7 @@ export const features: Feature[] = [
       ['send', 'Logs elsewhere', 'Send the logs of an app to Loki and other places.'],
     ],
     steps: [['Look', 'Each server and app has its numbers on its own page.'], ['Choose', 'Say when you want a message, and where.'], ['Act', 'Open the log or a terminal from the same page.']],
-    state: ['Usage graphs, request logs, visitor analytics, uptime checks and alerts', 'Live build and app logs', 'Email, Slack, Discord, Telegram and webhook notifications', 'Log and metric export, such as OpenTelemetry, Loki and Prometheus'],
+    state: ['Usage (graphs for servers only), request logs, visitor analytics, uptime checks and alerts', 'Live build and app logs', 'Email, Slack, Discord, Telegram and webhook notifications', 'Log and metric export, such as OpenTelemetry, Loki and Prometheus'],
   },
   {
     slug: 'access', name: 'Teams and access', icon: 'users', tone: 'violet', shot: app, shows: 'An app, with only what your role may do',
@@ -127,13 +127,13 @@ export const features: Feature[] = [
     lead: 'Add a server over SSH and choose where each app runs. Nothing extra has to stay running there.',
     cards: [
       ['terminal', 'Over SSH', 'Podnest needs an address and a key. It sets up Docker if it is missing.'],
-      ['hammer', 'A server for builds', 'Build on one machine and run on another.'],
+      ['hammer', 'Builds on GitHub', 'Build on GitHub’s machines and leave your server free.'],
       ['shopping-cart', 'Order one', 'From Hetzner, DigitalOcean, Vultr or Hostinger, with the price in front of you.'],
       ['shield', 'Safety', 'Firewall, SSH settings and updates of a server.'],
-      ['truck', 'Move an app', 'Bring an app to another server.'],
+      ['truck', 'Move an app', 'Bring an app to another server, through the API for now.'],
       ['cpu', 'x86 and ARM', 'Both kinds of processors work.'],
     ],
     steps: [['Add', 'With one command, over SSH, or order a new one.'], ['Check', 'Podnest looks whether the server is ready.'], ['Use', 'Choose it when you make an app.']],
-    state: ['Several servers over SSH and a separate build server', 'Create servers at Hetzner, DigitalOcean, Vultr or Hostinger', 'One app on several servers with shared traffic', 'Move an app between servers', 'Server safety: firewall, Fail2ban, updates, CrowdSec and image scans'],
+    state: ['Several servers over SSH', 'A separate build server', 'Create servers at Hetzner, DigitalOcean, Vultr or Hostinger', 'One app on several servers with shared traffic', 'Move an app between servers (API only, no screen yet)', 'Server safety: firewall, Fail2ban, updates, CrowdSec and image scans'],
   },
 ];
