@@ -310,3 +310,90 @@ async fn a_place_can_be_checked_and_says_what_is_wrong() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_database_inside_a_project_is_backed_up_without_a_stop() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let [database, store] = shop(&web, &owner, &team).await;
+        let environment = services::Entity::find_by_id(&database).one(web.cx.db.read()).await;
+        let new = json!({
+            "environment_id": environment.unwrap().unwrap().environment_id,
+            "name": "Site",
+            "compose": "services:\n  web: { image: 'shop:1' }\n  db: { image: 'postgres:${PG}' }\n",
+            "env": { "PG": "17" },
+        });
+        let id = web.call(&owner, "POST /compose", new).await.is(200)["id"].clone();
+        let id = id.as_str().unwrap();
+        let databases = format!("GET /compose/{id}/databases");
+        let list = web.call(&owner, &databases, Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]), "nothing runs yet");
+        let part = |service: &str, part: &str| json!({ "service_id": service, "store_id": store, "part": part });
+        web.call(&owner, "POST /backups", part(id, "db")).await.fails(409, "conflict");
+
+        // As engine does when a version is live.
+        let deploys = format!("POST /services/{id}/deploys");
+        let deploy = web.call(&owner, &deploys, json!({})).await.is(200);
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let service = services::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+        let mut service = service.into_active_model();
+        service.live_deploy_id = Set(Some(deploy["id"].as_str().unwrap().to_owned()));
+        service.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let list = web.call(&owner, &databases, Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([{ "name": "db", "engine": "PostgreSQL" }]));
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &databases, Value::Null).await.fails(404, "not_found");
+        let of_database = format!("GET /compose/{database}/databases");
+        web.call(&owner, &of_database, Value::Null).await.fails(404, "not_found");
+
+        let why = web.call(&owner, "POST /backups", part(id, "web")).await.fails(409, "conflict");
+        assert!(why.contains("Site has no database named web"), "{why}");
+        for wrong in [database.as_str(), "podnest"] {
+            web.call(&owner, "POST /backups", part(wrong, "db")).await.fails(400, "invalid");
+        }
+        web.call(&stranger, "POST /backups", part(id, "db")).await.fails(404, "not_found");
+        let seen = web.call(&owner, "POST /backups?plan=true", part(id, "db")).await.text;
+        assert!(!seen.contains("offline"), "{seen}");
+        let made = web.call(&owner, "POST /backups", part(id, "db")).await.is(200);
+        end_job(&web, None).await;
+        let backup = format!("/backups/{}", made["id"].as_str().unwrap());
+        let shown = web.call(&owner, &format!("GET {backup}"), Value::Null).await.is(200);
+        assert_eq!((&shown["part"], &shown["service_id"]), (&json!("db"), &json!(id)));
+
+        // It goes into a project only.
+        let into = format!("POST {backup}/restore?into={database}");
+        let why = web.call(&owner, &into, Value::Null).await.fails(409, "conflict");
+        assert!(why.contains("Choose a project"), "{why}");
+        let restore = format!("POST {backup}/restore");
+        let member = web.session(&team.member).await;
+        web.call(&member, &restore, Value::Null).await.fails(403, "forbidden");
+        let seen = web.call(&owner, &format!("{restore}?plan=true"), Value::Null).await.is(200);
+        let warnings = seen["change"]["warnings"].to_string();
+        assert!(warnings.contains("Everything that was saved in db in Site"), "{warnings}");
+        assert!(warnings.contains("their passwords stay") && !warnings.contains("offline"));
+        web.call(&owner, &restore, Value::Null).await.is(200);
+        let list = web.call(&owner, "GET /backups", Value::Null).await.is(200);
+        assert_eq!(
+            (&list["items"][0]["reason"], &list["items"][0]["part"]),
+            (&json!("before_restore"), &json!("db"))
+        );
+
+        let mut plan = part(id, "db");
+        plan["schedule"] = json!("0 3 * * *");
+        web.call(&owner, "POST /backup-plans", plan.clone()).await.is(200);
+        let plans = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
+        assert_eq!(plans["items"][0]["part"], "db");
+        plan["part"] = json!("web");
+        web.call(&owner, "POST /backup-plans", plan).await.fails(409, "conflict");
+
+        // A project that is stopped has no database that answers.
+        web.call(&owner, &format!("POST /services/{id}/stop"), Value::Null).await.is(200);
+        let why = web.call(&owner, "POST /backups", part(id, "db")).await.fails(409, "conflict");
+        assert!(why.contains("stopped"), "{why}");
+    })
+    .await;
+}
