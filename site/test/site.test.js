@@ -112,7 +112,7 @@ test('pages show the logo and browser icons', () => {
 
 test('the fonts and their licenses are served by the site', () => {
   const files = walk(dist);
-  for (const font of ['inter-tight', 'jetbrains-mono']) {
+  for (const font of ['inter', 'jetbrains-mono']) {
     assert.ok(files.some((f) => f.includes(font) && f.endsWith('.woff2')), `${font} is missing`);
     assert.match(readFileSync(join(dist, `licenses/${font}-OFL.txt`), 'utf8'), /SIL OPEN FONT LICENSE/i);
   }
@@ -137,4 +137,14 @@ test('the number of one-click services is the number that passed the test', () =
   const checks = join(root, '../templates/checks');
   const passed = readdirSync(checks).filter((f) => f.endsWith('.json') && JSON.parse(readFileSync(join(checks, f), 'utf8')).ok === true);
   assert.match(text(page('')), new RegExp(`\\b${passed.length} services, each started in a test`));
+});
+
+test('every docs page is there as Markdown, and llms.txt lists it', () => {
+  const list = readFileSync(join(dist, 'llms.txt'), 'utf8');
+  for (const file of htmlFiles()) {
+    const id = relative(dist, file).replace(/\/index\.html$/, '');
+    if (id !== 'docs' && !id.startsWith('docs/')) continue;
+    assert.match(readFileSync(join(dist, `${id}.md`), 'utf8'), /^# /, id);
+    assert.ok(list.includes(`(/${id}.md)`), id);
+  }
 });
