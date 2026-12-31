@@ -30,6 +30,9 @@ pub(super) struct Line {
     request_id: Uuid,
     #[serde(default)]
     container: String,
+    /// The container of an app on several servers, whichever copy answered.
+    #[serde(default)]
+    shared: Option<String>,
 }
 
 impl Line {
@@ -73,7 +76,8 @@ impl Line {
     /// The deploy that answered. Empty if none did, such as for a redirect.
     pub fn deploy_id(&self) -> Option<String> {
         // The container of a deploy has its ID as the name, and then comes the network.
-        let name = self.container.split('.').next().unwrap_or_default();
+        let shared = self.shared.as_deref().filter(|name| !name.is_empty());
+        let name = shared.unwrap_or(&self.container).split('.').next().unwrap_or_default();
         name.starts_with("dep_").then(|| name.to_owned())
     }
 
@@ -198,6 +202,15 @@ pub(super) mod tests {
         assert_eq!((line.at(), line.duration_ms()), (1_798_675_200_250, 13));
         assert_eq!(line.deploy_id().unwrap(), "dep_1");
         assert_eq!(podnest_core::created_at_ms(&line.id()), Some(line.at()));
+    }
+
+    #[test]
+    fn an_app_on_several_servers_is_named_too() {
+        let copy = json!({ "container": "127.0.0.1", "shared": "dep_2.podnest-env_1:8080" });
+        assert_eq!(line(copy).deploy_id().unwrap(), "dep_2");
+        for shared in [json!(null), json!("")] {
+            assert_eq!(line(json!({ "shared": shared })).deploy_id().unwrap(), "dep_1");
+        }
     }
 
     #[test]

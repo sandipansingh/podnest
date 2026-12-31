@@ -4,8 +4,8 @@ import type { BackupPlan, BackupStore } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select } from '../../ui/fields'
 import { FormWindow } from '../teams/parts'
-import { PODNEST, type Source, sourceName, useMayCreate, useRefresh } from './data'
-import { PodnestHint, SourceSelect, StoreSelect } from './parts'
+import { PODNEST, type Source, sourceName, useAdvice, useMayCreate, useRefresh } from './data'
+import { Advice, PodnestHint, SourceSelect, StoreSelect } from './parts'
 import { limit, planChanges } from './plan-form'
 import { type Schedule, read, weekdays, write } from './schedule'
 
@@ -36,9 +36,12 @@ export function PlanForm(props: {
   const [days, setDays] = useState(String(plan?.keep_days ?? ''))
 
   const all = only ? [only] : may
-  const team = (sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId))?.team_id
+  const source = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
+  const team = source?.team_id
   const stores = props.stores.filter((store) => !team || store.team_id === team)
   const store = stores.find(({ id }) => id === storeId) ?? stores[0]
+
+  const advice = useAdvice(source, store?.id)
 
   const onSuccess = async () => {
     await refresh('/backup-plans')
@@ -71,7 +74,7 @@ export function PlanForm(props: {
           : 'New plan'
       }
       action={plan ? 'Save' : 'Create plan'}
-      pending={create.isPending || change.isPending || !store}
+      pending={create.isPending || change.isPending || !store || advice.nothing}
       error={error}
       fields={fields}
       send={submit}
@@ -82,6 +85,7 @@ export function PlanForm(props: {
       )}
       <PodnestHint id={serviceId ?? ''} />
       <StoreSelect stores={stores} value={store?.id} error={error} choose={setStoreId} />
+      <Advice of={advice} />
       <ScheduleFields value={schedule} error={error} change={setSchedule} />
       <Field
         label="Time zone"

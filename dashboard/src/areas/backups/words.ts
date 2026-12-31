@@ -113,14 +113,10 @@ export const hasOpenWork = (backups: Backup[]) =>
       state === 'queued' || state === 'running' || isOpen(check) || isOpen(restore),
   )
 
-/** Why a backup cannot be restored here. `service` is what it was made from, if it is still there. */
-export function restoreProblem(
-  backup: Backup,
-  service: Pick<Source, 'name'> | undefined,
-): string | undefined {
+/** Why a backup cannot be restored now. */
+export function restoreProblem(backup: Backup): string | undefined {
   if (backup.state !== 'done') return 'Only a finished backup can be restored.'
   if (isOpen(backup.restore)) return 'It is being restored now.'
-  if (!service) return 'What it was made from is not there any more.'
   return undefined
 }
 
@@ -160,6 +156,12 @@ export function agoText(at: number, now: number): string {
   return `${count} ${unit}${count === 1 ? '' : 's'} ago`
 }
 
+/** What is known about whether a backup works, for the question before a restore. */
+export function checkLines({ verified_at, verify_result }: Backup): string[] {
+  if (!verified_at) return ['This backup was not checked yet, so it may not work.']
+  return verify_result ? [`The automatic check of this backup failed: ${verify_result}`] : []
+}
+
 /** The question before a restore. It names what is replaced, by which backup, and what is lost. */
 export function restoreWarning(
   backup: Backup,
@@ -172,17 +174,15 @@ export function restoreWarning(
   const database = kind === 'database'
   const from = `the backup from ${timeText(backup.created_at, place)}, ${agoText(backup.created_at, now)}`
   const lines = [
-    `${database ? `All data in ${name} is` : `All saved files of ${name} are`} replaced with ${from}.`,
+    `${database ? `All data in ${name} is` : `All files in the volumes of ${name} are`} replaced with ${from}.`,
     ...(copy
       ? [
           `Everything that was added or changed since then is no longer in ${name}.`,
           'The data of now is saved first, as a backup that is kept for 7 days.',
         ]
       : ['Everything that was added or changed since then is lost for good.']),
+    ...(database ? [] : [`${name} is offline until its files are back.`]),
+    ...checkLines(backup),
   ]
-  if (!backup.verified_at) lines.push('This backup was not checked yet, so it may not work.')
-  else if (backup.verify_result) {
-    lines.push(`The automatic check of this backup failed: ${backup.verify_result}`)
-  }
   return { title: `Restore the ${database ? 'database' : 'files of'} ${name}?`, lines }
 }

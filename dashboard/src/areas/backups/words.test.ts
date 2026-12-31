@@ -115,14 +115,14 @@ test('the list is asked again only while something is going on', () => {
   expect(hasOpenWork([{ ...backup, restore: { state: 'failed' } }])).toBe(false)
 })
 
-test('only a finished backup of something that is still there can be restored', () => {
-  expect(restoreProblem(backup, service)).toBeUndefined()
-  expect(restoreProblem({ ...backup, state: 'running' }, service)).toBeDefined()
-  expect(restoreProblem({ ...backup, state: 'failed' }, service)).toBeDefined()
-  expect(restoreProblem({ ...backup, restore: { state: 'running' } }, service)).toBeDefined()
-  expect(restoreProblem(backup, undefined)).toBeDefined()
-  expect(restoreProblem({ ...backup, service_id: null }, undefined)).toBeDefined()
-  expect(restoreProblem({ ...backup, restore: { state: 'failed' } }, service)).toBeUndefined()
+test('only a finished backup that is not being restored can be restored', () => {
+  expect(restoreProblem(backup)).toBeUndefined()
+  expect(restoreProblem({ ...backup, state: 'running' })).toBeDefined()
+  expect(restoreProblem({ ...backup, state: 'failed' })).toBeDefined()
+  expect(restoreProblem({ ...backup, restore: { state: 'running' } })).toBeDefined()
+  expect(restoreProblem({ ...backup, restore: { state: 'failed' } })).toBeUndefined()
+  // It can go into another service.
+  expect(restoreProblem({ ...backup, service_id: null })).toBeUndefined()
 })
 
 test('the question before a restore names the database, the time and what is lost', () => {
@@ -148,11 +148,12 @@ test('the question warns about a backup that is not known to work', () => {
   )
 })
 
-test('an app loses its files, not a database', () => {
+test('an app loses its files, not a database, and is offline meanwhile', () => {
   const app = { ...service, name: 'blog', kind: 'app' } as Service
   const warning = restoreWarning(backup, app, at, true, place)
   expect(warning.title).toBe('Restore the files of blog?')
-  expect(warning.lines[0]).toMatch(/^All saved files of blog are replaced with the backup from/)
+  expect(warning.lines[0]).toMatch(/^All files in the volumes of blog are replaced with/)
+  expect(warning.lines).toContain('blog is offline until its files are back.')
 })
 
 test('a row shows what goes on now, and otherwise the worst that is known', () => {
