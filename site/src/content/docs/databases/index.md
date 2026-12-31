@@ -1,0 +1,47 @@
+---
+title: Databases
+description: Create a database, choose its kind and version, and manage it.
+---
+
+Podnest runs a database for your apps in its own container, with its data in a volume. There is
+nothing to install on the server.
+
+No release of Podnest is published yet. These pages describe what is in the main branch.
+
+## Create a database
+
+A database belongs to a project, so create a project first.
+
+1. Open **Databases** and choose **New database**.
+2. Pick the **kind**.
+3. Give it a **name**. Apps reach it under this name, so its address stays the same later.
+4. Pick the **project** and the **version**. The version cannot be changed later.
+5. Choose **Create database**.
+
+The first one of a kind takes longer, because the server downloads the image first.
+
+**More choices** holds the username, database name, password, memory limit and CPU limit. Leave them
+empty to get the username `app`, a database called `app` and a strong password. Podnest shows the
+password it made only once, so copy it.
+
+A database gets 1 GB of memory unless you choose another limit.
+
+## What you can do with one
+
+| Page | For |
+|---|---|
+| [Connect an app](/docs/databases/connect/) | The address, and the way in from your own computer |
+| [Access from the internet](/docs/databases/access/) | Opening it to programs elsewhere, and changing the password |
+| [Backups](/docs/databases/backups/) | Copies by hand or on a schedule |
+| [Restore and checks](/docs/databases/restore/) | Bringing data back, and knowing that a backup works |
+| [Where backups are kept](/docs/databases/backup-stores/) | A folder, S3, SFTP or WebDAV |
+
+A database can also be stopped, started and restarted from its page.
+
+## Change or delete it
+
+The **Settings** tab changes the name and the limits. A new limit restarts the database. A new name
+does not.
+
+Deleting a database stops it, and apps that use it stop working. Its data stays in the bin for
+7 days, and you can bring it back until then.

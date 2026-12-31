@@ -1,5 +1,5 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check sdk-check saml-install saml-check terraform-check
+.PHONY: setup dev check lint quick format test e2e e2e-deploy e2e-browser api dashboard-check dashboard-format site-check sdk-check saml-install saml-check terraform-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
 # `cargo fmt` misses the areas' files, because the compiler finds them by itself.
@@ -32,9 +32,11 @@ api:
 	cargo run -q -p podnest-server -- api-description > target/openapi.json
 	mv target/openapi.json dashboard/src/api/openapi.json
 
-check: quick
+check: lint test
+
+# Everything in `check` but the tests of the Rust code.
+lint: quick
 	cargo clippy --workspace --all-targets -- -D warnings
-	$(MAKE) test
 	$(MAKE) dashboard-check
 	$(MAKE) site-check
 	$(MAKE) saml-check
@@ -59,10 +61,16 @@ endif
 test:
 	scripts/test.sh
 
-e2e: saml-install
+e2e: e2e-deploy e2e-browser
+
+e2e-deploy:
 	npm --prefix dashboard run build
 	cargo build -p podnest-server
 	scripts/test.sh -p podnest-server --test first_deploy -- --ignored
+
+e2e-browser: saml-install
+	npm --prefix dashboard run build
+	cargo build -p podnest-server
 	npm --prefix tests/e2e run check
 	npm --prefix tests/e2e test
 ifneq ($(HAS_SAML),)

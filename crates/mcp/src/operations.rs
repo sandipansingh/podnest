@@ -3,9 +3,10 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Map, Value, json};
 
-/// A person's own account, signing in, and messages from outside. No key is of use there.
-const NOT_FOR_AN_AI: [&str; 7] =
-    ["/hooks/", "/me", "/scim/", "/setup", "/sign-in", "/sign-out", "/sso/"];
+/// A person's own account, signing in, messages from outside, and the assistant, which is an AI
+/// itself. No key is of use there.
+const NOT_FOR_AN_AI: [&str; 8] =
+    ["/assistant", "/hooks/", "/me", "/scim/", "/setup", "/sign-in", "/sign-out", "/sso/"];
 /// Makes a change like every other, but the action is only known when it runs.
 const UNDO: &str = "/audit-events/{id}/undo";
 /// Everything else in a value is encoded, so that it stays one part of the address.
