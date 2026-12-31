@@ -1,8 +1,9 @@
 ---
 // One place in the server cabinet: with a pod, a machine part, or free.
 import Pod from './Pod.astro';
+import Icon from './Icon.astro';
 import { looks } from '../../data/pods';
-const { pod, kind, tag = pod, class: cls, style = '', as: Tag = 'span', color = looks[pod]?.color, asleep, ...rest } = Astro.props;
+const { pod, kind, tag = pod, class: cls, style = '', as: Tag = 'span', color = looks[pod]?.color, asleep, w, h, mark, ...rest } = Astro.props;
 ---
 <Tag class:list={['bay', cls]} style={`${color ? `--glow: var(--pod-${color}); ` : ''}${style}`} {...rest}>
   <span class="well">
@@ -11,7 +12,7 @@ const { pod, kind, tag = pod, class: cls, style = '', as: Tag = 'span', color = 
     {kind === 'vent' && <span class="vent"></span>}
     {kind === 'bars' && <span class="bars" data-bars>{Array.from({ length: 26 }, (_, i) => <i style={`transform: scaleY(${(0.14 + 0.7 * Math.abs(Math.sin(i * 0.41))).toFixed(2)})`}></i>)}</span>}
     <slot />
-    {(pod || color) && <Pod name={pod} color={color} asleep={asleep} />}
+    {(pod || color) && <Pod name={pod} color={color} asleep={asleep} w={w} h={h}>{mark && <Icon name={mark} size={16} />}</Pod>}
     {(pod || color) && <span class="shutter"></span>}
   </span>
   {tag && <span class="tag"><i></i><span data-tag>{tag}</span></span>}

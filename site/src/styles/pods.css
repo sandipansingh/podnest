@@ -1,5 +1,6 @@
 /* Podnest's own world: a server cabinet of dark material, soft light from above, and small living pods.
-   The sign-in page of the dashboard has the same parts, colors and names. */
+   The sign-in page of the dashboard has the same parts, colors and names.
+   Shade and light are gradients. Safari draws a soft shadow anew whenever something above it moves, which is slow. */
 :root {
   --page: #0d0d0d;
   --panel: #151515;
@@ -16,16 +17,18 @@
   --pod-orange: #ff9e64;
   --light: #232323;
 }
-.cabinet { position: relative; padding: 12px; border-radius: 22px; background: linear-gradient(180deg, #232323, #1a1a1a 42%, #151515); box-shadow: 0 0 0 1px #303030, inset 0 1px 0 #ffffff14, 0 40px 90px -30px #000; }
+.cabinet { position: relative; padding: 12px; border-radius: 22px; background: linear-gradient(180deg, #232323, #1a1a1a 42%, #151515); box-shadow: 0 0 0 1px #303030, inset 0 1px 0 #ffffff14; }
 .cabinet::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(340px circle at var(--x, -400px) var(--y, 0px), #ffffff12, transparent 72%); }
+.cabinet:not(:hover)::after { display: none; }
 .bay { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 5px; border-radius: 14px; background: #1d1d1d; box-shadow: 0 0 0 1px #2c2c2c, inset 0 1px 0 #ffffff0d; text-align: left; }
-.well { position: relative; display: block; flex: 1; overflow: hidden; border-radius: 10px; background: linear-gradient(180deg, #070707, #101010); box-shadow: inset 0 0 0 1px #262626, inset 0 14px 22px -8px #000; }
+.well { position: relative; display: block; flex: 1; overflow: hidden; border-radius: 10px; background: linear-gradient(180deg, #000, #070707 24px, #101010); box-shadow: inset 0 0 0 1px #262626; }
 .glow { position: absolute; inset: 0; background: radial-gradient(75% 62% at 50% 104%, color-mix(in srgb, var(--glow) 42%, transparent), transparent); opacity: 0.75; transition: opacity 0.4s; }
 .tag { display: flex; align-items: center; gap: 7px; height: 25px; padding: 3px 6px 0; overflow: hidden; color: #a6a6a6; font-size: 12px; white-space: nowrap; }
 .tag > i { flex: none; width: 6px; height: 6px; border-radius: 9px; background: #4ade80; box-shadow: 0 0 7px #4ade8099; transition: background 0.3s, box-shadow 0.3s; }
 
 .pod { position: absolute; bottom: 0; left: 50%; display: block; width: var(--w); height: var(--h); translate: -50% 0; }
-.pod-body { position: relative; display: block; width: 100%; height: 100%; border-radius: min(18px, 1.1em) min(18px, 1.1em) 0 0; transform-origin: bottom; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 88%, #fff), var(--c) 30%, color-mix(in srgb, var(--c) 74%, #000)); box-shadow: inset 0 1.5px 0 #ffffff73, inset 7px 0 12px -8px #ffffff66, inset -9px 0 14px -8px #0006, 0 0 22px #0009; }
+.pod-body { position: relative; display: block; width: 100%; height: 100%; border-radius: min(18px, 1.1em) min(18px, 1.1em) 0 0; transform-origin: bottom; background: linear-gradient(90deg, #ffffff2e, transparent 7px calc(100% - 10px), #0000004d), linear-gradient(180deg, color-mix(in srgb, var(--c) 88%, #fff), var(--c) 30%, color-mix(in srgb, var(--c) 74%, #000)); box-shadow: inset 0 1.5px 0 #ffffff73, 0 0 3px #0008; } /* Without the 3px, the edges of a leaning pod are jagged. */
+.seen > .pod-body, .seen .eyes, .seen .eyes i { will-change: transform; }
 .eyes { position: absolute; top: clamp(8px, 22%, 26px); left: 0; right: 0; display: flex; justify-content: center; gap: clamp(5px, 13%, 16px); }
 .eyes i { display: block; width: clamp(5px, 9.5%, 13px); aspect-ratio: 0.56; border-radius: 4px; background: radial-gradient(circle at 34% 24%, #fff 0 13%, transparent 15%), #121212; transition: transform 0.09s; }
 [data-asleep] .eyes i { transform: scaleY(0.12); }
