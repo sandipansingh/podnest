@@ -1,5 +1,6 @@
 // Motion and small controls of the website. Without JavaScript, or with less motion switched on,
 // everything is simply there.
+import { copy } from './copy';
 import { dock } from './dock';
 
 const all = <T extends Element = HTMLElement>(what: string, from: ParentNode = document) => [...from.querySelectorAll<T>(what)];
@@ -327,14 +328,9 @@ for (const el of all('[data-count]')) {
 }
 
 for (const button of all<HTMLButtonElement>('[data-copy]')) {
-  button.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(button.dataset.copy!);
-    button.setAttribute('aria-label', 'Copied');
-    button.classList.add('ok');
-    await wait(1600);
-    button.setAttribute('aria-label', 'Copy the command');
-    button.classList.remove('ok');
-  });
+  button.addEventListener('click', () =>
+    copy(button, () => button.dataset.copy!, (result) =>
+      button.setAttribute('aria-label', result === 'yes' ? 'Copied' : result === 'no' ? 'Could not copy' : 'Copy the command')));
 }
 
 // Menus.

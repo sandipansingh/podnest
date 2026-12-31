@@ -1,6 +1,7 @@
 /* The look of the website outside the docs. Colors come from dashboard/design/tokens.css. The only
    extra ones are the tones below: a small mark and a soft light per part of the page. */
 @import '../../../dashboard/design/tokens.css';
+@import './shared.css';
 
 :root {
   --sans: 'Inter Variable', system-ui, sans-serif;
@@ -39,8 +40,6 @@ svg { flex: none; }
 
 /* Buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 0 20px; border-radius: 8px; font-size: 14px; font-weight: 500; line-height: 24px; white-space: nowrap; transition: background 0.15s, border-color 0.15s, color 0.15s; }
-.btn .icon { transition: transform 0.2s; }
-.btn:hover .icon { transform: translateX(2px); }
 .btn.solid { background: var(--button); color: var(--button-text); font-weight: 600; }
 .btn.solid:hover { background: var(--soft); }
 .btn.line { border: 1px solid color-mix(in srgb, var(--text) 15%, transparent); background: color-mix(in srgb, var(--text) 2%, transparent); }
@@ -97,7 +96,7 @@ svg { flex: none; }
 .command { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 10px 10px 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--soft); font: 400 14px/24px var(--mono); }
 .command > span { color: var(--faint); }
 .command code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.command button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); transition: color 0.15s, border-color 0.15s; }
+.command button { transition: background 0.2s, color 0.2s, border-color 0.2s; display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); transition: color 0.15s, border-color 0.15s; }
 .command button:hover { color: var(--text); border-color: var(--line-strong); }
 .caret { flex: none; display: inline-block; width: 8px; height: 16px; background: var(--text); animation: blink 1.1s step-end infinite; }
 .note { margin-top: -8px; color: var(--text-muted); font-size: 13px; }
@@ -316,7 +315,7 @@ main::before { content: ''; position: absolute; z-index: 1; inset: 0; width: min
 #platform .grid { margin-top: 48px; }
 #platform .grid li { min-height: 176px; animation: fade 0.4s var(--out); }
 .more { display: inline-flex; align-items: center; gap: 8px; margin-top: 28px; color: var(--soft); font-size: 14px; }
-.more:hover { color: var(--text); } .more .icon { transition: transform 0.2s; } .more:hover .icon { transform: translateX(3px); }
+.more:hover { color: var(--text); }
 .numbers { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 48px; border: 1px solid var(--line); background: var(--panel); }
 .numbers li { padding: 24px; }
 .numbers li + li { border-left: 1px solid var(--line); }
@@ -377,7 +376,7 @@ main::before { content: ''; position: absolute; z-index: 1; inset: 0; width: min
 .tiles h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.03em; line-height: 30px; }
 .tiles p { margin: 10px 0 24px; color: var(--text-muted); font-size: 15px; line-height: 24px; }
 .go { display: inline-flex; align-items: center; gap: 6px; margin-top: auto; color: var(--soft); font-size: 14px; }
-.go .icon { transition: transform 0.2s; } .tiles a:hover .go .icon { transform: translateX(3px); }
+
 .cards { margin-top: 48px; }
 .cards .tile { margin-bottom: 18px; color: var(--a); }
 .way li { display: flex; gap: 20px; }
@@ -456,6 +455,12 @@ main::before { content: ''; position: absolute; z-index: 1; inset: 0; width: min
 .wrap.prose { max-width: 1264px; } .wrap.prose > * { max-width: 680px; }
 .prose h2 { margin: 40px 0 10px; color: var(--text); font-size: 22px; font-weight: 500; letter-spacing: -0.03em; } .prose h2:first-child { margin-top: 0; }
 .prose ul { margin: 14px 0; padding-left: 20px; list-style: disc; } .prose li + li { margin-top: 6px; }
+
+/* Page not found: the block looks for its place */
+.lost { display: grid; justify-items: center; align-content: center; min-height: calc(100svh - 57px); padding: 96px 24px; text-align: center; }
+.lost .title { margin-top: 48px; } .lost .actions { margin-top: 28px; }
+.lost-block { animation: lost 4s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+@keyframes lost { 0%, 100% { transform: translate(0, -16px); } 25% { transform: translate(-22px, -20px); } 50% { transform: translate(0, -10px); } 75% { transform: translate(22px, -20px); } }
 
 /* Motion */
 @keyframes scan { to { background-position: 140px 0; } }
