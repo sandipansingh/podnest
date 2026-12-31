@@ -83,7 +83,7 @@ export function Jump({ close }: { close: () => void }) {
           aria-label="Search projects, apps and pages"
           aria-expanded="true"
           aria-controls={list}
-          aria-activedescendant={chosen && `${list} ${chosen.key}`}
+          aria-activedescendant={chosen && `${list}-${chosen.key}`}
           placeholder="Search projects, apps and pages"
           autoComplete="off"
           value={text}
@@ -100,7 +100,7 @@ export function Jump({ close }: { close: () => void }) {
         {found.map((place) => (
           <div
             key={place.key}
-            id={`${list} ${place.key}`}
+            id={`${list}-${place.key}`}
             role="option"
             tabIndex={-1}
             aria-selected={place === chosen}
