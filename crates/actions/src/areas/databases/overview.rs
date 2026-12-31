@@ -29,6 +29,7 @@ pub(super) fn example(version: &str) -> DbSpec {
         memory_mb: 1024,
         cpu_milli: None,
         tls: None,
+        options: Options::new(),
     }
 }
 
@@ -50,6 +51,8 @@ pub struct Kind {
     /// Whether a program outside that does not ask for TLS is refused.
     pub tls_only: bool,
     pub least_memory_mb: u64,
+    /// Whether a person can change settings of its program.
+    pub has_options: bool,
     /// False if a username does nothing.
     pub has_username: bool,
     pub has_database_name: bool,
@@ -80,6 +83,7 @@ fn kind(provider: &Provider<dyn DatabaseEngine>) -> Result<Kind> {
         is_file: engine.is_file(),
         tls: engine.supports_tls(),
         tls_only: engine.refuses_plain(),
+        has_options: engine.rules().is_some(),
         least_memory_mb: least_memory_mb.context("a kind of database never starts")?,
         has_username: url.expose().contains(EXAMPLE_USER),
         has_database_name: url.expose().contains(EXAMPLE_DATABASE),
@@ -96,6 +100,8 @@ pub enum State {
     Starting,
     /// Its image is not on the server yet.
     Downloading,
+    /// Its data goes into another version. It runs for most of that time.
+    Updating,
     Running,
     Stopped,
     Failed,
@@ -148,10 +154,19 @@ pub async fn overviews(
         let stopped = Settings::read(services[row.service_id.as_str()])?.stopped;
         let job = jobs.remove(&row.service_id);
         let (state, problem) = match job.map(|job| (job.state, job.error, job.payload.0)) {
+            // Then the version from before goes on.
+            Some((JobState::Failed, error, payload)) if payload["handler"] == UPGRADE => {
+                (if stopped { State::Stopped } else { State::Running }, error)
+            }
             Some((JobState::Failed, error, _)) => (State::Failed, error),
             _ if stopped => (State::Stopped, None),
             Some((JobState::Running, _, payload)) if payload[DOWNLOADING] == true => {
                 (State::Downloading, None)
+            }
+            Some((JobState::Waiting | JobState::Running, _, payload))
+                if payload["handler"] == UPGRADE =>
+            {
+                (State::Updating, None)
             }
             Some((JobState::Waiting | JobState::Running, ..)) => (State::Starting, None),
             _ => (State::Running, None),

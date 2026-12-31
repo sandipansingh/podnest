@@ -365,6 +365,12 @@ async fn enqueue_at(tx: &WriteTx, id: &str, new: NewBackup, run_at_ms: i64) -> R
     Ok(())
 }
 
+/// For a job that makes the backup itself, before it changes the service.
+pub(in crate::areas) async fn insert_only(tx: &WriteTx, id: &str, new: NewBackup) -> Result<()> {
+    let thing = Thing::find(&**tx, &new.service_id, new.part.as_deref()).await?;
+    insert(tx, id, new, &thing).await
+}
+
 /// Saves only the row. Something else must make the backup.
 async fn insert(tx: &WriteTx, id: &str, new: NewBackup, thing: &Thing) -> Result<()> {
     store_of_team(&**tx, &new.store_id, thing.team_id()).await?;
