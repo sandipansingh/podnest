@@ -199,6 +199,10 @@ impl Host for SshHost {
         self.there(self.streams.pull_image(image)).await
     }
 
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, name)).await
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
     }

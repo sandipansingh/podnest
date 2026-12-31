@@ -2,6 +2,7 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+pub mod registry;
 mod repository;
 
 use std::{
@@ -179,13 +180,23 @@ impl World {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
+        let repo = format!("http://{}/{name}/.git", self.git);
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, &repo).await }
+    }
+
+    /// An app from a ready-made image.
+    pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, image).await
+    }
+
+    async fn app_from(&self, server_id: &str, name: &str, kind: SourceKind, from: &str) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
-        let mut source = SourceSpec::of(SourceKind::Git);
-        source.repo = Some(format!("http://{}/{name}/.git", self.git));
+        let mut source = SourceSpec::of(kind);
+        source.repo = Some(from.into());
         new.source = Some(source);
         new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
-        App { world: self, id, name: name.into(), folder }
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
     /// Works until no job is left that is due.

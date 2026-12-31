@@ -98,6 +98,13 @@ pub trait Host: Send + Sync {
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
     async fn pull_image(&self, image: &str) -> Result<()>;
+    /// Downloads what an image such as `nginx:latest` is now, gives it a second name that no later
+    /// download can move, and returns the port it says it listens on.
+    ///
+    /// It never uses a copy that is only on the server, because that can be another team's app.
+    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing

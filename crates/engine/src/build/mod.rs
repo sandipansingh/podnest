@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::host::Host;
 use buildkit::BuildKit;
 use output::BuildLog;
+pub(crate) use output::port_of;
 
 mod buildkit;
 mod dockerfile;
