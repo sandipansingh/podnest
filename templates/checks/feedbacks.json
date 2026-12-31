@@ -1,8 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "0.2.1",
-  "checked_at": "2026-12-31T00:07:00.956Z",
-  "seconds": 13,
-  "reason": "not tested: it downloads at start, and this machine's network breaks that (did not start: service \"s3-init\" didn't complete successfully: exit 1)",
-  "log": "s3-init-1  | 28EBB62D887F0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:\ns3-init-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.22/main: Permission denied\ns3-init-1  | 28EBB62D887F0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:\ns3-init-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.22/community: Permission denied\ns3-init-1  | ERROR: unable to select packages:\npostgres-1  | The files belonging to this database system will be owned by user \"postgres\".\npostgres-1  | This user must also own the server process.\npostgres-1  | \npostgres-1  | The database cluster will be initialized with locale \"en_US.utf8\".\npostgres-1  | The default database encoding has accordingly been set to \"UTF8\".\npostgres-1  | The default text search configuration will be set to \"english\".\npostgres-1  | \npostgres-1  | Data page checksums are disabled.\npostgres-1  | \npostgres-1  | fixing permissions on existing directory /var/lib/postgresql/data ... ok\npostgres-1  | creating subdirectories ... ok\npostgres-1  | selecting dynamic shared memory implementation ... posix\npostgres-1  | selecting default \"max_connections\" ... 100\npostgres-1  | selecting default \"shared_buffers\" ... 128MB\npostgres-1  | selecting default time zone ... Etc/UTC\npostgres-1  | creating configuration files ... ok\npostgres-1  | running bootstrap script ... ok\ns3-init-1   |   openssl (no such package):\ns3-init-1   |     required by: world[openssl]\n"
+  "checked_at": "2026-12-31T09:27:56.538Z",
+  "seconds": 51
 }
