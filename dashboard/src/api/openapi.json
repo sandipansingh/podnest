@@ -4035,6 +4035,12 @@
               "null"
             ]
           },
+          "compress": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "headers": {
             "additionalProperties": {
               "type": "string"
@@ -4639,6 +4645,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "compress": {
+            "type": "boolean"
           },
           "headers": {
             "additionalProperties": {
@@ -5384,6 +5393,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "compress": {
+            "type": "boolean"
           },
           "headers": {
             "additionalProperties": {
@@ -13660,6 +13672,10 @@
             },
             "type": "array"
           },
+          "compress": {
+            "description": "Texts such as HTML, CSS and JSON get smaller on their way to visitors. Off at first, because\nwhere a page shows a secret next to text that somebody else wrote, its size can help to guess\nthe secret",
+            "type": "boolean"
+          },
           "headers": {
             "additionalProperties": {
               "type": "string"
@@ -13709,7 +13725,8 @@
           "allow_ips",
           "block_ips",
           "headers",
-          "redirects"
+          "redirects",
+          "compress"
         ],
         "type": "object"
       },
