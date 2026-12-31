@@ -711,6 +711,41 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeService": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "password": {
+                "description": "The random password of a database, shown only this once",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_TestResult": {
         "allOf": [
           {
@@ -877,6 +912,103 @@
           "command",
           "run_if_missed",
           "enabled"
+        ],
+        "type": "object"
+      },
+      "DatabaseChoice": {
+        "description": "What to run, for a new service of the kind `database`",
+        "properties": {
+          "database_name": {
+            "description": "`app` by default",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "description": "Such as `postgres`",
+            "type": "string"
+          },
+          "password": {
+            "description": "Empty makes a random one, which is in the answer",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "description": "`app` by default",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The newest one that is supported by default. It cannot be changed later",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "type": "object"
+      },
+      "DatabaseConnection": {
+        "properties": {
+          "database_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "type": "string"
+          },
+          "host": {
+            "description": "For apps in the same environment",
+            "type": "string"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "public_host": {
+            "description": "Empty while it is closed to the internet",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_port": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url_without_password": {
+            "description": "Holds the word PASSWORD in place of the password",
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "version",
+          "host",
+          "port",
+          "url_without_password"
         ],
         "type": "object"
       },
@@ -2043,6 +2175,24 @@
         ],
         "type": "object"
       },
+      "MadeService": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "password": {
+            "description": "The random password of a database, shown only this once",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "email": {
@@ -2759,6 +2909,17 @@
       },
       "NewService": {
         "properties": {
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseChoice",
+                "description": "Only for a database, and needed there"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "environment_id": {
             "type": "string"
           },
@@ -2779,7 +2940,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AppSettings",
-                "description": "For an app: `AppSettings`. What is left out has its default."
+                "description": "For an app: `AppSettings`. For a database: `image`, `memory_mb` and `cpu_milli`. What is\nleft out has its default."
               },
               {
                 "type": "null"
@@ -7628,7 +7789,7 @@
     },
     "/databases/{id}/connection": {
       "get": {
-        "operationId": "get_databases_id_connection",
+        "operationId": "read_connection",
         "parameters": [
           {
             "in": "path",
@@ -7644,20 +7805,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Connection"
+                  "$ref": "#/components/schemas/DatabaseConnection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "How to connect",
-        "x-podnest-planned": true
+        "summary": "How to connect"
       }
     },
     "/databases/{id}/password": {
       "post": {
-        "operationId": "post_databases_id_password",
+        "operationId": "set_database_password",
         "parameters": [
           {
             "in": "path",
@@ -7692,26 +7851,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeService"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7759,7 +7902,8 @@
           }
         },
         "summary": "Change the password",
-        "x-podnest-planned": true
+        "x-podnest-action": "databases.set_password",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/public-access": {
@@ -7867,6 +8011,28 @@
         },
         "summary": "Open it to the internet, or close it",
         "x-podnest-planned": true
+      }
+    },
+    "/databases/{id}/tunnel": {
+      "get": {
+        "description": "One WebSocket is one connection to the database, and carries its bytes in binary messages. The\ndatabase still asks for its password. An AI cannot use this. It closes within a minute after you lose\naccess to the database.",
+        "operationId": "open_database_tunnel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected"
+          }
+        },
+        "summary": "Connect to it from your own computer, as a WebSocket"
       }
     },
     "/deploys": {
@@ -14934,7 +15100,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Changed_Id"
+                  "$ref": "#/components/schemas/Changed_MadeService"
                 }
               }
             }
@@ -14984,7 +15150,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create a service. Only apps for now",
+        "summary": "Create a service. Only apps and databases for now",
         "x-podnest-action": "services.create",
         "x-podnest-permission": "services.create"
       }
@@ -17328,7 +17494,7 @@
     },
     "/services/{id}/restart": {
       "post": {
-        "operationId": "post_services_id_restart",
+        "operationId": "restart_service",
         "parameters": [
           {
             "in": "path",
@@ -17353,26 +17519,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17419,8 +17569,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Restart without a deploy",
-        "x-podnest-planned": true
+        "summary": "Restart without a deploy. Only databases for now",
+        "x-podnest-action": "databases.restart",
+        "x-podnest-permission": "services.restart"
       }
     },
     "/services/{id}/resume": {
@@ -17517,7 +17668,7 @@
     },
     "/services/{id}/start": {
       "post": {
-        "operationId": "post_services_id_start",
+        "operationId": "start_service",
         "parameters": [
           {
             "in": "path",
@@ -17542,26 +17693,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17608,13 +17743,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Start again",
-        "x-podnest-planned": true
+        "summary": "Start again. Only databases for now",
+        "x-podnest-action": "databases.start",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/services/{id}/stop": {
       "post": {
-        "operationId": "post_services_id_stop",
+        "operationId": "stop_service",
         "parameters": [
           {
             "in": "path",
@@ -17639,26 +17775,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17705,8 +17825,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Stop",
-        "x-podnest-planned": true
+        "summary": "Stop. Only databases for now",
+        "x-podnest-action": "databases.stop",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/services/{id}/terminal": {
