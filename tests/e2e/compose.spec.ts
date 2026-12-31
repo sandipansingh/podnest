@@ -133,6 +133,41 @@ test('what is wrong with a file is said, and nothing is lost', async ({ page, po
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
+test('a registry for private images is chosen, and taken out again', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await page.getByText('More settings').click()
+  await expect(page.getByText(/For private ones, add a registry/)).toBeVisible()
+  const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const answer = await page.request.post(`${podnest.url}/api/v1/connections`, {
+    headers: { Origin: podnest.url },
+    data: {
+      team_id: me.teams[0].id,
+      kind: 'registry',
+      provider: 'docker_hub',
+      name: 'Our Docker Hub',
+      settings: { username: 'dana', password: 'hunter2' },
+    },
+  })
+  expect(answer.ok(), await answer.text()).toBe(true)
+
+  await page.reload()
+  await paste(page)
+  await page.getByText('More settings').click()
+  const registry = page.getByLabel('Our Docker Hub')
+  await registry.check()
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByText('Not deployed yet.')).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  await expect(registry).toBeChecked()
+  await registry.uncheck()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(registry).not.toBeChecked()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(registry).toBeChecked()
+})
+
 test('a project from Git is created and its branch is changed', async ({ page, podnest }) => {
   await newProject(page, podnest)
   await page.getByLabel('Name', { exact: true }).fill('Stack')
