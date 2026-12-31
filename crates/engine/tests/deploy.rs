@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use podnest_actions::{
     areas::{
         deploys::{
-            CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy, upload_file, uploads,
+            CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
+            UploadDeploy, upload_file, uploads,
         },
         gate::SetLoginGate,
         services::{CreateService, SourceSpec},
@@ -20,6 +21,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
+use podnest_engine::repair::repair;
 use serde_json::json;
 use tokio::time::sleep;
 use world::{SITE, World, docker, git, registry::Registry, run, runs};
@@ -209,6 +211,50 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
         assert_eq!(app.live().await, None);
     });
+}
+
+#[test]
+fn a_person_stops_starts_and_restarts_an_app() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let started = |id: &str| docker(&["inspect", "-f", "{{.State.StartedAt}}", id]);
+        let first = started(&one);
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_ne!(started(&one), first);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        // Nothing starts it by itself.
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(runs(&one), Some(false));
+        let (status, page) = app.visit("/").await;
+        assert_eq!(status, 503);
+        assert!(page.contains("This site is stopped"), "{page}");
+
+        // Also not if someone started its container by hand.
+        docker(&["start", &one]);
+        repair(&world.engine).await.unwrap();
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(runs(&one), Some(false));
+
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        // A new version starts it too.
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        app.push_text("version two");
+        app.deploy().await;
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+    }));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
 mod hide;
+mod power;
 
 use std::{
     collections::BTreeMap,
@@ -36,6 +37,7 @@ use crate::{
 };
 
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
