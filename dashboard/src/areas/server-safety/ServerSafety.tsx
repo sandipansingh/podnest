@@ -6,6 +6,8 @@ import { Button, Empty, Load, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
+import { Images } from './Images'
+import { Part, time } from './Part'
 import { readPorts, writePorts } from './ports'
 
 /** A change that a person is asked about. */
@@ -59,6 +61,7 @@ export default function ServerSafety() {
           )
         }}
       </Load>
+      <Images serverId={serverId} />
       {asked && <Ask {...asked} serverId={serverId} close={() => ask(undefined)} />}
     </Screen>
   )
@@ -433,18 +436,3 @@ function Toggle(props: { disabled: boolean; onClick: () => void; children: React
     </div>
   )
 }
-
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section
-      aria-label={title}
-      className="flex flex-col gap-3 rounded-md border border-line bg-panel p-6"
-    >
-      <h2 className="font-medium">{title}</h2>
-      {children}
-    </section>
-  )
-}
-
-const time = (at: number) =>
-  new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })

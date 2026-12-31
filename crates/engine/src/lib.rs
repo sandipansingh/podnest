@@ -2,6 +2,7 @@
 
 pub mod backups;
 pub mod build;
+pub mod ci_runners;
 pub mod compose;
 pub mod crons;
 pub mod databases;
@@ -21,6 +22,7 @@ pub mod previews;
 pub mod purge;
 pub mod repair;
 mod repo_settings;
+mod request_logs;
 pub mod routes;
 pub mod saml;
 pub mod server_safety;

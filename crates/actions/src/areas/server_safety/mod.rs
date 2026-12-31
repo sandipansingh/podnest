@@ -1,4 +1,4 @@
-//! Keeping servers safe: firewall, SSH, Fail2ban and updates.
+//! Keeping servers safe: firewall, SSH, Fail2ban, updates and scans of images.
 //!
 //! The changes here only order the work. `engine` does it on the server, and saves a `Report` that
 //! says how the server really is. That report, not a wish in the database, is what people see.
@@ -6,6 +6,7 @@
 //! All of it gives control of a whole server, so it is only for the Owner of the first team, also
 //! on a server that belongs to another team.
 
+mod images;
 mod report;
 #[cfg(test)]
 mod tests;
@@ -24,12 +25,16 @@ use podnest_db::{
     },
     values::Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action};
 
+pub use images::{
+    BLOCK_DEPLOYS, Hole, ImageReport, MOST_LISTED, ScanImages, ScannedApp, Severity,
+    blocks_deploys, image_group, read_images, save_images,
+};
 pub use report::{
     Firewall, Guard, NamedPort, OpenPort, Pending, PendingKind, Report, Ssh, Update, Updates,
     WorkingKey,
@@ -73,17 +78,27 @@ pub fn group(server_id: &str) -> String {
 
 /// The last report, if anybody ever asked for one.
 pub async fn read(db: &impl ConnectionTrait, server_id: &str) -> Result<Option<Report>> {
-    let row =
-        settings::Entity::find().filter(settings::Column::Key.eq(key(server_id))).one(db).await?;
-    Ok(row.and_then(|row| row.value).and_then(|value| serde_json::from_value(value.0).ok()))
+    read_value(db, key(server_id)).await
 }
 
 /// For `engine`, after it looked at the server.
 pub async fn save(tx: &WriteTx, server_id: &str, report: &Report) -> Result<()> {
+    save_value(tx, key(server_id), report).await
+}
+
+async fn read_value<T: DeserializeOwned>(
+    db: &impl ConnectionTrait,
+    key: String,
+) -> Result<Option<T>> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?;
+    Ok(row.and_then(|row| row.value).and_then(|value| serde_json::from_value(value.0).ok()))
+}
+
+async fn save_value(tx: &WriteTx, key: String, value: &impl Serialize) -> Result<()> {
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set(key(server_id)),
-        value: Set(Some(Json(serde_json::to_value(report).internal()?))),
+        key: Set(key),
+        value: Set(Some(Json(serde_json::to_value(value).internal()?))),
         value_sealed: Set(None),
     })
     .on_conflict(
