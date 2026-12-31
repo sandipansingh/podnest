@@ -47,6 +47,7 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
     let old: Vec<ContainerState> = host.list().await?.into_iter().filter(elsewhere).collect();
     let live = found.service.live_deploy_id.as_deref();
     let version = |state: &ContainerState| state.labels.get(deploy::DEPLOY).cloned();
+    let mut wanted = Vec::new();
     if let Some(id) =
         live.filter(|id| old.iter().any(|state| version(state).as_deref() == Some(id)))
     {
@@ -56,8 +57,10 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
         // Its visitors wait, so they are not kept until it has passed its check.
         engine.apply_routes(&found.service.server_id).await?;
         deploy::check::check_wanted(engine, &*host, &row).await?;
+        wanted = deploy::copies::wanted(engine, &row).await?;
     }
-    for state in old.iter().filter(|state| live != version(state).as_deref()) {
+    // The live version may have more than it needs now.
+    for state in old.iter().filter(|state| !wanted.contains(&state.name)) {
         host.remove(&state.name).await?;
     }
     spread::follow(engine, &found).await

@@ -27,7 +27,7 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
 - **Own pages:** your HTML for errors and maintenance, up to 64 KB. Programs still get what the app
   answers.
 
-**Bots:** this is a simple filter, not a full firewall. A bot that lies about its name gets through.
+**Bots** comes after version 0.1.5-preview.4. It is a simple filter, not a full firewall. A bot that lies about its name gets through.
 AI search and assistants that a person sends still get in. Add their names if you do not want them.
 WordPress paths such as `/wp-login.php` are not on the list of break-in tries, because a WordPress site
 needs them. If your app is not WordPress, add them to the closed paths. The addresses of single deploys

@@ -49,6 +49,18 @@ pub struct OwnName {
     pub problem: Option<String>,
 }
 
+/// An address that visitors reach only through the Cloudflare Tunnel once it is on.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct TunnelAddress {
+    /// Such as `shop.example.com` or `*.apps.example.com`.
+    pub host: String,
+    /// The IP addresses that its DNS record leads to now. Podnest does not change that record, so
+    /// remove it when the tunnel is on. Empty if there is none.
+    pub leads_to: Vec<String>,
+    /// The DNS answered. If not, `leads_to` says nothing.
+    pub known: bool,
+}
+
 impl EngineClient {
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         Self { socket: Arc::new(socket.into()) }
@@ -133,6 +145,18 @@ impl EngineClient {
             200 => read(answer).await,
             409 => Err(refusal(answer).await?),
             status => Err(anyhow::anyhow!("engine answered {status} for its own names").into()),
+        }
+    }
+
+    /// Where the addresses of this install lead now, before a Cloudflare Tunnel is switched on.
+    pub async fn tunnel_addresses(&self) -> Result<Vec<TunnelAddress>> {
+        let gone = |_| Error::conflict("The part of Podnest that runs apps does not answer.");
+        let answer = self.send_and_wait(Method::GET, "/tunnel/addresses", WAIT_FOR_NAMES);
+        let answer = answer.await.map_err(gone)?;
+        match answer.status().as_u16() {
+            200 => read(answer).await,
+            409 => Err(refusal(answer).await?),
+            status => Err(anyhow::anyhow!("engine answered {status} for the tunnel").into()),
         }
     }
 

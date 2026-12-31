@@ -1,5 +1,6 @@
 mod common;
 
+use axum::{Json as AxumJson, Router, response::IntoResponse, routing::get};
 use common::Web;
 use podnest_actions::{LOCAL_SERVER, areas::tunnel, testing::Team};
 use podnest_db::{
@@ -9,6 +10,7 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::{Value, json};
+use tokio::net::UnixListener;
 
 fn line(method: &str) -> String {
     format!("{method} /servers/{LOCAL_SERVER}/tunnel")
@@ -69,6 +71,35 @@ async fn it_shows_what_the_engine_found() {
         tx.commit().await.unwrap();
         let seen = web.call(&owner, &line("GET"), Value::Null).await.is(200);
         assert_eq!((&seen["state"], &seen["problems"]), (&json!("connected"), &problems));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_shows_where_the_addresses_lead_before_the_switch() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("{}/addresses", line("GET"));
+        web.call(&owner, &line, Value::Null).await.fails(409, "conflict");
+
+        let found = json!([
+            { "host": "shop.example.com", "leads_to": ["203.0.113.7"], "known": true }
+        ]);
+        let answer = found.clone();
+        let engine = Router::new().route(
+            "/tunnel/addresses",
+            get(async move || AxumJson(answer.clone()).into_response()),
+        );
+        let listener = UnixListener::bind(web.folder.path().join("engine.sock")).unwrap();
+        tokio::spawn(async move { axum::serve(listener, engine).await });
+        assert_eq!(web.call(&owner, &line, Value::Null).await.is(200), found);
+
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
     })
     .await;
 }

@@ -47,7 +47,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use world::{
     Bench, SITE, World, docker, git,
@@ -144,6 +144,101 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         assert_eq!(app.deploy().await.state, DeployState::Ready);
         assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine\n"));
         assert_eq!(app.visit("/build").await.1, format!("https://shop.test {commit}\n"));
+    });
+}
+
+#[test]
+fn the_address_works_as_soon_as_the_first_version_is_ready() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let id = app.queue().await;
+        let visit = async {
+            while world.deploy(&id).await.state != DeployState::Ready {
+                sleep(Duration::from_millis(2)).await;
+            }
+            app.visit("/").await
+        };
+        let (answer, ()) = tokio::join!(visit, world.finish());
+        assert_eq!(answer, (200, "version one".into()));
+    });
+}
+
+#[test]
+fn a_first_version_is_ready_although_caddy_is_silent() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        docker(&["pause", &world.caddy()]);
+        let id = app.queue().await;
+        world.finish().await;
+        docker(&["unpause", &world.caddy()]);
+        assert_eq!(world.deploy(&id).await.state, DeployState::Ready);
+        repair(&world.engine).await.unwrap();
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    });
+}
+
+/// Two at once would write to the same file, and one app could get the visitors of another.
+#[test]
+fn a_deploy_that_stops_waiting_for_caddy_breaks_nothing_off() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        // The script in Caddy's container waits before it moves a file to its place.
+        let slow = "rm /bin/mv && cat > /bin/mv <<'END' && chmod +x /bin/mv && touch /tmp/hold\n\
+                    #!/bin/sh\n\
+                    while [ -e /tmp/hold ]; do sleep 0.1; done\n\
+                    exec /bin/busybox mv \"$@\"\n\
+                    END\n";
+        docker(&["exec", "-u", "0", &world.caddy(), "sh", "-c", slow]);
+        let id = app.queue().await;
+        let look = async {
+            while world.deploy(&id).await.state != DeployState::Ready {
+                sleep(Duration::from_millis(100)).await;
+            }
+            // Time for a second one to start.
+            sleep(Duration::from_secs(3)).await;
+            let all = docker(&["exec", &world.caddy(), "ps", "-o", "args"]);
+            docker(&["exec", "-u", "0", &world.caddy(), "rm", "/tmp/hold"]);
+            all.lines().filter(|line| line.contains("/bin/mv .new")).count()
+        };
+        let (writing, ()) = tokio::join!(look, world.finish());
+        assert_eq!(writing, 1);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    });
+}
+
+#[test]
+fn a_first_version_stopped_in_the_last_moment_has_no_address() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        docker(&["pause", &world.caddy()]);
+        let id = app.queue().await;
+        let stop = async {
+            while world.deploy(&id).await.state != DeployState::Checking {
+                sleep(Duration::from_millis(50)).await;
+            }
+            // Now the app is healthy, and the deploy waits for Caddy.
+            sleep(Duration::from_secs(5)).await;
+            world.act(CancelDeploy { id: id.clone() }).await;
+            docker(&["unpause", &world.caddy()]);
+        };
+        tokio::join!(stop, world.finish());
+        // The worker takes it away a moment after a person stopped it.
+        let start = Instant::now();
+        while runs(&id).is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert!(app.visit_error().await);
+        assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+        assert_eq!(app.live().await, None);
     });
 }
 
@@ -320,7 +415,12 @@ fn the_newest_push_wins() {
                 sleep(Duration::from_millis(20)).await;
             }
         };
-        tokio::join!(watch, world.finish());
+        // If a build fails, the third one never goes live, and the others would wait for ever.
+        let both = async { tokio::join!(watch, world.finish()) };
+        if timeout(Duration::from_secs(180), both).await.is_err() {
+            let (first, third) = (world.deploy(&first).await, world.deploy(&third).await);
+            panic!("{:?} {:?}, {:?} {:?}", first.state, first.reason, third.state, third.reason);
+        }
         assert_eq!(app.live().await, Some(third));
         assert_eq!(world.deploy(&second).await.state, DeployState::Canceled);
         assert_eq!(app.visit("/").await.1, "third");

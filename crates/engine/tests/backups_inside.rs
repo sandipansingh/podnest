@@ -445,3 +445,38 @@ fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
         shop.holds(id, "first");
     });
 }
+
+/// MariaDB can use a whole core while it waits for a table, so it does not look still. Then it is
+/// MariaDB itself that gives up, and the lock must be gone before the data from before is put back.
+#[test]
+fn a_restore_that_mariadb_gives_up_puts_the_data_back() {
+    const HURRIED: Sample = Sample {
+        env: "MARIADB_ROOT_PASSWORD: s3cret, MARIADB_DATABASE: shop, PODNEST_LOCK_LIMIT: 2",
+        ..MARIADB
+    };
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, &HURRIED).await;
+        let id = &*shop.id;
+        shop.write(id, "first");
+        let made = shop.backup().await;
+        shop.write(id, "second");
+        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"START TRANSACTION; SELECT * FROM t; \
+                     SELECT SLEEP(3000)\"";
+        docker(&["exec", "-d", &format!("{id}-db"), "sh", "-c", holds]);
+        let sleeps = "MYSQL_PWD=s3cret mariadb -Ne 'SHOW PROCESSLIST' | grep -c SLEEP; true";
+        while shop.sh(id, sleeps) == "0" {
+            sleep(Duration::from_millis(100)).await;
+        }
+        let copy = shop.backup().await;
+        let stop = CancellationToken::new();
+        let backups = Backups::new(&world.engine);
+        let restored = backups.restore(&made.id, Some(&copy.id), None, false, &stop);
+        let error = timeout(Duration::from_secs(150), restored).await.unwrap().unwrap_err();
+        let error = error.public_message();
+        assert!(error.contains("Lock wait timeout exceeded"), "{error}");
+        assert!(error.contains("An app may keep a table locked"), "{error}");
+        assert!(error.contains("has its data from right before again"), "{error}");
+        shop.holds(id, "second");
+    });
+}
