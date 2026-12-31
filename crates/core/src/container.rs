@@ -29,8 +29,8 @@ pub struct ContainerSpec {
     /// who chose them has the permission `servers.mount`, which gives control of the server and is
     /// for the Owner alone. Named volumes do not need it.
     pub server_folders: bool,
-    /// Ports that lead from the server to it, usually also from outside. Apps do not need any, because their
-    /// visitors come through Caddy.
+    /// Ports that lead from the server to it, usually also from outside. Apps do not need any,
+    /// because their visitors come through Caddy.
     pub ports: Vec<Port>,
     pub memory_mb: u64,
     /// Thousandths of a CPU core. Empty means no limit.

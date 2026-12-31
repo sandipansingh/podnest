@@ -6,6 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
 use podnest_core::{Error, Result, Secret};
@@ -182,6 +183,36 @@ pub struct PublishedPort {
     pub container: u16,
     pub server: Option<u16>,
     pub udp: bool,
+    pub open_to: OpenTo,
+}
+
+impl PublishedPort {
+    /// The port of the server that it opens if the project may open ports. UDP is not supported.
+    pub fn opens(&self) -> Option<u16> {
+        self.server.filter(|_| !self.udp)
+    }
+}
+
+/// Who can reach a port, from the address of the server in front of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenTo {
+    Everyone,
+    /// Only the server itself, as with `127.0.0.1`.
+    Server,
+    /// One address of the server, which Podnest cannot do.
+    Other,
+}
+
+impl OpenTo {
+    fn at(address: &str) -> Self {
+        let inside = address.strip_prefix('[').and_then(|rest| rest.strip_suffix(']'));
+        match inside.unwrap_or(address).parse::<IpAddr>() {
+            _ if address.is_empty() => Self::Everyone,
+            Ok(ip) if ip.is_unspecified() => Self::Everyone,
+            Ok(ip) if ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST => Self::Server,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// What another service must have reached before this one starts.
@@ -334,6 +365,31 @@ impl Project {
             !allowed.iter().any(|(other, only_read)| other == path && (read_only || !only_read))
         });
         missing
+    }
+
+    /// The ports of the server that it asks for.
+    pub fn server_ports(&self) -> BTreeSet<u16> {
+        let ports = self.services.values().flat_map(|service| &service.ports);
+        ports.filter_map(PublishedPort::opens).collect()
+    }
+
+    /// Fails if a port has an address in front that Podnest would have to ignore. Only for a project
+    /// whose ports are opened.
+    pub fn check_ports(&self) -> Result<()> {
+        for (name, service) in &self.services {
+            let other =
+                |port: &&PublishedPort| port.opens().is_some() && port.open_to == OpenTo::Other;
+            if let Some(port) = service.ports.iter().find(other) {
+                // The address may come from a secret, so it is not repeated.
+                return Err(wrong(format!(
+                    "The service {name} opens its port {} at one address of the server. Podnest can \
+                     open a port to everyone, or only on the server itself with 127.0.0.1 in front. \
+                     Change the address or remove it.",
+                    port.container
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The names of the services, each after the ones it waits for.
@@ -852,25 +908,22 @@ impl Reader<'_> {
 
     fn port(&self, value: &Value, ports: &mut Vec<PublishedPort>) -> Result<()> {
         let wrong = || self.not_right("ports");
-        let (server, container, protocol) = if value.is_object() {
+        let (address, server, container, protocol) = if value.is_object() {
             let get =
                 |name: &str| value.get(name).map(|value| self.text("ports", value)).transpose();
             let container = get("target")?.ok_or_else(wrong)?;
-            (get("published")?, container, get("protocol")?)
+            (get("host_ip")?, get("published")?, container, get("protocol")?)
         } else {
             let text = self.text("ports", value)?;
             let (ports, protocol) = match text.split_once('/') {
                 Some((ports, protocol)) => (ports.to_owned(), Some(protocol.to_owned())),
                 None => (text, None),
             };
-            // An address of the server in front, such as 127.0.0.1 or [::1], decides nothing here.
-            match ports.rsplit_once(':') {
-                Some((server, container)) => {
-                    let server = server.rsplit(':').next().unwrap_or_default();
-                    (Some(server.to_owned()), container.to_owned(), protocol)
-                }
-                None => (None, ports, protocol),
-            }
+            let mut parts = ports.rsplitn(3, ':').map(str::to_owned);
+            let container = parts.next().unwrap_or_default();
+            let server = parts.next();
+            // What is left may have colons of its own, such as [::1].
+            (parts.next(), server, container, protocol)
         };
         let range = |text: &str| -> Result<(u16, u16)> {
             let (from, to) = text.split_once('-').unwrap_or((text, text));
@@ -883,6 +936,7 @@ impl Reader<'_> {
             Some("udp") => true,
             _ => return Err(wrong()),
         };
+        let open_to = OpenTo::at(address.as_deref().unwrap_or_default());
         let (from, to) = range(&container)?;
         let server = server.filter(|server| !server.is_empty());
         let server = server.map(|server| range(&server)).transpose()?;
@@ -896,6 +950,7 @@ impl Reader<'_> {
             container: from + n,
             server: server.map(|(first, _)| first + n),
             udp,
+            open_to,
         }));
         Ok(())
     }

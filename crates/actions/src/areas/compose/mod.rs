@@ -491,8 +491,8 @@ impl Action for ChangeCompose {
             after["source"] = json!(source);
         }
         if let Some(text) = &self.compose {
-            let web = &settings.web;
-            let checked = check_file(text.expose(), web, &settings.server_folders, &|_| None)?;
+            let (web, folders) = (&settings.web, &settings.server_folders);
+            let checked = check_file(text.expose(), web, folders, settings.open_ports, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
             // Its env vars are sealed, so it is not known here which are missing.
