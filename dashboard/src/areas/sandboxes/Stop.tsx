@@ -13,7 +13,6 @@ export function Stop({ sandbox, close }: { sandbox: Sandbox; close: () => void }
   })
   return (
     <Confirm
-      look="warn"
       title="Stop this sandbox?"
       action="Stop sandbox"
       look="warn"
