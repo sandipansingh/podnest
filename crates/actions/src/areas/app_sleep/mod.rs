@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     Db, WriteTx,
-    entities::{crons, jobs, services, settings},
+    entities::{crons, deploys, jobs, services, settings},
     kinds::{JobState, ServiceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
@@ -24,7 +24,7 @@ use crate::{
         deploys::switch_group,
         gate::APPLY,
         ports,
-        services::{Found, copies},
+        services::{Found, Reach, copies},
         spread::copies_of,
     },
     register_action,
@@ -106,6 +106,14 @@ pub async fn blocker(
 ) -> Result<Option<&'static str>> {
     if service.kind != ServiceKind::App {
         return Ok(Some("Only apps can sleep."));
+    }
+    // Also one that is open by now, while its live version is still a worker.
+    let live = match &service.live_deploy_id {
+        Some(live) => deploys::Entity::find_by_id(live).one(db).await?,
+        None => None,
+    };
+    if Reach::of(service) != Reach::Public || live.is_some_and(|live| Reach::opens_no_port(&live)) {
+        return Ok(Some("Visitors cannot open it, so nothing could wake it up."));
     }
     if copies(&service.settings.0) > 1 || !copies_of(db, &service.id).await?.is_empty() {
         return Ok(Some("It runs as several copies, which are there for many visitors."));

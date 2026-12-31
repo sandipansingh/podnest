@@ -1,5 +1,6 @@
 use podnest_db::{
     entities::environments,
+    kinds::{DeployState, DeployTrigger},
     sea_orm::{PaginatorTrait, sea_query::Expr},
     testing::both,
 };
@@ -43,6 +44,26 @@ async fn service(cx: &Cx, team: &Team, kind: ServiceKind) -> services::Model {
     .unwrap();
     tx.commit().await.unwrap();
     services::Entity::find_by_id(id).one(cx.db.read()).await.unwrap().unwrap()
+}
+
+async fn live_version(cx: &Cx, service: &services::Model, reach: &str) -> String {
+    let id = new_id("dep");
+    let tx = cx.db.begin_write().await.unwrap();
+    deploys::Entity::insert(deploys::ActiveModel {
+        id: Set(id.clone()),
+        service_id: Set(service.id.clone()),
+        number: Set(reach.len() as i64),
+        state: Set(DeployState::Ready),
+        url_id: Set(id.clone()),
+        settings: Set(Json(json!({ "reach": reach }))),
+        trigger: Set(DeployTrigger::Manual),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
 }
 
 fn set(service: &services::Model, after_minutes: Option<u32>) -> SetAppSleep {
@@ -102,6 +123,17 @@ async fn an_app_that_must_run_without_visitors_cannot_sleep() {
         assert_eq!(blocker(cx.db.read(), &shop).await.unwrap(), None);
         let copied = services::Model { settings: Json(json!({ "copies": 2 })), ..shop.clone() };
         assert!(blocker(cx.db.read(), &copied).await.unwrap().is_some());
+
+        for reach in ["private", "nobody"] {
+            let settings = Json(json!({ "reach": reach }));
+            let closed = services::Model { settings, ..shop.clone() };
+            assert!(blocker(cx.db.read(), &closed).await.unwrap().is_some());
+        }
+        for (reach, sleeps) in [("nobody", false), ("public", true)] {
+            let live = live_version(&cx, &shop, reach).await;
+            let shop = services::Model { live_deploy_id: Some(live), ..shop.clone() };
+            assert_eq!(blocker(cx.db.read(), &shop).await.unwrap().is_none(), sleeps, "{reach}");
+        }
 
         let job = CronSpec::new("Mail", "0 8 * * *", "send");
         run(&cx, &team.owner, CreateCron::new(shop.id.clone(), job)).await.unwrap();

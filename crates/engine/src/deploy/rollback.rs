@@ -13,7 +13,7 @@ use podnest_db::{
 };
 
 use super::{
-    STORAGE, check, copies, deploy_id, find, log, spec, start_these,
+    STORAGE, check, copies, deploy_id, find, log, spec, start_these, stores,
     switch::{Who, switch_to},
     values,
 };
@@ -50,6 +50,24 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
     Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
+/// An earlier version can still run, with the password that its database had then. It must start again
+/// before visitors come to it.
+async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
+    let old = find(engine, deploy_id).await?;
+    let _held = compose::lock_soon(&old.service_id).await?;
+    let found = Found::find_active(engine.cx.db.read(), &old.service_id).await?;
+    let is_live = found.service.live_deploy_id.as_deref() == Some(deploy_id);
+    if is_live || old.state != DeployState::Ready {
+        return Ok(());
+    }
+    if stores::is_outdated(engine, &found, &old).await? {
+        let host = engine.host(&found.service.server_id).await?;
+        copies::remove(&*host, &copies::names(&old)).await?;
+        spread::sleep(engine, &old).await?;
+    }
+    Ok(())
+}
+
 /// Makes sure that a ready deploy runs and answers on the app's own server, with all of its copies.
 /// Why it does not is added to its log. `goal` completes "It could not …".
 ///
@@ -74,6 +92,7 @@ pub(super) async fn wake_to_go_live(
     deploy_id: &str,
     goal: &str,
 ) -> Result<deploys::Model> {
+    sleep_if_outdated(engine, deploy_id).await?;
     wake_if(engine, deploy_id, goal, true, usize::MAX).await
 }
 
@@ -89,7 +108,7 @@ async fn wake_if(
     // another server.
     let held = compose::lock_soon(&service_id).await?;
     let db = engine.cx.db.read();
-    let row = find(engine, deploy_id).await?;
+    let mut row = find(engine, deploy_id).await?;
     let found = Found::find_active(db, &service_id).await?;
     let is_live = found.service.live_deploy_id.as_ref() == Some(&row.id);
     if !goes_live && !is_live && is_from_before_folders(db, &service_id, &row.id).await? {
@@ -118,6 +137,7 @@ async fn wake_if(
     }
     let result = async {
         if !missing.is_empty() {
+            row = stores::renew_for(engine, &found, &row, &missing).await?;
             start_these(engine, &found, &row, &missing, &held).await?;
             // It may have got a volume since the look.
             let wanted = copies::wanted(engine, &row).await?;

@@ -136,6 +136,10 @@ fn pass(world: &World, app: &App<'_>, minutes: u32) {
     world.team.clock.advance(Duration::from_secs(u64::from(minutes) * 60));
 }
 
+fn pass_without_a_file(world: &World, minutes: u32) {
+    world.team.clock.advance(Duration::from_secs(u64::from(minutes) * 60));
+}
+
 async fn look(world: &World) {
     every(world, "app_sleep").await;
     world.finish().await;
@@ -372,6 +376,21 @@ fn a_person_who_changes_a_sleeping_app_gets_what_they_asked_for() {
         world.act(StartApp { id: app.id.clone() }).await;
         world.finish().await;
         assert_eq!(runs(&live), Some(true));
+
+        // Once only other apps can reach it, no visitor could wake it any more.
+        fall_asleep(&world, &app, &live).await;
+        app.set("reach", json!("private")).await;
+        world.finish().await;
+        look(&world).await;
+        assert!(!asleep(&world, &app).await);
+        assert_eq!(runs(&live), Some(true));
+        pass_without_a_file(&world, MINUTES + 1);
+        look(&world).await;
+        assert_eq!(runs(&live), Some(true));
+        app.set("reach", json!("public")).await;
+        world.finish().await;
+        // Caddy makes the file for its visits again.
+        sleep(Duration::from_secs(1)).await;
 
         // A scheduled job needs the app.
         fall_asleep(&world, &app, &live).await;

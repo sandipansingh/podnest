@@ -20,7 +20,7 @@ use podnest_db::{
 
 use tokio::sync::OwnedMutexGuard;
 
-use super::{SERVICE, check, start, stop_version};
+use super::{SERVICE, check, renew, start, stop_version};
 use crate::{
     Engine,
     backups::is_restoring,
@@ -157,6 +157,7 @@ pub(super) async fn follow(
     if is_restoring(engine.cx.db.read(), &found.service.id).await? {
         return Ok(None);
     }
+    let row = &renew(engine, found, row).await?;
     start(engine, found, row, held).await?;
     check::check_wanted(engine, host, row).await?;
     ports::problem(engine.cx.db.read(), &found.service.id).await
