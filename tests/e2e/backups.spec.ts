@@ -17,6 +17,10 @@ const service = {
   created_at: at,
   database: { engine: 'postgres', engine_name: 'PostgreSQL', version: '18', state: 'running' },
 }
+const spare = { ...service, id: 'svc_2', name: 'spare-db', slug: 'spare-db' }
+const blog = { ...service, id: 'svc_3', kind: 'app', name: 'blog', slug: 'blog', database: null }
+const empty = { ...blog, id: 'svc_4', name: 'no-files', slug: 'no-files' }
+const offline = 'It is offline while its volumes are copied, so choose an hour with few visitors.'
 const sftp = {
   kind: 'backup_stores',
   id: 'sftp',
@@ -67,7 +71,13 @@ type Item = Record<string, unknown>
 /** Answers for the routes that are planned, and remembers every change. */
 async function standIn(
   page: Page,
-  start: { stores?: Item[]; plans?: Item[]; backups?: Item[]; recovery?: string },
+  start: {
+    stores?: Item[]
+    plans?: Item[]
+    backups?: Item[]
+    services?: Item[]
+    recovery?: string
+  },
 ) {
   const changes: Change[] = []
   const me = await (await page.request.get(new URL('/api/v1/me', page.url()).href)).json()
@@ -77,7 +87,7 @@ async function standIn(
     'backup-plans': start.plans ?? [plan],
     backups: start.backups ?? [backup],
     providers: [sftp, { ...sftp, kind: 'git', id: 'gitlab', name: 'GitLab' }],
-    services: [service],
+    services: start.services ?? [service],
     projects: [{ id: 'prj_1', team_id, name: 'Shop', slug: 'shop', created_at: at }],
   }
   // The server allows this only to the first team.
@@ -93,12 +103,31 @@ async function standIn(
     const [name = '', id] = new URL(request.url()).pathname.replace('/api/v1/', '').split('/')
     const items = lists[name] ?? []
     if (request.method() === 'GET') {
+      if (request.url().endsWith('/volumes')) {
+        const kept = { id: 'vol_1', name: 'uploads', path: '/data', kind: 'volume' }
+        return route.fulfill({ json: { items: id === empty.id ? [] : [kept], next: null } })
+      }
       if (id) return route.fulfill({ json: items.find((item) => item.id === id) })
       return route.fulfill({ json: { items, next: null } })
     }
     const path = new URL(request.url()).pathname.replace('/api/v1', '')
     const body = request.postDataJSON()
-    const { search } = new URL(request.url())
+    const { search, searchParams } = new URL(request.url())
+    if (searchParams.get('plan') === 'true') {
+      const into = searchParams.get('into')
+      if (body?.service_id === empty.id) {
+        const error = { code: 'conflict', message: 'It has no volumes on the server.' }
+        return route.fulfill({ status: 409, json: { error } })
+      }
+      const warnings = into
+        ? [`All data in ${into} is replaced.`]
+        : body?.service_id === blog.id
+          ? [offline]
+          : []
+      return route.fulfill({
+        json: { plan_id: null, change: { before: null, after: {}, warnings } },
+      })
+    }
     changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
@@ -444,4 +473,82 @@ test('the steps for a lost server are shown while the recovery file is missing',
   await expect(page.getByRole('textbox', { name: 'Run this on the server, as root' })).toHaveValue(
     'podnest-admin recovery-file',
   )
+})
+
+test('the volumes of an app are backed up, with a warning that it is offline', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const changes = await standIn(page, { services: [service, blog, empty], plans: [], backups: [] })
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: 'Back up now' }).first().click()
+  const window = page.getByRole('dialog')
+  const what = window.getByLabel('What to back up')
+  await what.selectOption('no-files (Shop)')
+  await expect(window.getByRole('alert')).toContainText('It has no volumes')
+  await expect(window.getByRole('button', { name: 'Start backup' })).toBeDisabled()
+  await what.selectOption('blog (Shop)')
+  await expect(window).toContainText(offline)
+  await window.getByRole('button', { name: 'Start backup' }).click()
+  await expect(window).toBeHidden()
+
+  await page.goto(`${podnest.url}/backups/plans`)
+  await page.getByRole('button', { name: 'New plan' }).click()
+  await what.selectOption('blog (Shop)')
+  await expect(window).toContainText(offline)
+  await window.getByRole('button', { name: 'Create plan' }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'blog (Shop)' })).toBeVisible()
+  expect(changes).toEqual([
+    { request: 'POST /backups', body: { service_id: 'svc_3', store_id: 'sto_1' } },
+    { request: 'POST /backup-plans', body: expect.objectContaining({ service_id: 'svc_3' }) },
+  ])
+})
+
+test('the page of an app has the backups of its volumes', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await standIn(page, { services: [blog, empty], plans: [], backups: [] })
+  await page.goto(`${podnest.url}/projects/prj_1/apps/svc_3/backups`)
+  await expect(page.getByText('There is no backup of its volumes yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  await expect(page.getByRole('dialog')).toContainText(offline)
+
+  await page.goto(`${podnest.url}/projects/prj_1/apps/svc_4/backups`)
+  await expect(page.getByText('It has no volumes, so there are no files')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Back up now' })).toHaveCount(0)
+})
+
+test('a backup goes into another service, also when the first one is gone', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const old = { ...backup, id: 'bkp_0', service_id: null, made_from: 'old-db', verified_at: null }
+  const changes = await standIn(page, { services: [service, spare, blog], backups: [backup, old] })
+  await page.goto(`${podnest.url}/backups`)
+  const rows = page.getByRole('list', { name: 'Backups', exact: true }).getByRole('listitem')
+  const window = page.getByRole('dialog')
+  const where = window.getByLabel('Where the data goes')
+
+  // The menu has room below the button on no window this low.
+  await page.setViewportSize({ width: 1280, height: 480 })
+  const first = rows.filter({ hasText: 'shop-db' })
+  await first.getByRole('button', { name: /^More/ }).click()
+  const elsewhere = first.getByRole('button', { name: 'Restore into another service' })
+  await expect(elsewhere).toBeInViewport({ ratio: 1 })
+  await elsewhere.click()
+  await expect(where.getByRole('option')).toHaveText(['Choose one', 'spare-db (Shop)'])
+  await window.getByRole('button', { name: 'Cancel' }).click()
+
+  await rows
+    .filter({ hasText: 'old-db (deleted)' })
+    .getByRole('button', { name: /^Restore the backup/ })
+    .click()
+  await expect(window.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled()
+  await where.selectOption('spare-db (Shop)')
+  await expect(window).toContainText('All data in svc_2 is replaced.')
+  await expect(window).toContainText('This backup was not checked yet')
+  await window.getByRole('button', { name: 'Restore into spare-db' }).click()
+  await expect(window).toBeHidden()
+  expect(changes).toEqual([{ request: 'POST /backups/bkp_0/restore?into=svc_2', body: null }])
 })
