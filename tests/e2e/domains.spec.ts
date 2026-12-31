@@ -1,7 +1,11 @@
 import type { Page } from '@playwright/test'
 import { expect, setUp, test } from './podnest.ts'
 
-type Domain = Record<string, unknown> & { id: string; host: string; status: string }
+type Domain = Record<string, unknown> & {
+  id: string
+  host: string
+  status: string
+}
 
 /** An app made through the real API. */
 async function makeApp(page: Page, url: string) {
@@ -15,10 +19,17 @@ async function makeApp(page: Page, url: string) {
   }
   const get = async (path: string) => (await page.request.get(`${url}/api/v1${path}`)).json()
   const me = await get('/me')
-  const project = await post('/projects', { team_id: me.teams[0].id, name: 'Shop' })
+  const project = await post('/projects', {
+    team_id: me.teams[0].id,
+    name: 'Shop',
+  })
   const environments = await get(`/environments?project_id=${project.id}`)
   const environment_id = environments.items[0].id
-  const app = await post('/services', { environment_id, kind: 'app', name: 'Web' })
+  const app = await post('/services', {
+    environment_id,
+    kind: 'app',
+    name: 'Web',
+  })
   return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
 }
 
@@ -46,7 +57,9 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
     }
     if (method === 'PATCH') Object.assign(domains[index] ?? {}, body)
     if (method === 'DELETE') domains.splice(index, 1)
-    await route.fulfill({ json: { id: id ?? 'dom_new', audit_event_id: 'aud_1' } })
+    await route.fulfill({
+      json: { id: id ?? 'dom_new', audit_event_id: 'aud_1' },
+    })
   })
   return { domains, sent }
 }
@@ -92,7 +105,9 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
 
   for (const domain of domains) domain.status = 'live'
-  await expect(page.getByText('Live', { exact: true })).toHaveCount(2, { timeout: 15_000 })
+  await expect(page.getByText('Live', { exact: true })).toHaveCount(2, {
+    timeout: 15_000,
+  })
   await expect(page.getByText('Add this record')).toHaveCount(0)
 })
 
@@ -108,9 +123,11 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
       headers: {},
       access_rules: {},
       status: 'live',
+      problem: 'blog.shop.example leads to 198.51.100.7, which is not this server.',
     },
   ])
   await page.goto(podnest.url + app.path)
+  await expect(page.getByText('leads to 198.51.100.7')).toBeVisible()
   await page.getByRole('button', { name: 'Change blog.shop.example' }).click()
   await page.getByLabel('see this app').check()
   await page.getByLabel('Headers').fill('X-Frame-Options')
@@ -120,7 +137,10 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0)
   expect(sent).toEqual([
-    { method: 'PATCH', body: { redirect_to: null, headers: { 'X-Frame-Options': 'DENY' } } },
+    {
+      method: 'PATCH',
+      body: { redirect_to: null, headers: { 'X-Frame-Options': 'DENY' } },
+    },
   ])
 
   await page.getByRole('button', { name: 'Remove blog.shop.example' }).click()
