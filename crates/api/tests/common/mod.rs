@@ -3,7 +3,13 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use axum::{Router, body::Body, http::Request, response::Response};
+use axum::{
+    Router,
+    body::Body,
+    http::Request,
+    response::Response,
+    routing::{get, post},
+};
 use http_body_util::BodyExt;
 use podnest_actions::{Actor, Cx, testing::Team};
 use podnest_api::{EngineClient, app, guard};
@@ -69,6 +75,7 @@ pub fn config(folder: &Path) -> Config {
         data_dir: folder.to_owned(),
         engine_socket: folder.join("engine.sock"),
         dashboard_domain: Some("deploy.example.com".to_owned()),
+        apps_domain: Some("apps.example.com".to_owned()),
         ..Config::default()
     }
 }
@@ -129,6 +136,18 @@ impl Web {
         .unwrap();
         tx.commit().await.unwrap();
         format!("{}={token}", guard::SESSION_COOKIE)
+    }
+
+    /// An engine that only says how it is.
+    pub async fn engine_says(&self, status: &'static str) {
+        let socket = self.folder.path().join("engine.sock");
+        std::fs::remove_file(&socket).ok();
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        let health = json!({ "status": status, "message": null });
+        let engine = Router::new()
+            .route("/health", get(async move || axum::Json(health)))
+            .route("/wake", post(async || ()));
+        tokio::spawn(async move { axum::serve(listener, engine).await });
     }
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
