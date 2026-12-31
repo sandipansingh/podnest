@@ -26,6 +26,7 @@ use podnest_actions::{
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
         moves::MoveService,
+        ports::{PortProtocol, SetPorts, WantedPort},
         servers::{AddServer, CheckServer},
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
     },
@@ -547,4 +548,29 @@ fn leaving_a_server_removes_nothing_that_a_move_needs() {
         assert!(!is_leaving().await);
         assert_eq!(c.runs(&one.id), Some(true));
     });
+}
+
+/// Another program may have the same port there, and the page only names the app's own server.
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn only_the_own_server_opens_the_ports_of_an_app() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let app = world.app("shop").await;
+        let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let port = WantedPort { container: 8080, server: Some(port), protocol: PortProtocol::Tcp };
+        world.act(SetPorts { service_id: app.id.clone(), ports: vec![port] }).await;
+        world.act(Spread::new(&app.id, servers.each_ref().map(|server| &server.id))).await;
+        app.push_text("hello");
+        let row = app.deploy().await;
+        assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+        let ports = ["inspect", "-f", "{{len .HostConfig.PortBindings}}", &row.id];
+        assert_eq!(docker(&ports).trim(), "1");
+        for server in &servers {
+            assert_eq!(server.runs(&row.id), Some(true));
+            assert_eq!(server.elsewhere.docker(&ports).unwrap(), "0");
+        }
+    }));
 }
