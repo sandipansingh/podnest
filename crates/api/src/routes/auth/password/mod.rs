@@ -102,6 +102,7 @@ pub struct MyTeam {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = NewOwnPassword)]
 pub struct NewPassword {
     #[schema(value_type = String)]
     pub current: Secret,
