@@ -43,7 +43,7 @@ use super::{
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
-    on_server, space,
+    on_server, registry, space,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -1020,6 +1020,7 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
 
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
+    let has_login = login.is_some();
     if image.is_empty() {
         return Err(refused(image, "has no name."));
     }
@@ -1042,6 +1043,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     let reason = hidden.hide(&message(&error));
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
+    }
+    if registry::is_limit(&reason) {
+        tracing::warn!("{image} could not be downloaded: {reason}");
+        return Err(registry::limited(image, has_login));
     }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]

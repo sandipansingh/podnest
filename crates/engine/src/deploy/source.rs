@@ -21,7 +21,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{Access, BuildRequest, Builder, Commit, Method, commits, fetch, is_on, newest, tags},
+    build::{
+        Access, BuildRequest, Builder, Commit, LIMIT, Method, commits, fetch, is_on, newest, tags,
+    },
     git,
     host::{
         Host,
@@ -102,6 +104,8 @@ pub(crate) async fn take_image(
 ) -> Result<Option<u16>> {
     let reach = reach(engine, found).await?;
     let taken = take_from(engine, reach, host, image, login, name).await;
+    let choose = "choose it in the settings of this service";
+    let taken = taken.map_err(|error| registry::advise(error, image, choose));
     if reach.first_team {
         taken
     } else {
@@ -183,6 +187,8 @@ pub async fn take_with_builder(
     let (log, _) = mpsc::channel(1);
     let built = builder.build(host, &request, log, CancellationToken::new()).await;
     let built = built.map_err(|error| match error {
+        // It is about this image, because the build has no other.
+        Error::Invalid { field, .. } if field == LIMIT => registry::limited(image, login.is_some()),
         Error::Invalid { message, .. } => {
             let why = message.trim_start_matches("The build failed: ");
             Error::conflict(format!("The image {image} could not be downloaded: {why}"))
