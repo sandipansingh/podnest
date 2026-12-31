@@ -43,14 +43,10 @@ pub fn routes() -> Routes {
         .change::<DeleteServer>(routes!(delete))
         .change::<CheckServer>(routes!(check))
         .change::<TrustNewKey>(routes!(trust_new_key))
-        .planned([
-            later::list::<Container>("/servers/{id}/containers", "Containers on it"),
-            later::list::<Image>("/servers/{id}/images", "Images on it"),
-            later::read::<serde_json::Value>(
-                "/servers/{id}/terminal",
-                "A terminal, as a WebSocket",
-            ),
-        ])
+        .planned([later::read::<serde_json::Value>(
+            "/servers/{id}/terminal",
+            "A terminal, as a WebSocket",
+        )])
 }
 
 /// Other teams see a shared server too, but its address stays empty for them.
@@ -359,6 +355,10 @@ pub struct ServerUsage {
     pub net_in: i64,
     /// Not measured for servers yet, so always 0.
     pub net_out: i64,
+    /// What the server has: 1000 for each core. Empty if it was not saved then.
+    pub cpu_total_milli: Option<i64>,
+    pub memory_total_bytes: Option<i64>,
+    pub disk_total_bytes: Option<i64>,
 }
 
 impl From<usage_samples::Model> for ServerUsage {
@@ -370,6 +370,9 @@ impl From<usage_samples::Model> for ServerUsage {
             disk_bytes: row.disk_bytes,
             net_in: row.net_in,
             net_out: row.net_out,
+            cpu_total_milli: row.cpu_total_milli,
+            memory_total_bytes: row.memory_total_bytes,
+            disk_total_bytes: row.disk_total_bytes,
         }
     }
 }
@@ -400,21 +403,4 @@ async fn usage(
         |row| Some(row.into()),
     );
     Ok(Json(page.await?))
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Container {
-    pub id: String,
-    pub name: String,
-    pub image: String,
-    pub running: bool,
-    pub service_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Image {
-    pub id: String,
-    pub name: String,
-    pub size_bytes: i64,
-    pub in_use: bool,
 }

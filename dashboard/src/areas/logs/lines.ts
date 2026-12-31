@@ -1,6 +1,12 @@
 import type { LogLine, Stream } from '../../api/schema'
 
-export type Filter = { search: string; stream: Stream | null; source: string | null }
+export type Filter = {
+  search: string
+  stream: Stream | null
+  source: string | null
+  /** Only lines from this time on, in milliseconds. */
+  since: number | null
+}
 
 /** What the browser keeps at most. Older lines are dropped. */
 const LIMITS = { most: 50_000, characters: 20_000_000 }
@@ -31,7 +37,7 @@ export class LogLines {
   #waitingSize = 0
   /** Lines were dropped while they waited, so what came before does not connect any more. */
   #gap = false
-  #filter: Filter = { search: '', stream: null, source: null }
+  #filter: Filter = { search: '', stream: null, source: null, since: null }
   /** After a new connection: how often each line is already here. */
   #known: Map<string, number> | undefined
   #oldest = -Infinity
@@ -122,11 +128,12 @@ export class LogLines {
     return count > 0
   }
 
-  #fits({ text, stream, source }: LogLine) {
+  #fits({ at_ms, text, stream, source }: LogLine) {
     const filter = this.#filter
     return (
       (filter.stream === null || stream === filter.stream) &&
       (filter.source === null || source === filter.source) &&
+      (filter.since === null || at_ms >= filter.since) &&
       (filter.search === '' || text.toLowerCase().includes(filter.search))
     )
   }

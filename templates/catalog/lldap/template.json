@@ -39,7 +39,7 @@
     },
     {
       "name": "LLDAP_JWT_SECRET",
-      "value": "<redacted>"
+      "value": "${jwt_secret}"
     },
     {
       "name": "LLDAP_KEY_SEED",
@@ -74,5 +74,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

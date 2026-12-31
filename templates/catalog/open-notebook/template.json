@@ -41,7 +41,7 @@
     },
     {
       "name": "SURREAL_PASSWORD",
-      "value": "root"
+      "value": "${SURREAL_PASSWORD_2}"
     },
     {
       "name": "SURREAL_NAMESPACE",
@@ -54,6 +54,11 @@
     {
       "name": "PODNEST_1",
       "value": "surrealdb-${main_domain}"
+    },
+    {
+      "name": "SURREAL_PASSWORD_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

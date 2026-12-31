@@ -117,5 +117,6 @@
       "path": "scripts/start-workload-launcher.sh",
       "content": "#!/bin/sh\n\nset -eu\n\nclient_id_file=/credentials/dataplane-client-id\nclient_secret_file=/credentials/dataplane-client-secret\n\n[ -s \"$client_id_file\" ] || {\n  echo \"Missing generated data-plane client ID.\" >&2\n  exit 1\n}\n\n[ -s \"$client_secret_file\" ] || {\n  echo \"Missing generated data-plane client secret.\" >&2\n  exit 1\n}\n\nDATAPLANE_CLIENT_ID=$(cat \"$client_id_file\")\nDATAPLANE_CLIENT_SECRET=$(cat \"$client_secret_file\")\nexport DATAPLANE_CLIENT_ID DATAPLANE_CLIENT_SECRET\n\nexec /entrypoint.sh \"$@\"\n"
     }
-  ]
+  ],
+  "fixed": true
 }

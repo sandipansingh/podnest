@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, LOCAL_SERVER, Outcome, ROLE_ADMIN, ROLE_MEMBER,
     areas::{
+        compose::{CreateCompose, Stack, StackSettings, Web},
         databases::{CreateDatabase, NewDatabase},
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
@@ -481,6 +482,126 @@ async fn nothing_goes_to_another_team() {
         // Strangers do not learn that it exists.
         let copy = DuplicateProject::new(&shop.project, "copy");
         assert_eq!(shop.refused(&other.owner, copy).await.0, "not_found");
+    })
+    .await;
+}
+
+const WIKI: &str = "
+services:
+  web:
+    image: wiki
+    ports: ['8080:80']
+    volumes: ['/mnt/films:/films', 'data:/data']
+  db:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: hidden-in-the-file }
+volumes: { data: {} }
+";
+
+#[tokio::test]
+async fn a_compose_project_is_copied_without_what_only_one_can_have() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let page = |host: Option<&str>| Web { host: host.map(Into::into), ..Web::new("web", 80) };
+        let stack = Stack {
+            web: vec![page(Some("wiki.example")), page(Some("www.wiki.example"))],
+            open_ports: true,
+            server_folders: vec!["/mnt/films".into()],
+            env: [
+                // Its own `db`, and the database and the app of the environment.
+                ("OWN", "postgres://a:b@db:5432/x"),
+                ("SHOP", "http://shop/api"),
+            ]
+            .map(|(name, value)| (name.to_owned(), Secret::from(value)))
+            .into(),
+            files: [("nginx.conf".to_owned(), Secret::from("own file"))].into(),
+            ..Stack::new(WIKI)
+        };
+        let old = shop.go(CreateCompose::new(&shop.production, "wiki", stack)).await.0.id;
+        let part = "postgres://a:b@wiki--db:5432/x";
+        shop.var(ScopeType::Service, &shop.app, "WIKI", part).await;
+
+        let copy = DuplicateEnvironment::new(&shop.production, "staging");
+        let said = preview(&shop.cx, &shop.team.owner, copy).await.unwrap().warnings.join(" ");
+        for word in ["ports", "/mnt/films", "Compose file"] {
+            assert!(said.contains(word), "{word}: {said}");
+        }
+        let copy = shop.go(DuplicateEnvironment::new(&shop.production, "staging")).await.0.id;
+        let all = shop.services(&copy).await;
+        let wiki = all.iter().find(|one| one.kind == ServiceKind::Compose).unwrap();
+        assert_eq!((&*wiki.name, &*wiki.slug), ("wiki", "wiki-2"));
+        let settings = StackSettings::read(&wiki.settings.0).unwrap();
+        assert_eq!((settings.open_ports, &*settings.server_folders), (false, &[] as &[String]));
+        assert_eq!(settings.web, [page(None)]);
+        settings.check().unwrap();
+        // It is sealed for the copy, and only for that.
+        let content = settings.open(&shop.cx, &wiki.id).unwrap();
+        assert_eq!(content.compose.expose(), WIKI);
+        assert_eq!(content.files["nginx.conf"].expose(), "own file");
+        assert!(settings.open(&shop.cx, &old).is_err());
+        assert!(!wiki.settings.0.to_string().contains("hidden-in-the-file"));
+        let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(&wiki.id));
+        let source = source.one(db.read()).await.unwrap().unwrap();
+        assert_eq!(source.kind, SourceKind::Inline);
+
+        let vars = shop.vars(&wiki.id).await;
+        let expected = [("OWN", "postgres://a:b@db:5432/x"), ("SHOP", "http://shop-2/api")];
+        assert_eq!(vars, expected.map(|(name, value)| (name.into(), value.into())));
+        let app = all.iter().find(|one| one.kind == ServiceKind::App).unwrap();
+        let vars = shop.vars(&app.id).await;
+        assert!(vars.contains(&("WIKI".into(), "postgres://a:b@wiki-2--db:5432/x".into())));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn every_copy_of_a_compose_project_can_be_undone() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let stack = Stack::new("services: { web: { image: wiki, ports: ['80'] } }");
+        let wiki = shop.go(CreateCompose::new(&shop.production, "wiki", stack)).await.0.id;
+        let owner = &shop.team.owner;
+
+        let (copy, event) = shop.go(DuplicateService::new(&wiki, "second")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = services::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap().unwrap();
+        assert!(row.deleted_at.is_some());
+        assert_eq!(shop.services(&shop.production).await.len(), 3);
+
+        let (copy, event) = shop.go(DuplicateEnvironment::new(&shop.production, "new")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = environments::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap();
+        assert!(row.unwrap().deleted_at.is_some());
+
+        let (copy, event) = shop.go(DuplicateProject::new(&shop.project, "new")).await;
+        undo(&shop.cx, owner, &event).await.unwrap();
+        let row = projects::Entity::find_by_id(&copy.id).one(db.read()).await.unwrap();
+        assert!(row.unwrap().deleted_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_one_click_service_is_installed_again_and_not_copied() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let id = new_id("svc");
+        shop.insert(services::ActiveModel {
+            id: Set(id.clone()),
+            environment_id: Set(shop.production.clone()),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::Template),
+            name: Set("Kuma".into()),
+            slug: Set("kuma".into()),
+            settings: Set(podnest_db::values::Json(json!({}))),
+            ..Default::default()
+        })
+        .await;
+        let refused = shop.refused(&shop.team.owner, DuplicateService::new(&id, "x")).await;
+        assert!(refused.1.contains("one-click"), "{refused:?}");
+        let copy = DuplicateProject::new(&shop.project, "x");
+        let said = preview(&shop.cx, &shop.team.owner, copy).await.unwrap().warnings.join(" ");
+        assert!(said.contains("\"Kuma\" is not copied"), "{said}");
     })
     .await;
 }

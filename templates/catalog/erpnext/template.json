@@ -1,7 +1,7 @@
 {
   "slug": "erpnext",
   "name": "ERPNext",
-  "description": "ERPNext is an ERP system for managing accounting, inventory, sales, and more. Self-host it on your own server with Dokploy, which deploys ERPNext as a Docker Compose service in a few clicks.",
+  "description": "ERPNext is an ERP system for managing accounting, inventory, sales, and more.",
   "category": "erp",
   "tags": [
     "erp",

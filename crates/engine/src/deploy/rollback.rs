@@ -1,7 +1,9 @@
 //! Going back to an earlier deploy. Nothing is built: its image, env vars and settings are still
 //! there.
 
-use podnest_actions::areas::{deploys::open_env, services::Found};
+use podnest_actions::areas::{
+    backups::refuse_while_going_back, deploys::open_env, services::Found,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::deploys,
@@ -23,6 +25,7 @@ inventory::submit! {
         run: |engine, job, _| Box::pin(async move {
             let id = deploy_id(&job)?;
             let service_id = find(&engine, id).await?.service_id;
+            refuse_while_going_back(engine.cx.db.read(), &service_id).await?;
             rollback(&engine, &service_id, id).await
         }),
     }
