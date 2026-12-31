@@ -1,7 +1,11 @@
 //! Reads messages that nobody has checked yet, without filling the memory of a small server.
 //!
-//! What counts is how much is held and not how many are read, so someone who sends slowly blocks
-//! nobody. Each sender and each receiver only gets a share, so that no one can take all of it.
+//! What counts is how much is held and not how many are read, so an open connection that sends
+//! nothing blocks nobody. Each sender and each receiver only gets a share, so that no one address
+//! can take all of it.
+//!
+//! Four addresses together can, also with made-up names of apps. Then every push gets "too many"
+//! for as long as they keep sending, and the regular look at each branch finds it later.
 
 use std::{
     collections::HashMap,
