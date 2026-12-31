@@ -16,6 +16,7 @@ export const reasons: Record<BackupReason, string> = {
   before_deploy: 'Before a deploy',
   before_update: 'Before an update',
   before_restore: 'Before a restore',
+  upload: 'From a file',
 }
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
@@ -179,15 +180,24 @@ export function restoreWarning(
   place?: Place,
 ): { title: string; lines: string[] } {
   const database = kind === 'database'
-  const from = `the backup from ${timeText(backup.created_at, place)}, ${agoText(backup.created_at, now)}`
+  const sent = backup.reason === 'upload'
+  const from = sent
+    ? `the data in the file that was sent on ${timeText(backup.created_at, place)}`
+    : `the backup from ${timeText(backup.created_at, place)}, ${agoText(backup.created_at, now)}`
   const lines = [
     `${database ? `All data in ${name} is` : `All files in the volumes of ${name} are`} replaced with ${from}.`,
     ...(copy
       ? [
-          `Everything that was added or changed since then is no longer in ${name}.`,
+          sent
+            ? `Nothing of what is in ${name} now stays in it.`
+            : `Everything that was added or changed since then is no longer in ${name}.`,
           'The data of now is saved first, as a backup that is kept for 7 days.',
         ]
-      : ['Everything that was added or changed since then is lost for good.']),
+      : [
+          sent
+            ? `Everything that is in ${name} now is lost for good.`
+            : 'Everything that was added or changed since then is lost for good.',
+        ]),
     ...(database ? [] : [`${name} is offline until its files are back.`]),
     ...checkLines(backup),
   ]

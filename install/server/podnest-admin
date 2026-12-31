@@ -659,6 +659,7 @@ change_domain() {
         "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
         fail "The dashboard did not answer at https://$domain, so the old domains are back."
       fi
+      sign_everybody_out "$before"
       say "https://$domain does not work yet. Most often its DNS record is missing or new, or port 80 or 443 is closed."
       say "Podnest tries again by itself. To use the old domains again, run: podnest-admin change-domain --back"
       fail "The domains are changed, but the dashboard cannot be reached there yet."
@@ -671,7 +672,7 @@ change_domain() {
 
 # Browsers may still send their sessions to the old address of the dashboard. They count at the new one too.
 sign_everybody_out() { # the domains of before
-  ! grep -qx "PODNEST_DASHBOARD_DOMAIN=$(setting PODNEST_DASHBOARD_DOMAIN)" <<<"$1" || return 0
+  ! grep -qxF "PODNEST_DASHBOARD_DOMAIN=$(setting PODNEST_DASHBOARD_DOMAIN)" <<<"$1" || return 0
   pass_on sign-everybody-out </dev/null >/dev/null || say "Warning: the sessions from the old address did not end."
 }
 

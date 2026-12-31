@@ -28,7 +28,7 @@ use podnest_db::{
 
 pub use usage::Meter;
 
-use crate::{domains::own::OwnName, host::Host, routes::Tls};
+use crate::{Engine, domains::own::OwnName, host::Host, routes::Tls};
 
 /// Finds the Docker of a server.
 #[async_trait]
@@ -38,6 +38,12 @@ pub trait Hosts: Send + Sync {
     /// Whether these names for Podnest itself lead to its server.
     async fn own_names(&self, _names: &OwnDomains) -> Result<Vec<OwnName>> {
         Err(Error::conflict("Podnest cannot look at domains here."))
+    }
+
+    /// All of engine, for what needs more than Docker. Empty until it has started, and in tests that
+    /// only have servers.
+    fn engine(&self) -> Option<Arc<Engine>> {
+        None
     }
 }
 
