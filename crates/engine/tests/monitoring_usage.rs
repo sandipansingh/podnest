@@ -132,6 +132,10 @@ async fn a_server_is_measured_too() {
         assert_eq!(sample.server_id.as_ref(), Some(&install.server_id));
         assert_eq!((sample.cpu_milli, sample.memory_bytes), (1000, 3 * GB as i64));
         assert_eq!(sample.disk_bytes, 40 * GB as i64);
+        // 240 seconds busy or idle in a minute are four cores.
+        assert_eq!(sample.cpu_total_milli, Some(4000));
+        assert_eq!(sample.memory_total_bytes, Some(8 * GB as i64));
+        assert_eq!(sample.disk_total_bytes, Some(100 * GB as i64));
     })
     .await;
 }

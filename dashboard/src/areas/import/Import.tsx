@@ -1,14 +1,15 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Button, Field, Panel, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
-import { Check, focus, Select, TextArea } from '../../ui/fields'
-import { useRefresh, useTeamsForNew } from '../projects/data'
-import { Trail } from '../projects/tabs'
+import { focus, Select, TextArea } from '../../ui/fields'
+import { BarActions } from '../../ui/Trail'
+import { useRefresh } from '../projects/data'
 import { useServers } from '../servers/data'
 import { countInWords, previewOf, readForm, type Source, startedOf, type Wish } from './found'
-import { Items } from './Items'
+import { Beside, Frame, LAST_STEPS, type Teams } from './Frame'
+import { Items, Refused } from './Items'
 
 const NAMES: Record<Source, string> = { coolify: 'Coolify', dokploy: 'Dokploy' }
 
@@ -26,31 +27,41 @@ function useImport() {
 }
 
 export default function Import() {
-  const me = api.useQuery('get', '/me')
-  const teams = useTeamsForNew()
+  const search = useSearch({ strict: false }) as { from?: string }
+  const source: Source = search.from === 'dokploy' ? 'dokploy' : 'coolify'
   return (
-    <div>
-      <Trail steps={[{ to: '/projects', title: 'Projects' }]} />
-      <Screen title="Import">
-        <Load query={me}>
-          {() =>
-            teams.length === 0 ? (
-              <Empty>You may not create projects, so you cannot import any.</Empty>
-            ) : (
-              <Steps teams={teams} />
-            )
-          }
-        </Load>
-      </Screen>
-    </div>
+    <Frame from={source}>
+      {/* Another platform starts the page again, which also stops the reading. */}
+      {(teams) => <Reading key={source} source={source} teams={teams} />}
+    </Frame>
   )
 }
 
-type Teams = { id: string; name: string }[]
+const STEPS: Record<Source, { title: string; about: string }[]> = {
+  coolify: [
+    {
+      title: 'Switch on the API',
+      about: 'In Coolify, it is under Settings.',
+    },
+    {
+      title: 'Make a token',
+      about:
+        'Under Keys & Tokens, as an owner or admin, with the permission read:sensitive. You can delete it after the import.',
+    },
+    ...LAST_STEPS,
+  ],
+  dokploy: [
+    {
+      title: 'Export a project',
+      about: 'In Dokploy. The file ends in .dokploy and holds one project.',
+    },
+    ...LAST_STEPS,
+  ],
+}
+
 type Shown = { wish: Wish; answer: unknown }
 
-function Steps({ teams }: { teams: Teams }) {
-  const [source, setSource] = useState<Source>('coolify')
+function Reading({ source, teams }: { source: Source; teams: Teams }) {
   const [shown, setShown] = useState<Shown>()
   const [error, setError] = useState<unknown>()
   const [reading, setReading] = useState<AbortController>()
@@ -82,59 +93,44 @@ function Steps({ teams }: { teams: Teams }) {
     <>
       {shown && <Preview {...shown} back={() => setShown(undefined)} />}
       {/* It stays, so that nobody has to type the token again after going back. */}
-      <form
-        hidden={shown !== undefined}
-        className={shown ? undefined : 'flex max-w-md flex-col gap-4'}
-        onSubmit={(event) => {
-          event.preventDefault()
-          void read(new FormData(event.currentTarget))
-        }}
-      >
-        <p className="text-muted">
-          Bring your projects over from another platform. You first see what comes over. Nothing
-          changes on the old side, and nothing is deployed.
-        </p>
-        <fieldset disabled={reading !== undefined} className="flex flex-col gap-4">
-          <div role="radiogroup" aria-label="Where from" className="flex gap-6">
-            {(['coolify', 'dokploy'] as const).map((one) => (
-              <Check
-                key={one}
-                type="radio"
-                name="source"
-                label={NAMES[one]}
-                checked={source === one}
-                onChange={() => {
-                  setSource(one)
-                  setError(undefined)
-                }}
-              />
-            ))}
-          </div>
-          {source === 'coolify' ? <Coolify error={error} /> : <Dokploy error={error} />}
-          <Place teams={teams} error={error} />
-        </fieldset>
-        <Problem
-          error={error}
-          fields={['url', 'token', 'projects', 'export', 'passphrase', 'server_id', 'team_id']}
-        />
-        {reading && (
-          <output>
-            {source === 'coolify'
-              ? 'Reading Coolify. A large install can take up to 3 minutes.'
-              : 'Reading the file.'}
-          </output>
-        )}
-        <div className="flex gap-2">
-          <Button type="submit" disabled={reading !== undefined}>
-            Show what comes over
-          </Button>
-          {reading && (
-            <Button look="plain" onClick={() => reading.abort()}>
-              Stop
-            </Button>
-          )}
-        </div>
-      </form>
+      <div hidden={shown !== undefined}>
+        <Beside steps={STEPS[source]}>
+          <form
+            aria-label={`Import from ${NAMES[source]}`}
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void read(new FormData(event.currentTarget))
+            }}
+          >
+            <fieldset disabled={reading !== undefined} className="flex min-w-0 flex-col gap-4">
+              {source === 'coolify' ? <Coolify error={error} /> : <Dokploy error={error} />}
+              <Place teams={teams} error={error} />
+            </fieldset>
+            <Problem
+              error={error}
+              fields={['url', 'token', 'projects', 'export', 'passphrase', 'server_id', 'team_id']}
+            />
+            {reading && (
+              <output>
+                {source === 'coolify'
+                  ? 'Reading Coolify. A large install can take up to 3 minutes.'
+                  : 'Reading the file.'}
+              </output>
+            )}
+            <div className="flex gap-2">
+              <Button type="submit" disabled={reading !== undefined}>
+                Show what comes over
+              </Button>
+              {reading && (
+                <Button look="plain" onClick={() => reading.abort()}>
+                  Stop
+                </Button>
+              )}
+            </div>
+          </form>
+        </Beside>
+      </div>
     </>
   )
 }
@@ -163,7 +159,7 @@ function Coolify({ error }: { error: unknown }) {
         required
         autoComplete="off"
         error={error}
-        hint="In Coolify, switch on the API under Settings. Then make a token under Keys & Tokens as an owner or admin, with the permission read:sensitive. Podnest uses it once and does not save it."
+        hint="Podnest uses it once and does not save it."
       />
       <TextArea
         label="Only these projects"
@@ -179,14 +175,7 @@ function Coolify({ error }: { error: unknown }) {
 function Dokploy({ error }: { error: unknown }) {
   return (
     <>
-      <Field
-        label="Export file"
-        name="export"
-        type="file"
-        required
-        error={error}
-        hint="In Dokploy, export a project. The file ends in .dokploy and holds one project."
-      />
+      <Field label="Export file" name="export" type="file" required error={error} />
       <Field
         label="Passphrase"
         name="passphrase"
@@ -264,32 +253,43 @@ function Preview({ wish, answer, back }: Shown & { back: () => void }) {
   if (!preview) return <Problem error={new Error('Podnest does not understand this answer.')} />
   if (waits !== undefined) {
     return (
-      <p>
-        Nothing was created yet. Somebody who may approve it has to look at it first.{' '}
-        <Link to={waits ? `/approvals/${waits}` : '/approvals'} className="underline">
-          Open the approval
-        </Link>
-      </p>
+      <Panel>
+        <p className="font-medium">It waits for an approval</p>
+        <p className="text-muted">
+          Nothing was created yet. Somebody who may approve it has to look at it first.{' '}
+          <Link to={waits ? `/approvals/${waits}` : '/approvals'} className="text-text underline">
+            Open the approval
+          </Link>
+        </p>
+      </Panel>
     )
   }
   const count = countInWords(preview.items)
   return (
     <>
-      <p ref={focus} tabIndex={-1}>
-        {count ? `This creates ${count} from ${from}.` : `Nothing can come over from ${from}.`}{' '}
-        Nothing was created yet.
-      </p>
-      <Items {...preview} />
-      <Problem error={error} />
-      {pending && <output>Importing. Keep this page open.</output>}
-      <div className="flex gap-2">
-        <Button disabled={pending || !count} onClick={() => void start()}>
-          Import
-        </Button>
+      <BarActions>
         <Button look="plain" disabled={pending} onClick={back}>
           Back
         </Button>
-      </div>
+        <Button disabled={pending || !count} onClick={() => void start()}>
+          Import
+        </Button>
+      </BarActions>
+      <Panel>
+        <p ref={focus} tabIndex={-1} className="font-medium outline-none">
+          {count ? `This creates ${count} from ${from}.` : `Nothing can come over from ${from}.`}
+        </p>
+        <p className="text-muted">Nothing was created yet.</p>
+        {pending && <output>Importing. Keep this page open.</output>}
+      </Panel>
+      <Refused error={error} />
+      <Items {...preview} />
+      {/* Again, because the list can be long. */}
+      {count && (
+        <Button className="self-start" disabled={pending} onClick={() => void start()}>
+          Import
+        </Button>
+      )}
     </>
   )
 }

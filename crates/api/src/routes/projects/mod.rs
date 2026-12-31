@@ -1,5 +1,6 @@
 //! Projects, their environments, and tags.
 
+mod compose_files;
 mod copies;
 mod export;
 mod podnest_file;
@@ -11,6 +12,7 @@ use axum::{
 };
 use podnest_actions::{
     Ref, Target,
+    areas::compose_export::ExportProject,
     areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateProject, DuplicateService},
     areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
     areas::imports::RunImport,
@@ -46,6 +48,7 @@ pub fn routes() -> Routes {
         .change::<DuplicateService>(routes!(copies::service))
         .change::<ChangeEnvironment>(routes!(copies::change_environment))
         .read(routes!(export::export))
+        .change::<ExportProject>(routes!(compose_files::export_everything))
         .change::<RunImport>(routes!(export::import))
         .read(routes!(list_environments))
         .read(routes!(read_environment))

@@ -5,7 +5,9 @@ use podnest_core::{Error, Result};
 use podnest_db::queue::JobKind;
 
 use crate::{
-    Engine, deploy,
+    Engine,
+    backups::with_deploy,
+    deploy,
     host::{ContainerState, ENVIRONMENT},
     work::Handler,
 };
@@ -31,6 +33,7 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,
     };
+    with_deploy::wait_while_going_back(engine, service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
     let elsewhere = |state: &ContainerState| {
         let label = |name: &str| state.labels.get(name).map(String::as_str);

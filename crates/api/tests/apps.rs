@@ -108,9 +108,15 @@ async fn another_team_sees_none_of_it() {
             (format!("GET /deploys/{deploy}"), Value::Null),
             (format!("POST /deploys/{deploy}/cancel"), Value::Null),
             (format!("POST /deploys/{deploy}/rollback"), json!({})),
+            (format!("POST /deploys/{deploy}/rollback"), json!({ "with_database": true })),
         ] {
             web.call(&stranger, &line, body).await.fails(404, "not_found");
         }
+        // Its own team is told why it cannot go back yet.
+        let line = format!("POST /deploys/{deploy}/rollback");
+        let back = web.call(&owner, &line, json!({ "with_database": true })).await;
+        let message = back.fails(409, "conflict");
+        assert!(message.contains("was ready"), "{message}");
     })
     .await;
 }

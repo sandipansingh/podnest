@@ -3,17 +3,17 @@
 //! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
 //! The limits inside a team are set by that team's Owner.
 
-use std::{collections::HashMap, slice};
+use std::collections::HashMap;
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, environments, limits, projects, services, teams},
-    kinds::ScopeType,
+    entities::{deploys, environments, jobs, limits, projects, service_servers, services, teams},
+    kinds::{JobState, ScopeType},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QuerySelect, QueryTrait,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter, QuerySelect, QueryTrait,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,12 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{env_vars::scope_target, environments::Place, services::AppSettings},
+    areas::{
+        deploys::{RUNNING, switch_group},
+        env_vars::scope_target,
+        environments::Place,
+        services::AppSettings,
+    },
     instance_team, register_action,
 };
 
@@ -314,26 +319,58 @@ pub async fn hold_version(
     service: &services::Model,
     version: &deploys::Model,
 ) -> Result<()> {
-    let live = live_settings(tx, slice::from_ref(service)).await?;
-    let now = live.get(&service.id).unwrap_or(&service.settings.0);
-    if !grows(now, &version.settings.0) {
+    let live = match &service.live_deploy_id {
+        Some(id) => deploys::Entity::find_by_id(id).one(&**tx).await?,
+        None => None,
+    };
+    let now = live.map_or_else(|| service.settings.0.clone(), |live| live.settings.0);
+    if !grows(&now, &version.settings.0) {
         return Ok(());
     }
     hold_all(tx, &service.environment_id, Some(&service.id), Some(version)).await
 }
 
-/// What the live versions were deployed with. By the ID of their service.
-async fn live_settings(
+/// What each service was deployed with, for every version that runs or is about to: the live one,
+/// those that are still built, and one that `engine` was asked to go to. By the ID of the service.
+async fn versions(
     tx: &WriteTx,
     services: &[services::Model],
-) -> Result<HashMap<String, Value>> {
-    let mut found = HashMap::new();
-    let ids: Vec<&String> = services.iter().filter_map(|one| one.live_deploy_id.as_ref()).collect();
+) -> Result<HashMap<String, Vec<Value>>> {
+    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
     // A database takes only so many values in one question.
-    for some in ids.chunks(500) {
-        let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(some.iter().copied()));
-        let live = live.all(&**tx).await?;
-        found.extend(live.into_iter().map(|deploy| (deploy.service_id, deploy.settings.0)));
+    for some in services.chunks(500) {
+        let open = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.is_in(some.iter().map(|one| switch_group(&one.id))))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        let chosen: Vec<String> = open
+            .all(&**tx)
+            .await?
+            .iter()
+            .filter_map(|job| job.payload.0["deploy_id"].as_str().map(str::to_owned))
+            .collect();
+        let live = some.iter().filter_map(|one| one.live_deploy_id.clone());
+        let ids: Vec<String> = live.chain(chosen).collect();
+        let building = Condition::all()
+            .add(deploys::Column::ServiceId.is_in(some.iter().map(|one| &one.id)))
+            .add(deploys::Column::State.is_in(RUNNING));
+        let rows = deploys::Entity::find()
+            .filter(Condition::any().add(deploys::Column::Id.is_in(ids)).add(building));
+        for row in rows.all(&**tx).await? {
+            found.entry(row.service_id).or_default().push(row.settings.0);
+        }
+    }
+    Ok(found)
+}
+
+/// How many copies of each service run on other servers, besides the one on its own.
+async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for some in services.chunks(500) {
+        let rows = service_servers::Entity::find()
+            .filter(service_servers::Column::ServiceId.is_in(some.iter().map(|one| &one.id)));
+        for row in rows.all(&**tx).await? {
+            *found.entry(row.service_id).or_default() += row.replicas;
+        }
     }
     Ok(found)
 }
@@ -367,13 +404,18 @@ async fn hold_all(
         {
             return over(format!("{most} services"));
         }
-        // New settings only count from the next deploy on. Until then the live version still runs
-        // with those it was deployed with.
-        let live = live_settings(tx, &services).await?;
+        // New settings only count from the next deploy on. A version keeps those it was started with,
+        // also when they are changed while it is still built.
+        let versions = versions(tx, &services).await?;
+        let copies = copies(tx, &services).await?;
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
-            let runs = [live.get(&service.id), version.map(|version| &version.settings.0)];
-            runs.into_iter().flatten().map(amounts).fold(amounts(&service.settings.0), larger)
+            let runs = versions.get(&service.id).into_iter().flatten();
+            let runs = runs.chain(version.map(|version| &version.settings.0));
+            let (memory, cpu) = runs.map(amounts).fold(amounts(&service.settings.0), larger);
+            // Each copy may use as much as the first one.
+            let times = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
+            (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
         });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);

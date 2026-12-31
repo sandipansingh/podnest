@@ -1,8 +1,11 @@
-import type { Backup, BackupPlan, BackupReason, Service } from '../../api/schema'
+import type { Backup, BackupPlan, BackupReason } from '../../api/schema'
+import type { Look } from '../../ui/Status'
+import { when } from '../teams/when'
+import type { Source } from './data'
 
 export type Status = {
   word: string
-  look: 'live' | 'building' | 'failed' | 'asleep'
+  look: Look
   detail?: string | undefined
 }
 
@@ -75,6 +78,35 @@ export function restoreStatus({ restore }: Backup): Status | undefined {
   return undefined
 }
 
+/** The one status of a row: what goes on now, or else the worst that is known. */
+export function mainStatus(backup: Backup): Status {
+  const all = [backupStatus(backup), checkStatus(backup), restoreStatus(backup)].filter(
+    (one) => one !== undefined,
+  )
+  const newestFirst = all.toReversed()
+  return (
+    newestFirst.find(({ look }) => look === 'building') ??
+    newestFirst.find(({ look }) => look === 'failed') ??
+    checkStatus(backup) ??
+    backupStatus(backup)
+  )
+}
+
+/** Everything that went wrong, in the words of the program that said it. */
+export const failures = (backup: Backup) =>
+  [backupStatus(backup), checkStatus(backup), restoreStatus(backup)].flatMap((status) =>
+    status?.detail ? [{ word: status.word, detail: status.detail }] : [],
+  )
+
+/** When the next backup starts, such as `in 5 hours`. */
+export const nextText = (at: number, now: number) => (at <= now ? 'now' : when(at, now))
+
+/** The plan that runs next. */
+export const nextPlan = (plans: BackupPlan[]) =>
+  plans
+    .filter(({ enabled, next_run_at }) => enabled && next_run_at)
+    .toSorted((a, b) => (a.next_run_at ?? 0) - (b.next_run_at ?? 0))[0]
+
 export const hasOpenWork = (backups: Backup[]) =>
   backups.some(
     ({ state, check, restore }) =>
@@ -82,7 +114,10 @@ export const hasOpenWork = (backups: Backup[]) =>
   )
 
 /** Why a backup cannot be restored here. `service` is what it was made from, if it is still there. */
-export function restoreProblem(backup: Backup, service: Service | undefined): string | undefined {
+export function restoreProblem(
+  backup: Backup,
+  service: Pick<Source, 'name'> | undefined,
+): string | undefined {
   if (backup.state !== 'done') return 'Only a finished backup can be restored.'
   if (isOpen(backup.restore)) return 'It is being restored now.'
   if (!service) return 'What it was made from is not there any more.'
@@ -90,7 +125,7 @@ export function restoreProblem(backup: Backup, service: Service | undefined): st
 }
 
 /** Whether a check of this backup can start now. It needs what the backup was made from. */
-export const canBeChecked = (backup: Backup, service: Service | undefined) =>
+export const canBeChecked = (backup: Backup, service: Pick<Source, 'name'> | undefined) =>
   backup.state === 'done' && !isOpen(backup.check) && service !== undefined
 
 /** What to do about a backup that failed its check. */
@@ -128,7 +163,7 @@ export function agoText(at: number, now: number): string {
 /** The question before a restore. It names what is replaced, by which backup, and what is lost. */
 export function restoreWarning(
   backup: Backup,
-  { name, kind }: Pick<Service, 'name' | 'kind'>,
+  { name, kind }: Pick<Source, 'name' | 'kind'>,
   now: number,
   /** The data of now is saved first. */
   copy: boolean,

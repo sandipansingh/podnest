@@ -37,7 +37,7 @@
     },
     {
       "name": "MONITORED_HOST",
-      "value": "dokploy"
+      "value": "podnest"
     },
     {
       "name": "TELEGRAM_BOT_TOKEN",
@@ -72,5 +72,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

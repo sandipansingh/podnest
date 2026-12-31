@@ -38,6 +38,13 @@ pub(crate) async fn is_restoring(db: &impl ConnectionTrait, service_id: &str) ->
     Ok(begun.one(db).await?.is_some())
 }
 
+/// A restore that did not work.
+pub struct Failed {
+    pub error: Error,
+    /// Whether the database holds what it held before the restore.
+    pub kept: bool,
+}
+
 impl Backups<'_> {
     /// Replaces the data of a database, app or project with that of a backup.
     ///
@@ -58,13 +65,31 @@ impl Backups<'_> {
         again: bool,
         stop: &CancellationToken,
     ) -> Result<()> {
-        let row = self.find(backup_id).await?;
-        let service_id =
-            into.or(row.service_id.as_deref()).ok_or_else(|| Error::not_found("service"))?;
-        let service = self.service(service_id).await?;
+        let restored = self.try_restore(backup_id, before_id, into, again, stop).await;
+        restored.map_err(|failed| failed.error)
+    }
+
+    /// Like `restore`. If it fails, it says what became of the data.
+    pub async fn try_restore(
+        &self,
+        backup_id: &str,
+        before_id: Option<&str>,
+        into: Option<&str>,
+        again: bool,
+        stop: &CancellationToken,
+    ) -> std::result::Result<(), Failed> {
+        // Before this try has done anything.
+        let early = |error| Failed { error, kept: !again };
+        let row = self.find(backup_id).await.map_err(early)?;
+        let missing = || early(Error::not_found("service"));
+        let service_id = into.or(row.service_id.as_deref()).ok_or_else(missing)?;
+        let service = self.service(service_id).await.map_err(early)?;
         let restored = self.replace(&row, &service, before_id, into.is_some(), again, stop).await;
-        if has_files(&service) {
-            self.wake(service_id).await?;
+        if has_files(&service)
+            && let Err(error) = self.wake(service_id).await
+        {
+            let kept = restored.as_ref().err().is_some_and(|failed| failed.kept);
+            return Err(Failed { error, kept });
         }
         restored
     }
@@ -77,10 +102,11 @@ impl Backups<'_> {
         other: bool,
         again: bool,
         stop: &CancellationToken,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), Failed> {
+        let early = |error| Failed { error, kept: !again };
         let what = kind_name(service);
         let half = match before_id {
-            Some(id) => self.find(id).await?.state == BackupState::Done,
+            Some(id) => self.find(id).await.map_err(early)?.state == BackupState::Done,
             None => again,
         };
         // The copy from before is made after it, so with that it has passed.
@@ -93,7 +119,10 @@ impl Backups<'_> {
             Err(error) => Err(error),
             Ok(()) => tokio::select! {
                 prepared = self.prepare(row, service, before_id, stop) => prepared,
-                () = stop.cancelled() => return Err(Error::conflict("The restore was stopped.")),
+                () = stop.cancelled() => {
+                    let error = Error::conflict("The restore was stopped.");
+                    return Err(Failed { error, kept: !half });
+                }
             },
         };
         // From here on it is not stopped halfway, because that is worse than any end. A repair must
@@ -107,29 +136,32 @@ impl Backups<'_> {
             Err(error) if half => error,
             Err(error) => {
                 let reason = sentence(&error);
-                return Err(Error::conflict(format!("{reason} So nothing was changed.")));
+                let error = Error::conflict(format!("{reason} So nothing was changed."));
+                return Err(Failed { error, kept: true });
             }
         };
+        let mut kept = false;
         let end = match before_id {
             None => format!(
                 "The data from before was not saved, and the {what} may now hold only a part of \
                  the data."
             ),
             Some(before_id) => match self.load(service, before_id).await {
-                Ok(()) => format!("The {what} has its data from right before again."),
+                Ok(()) => {
+                    kept = true;
+                    format!("The {what} has its data from right before again.")
+                }
                 Err(error) => format!(
                     "Putting the data from right before back failed too: {} {STILL_SAVED}",
                     sentence(&error)
                 ),
             },
         };
-        Err(Error::conflict(format!(
-            "The backup could not be restored: {} {end}",
-            sentence(&error)
-        )))
+        let error = format!("The backup could not be restored: {} {end}", sentence(&error));
+        Err(Failed { error: Error::conflict(error), kept })
     }
 
-    async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+    pub(super) async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
@@ -232,7 +264,7 @@ impl Source {
 }
 
 /// So that another sentence can follow.
-fn sentence(error: &Error) -> String {
+pub(super) fn sentence(error: &Error) -> String {
     let text = error.public_message();
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) { text.to_owned() } else { format!("{text}.") }

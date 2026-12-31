@@ -12,6 +12,7 @@ mod stores;
 #[cfg(test)]
 mod tests;
 mod verify;
+mod with_deploy;
 
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
@@ -40,6 +41,10 @@ pub use stores::{
 };
 pub use verify::{
     VERIFY, VerifyBackup, is_checked, is_tried, trial_of, verify_group, verify_later,
+};
+pub use with_deploy::{
+    GO_BACK, GoBackWithDatabase, Mark, is_going_back, is_held_back, moment,
+    refuse_while_going_back, save_before_deploy, warn_of_new_structure, ways_back,
 };
 
 /// The handlers of the jobs in `engine`. Each payload holds the `backup_id`.
