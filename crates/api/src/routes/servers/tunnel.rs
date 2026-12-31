@@ -4,7 +4,9 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::areas::tunnel::{self, Login, SwitchTunnelOff, SwitchTunnelOn, TunnelState};
+use podnest_actions::areas::tunnel::{
+    self, Login, OpenWhenAway, SwitchTunnelOff, SwitchTunnelOn, TunnelState,
+};
 use podnest_core::{Error, Secret};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -16,6 +18,7 @@ use crate::{Answer, ApiError, AppState, Body, Caller, ChangeAnswer, PlanOnly, Qu
 pub fn add_to(routes: Routes) -> Routes {
     routes
         .read(routes!(read))
+        .change::<OpenWhenAway>(routes!(change))
         .change::<SwitchTunnelOn>(routes!(switch_on))
         .change::<SwitchTunnelOff>(routes!(switch_off))
 }
@@ -28,6 +31,8 @@ pub struct Tunnel {
     /// `off`, `connecting` or `connected`
     pub state: &'static str,
     pub problems: Vec<TunnelProblem>,
+    /// Visitors may come to the server directly while the tunnel is away
+    pub open_when_away: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -66,7 +71,30 @@ async fn read(
             .into_iter()
             .map(|problem| TunnelProblem { host: problem.host, message: problem.message })
             .collect(),
+        open_when_away: tunnel::opens_when_away(db).await?,
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct TunnelChange {
+    /// Let visitors come to the server directly while the tunnel is away. Off by default, because
+    /// the tunnel may be there to hide or close the server.
+    pub open_when_away: bool,
+}
+
+/// Choose what happens while the Cloudflare Tunnel is away
+#[utoipa::path(patch, path = "/servers/{id}/tunnel", operation_id = "change_tunnel",
+    params(("id" = String, Path)), request_body = TunnelChange,
+    responses((status = 200, body = SettingsChanged)))]
+async fn change(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(server_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(change): Body<TunnelChange>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    let action = OpenWhenAway { server_id, allowed: change.open_when_away };
+    caller.change(&state, plan, action).await
 }
 
 /// Give one of the two.

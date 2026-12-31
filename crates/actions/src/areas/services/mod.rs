@@ -357,7 +357,8 @@ impl Action for RestoreService {
     }
 }
 
-async fn move_to(
+/// Moves any service in or out of the bin. `back` is the action that undoes it.
+pub(crate) async fn move_to(
     cx: &Cx,
     tx: &WriteTx,
     id: &str,

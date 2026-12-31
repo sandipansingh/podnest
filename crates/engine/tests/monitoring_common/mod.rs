@@ -13,7 +13,9 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{ContainerSpec, LogLine, Result, SecretBox, SystemClock, TestClock, new_id};
+use podnest_core::{
+    ContainerSpec, Error, LogLine, Result, SecretBox, SystemClock, TestClock, new_id,
+};
 use podnest_db::{
     Db,
     entities::{
@@ -28,7 +30,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
-    monitoring::{self, Hosts, Watch},
+    monitoring::{self, Hosts, Meter, Watch},
     routes::Tls,
 };
 use serde_json::{Value, json};
@@ -36,9 +38,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
 pub const GB: u64 = 1024 * 1024 * 1024;
 
-/// Docker with nothing but a disk.
+/// Docker with nothing but a disk and usage numbers.
 pub struct FakeHost {
     pub free_bytes: Mutex<u64>,
+    /// `None` when Docker does not answer.
+    pub usage: Mutex<Option<Vec<ContainerUsage>>>,
+    pub server_usage: Mutex<ServerUsage>,
+    pub measured: AtomicUsize,
     pub asked: AtomicUsize,
 }
 
@@ -84,10 +90,13 @@ impl Host for FakeHost {
         unimplemented!()
     }
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
-        unimplemented!()
+        self.measured.fetch_add(1, Ordering::SeqCst);
+        let usage = self.usage.lock().unwrap().clone();
+        usage.ok_or_else(|| Error::conflict("Docker does not answer."))
     }
     async fn server_usage(&self) -> Result<ServerUsage> {
-        unimplemented!()
+        self.measured.fetch_add(1, Ordering::SeqCst);
+        Ok(*self.server_usage.lock().unwrap())
     }
     async fn disk(&self) -> Result<DiskSpace> {
         self.asked.fetch_add(1, Ordering::SeqCst);
@@ -100,6 +109,7 @@ pub struct Install {
     pub secrets: SecretBox,
     pub clock: TestClock,
     pub host: Arc<FakeHost>,
+    pub meter: tokio::sync::Mutex<Meter>,
     pub site: MockServer,
     pub webhook: MockServer,
     pub team_id: String,
@@ -126,7 +136,14 @@ impl Install {
             db,
             secrets: SecretBox::load_or_create(&folder.path().join("key")).unwrap(),
             clock: TestClock::new(SystemClock.now_ms()),
-            host: Arc::new(FakeHost { free_bytes: Mutex::new(60 * GB), asked: 0.into() }),
+            host: Arc::new(FakeHost {
+                free_bytes: Mutex::new(60 * GB),
+                usage: Mutex::new(Some(Vec::new())),
+                server_usage: Mutex::default(),
+                measured: 0.into(),
+                asked: 0.into(),
+            }),
+            meter: Meter::default().into(),
             // Not `MockServer::start`, which keeps its servers for the next test.
             site: MockServer::builder().start().await,
             webhook: MockServer::builder().start().await,
@@ -311,6 +328,7 @@ impl Install {
             apps_domain: None,
         };
         monitoring::check(&watch).await.unwrap();
+        self.meter.lock().await.measure(&watch).await.unwrap();
     }
 
     /// Runs the waiting jobs that are due, and returns how many there were.
