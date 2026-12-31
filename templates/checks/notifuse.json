@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v44.0",
+  "checked_at": "2026-12-31T05:22:59.218Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for NOTIFUSE_ROOT_EMAIL"
+}

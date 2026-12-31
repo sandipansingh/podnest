@@ -6,6 +6,7 @@
 mod check;
 mod names;
 mod proof;
+mod wildcard;
 
 use std::collections::BTreeMap;
 
@@ -33,6 +34,7 @@ use crate::{
 pub use check::{Check, checks, forget, save};
 pub use names::{check_headers, read_host};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
+pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
 pub const WAITING: &str = "waiting_for_dns";

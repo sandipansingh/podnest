@@ -11,6 +11,7 @@ import { AppTags } from '../tags/AppTags'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
+import { GraphicsCards } from './GraphicsCards'
 import { DeletePart, FieldGroup } from './parts'
 import { editOf, formOf } from './settings'
 
@@ -28,6 +29,7 @@ export default function AppSettings({ app, project }: Props) {
   return (
     <>
       <SettingsForm key={saved} app={app} mayEdit={can('services.update', place)} />
+      <GraphicsCards app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <AppTags app={app} project={project} />
       <AppCopies app={app} project={project} />

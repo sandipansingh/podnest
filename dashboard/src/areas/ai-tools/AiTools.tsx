@@ -1,23 +1,25 @@
 import { Link } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
-import { Button, Empty, Load, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { Check, TextArea } from '../../ui/fields'
+import { Steps } from '../../ui/Window'
 import { useChangeSettings } from '../settings/data'
-import { Section } from '../teams/parts'
 import { allowedIn, canConnect, choices, forApp } from './tools'
 
 export default function AiTools() {
   return (
-    <Screen title="AI tools">
-      <p className="text-muted">
-        Let an AI app on your computer look at your projects, deploy and change things. It never
-        gets more rights than you have.
-      </p>
-      <Connect />
-      <Allowed />
+    <Screen
+      title="AI tools"
+      about="Let an AI app on your computer look at your projects, deploy and change things. It never gets more rights than you have."
+    >
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Connect />
+        <Allowed />
+      </div>
     </Screen>
   )
 }
@@ -25,7 +27,10 @@ export default function AiTools() {
 function Connect() {
   const url = window.location.origin
   return (
-    <Section title="Connect an AI app">
+    <Section
+      title="Connect an AI app"
+      about="For apps that take MCP servers. Everyone can connect their own, with their own key."
+    >
       {!canConnect(url) && (
         <Problem
           error={
@@ -35,47 +40,81 @@ function Connect() {
           }
         />
       )}
-      <ol className="flex list-decimal flex-col gap-4 pl-5">
-        <li>
-          Put the program <code className="font-mono">podnest</code> on the computer where the AI
-          app runs.
-        </li>
-        <li>
-          <Link to="/api-keys" className="underline">
-            Make a key
-          </Link>{' '}
-          and tick “An AI uses this key”. Other keys are refused. Choose only what the AI needs.
-        </li>
-        <li>
-          <TextArea
-            label="Settings for the AI app"
-            hint="Copy this into the app’s settings for MCP servers, and put your key in it. If the app asks for each part, use the same command, arguments and environment variable."
-            readOnly
-            rows={15}
-            value={forApp(url)}
-            onFocus={(event) => event.currentTarget.select()}
-          />
-        </li>
-        <li>
-          Start the AI app again and ask it something, such as “Which projects are on Podnest?”
-        </li>
-      </ol>
+      <Box>
+        <Steps
+          steps={[
+            {
+              title: 'Get the program',
+              children: (
+                <p className="text-muted">
+                  Put <code className="font-mono">podnest</code> on the computer where the AI app
+                  runs.
+                </p>
+              ),
+            },
+            {
+              title: 'Make a key for it',
+              children: (
+                <>
+                  <p className="text-muted">
+                    Tick “An AI uses this key”. Other keys are refused. Choose only what the AI
+                    needs.
+                  </p>
+                  <Link to="/api-keys" className={`self-start ${buttonLook('plain')}`}>
+                    Make a key
+                  </Link>
+                </>
+              ),
+            },
+            {
+              title: 'Tell the AI app about Podnest',
+              children: (
+                <TextArea
+                  label="Settings for the AI app"
+                  hint="Copy this into the app’s settings for MCP servers, and put your key in it. If the app asks for each part, use the same command, arguments and environment variable."
+                  readOnly
+                  rows={15}
+                  value={forApp(url)}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+              ),
+            },
+            {
+              title: 'Try it',
+              children: (
+                <p className="text-muted">
+                  Start the AI app again and ask it something, such as “Which projects are on
+                  Podnest?”
+                </p>
+              ),
+            },
+          ]}
+        />
+      </Box>
     </Section>
   )
+}
+
+function Box({ children }: { children: ReactNode }) {
+  return <div className="rounded-lg border border-line bg-panel p-6 shadow-card">{children}</div>
 }
 
 function Allowed() {
   const settings = api.useQuery('get', '/settings')
   return (
-    <Section title="What an AI may do without asking">
-      <p>
-        An AI can look at things and make safe changes, such as a deploy, by itself. Risky changes
-        wait in{' '}
-        <Link to="/approvals" className="underline">
-          Approvals
-        </Link>{' '}
-        until a person says yes.
-      </p>
+    <Section
+      title="What an AI may do without asking"
+      about={
+        <>
+          It looks at things and makes safe changes by itself, such as a deploy. Risky changes wait
+          in{' '}
+          <Link to="/approvals" className="underline">
+            Approvals
+          </Link>{' '}
+          until a person says yes.
+        </>
+      }
+    >
       {codeOf(settings.error) === 'forbidden' ? (
         <Empty>
           Only people in the first team of this install can see and change the exceptions.
@@ -105,6 +144,7 @@ function AllowedForm({ saved }: { saved: string[] }) {
   const send = () => save.change({ 'mcp.allowed_actions': allowed })
   return (
     <form
+      className="rounded-lg border border-line bg-panel p-6 shadow-card"
       onSubmit={(event) => {
         event.preventDefault()
         if (added.length > 0) setAsking(true)

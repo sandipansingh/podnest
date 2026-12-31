@@ -1,0 +1,9 @@
+---
+// The title and the text on top of a part.
+const { title, level = 2 } = Astro.props;
+const H = `h${level}`;
+---
+<div class="head">
+  <H class="title words" data-fall>{[title].flat().join(' ')}</H>
+  <p class="lead" data-in><slot /></p>
+</div>

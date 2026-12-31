@@ -128,6 +128,11 @@ impl Servers {
         Ok(())
     }
 
+    /// Where the Caddy of another server answers for copies of apps.
+    pub(crate) fn front(&self, host: &str) -> String {
+        self.places.front(host)
+    }
+
     /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
     pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
         self.remote(&self.row(server_id).await?)

@@ -1,0 +1,34 @@
+---
+title: Update and go back
+description: Move to a new version, and return if it makes trouble.
+sidebar:
+  order: 1
+---
+
+No release is published yet, so an update today means building the new code and pushing it to your
+own registry, as when you [installed](/docs/get-started/install/), then:
+
+```sh
+sudo podnest-admin update
+```
+
+It only installs a higher version number. Newer code with the same number changes nothing.
+
+Hosted sites keep running. Podnest copies its database first. If the new version does not start, the
+old one comes back by itself. You can also update in the dashboard: **Settings**,
+then **General**, on the **Updates** tab.
+
+A newer Caddy is not installed by itself, because it pauses all sites for some seconds:
+
+```sh
+sudo podnest-admin update --with-caddy
+```
+
+## Go back
+
+```sh
+sudo podnest-admin back
+```
+
+This also puts Podnest's own database back, so deploys and settings made since the update are undone.
+Files and databases of your apps are not touched. It prints the command that brings today back.

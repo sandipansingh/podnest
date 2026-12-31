@@ -41,18 +41,20 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
+use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
     backups::with_deploy,
     build::{BuildRequest, Commit, Method},
+    compose,
     engine::BUILDS,
     git,
     github_builds::{self, Progress},
     gpu,
     host::Host,
-    network, patches, repo_settings, server_safety,
+    network, patches, repo_settings, server_safety, spread,
     work::Handler,
 };
 
@@ -188,13 +190,15 @@ async fn steps(
     if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
         log.say(&line).await;
     }
+    let held = hold(found, log, stop).await?;
     log.say("Starting the new version").await;
-    until(stop, start(engine, found, &row)).await?;
+    until(stop, start(engine, found, &row, &held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     let checked = until(stop, check::check(&*host, &row)).await;
     with_deploy::after(engine, id).await;
     checked?;
+    spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
     if let Err(error) = before::remove(&*host, &row).await {
@@ -361,6 +365,7 @@ pub(crate) async fn spec(
     found: &Found,
     row: &deploys::Model,
 ) -> Result<ContainerSpec> {
+    crate::server_moves::check_not_taken(engine, &found.service)?;
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
@@ -397,11 +402,45 @@ pub(crate) async fn spec(
     })
 }
 
-/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it.
-pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+/// Waits while the files of the app are backed up or restored. That does not begin again before the
+/// guard is dropped.
+async fn hold(
+    found: &Found,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<OwnedMutexGuard<()>> {
+    let id = &found.service.id;
+    if let Some(held) = compose::try_lock(id) {
+        return Ok(held);
+    }
+    log.say("Waiting: Podnest works on this app now, such as copying its files for a backup").await;
+    until(stop, compose::lock_soon(id)).await
+}
+
+/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it. The caller
+/// shows that it holds `compose::lock` of the app.
+pub(crate) async fn start(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    _held: &OwnedMutexGuard<()>,
+) -> Result<()> {
+    run(engine, found, spec(engine, found, row).await?).await
+}
+
+/// The same for a copy on one more server. It needs no lock, because it has no files that somebody
+/// could be copying.
+pub(crate) async fn start_copy(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+    let spec = spec(engine, found, row).await?;
+    if !spec.mounts.is_empty() {
+        return Err(Error::conflict("An app with volumes can only run on one server."));
+    }
+    run(engine, found, spec).await
+}
+
+async fn run(engine: &Engine, found: &Found, mut spec: ContainerSpec) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let mut spec = spec(engine, found, row).await?;
     spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
@@ -497,7 +536,8 @@ async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
     let host = engine.host(&service.server_id).await?;
     before::remove(&*host, row).await?;
-    host.remove_image(&image_name(row)).await
+    host.remove_image(&image_name(row)).await?;
+    spread::remove(engine, &row.service_id, std::slice::from_ref(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
@@ -511,6 +551,9 @@ fn method(method: &BuildMethod) -> Method {
         BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
         BuildMethod::Static { dir } => Method::Static { dir },
         BuildMethod::Railpack => Method::Railpack,
+        BuildMethod::Nixpacks => Method::Nixpacks,
+        BuildMethod::Heroku => Method::Heroku,
+        BuildMethod::Paketo => Method::Paketo,
     }
 }
 

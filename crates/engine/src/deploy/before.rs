@@ -74,7 +74,10 @@ pub(super) async fn run(
     if let Some(other) = old.take_if(|old| !belongs(old, &row.id) || !has_started(old)) {
         end(host, &other).await?;
     }
+    // The command can change the files of the app, so no backup may copy them meanwhile.
+    let _held;
     if old.is_some() {
+        _held = super::hold(found, log, stop).await?;
         log.say(
             "Podnest was interrupted after the command before going live had started. It was not \
              started again. This is all it has written:",
@@ -89,6 +92,9 @@ pub(super) async fn run(
             }
         }
         network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
+        // Not before the copy of the database: that is a job, and could wait behind a backup of this
+        // app that waits for the lock.
+        _held = super::hold(found, log, stop).await?;
         // Much can have happened during a long copy.
         may_start(engine, row).await?;
         log.say("Running the command before going live").await;
@@ -230,6 +236,11 @@ async fn follow(host: &dyn Host, name: &str, log: &BuildLog) -> Result<()> {
     let mut reason = "The command before going live failed".to_owned();
     if state.out_of_memory {
         reason.push_str(", because it needed more memory than the app may use");
+    } else if state.perhaps_out_of_memory() {
+        reason.push_str(
+            ". It was killed, most likely because it needed more memory than the app \
+                         may use",
+        );
     } else if let Some(code) = state.exit_code {
         reason.push_str(&format!(" with exit code {code}"));
     }

@@ -60,7 +60,7 @@ pub struct StaticPage {
     pub refresh_seconds: Option<u32>,
 }
 
-/// One that a person brought. Caddy uses it for every site whose name is in it.
+/// One that a person brought, or that Podnest got for the apps domain. Caddy uses it for every site whose name is in it.
 #[derive(Clone, Debug)]
 pub struct Certificate {
     pub id: String,

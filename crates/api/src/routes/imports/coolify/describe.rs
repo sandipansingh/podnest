@@ -2,16 +2,19 @@
 //! different here or cannot come over. A note never holds a value of an env var, a password or a
 //! command, because commands can hold one too.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
+    compose::{Stack, Web, project_path},
     databases::Limits,
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
-        MountKind, What,
+        MountKind, What, asks_for_login, list_volumes,
     },
     services::SourceSpec,
 };
+use podnest_core::Secret;
 use podnest_db::kinds::SourceKind;
 use serde_json::{Value, json};
 use url::Url;
@@ -147,17 +150,23 @@ fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
     let mut env = Vec::new();
     let mut domains = domains(row.text("fqdn"), None, &mut notes);
     let source = source(row, git, kind, &mut notes);
+    let auto_deploy = settings.flag("is_auto_deploy_enabled") != Some(false);
     let what = if kind == "dockercompose" {
         domains.extend(compose_domains(row, &mut notes));
         let own = ["docker_compose_custom_start_command", "docker_compose_custom_build_command"];
         if own.iter().any(|field| row.text(field).is_some()) {
             notes.push("Its own Docker Compose commands are not brought over.".into());
         }
-        let compose = row.text("docker_compose_raw").unwrap_or_default().to_owned();
-        What::Compose { compose: compose.into(), source }
+        let each = compose_addresses(row);
+        let parts = each.iter().map(|(name, address)| (name.as_str(), address.as_deref()));
+        let mut stack = stack_of(row, parts, source.is_some(), &mut notes);
+        if source.is_some() {
+            let path = row.text("docker_compose_location").unwrap_or("/docker-compose.yaml");
+            stack.path = Some(path.trim_start_matches('/').to_owned());
+        }
+        What::Compose { stack, source, auto_deploy }
     } else {
         let settings = app_settings(row, &settings, kind, &mut env, &mut notes);
-        let auto_deploy = row.row("settings").flag("is_auto_deploy_enabled") != Some(false);
         What::App { source, settings, auto_deploy }
     };
     around(row, &settings, &mut notes);
@@ -169,8 +178,19 @@ fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
         .or_else(|| settings.text("custom_internal_name"))
         .or_else(|| row.text("uuid"))
         .map(|address| address.trim().to_owned());
-    found.protected = row.yes("is_http_basic_auth_enabled");
-    found.mounts = mounts(row, &mut notes);
+    // Coolify keeps them as Base64.
+    let labels = row.text("custom_labels").unwrap_or_default();
+    let labels = BASE64_STANDARD
+        .decode(labels)
+        .map_or_else(|_| labels.into(), |plain| String::from_utf8_lossy(&plain).into_owned());
+    found.protected = row.yes("is_http_basic_auth_enabled") || asks_for_login(&labels);
+    match &mut found.what {
+        What::Compose { stack, source, .. } => {
+            let (files, mounts) = stack_files(row, source.is_none(), &mut notes);
+            (stack.files, found.mounts) = (files, mounts);
+        }
+        _ => found.mounts = mounts(row, &mut notes),
+    }
     found.domains = domains;
     found.env = env;
     finish(found, row, notes, shared)
@@ -483,20 +503,171 @@ fn domains(text: Option<&str>, service: Option<&str>, notes: &mut Vec<String>) -
     found
 }
 
-/// One text of JSON such as `{"web": {"domain": "https://a.example.com"}}`.
-fn compose_domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
+/// The parts of a stack with their addresses, from one text of JSON such as
+/// `{"web": {"domain": "https://a.example.com"}}`.
+fn compose_addresses(row: &Row) -> Vec<(String, Option<String>)> {
     let text = row.text("docker_compose_domains").unwrap_or_default();
     if text.len() > LONGEST_JSON {
-        notes.push("It has too many addresses. They are not brought over.".into());
         return Vec::new();
     }
     let all: Value = serde_json::from_str(text).unwrap_or_default();
-    let mut found = Vec::new();
-    for (service, entry) in all.as_object().into_iter().flatten().take(MOST_ADDRESSES) {
+    let all = all.as_object().into_iter().flatten().take(MOST_ADDRESSES);
+    all.map(|(service, entry)| {
         let address = entry.as_str().or_else(|| entry["domain"].as_str());
-        found.extend(domains(address, Some(service), notes));
+        (service.clone(), address.map(str::to_owned))
+    })
+    .collect()
+}
+
+fn compose_domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
+    if row.text("docker_compose_domains").is_some_and(|text| text.len() > LONGEST_JSON) {
+        notes.push("It has too many addresses. They are not brought over.".into());
     }
-    found
+    let all = compose_addresses(row);
+    all.iter()
+        .flat_map(|(service, address)| domains(address.as_deref(), Some(service), notes))
+        .collect()
+}
+
+/// A Compose file, and which of its parts visitors can open.
+fn stack_of<'a>(
+    row: &Row,
+    parts: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    in_git: bool,
+    notes: &mut Vec<String>,
+) -> Stack {
+    let text = row.text("docker_compose_raw").unwrap_or_default();
+    let words = words(text);
+    let mut stack = Stack::new("");
+    stack.web = pages(parts, &words);
+    let own = list_volumes(&without_own_keys(text));
+    if !in_git {
+        stack.compose = own.into();
+    } else if own.trim_end() != text {
+        notes.push(
+            "Its Compose file only works in Coolify as it is. Before the first deploy, take out \
+             exclude_from_hc and is_directory, and add each volume to the list of volumes at the \
+             end."
+                .into(),
+        );
+    }
+    let env = row.rows("envs").unwrap_or_default();
+    let env = env.iter().filter(|var| !var.yes("is_preview")).filter_map(|var| var.text("key"));
+    let env: BTreeSet<_> = env.collect();
+    let mut addresses = Vec::new();
+    let mut missing = Vec::new();
+    for name in env.into_iter().map(env::short) {
+        if ADDRESS_VARS.iter().any(|start| name.starts_with(start)) {
+            addresses.push(name);
+        } else if !name.starts_with("SERVICE_") && !words.contains(name) {
+            missing.push(name);
+        }
+    }
+    if !addresses.is_empty() {
+        notes.push(format!(
+            "These env vars hold its address on the old server. Change them once it has its new \
+             address: {}.",
+            addresses.join(", ")
+        ));
+    }
+    // Coolify adds an `env_file` with all of them to every part.
+    if !missing.is_empty() && !text.is_empty() && !words.contains("env_file") {
+        notes.push(format!(
+            "In Coolify every part of it got all env vars. Here a part gets those that its Compose \
+             file gives it. These are not in the file: {}. Add \"env_file: .env\" to a part that \
+             needs them.",
+            missing.join(", ")
+        ));
+    }
+    stack
+}
+
+const ADDRESS_VARS: [&str; 2] = ["SERVICE_URL_", "SERVICE_FQDN_"];
+
+fn words(text: &str) -> HashSet<&str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect()
+}
+
+/// The port is a part of the address, or of a name in the file such as `SERVICE_URL_WEB_3000`.
+fn pages<'a>(
+    parts: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    words: &HashSet<&str>,
+) -> Vec<Web> {
+    // Coolify writes the name of `my-app` as `MYAPP` or `MY_APP`.
+    let plain = |name: &str| {
+        let letters = name.chars().filter(char::is_ascii_alphanumeric);
+        letters.map(|c| c.to_ascii_uppercase()).collect::<String>()
+    };
+    let mut ports: BTreeMap<String, u16> = BTreeMap::new();
+    for word in words {
+        let name = ADDRESS_VARS.iter().find_map(|start| word.strip_prefix(start));
+        let Some((name, port)) = name.and_then(|name| name.rsplit_once('_')) else { continue };
+        if let Ok(port) = port.parse::<u16>() {
+            // A set has no order, and the answer must be the same each time.
+            ports.entry(plain(name)).and_modify(|old| *old = port.min(*old)).or_insert(port);
+        }
+    }
+    let mut pages = Vec::new();
+    for (part, addresses) in parts.filter(|(part, _)| part.len() <= LONGEST_NAME) {
+        let known = ports.get(&plain(part)).copied();
+        for address in addresses.unwrap_or_default().split(',').take(MOST_ADDRESSES) {
+            let Ok(url) = Url::parse(address.trim()) else { continue };
+            pages.extend(url.port().or(known).map(|port| Web::new(part, port)));
+        }
+    }
+    pages
+}
+
+/// Coolify adds keys of its own to Compose files. Podnest refuses a key that it does not know.
+fn without_own_keys(text: &str) -> String {
+    let own = |line: &&str| {
+        let line = line.trim();
+        let (key, value) = line.split_once(':').unwrap_or((line, ""));
+        ["exclude_from_hc", "is_directory", "isDirectory"].contains(&key)
+            && ["true", "false"].contains(&value.trim())
+    };
+    text.split_inclusive('\n').filter(|line| !own(line)).collect()
+}
+
+/// The files next to a Compose file, and those that cannot come over. Its volumes are in the file.
+fn stack_files(
+    row: &Row,
+    inline: bool,
+    notes: &mut Vec<String>,
+) -> (BTreeMap<String, Secret>, Vec<FoundMount>) {
+    let mut files = BTreeMap::new();
+    let folder = format!("/{}/", row.text("uuid").unwrap_or_default());
+    let mut left = mounts(row, notes);
+    left.retain(|mount| matches!(mount.what, MountKind::File { .. }));
+    if !inline {
+        return (files, left);
+    }
+    left.clear();
+    for file in row.row("storages").rows("file_storages").unwrap_or_default() {
+        if file.yes("is_directory") {
+            continue;
+        }
+        let Some(target) = file.owned("mount_path") else { continue };
+        // Such as `/data/coolify/services/<uuid>/config/app.conf`.
+        let path = file.text("fs_path").and_then(|path| {
+            let inside = path.split_once(&folder).map(|(_, inside)| inside);
+            project_path(inside.or_else(|| path.strip_prefix("./"))?)
+        });
+        let content = file.get("content").and_then(Value::as_str);
+        match (path.filter(|path| !path.is_empty()), content) {
+            (Some(path), Some(content)) => {
+                files.insert(path, content.to_owned().into());
+            }
+            (Some(path), None) => notes.push(format!(
+                "Coolify does not tell what is in the file {path}. Add it here by hand."
+            )),
+            (None, content) => {
+                let content = content.unwrap_or_default().to_owned().into();
+                left.push(FoundMount { path: target, what: MountKind::File { content } });
+            }
+        }
+    }
+    (files, left)
 }
 
 fn mounts(row: &Row, notes: &mut Vec<String>) -> Vec<FoundMount> {
@@ -693,15 +864,26 @@ fn version(image: &str, official: &str) -> (Option<String>, Option<String>) {
 /// What Coolify calls a service: a Compose file, mostly from its list of one-click services.
 fn stack(row: &Row, shared: &mut bool) -> FoundService {
     let mut notes = Vec::new();
-    let compose = row.text("docker_compose_raw").unwrap_or_default().to_owned();
-    let what = What::Compose { compose: compose.into(), source: None };
+    if row.text("service_type").is_some() {
+        notes.push(
+            "It was a one-click service there. Here it is a normal Compose project, so it does \
+             not update from Podnest's list of templates."
+                .into(),
+        );
+    }
+    let parts = row.rows("applications").unwrap_or_default();
+    let each = parts.iter().filter_map(|part| Some((part.text("name")?, part.text("fqdn"))));
+    let mut stack = stack_of(row, each, false, &mut notes);
+    let (files, mounts) = stack_files(row, true, &mut notes);
+    stack.files = files;
+    let what = What::Compose { stack, source: None, auto_deploy: true };
     let mut found = FoundService::new(name(row), what);
-    for part in row.rows("applications").unwrap_or_default() {
+    for part in &parts {
         found.domains.extend(domains(part.text("fqdn"), part.text("name"), &mut notes));
     }
-    // Its volumes are in the Compose file. Only the content of files is not.
-    found.mounts = mounts(row, &mut notes);
-    found.mounts.retain(|mount| matches!(mount.what, MountKind::File { .. }));
+    // Its containers are called `<part>-<uuid>`.
+    found.old_address = row.owned("uuid");
+    found.mounts = mounts;
     finish(found, row, notes, shared)
 }
 

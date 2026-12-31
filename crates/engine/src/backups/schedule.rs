@@ -36,7 +36,7 @@ impl Backups<'_> {
             thing => thing?,
         };
         // Nothing changes in it meanwhile. It is backed up when it runs again.
-        if thing.check_running().is_err() {
+        if thing.check_ready(cx.db.read()).await.is_err() {
             return Ok(());
         }
         // The server was lost, and the data is not back yet. A backup of the empty database would

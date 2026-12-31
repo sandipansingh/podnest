@@ -156,6 +156,7 @@ impl Http {
                 "/message",
                 "/messages/0",
                 "/error",
+                "/description",
             ]
             .iter()
             .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned))?,
@@ -246,6 +247,7 @@ mod tests {
             (r#"{"error":{"message":"name is taken"}}"#, "name is taken"),
             (r#"{"errors":["disk is full"]}"#, "disk is full"),
             (r#"{"message":"wrong size"}"#, "wrong size"),
+            (r#"{"ok":false,"description":"chat not found"}"#, "chat not found"),
             (r#"{"error":"invalid_grant","error_description":"code expired"}"#, "code expired"),
             (r#"{"messages":["no such project"],"success":false}"#, "no such project"),
             ("entry too far behind", "entry too far behind"),

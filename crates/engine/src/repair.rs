@@ -27,11 +27,12 @@ use podnest_db::{
 
 use crate::{
     Engine,
-    backups::with_deploy,
+    backups::{self, with_deploy},
     compose, deploy,
     host::ENVIRONMENT,
     server_moves,
     sites::live,
+    spread,
     work::{Every, Handler},
 };
 
@@ -140,19 +141,34 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         .map(|state| (state.name.clone(), state))
         .collect();
     let live = live(engine, server_id).await?;
-    let mut keep = HashSet::new();
+    // `spread` starts these itself, because they may need their image first.
+    let copies = spread::live_on(engine, server_id).await?;
+    let mut keep: HashSet<&str> = copies.iter().map(|(_, row)| &*row.id).collect();
     for (service, row) in &live {
         keep.insert(row.id.as_str());
         let there = containers.get(&row.id).is_some_and(|state| state.running || state.restarting);
         if there {
             continue;
         }
-        // A person may have switched since the list was made.
+        // Its files are copied now, or somebody starts it.
+        let Some(held) = compose::try_lock(&service.id) else { continue };
+        // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
+        // then starts the app.
+        if backups::is_restoring(db, &service.id).await? {
+            continue;
+        }
+        // A person may have switched since the list was made, or a backup may have come and gone.
         let mut found = Found::find_active(db, &service.id).await?;
         let moved = found.service.server_id != server_id;
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
+            || host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting)
         {
+            continue;
+        }
+        // It moved with its data since the list was made, and must never run on both.
+        let stays = |(id, _): &(String, String)| *id == service.id;
+        if moved && !server_moves::still_on(engine, server_id).await?.iter().any(stays) {
             continue;
         }
         // Its database is being restored, and nothing may write to it meanwhile.
@@ -160,7 +176,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         found.service.server_id = server_id.to_owned();
-        match deploy::start(engine, &found, row).await {
+        match deploy::start(engine, &found, row, &held).await {
             Ok(()) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
@@ -202,7 +218,8 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
 
     // Caddy forgets the networks when its container is made again.
     let caddy = engine.caddy(server_id).await?;
-    let in_use: HashSet<&str> = live.iter().map(|(s, _)| &*s.environment_id).collect();
+    let in_use: HashSet<&str> =
+        live.iter().chain(&copies).map(|(s, _)| &*s.environment_id).collect();
     for id in in_use {
         if let Err(error) = caddy.join(id).await {
             tracing::error!("Caddy cannot reach the environment {id}: {error}");

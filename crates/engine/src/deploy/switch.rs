@@ -5,6 +5,7 @@ use podnest_actions::areas::{
     backups::refuse_while_going_back,
     deploys::{RUNNING, holds_new_versions, is_stopped, set_stopped},
     services::Found,
+    spread::{ask, copies_of},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -117,6 +118,10 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
         sleep_later(engine, tx, &service, id, 0).await?;
     } else if live {
         set_stopped(tx, &service.id, false).await?;
+    }
+    if live && !copies_of(&**tx, &service.id).await?.is_empty() {
+        // The other servers may still miss this version.
+        ask(&engine.cx, tx, &service).await?;
     }
     if !live {
         sleep_later(engine, tx, &service, id, 0).await?;

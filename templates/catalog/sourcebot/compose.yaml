@@ -9,7 +9,6 @@ services:
       - mkdir -p /data && [ -f /data/config.json ] || echo '{}' > /data/config.json; chmod -R 777 /data
     volumes:
       - sourcebot-data:/data
-    restart: unless-stopped
   sourcebot:
     image: ghcr.io/sourcebot-dev/sourcebot:v4.0.1
     restart: unless-stopped

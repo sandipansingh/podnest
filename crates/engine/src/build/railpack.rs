@@ -53,7 +53,7 @@ pub async fn recipe(
         })?;
     Ok(Recipe {
         context: root.to_owned(),
-        extra: vec![(PLAN, plan)],
+        extra: vec![(PLAN.into(), plan)],
         args: vec![
             "--frontend=gateway.v0".into(),
             format!("--opt=source={image}"),

@@ -96,7 +96,16 @@ impl<'a> Blog<'a> {
     }
 
     async fn page(&self) -> String {
-        let (status, text) = self.world.visit("blog.apps.test", "/").await.unwrap();
+        let mut answer = self.world.visit("blog.apps.test", "/").await;
+        // Caddy makes the certificate of a new site just after it has the site.
+        for _ in 0..50 {
+            if !answer.as_ref().is_err_and(|error| error.is_connect()) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            answer = self.world.visit("blog.apps.test", "/").await;
+        }
+        let (status, text) = answer.unwrap();
         assert_eq!(status, 200, "{text}");
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
@@ -512,6 +521,24 @@ fn a_copy_that_fails_is_removed() {
         world.finish().await;
         assert_eq!(blog.last().await.state, DeployState::Failed);
         blog.page().await;
+        blog.is_tidy().await;
+    });
+}
+
+/// As Linux does when the memory runs out: only the program inside is ended.
+#[test]
+fn a_copy_without_enough_memory_says_so() {
+    run(async {
+        let _alone = MUCH_DATA.lock().await;
+        let world = World::new().await;
+        let blog = with_much_data(&world).await;
+        let end = "until killall -9 cp 2>/dev/null; do :; done";
+        docker(&["exec", &format!("copy-{}", blog.id), "sh", "-c", end]);
+        world.finish().await;
+        let last = blog.last().await;
+        assert_eq!(last.state, DeployState::Failed);
+        let reason = last.reason.unwrap();
+        assert!(reason.contains("may be short of memory"), "{reason}");
         blog.is_tidy().await;
     });
 }

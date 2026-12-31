@@ -11,17 +11,23 @@ use common::Web;
 use http_body_util::BodyExt;
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::{backups::GO_BACK, deploys::Addresses, gate::SetLoginGate},
+    areas::{
+        backups::GO_BACK,
+        deploys::Addresses,
+        domains::{WILDCARD, Wildcard},
+        gate::SetLoginGate,
+    },
     run,
     testing::Team,
 };
 use podnest_core::Config;
 use podnest_db::{
-    entities::{deploys, jobs, services},
+    entities::{deploys, jobs, services, settings},
     kinds::{DeployState, JobState},
     queue::{JobKind, NewJob, enqueue},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -162,6 +168,48 @@ async fn capitals_in_the_settings_do_not_matter() {
         let (found, row) = addresses.find(db, &host).await.unwrap().unwrap();
         assert_eq!(row.id, id);
         assert_eq!(addresses.of(&found.service, &row), Some(host));
+    })
+    .await;
+}
+
+/// Each deploy would need a certificate of its own. Those are few, and everybody can read them.
+#[tokio::test]
+async fn public_addresses_wait_for_the_shared_certificate() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let (_, host) = world.ready().await;
+        let db = world.web.cx.db.read();
+        let public = Config {
+            apps_domain: Some("apps.example.com".into()),
+            tls_internal: false,
+            ..Config::default()
+        };
+        let opens = async |now| {
+            let addresses = Addresses::load(db, &public, now, []).await.unwrap();
+            let found = addresses.find(db, &host).await.unwrap();
+            assert_eq!(found.is_some(), addresses.domain(LOCAL_SERVER).is_some());
+            found.is_some()
+        };
+        assert!(!opens(0).await, "nobody connected a DNS account");
+
+        for (expires_at, open) in [(None, false), (Some(5_000), true)] {
+            let tx = world.web.cx.db.begin_write().await.unwrap();
+            settings::Entity::delete_many()
+                .filter(settings::Column::Key.eq(WILDCARD))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            let row = settings::ActiveModel {
+                id: Set(podnest_core::new_id("set")),
+                key: Set(WILDCARD.to_owned()),
+                value: Set(Some(Json(json!(Wildcard { expires_at, ..Default::default() })))),
+                ..Default::default()
+            };
+            settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(opens(4_999).await, open, "{expires_at:?}");
+        }
+        assert!(!opens(5_000).await, "it has run out");
     })
     .await;
 }

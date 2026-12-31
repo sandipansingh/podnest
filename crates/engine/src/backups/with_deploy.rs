@@ -33,7 +33,7 @@ use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use super::{Backups, Source, restore::sentence};
 use crate::{
-    Engine,
+    Engine, compose,
     databases::{self, Databases},
     deploy::{self, BeforeCommand},
     host::Host,
@@ -411,7 +411,7 @@ impl<'a> Way<'a> {
             return Err(self.put_back(sentence(&error), stop).await);
         }
         let backups = Backups::new(self.engine);
-        let restored = backups.try_restore(self.backup_id, Some(self.before_id), again, stop);
+        let restored = backups.try_restore(self.backup_id, Some(self.before_id), None, again, stop);
         restored.await.map_err(|failed| Failure {
             reason: failed.error.public_message(),
             kept: failed.kept,
@@ -450,7 +450,7 @@ impl<'a> Way<'a> {
             }
             let database = row.service_id.as_deref().unwrap_or_default();
             let _held = databases::hold(database).await;
-            backups.load(database, self.before_id).await
+            backups.load(&backups.service(database).await?, self.before_id).await
         };
         match back.await {
             Ok(()) => Failure {
@@ -531,13 +531,14 @@ impl<'a> Way<'a> {
         if is_stopped(self.engine.cx.db.read(), self.service_id).await? {
             return Ok(());
         }
+        let held = compose::lock(self.service_id).await;
         let host = self.engine.host(&found.service.server_id).await?;
         if host.state(live).await?.is_some_and(|state| state.running) {
             // Started by an earlier try.
             return Ok(());
         }
         let row = deploy::find(self.engine, live).await?;
-        deploy::start(self.engine, found, &row).await
+        deploy::start(self.engine, found, &row, &held).await
     }
 
     /// The page of the deploy sends people to its log for the reason.

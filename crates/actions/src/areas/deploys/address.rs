@@ -19,6 +19,7 @@ use crate::{
     Cx, LOCAL_SERVER,
     areas::{
         backups::{is_going_back, is_held_back},
+        domains::wildcard,
         services::Found,
         site_rules,
     },
@@ -129,10 +130,13 @@ pub async fn must_sleep(db: &impl ConnectionTrait, service_id: &str) -> Result<b
 
 /// Whether one certificate covers all addresses below the apps domain. Without it, single deploys
 /// have no address: each would need a certificate of its own, which are few and public.
-/// It may have run out, so the time counts.
-async fn has_wildcard(_db: &impl ConnectionTrait, config: &Config, _now_ms: i64) -> Result<bool> {
-    // Public ones come with the DNS connection.
-    Ok(config.tls_internal)
+/// `engine` notes when it is gone, but it may be off, so the time counts too.
+async fn has_wildcard(db: &impl ConnectionTrait, config: &Config, now_ms: i64) -> Result<bool> {
+    if config.tls_internal {
+        return Ok(true);
+    }
+    let found = wildcard(db).await?;
+    Ok(found.and_then(|found| found.expires_at).is_some_and(|end| end > now_ms))
 }
 
 /// Whether it can run again.

@@ -4,13 +4,16 @@ mod common;
 
 use common::Web;
 use podnest_actions::{
-    areas::domains::{ACTIVE, Check, save},
+    areas::domains::{ACTIVE, Check, WILDCARD, Wildcard, save},
     testing::Team,
 };
 use podnest_db::{
-    entities::domains,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    entities::{domains, settings},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 
@@ -152,6 +155,55 @@ async fn another_team_cannot_see_or_touch_a_domain() {
         ] {
             web.call(&stranger, &line, body).await.fails(404, "not_found");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_certificate_of_the_apps_domain_is_explained() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let web = Web::with_config(&cx, |config| config.tls_internal = false);
+        let owner = web.session(&team.owner).await;
+        let read = async || web.call(&owner, "GET /domains/wildcard", Value::Null).await.is(200);
+        let missing = read().await;
+        assert_eq!(
+            (&missing["host"], &missing["state"]),
+            (&json!("*.apps.example.com"), &json!("missing"))
+        );
+
+        let now = web.cx.clock.now_ms();
+        for (expires_at, problem, state) in [
+            (None, Some("The DNS account does not hold it."), "failed"),
+            (Some(now + 1000), None, "ready"),
+            // The renewal failed, but the old one is still good.
+            (Some(now + 1000), Some("Not reached."), "ready"),
+            (Some(now - 1000), Some("Not reached."), "failed"),
+        ] {
+            let found =
+                Wildcard { expires_at, problem: problem.map(str::to_owned), ..Default::default() };
+            let tx = web.cx.db.begin_write().await.unwrap();
+            settings::Entity::delete_many()
+                .filter(settings::Column::Key.eq(WILDCARD))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            let row = settings::ActiveModel {
+                id: Set(podnest_core::new_id("set")),
+                key: Set(WILDCARD.to_owned()),
+                value: Set(Some(Json(json!(found)))),
+                ..Default::default()
+            };
+            settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let shown = read().await;
+            assert_eq!((&shown["state"], &shown["problem"]), (&json!(state), &json!(problem)));
+        }
+
+        let other = Team::add(&web.cx, "other").await;
+        let other = web.session(&other.owner).await;
+        let refused = web.call(&other, "GET /domains/wildcard", Value::Null).await;
+        assert!(refused.status == 403 || refused.status == 404, "{}", refused.status);
     })
     .await;
 }

@@ -75,6 +75,15 @@ export function ChangeConnection({ connection, groups, close }: Props & { groups
 
 export function DeleteConnection({ connection, close }: Props) {
   const refresh = useRefresh()
+  const path = { id: connection.id }
+  const plan = api.useQuery(
+    'delete',
+    '/connections/{id}',
+    { params: { path, query: { plan: true } } },
+    // What still needs it can change, so it is never shown from before.
+    { retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false },
+  )
+  const warnings = plan.data && 'change' in plan.data ? plan.data.change.warnings : []
   const remove = api.useMutation('delete', '/connections/{id}', {
     onSuccess: async (answer) => {
       offerUndo(`${connection.name} was deleted.`, answer)
@@ -86,12 +95,17 @@ export function DeleteConnection({ connection, close }: Props) {
     <Confirm
       title={`Delete the connection ${connection.name}?`}
       action="Delete connection"
-      pending={remove.isPending}
-      error={remove.error}
-      onConfirm={() => remove.mutate({ params: { path: { id: connection.id } } })}
+      pending={remove.isPending || plan.isLoading}
+      error={remove.error ?? plan.error}
+      onConfirm={() => remove.mutate({ params: { path } })}
       close={close}
     >
       <p>Podnest forgets its saved access. Nothing changes at the provider itself.</p>
+      <div aria-live="polite" className="flex flex-col gap-2 wrap-anywhere">
+        {warnings.map((warning) => (
+          <p key={warning}>{warning}</p>
+        ))}
+      </div>
     </Confirm>
   )
 }

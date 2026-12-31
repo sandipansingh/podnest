@@ -13,6 +13,7 @@ use podnest_actions::{
         backups::is_going_back,
         deploys::{UNDO, UndoDeploy, can_open, is_stopped, switch_group},
         environments::Place,
+        moves::is_moving,
         request_logs,
         services::{AppSettings, Found},
     },
@@ -37,6 +38,7 @@ use super::{
 use crate::{
     Engine,
     backups::with_deploy::keeps_from_undo,
+    spread,
     work::{Every, Handler},
 };
 
@@ -193,6 +195,7 @@ async fn watched(engine: &Engine, row: &deploys::Model) -> Result<Option<Found>>
         && AppSettings::read(&service.settings.0)?.undo_on_errors
         && request_logs::is_on(db, &service.id).await?
         && !is_stopped(db, &service.id).await?
+        && !is_moving(db, &service.id).await?
         && !is_going_back(db, &service.id).await?;
     Ok(watched.then_some(found))
 }
@@ -283,10 +286,15 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
     if let Some(reason) = keeps_from_undo(engine, &bad, &old).await? {
         return stays(engine, &bad, &found.place, why, reason).await;
     }
-    if let Err(error) = rollback::wake(engine, old_id, "go live again").await {
+    let woken = async {
+        let old = rollback::wake(engine, old_id, "go live again").await?;
+        spread::wake(engine, &found, &old).await
+    };
+    if let Err(error) = woken.await {
         tracing::warn!("{old_id} cannot take the place of {bad_id}: {error}");
         // Its own log says why. The reason can hold what the app printed.
-        let reason = "the version before does not work any more either";
+        to_sleep(engine, &found, old_id).await?;
+        let reason = "the version before could not start again";
         return stays(engine, &bad, &found.place, why, reason).await;
     }
     // Meanwhile a person can have changed their mind, and the app its database.

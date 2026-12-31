@@ -159,7 +159,7 @@ fn the_new_version_stays_when_going_back_is_off_or_not_safe() {
         minutes(1).await;
         world.requests(&fourth, 50).await;
         let reason = look(&fourth).await.unwrap();
-        assert!(reason.contains("does not work any more either"), "{reason}");
+        assert!(reason.contains("could not start again"), "{reason}");
         assert_eq!(app.visit("/").await.0, 200);
 
         // A stopped app has no visitors to protect.

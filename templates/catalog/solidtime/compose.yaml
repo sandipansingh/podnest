@@ -9,7 +9,6 @@ services:
       - mkdir -p /storage && chown -R 1000:1000 /storage
     volumes:
       - solidtime-storage:/storage
-    restart: unless-stopped
   solidtime:
     image: solidtime/solidtime:0.24.0
     restart: unless-stopped
