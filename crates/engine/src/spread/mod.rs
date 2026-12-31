@@ -16,6 +16,7 @@ use futures_util::future::join_all;
 use podnest_actions::areas::{
     backups::{is_going_back, refuse_while_going_back},
     deploys::{hidden_of_deploy, is_stopped, switch_group},
+    moves,
     servers::{OFFLINE, WAITING},
     services::{AppSettings, Found},
     spread::{
@@ -552,20 +553,30 @@ async fn leave(engine: &Engine, job: &Job) -> Result<()> {
     let service_id = job.payload["service_id"].as_str().unwrap_or_default();
     let left: Vec<String> = serde_json::from_value(job.payload["left"].clone()).unwrap_or_default();
     let db = engine.cx.db.read();
-    let service = services::Entity::find_by_id(service_id).one(db).await?;
+    let find = async || services::Entity::find_by_id(service_id).one(db).await;
     let rows =
         deploys::Entity::find().filter(deploys::Column::ServiceId.eq(service_id)).all(db).await?;
     // Nobody may be sent there any more.
-    if let Some(service) = &service
+    if let Some(service) = find().await?
         && let Err(error) = engine.apply_routes(&service.server_id).await
     {
         tracing::warn!("{service_id} may still get visitors on a server it leaves: {error}");
     }
+    let now = engine.cx.clock.now_ms();
     let mut stays = Vec::new();
     for server_id in left {
+        // A move there cannot start or end between the look and the removal.
+        let _moving = engine.moving.read().await;
         // It may have come back meanwhile, as a copy or as the app's own server.
-        let own = service.as_ref().is_some_and(|service| service.server_id == server_id);
+        let own = find().await?.is_some_and(|service| service.server_id == server_id);
         if own || is_on(engine, service_id, &server_id).await? {
+            continue;
+        }
+        // The app moved away from this server, and visitors still come there for a while.
+        let moved = moves::left(db, service_id).await?;
+        let moved = moved.iter().find(|moved| moved.server_id == server_id && moved.until_ms > now);
+        if let Some(moved) = moved {
+            stays.push((server_id, moved.until_ms));
             continue;
         }
         let gone = async {
@@ -576,14 +587,16 @@ async fn leave(engine: &Engine, job: &Job) -> Result<()> {
             tracing::warn!("{service_id} stays on {server_id} for now: {error}");
             // One that was removed from Podnest is not ours any more.
             if servers::Entity::find_by_id(&server_id).one(db).await?.is_some() {
-                stays.push(server_id);
+                stays.push((server_id, now + LEAVE_AGAIN_MS));
             }
         }
     }
     let tx = engine.cx.db.begin_write().await?;
-    if let (Some(service), false) = (&service, stays.is_empty()) {
-        let again = engine.cx.clock.now_ms() + LEAVE_AGAIN_MS;
-        leave_after(&tx, service, &stays, again).await?;
+    let service = services::Entity::find_by_id(service_id).one(&*tx).await?;
+    for (server_id, again) in stays {
+        if let Some(service) = &service {
+            leave_after(&tx, service, &[server_id], again).await?;
+        }
     }
     forget_keys(&tx).await?;
     tx.commit().await

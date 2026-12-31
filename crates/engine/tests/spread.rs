@@ -25,6 +25,7 @@ use podnest_actions::{
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
+        moves::MoveService,
         servers::{AddServer, CheckServer},
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
     },
@@ -500,4 +501,50 @@ fn copies_stop_and_start_with_their_app() {
         world.finish().await;
         assert_eq!(b.runs(&one.id), Some(true));
     }));
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn leaving_a_server_removes_nothing_that_a_move_needs() {
+    run(async {
+        let mut world = World::new().await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, c] = &servers;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        let none = Vec::<String>::new;
+        let is_leaving = async || is_leaving(world.cx.db.read(), &app.id).await.unwrap();
+
+        // The app moves to a server at the moment when its copy leaves it.
+        world.act(Spread::new(&app.id, [&b.id])).await;
+        world.finish().await;
+        world.act(Spread::new(&app.id, none())).await;
+        world.finish().await;
+        world.act(MoveService::new(&app.id, &b.id)).await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert!(!is_leaving().await);
+        assert_eq!((b.runs(&one.id), b.images(&app)), (Some(true), 1));
+
+        // Visitors still come to a server that the app moved away from. A copy that leaves it takes
+        // nothing away from them.
+        world.act(MoveService::new(&app.id, &c.id)).await;
+        world.finish().await;
+        assert_eq!((b.runs(&one.id), c.runs(&one.id)), (Some(true), Some(true)));
+        world.act(Spread::new(&app.id, [&b.id])).await;
+        world.finish().await;
+        world.act(Spread::new(&app.id, none())).await;
+        world.finish().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!((b.runs(&one.id), b.images(&app)), (Some(true), 1));
+        assert!(is_leaving().await);
+        world.team.clock.advance(Duration::from_secs(25 * 60 * 60));
+        world.finish().await;
+        assert_eq!((b.runs(&one.id), b.images(&app)), (None, 0));
+        assert!(!is_leaving().await);
+        assert_eq!(c.runs(&one.id), Some(true));
+    });
 }

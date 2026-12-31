@@ -49,8 +49,8 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
     Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
-/// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added to its log.
-/// `goal` completes "It could not …".
+/// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added
+/// to its log. `goal` completes "It could not …".
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
     let row = find(engine, deploy_id).await?;
     if row.state != DeployState::Ready {
