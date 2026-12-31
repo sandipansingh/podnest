@@ -1,4 +1,6 @@
 //! Stop, start and restart an app, without a deploy.
+//!
+//! An AI may ask for these each time, but cannot get a standing permission, as with Compose projects.
 
 use std::collections::HashSet;
 
@@ -114,7 +116,6 @@ macro_rules! switch {
             const NAME: &'static str = $name;
             const PERMISSION: &'static str = "services.update";
             const RISK: Risk = $risk;
-            const AI_MAY_BE_ALLOWED: bool = matches!($risk, Risk::Risky);
             type Output = Ref;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -177,7 +178,6 @@ impl Action for RestartApp {
     const NAME: &'static str = "services.restart";
     const PERMISSION: &'static str = "services.restart";
     const RISK: Risk = Risk::Risky;
-    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
