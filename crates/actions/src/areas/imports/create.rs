@@ -256,6 +256,13 @@ impl Walk<'_> {
                 if let (Ok(made), Some(_), false) = (&made, source, auto_deploy) {
                     self.pause(&made.id, &mut item).await?;
                 }
+                if source.is_some() && !found.protected {
+                    item.notes.push(
+                        "Its file is in Git, so nobody checked whether its labels kept strangers \
+                         out. If they did, switch on its login gate before the first deploy."
+                            .to_owned(),
+                    );
+                }
                 made
             }
             What::LeftOut { kind, reason } => {
@@ -719,6 +726,10 @@ fn without_hint(text: &str) -> String {
         let (start, _) = text.strip_prefix("The variable ")?.split_once(" needs a value (")?;
         Some(format!("The variable {start} needs a value. Add it to the env vars."))
     };
+    // The words after this repeat what stands at that place.
+    if text.starts_with("The file cannot be read") {
+        return "There is a mistake in the file, so it cannot be read.".to_owned();
+    }
     hint(text).unwrap_or_else(|| text.to_owned())
 }
 

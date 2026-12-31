@@ -530,6 +530,7 @@ async fn a_stack_that_podnest_refuses_is_left_out_with_the_reason() {
             (with("volumes: ['/etc:/etc']"), "folders of the server"),
             (with("volumes: ['/var/run/docker.sock:/x']"), "Docker socket"),
             (with("network_mode: host"), "network_mode"),
+            ("hunter2: 1\nhunter2: 1".into(), "a mistake in the file"),
             // Any words will do, as long as the value is not in them.
             (with("volumes: ['${KEY}:/x']"), ""),
             (with("privileged: true, volumes: ['${KEY}:/x']"), "privileged"),
@@ -692,9 +693,10 @@ async fn labels_that_keep_strangers_out_turn_the_gate_on() {
         let mut found = one(stack("Closed", "a", &auth));
         let services = &mut found.projects[0].environments[0].services;
         services.push(stack("Open", "b", &with("traefik.http.middlewares.a.compress=true")));
+        services.push(stack("Far", "d", &with("traefik.http.routers.a.middlewares=login@file")));
         services.push(stack("Other", "c", &with("notes=basicauth")));
         done(&cx, &team.admin, found, &team).await;
-        for (name, on) in [("Closed", true), ("Open", false), ("Other", false)] {
+        for (name, on) in [("Closed", true), ("Far", true), ("Open", false), ("Other", false)] {
             let of = services::Column::Name.eq(name);
             let row = services::Entity::find().filter(of).one(db.read()).await.unwrap().unwrap();
             assert_eq!(gate::is_on(db.read(), &row.id).await.unwrap(), on, "{name}");

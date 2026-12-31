@@ -3,9 +3,15 @@
 
 use std::collections::BTreeSet;
 
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 
 use crate::areas::compose::MOST_BYTES;
+
+/// A file can say with a few letters that a part of it comes again, and that part can hold such
+/// letters too. This is how often that may happen in all files of an import together: a million
+/// take 0.2 seconds.
+const MOST_REPEATS: usize = 200_000;
 
 /// Adds the volumes that are missing in the list at the end of a Compose file. A file that cannot
 /// be understood stays as it is, and the check says what is wrong with it.
@@ -36,12 +42,33 @@ pub fn list_volumes(text: &str) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Whether one of these files takes more than its part of the time to read. Nobody else can change
+/// anything while an import reads them, and it reads each one several times.
+pub fn repeats_too_much<'a>(texts: impl Iterator<Item = &'a str> + Clone) -> bool {
+    let most = MOST_REPEATS / texts.clone().count().max(1);
+    let mut texts = texts.filter(|text| text.contains('*') && text.len() <= MOST_BYTES);
+    texts.any(|text| {
+        let error = read::<IgnoredAny>(text, most).err();
+        error.is_some_and(|error| {
+            matches!(error.original_error(), serde_saphyr::Error::AliasReplayLimitExceeded { .. })
+        })
+    })
+}
+
+fn read<T: DeserializeOwned>(text: &str, repeats: usize) -> Result<T, serde_saphyr::Error> {
+    let options = serde_saphyr::options! {
+        with_snippet: false,
+        alias_limits: serde_saphyr::alias_limits! { max_total_replayed_events: repeats },
+    };
+    serde_saphyr::from_str_with_options(text, options)
+}
+
 fn missing(text: &str) -> Option<BTreeSet<String>> {
     if text.len() > MOST_BYTES {
         return None;
     }
-    let options = serde_saphyr::options! { with_snippet: false };
-    let file: Value = serde_saphyr::from_str_with_options(text, options).ok()?;
+    // Real files stay far below this. The import itself is checked with `repeats_too_much`.
+    let file: Value = read(text, MOST_REPEATS / 10).ok()?;
     let listed = file.get("volumes").and_then(Value::as_object);
     let services = file.get("services")?.as_object()?.values();
     let mounts = services.filter_map(|service| service.get("volumes")?.as_array()).flatten();
@@ -84,6 +111,25 @@ mod tests {
         assert_eq!(list_volumes(&empty), format!("volumes:\n  data:\n  more:\n{SERVICES}"));
         let fine = new.replace("      - ${NAME}:/x\n", "");
         assert!(Stack::new(fine).check().is_ok());
+    }
+
+    #[test]
+    fn a_small_file_that_becomes_a_huge_one_is_noticed() {
+        let mut huge = String::from("x-0: &a0 [1,1,1,1,1,1,1,1,1,1]\n");
+        for depth in 1..7 {
+            let again = vec![format!("*a{}", depth - 1); 10].join(",");
+            huge += &format!("x-{depth}: &a{depth} [{again}]\n");
+        }
+        huge += "services: { web: { image: x } }\n";
+        assert!(huge.len() < 600);
+        assert!(repeats_too_much([huge.as_str()].into_iter()));
+        assert_eq!(list_volumes(&huge), huge);
+        // What people write: the same settings for each of ten services.
+        let lines = (0..50).map(|number| format!("  A{number}: b\n")).collect::<String>();
+        let services = (0..10).map(|number| format!("  s{number}:\n    image: x\n    <<: *all\n"));
+        let fine = format!("x-all: &all\n{lines}services:\n{}", services.collect::<String>());
+        assert!(!repeats_too_much(std::iter::repeat_n(fine.as_str(), 100)));
+        assert!(!repeats_too_much(["a: [", "a: *b"].into_iter()));
     }
 
     #[test]

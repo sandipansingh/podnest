@@ -160,6 +160,8 @@ pub fn asks_for_login(labels: &str) -> bool {
     let networks = ["ipallowlist", "ipwhitelist", "remote_ip", "client_ip"];
     labels.lines().map(str::to_ascii_lowercase).any(|line| {
         let for_proxy = line.contains("traefik.") || line.contains("caddy");
-        for_proxy && rules.iter().chain(&networks).any(|rule| line.contains(rule))
+        // Such as `routers.shop.middlewares=login@file`, where only the old server knows the rest.
+        let unknown = line.contains(".middlewares") && line.contains('@');
+        for_proxy && (unknown || rules.iter().chain(&networks).any(|rule| line.contains(rule)))
     })
 }

@@ -23,6 +23,7 @@ use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_actio
 pub use found::*;
 pub use remove::{RemoveImport, RestoreImport};
 pub use volumes::list_volumes;
+use volumes::repeats_too_much;
 
 /// The change waits for nobody else while it runs, so it has to stay short.
 /// Importers should also check these before they do much work.
@@ -95,7 +96,11 @@ impl RunImport {
                 files += stack.files.values().map(|text| text.expose().len()).sum::<usize>();
             }
         }
-        let much_text = compose > MOST_COMPOSE || files > MOST_FILES;
+        let texts = services().filter_map(|service| match &service.what {
+            What::Compose { stack, .. } => Some(stack.compose.expose()),
+            _ => None,
+        });
+        let much_text = compose > MOST_COMPOSE || files > MOST_FILES || repeats_too_much(texts);
         if places > MOST_PLACES || vars > MOST_VARS || much_text {
             let message = "This is too much for one import. Bring it over in several parts.";
             return Err(Error::invalid("", message));
