@@ -156,7 +156,8 @@ async fn a_template_is_installed_and_updated() {
         let service = web.call(&admin, &format!("GET /services/{id}"), Value::Null).await.is(200);
         assert_eq!((&service["name"], &service["version"]), (&json!("News"), &json!("1.2")));
         assert_eq!(service["url"], "https://blog.apps.example.com");
-        assert_eq!(service["settings"], json!({ "template": "ghost" }));
+        assert_eq!(service["settings"]["template"], "ghost");
+        assert_eq!(service["settings"]["total_memory_mb"], 1024);
         // Strangers get the same answer as for one that does not exist, whatever kind it is.
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
