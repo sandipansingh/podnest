@@ -265,8 +265,12 @@ impl Shop {
                 let place = environments::Entity::find_by_id(wish.environment).one(db).await?;
                 let project = projects::Entity::find_by_id(place.unwrap().project_id).one(db);
                 let team_id = project.await?.unwrap().team_id;
-                let what =
-                    What::App { source: wish.source, settings: [].into(), auto_deploy: true };
+                let what = What::App {
+                    source: wish.source,
+                    settings: [].into(),
+                    dockerfile: None,
+                    auto_deploy: true,
+                };
                 let environment = FoundEnvironment {
                     name: "production".into(),
                     services: vec![FoundService::new("New", what)],

@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::areas::{
-    compose::Stack, crons::CronSpec, databases::Limits, services::SourceSpec, site_rules::Redirect,
+    compose::Stack,
+    crons::CronSpec,
+    databases::Limits,
+    services::{SourceSpec, maybe_sealed},
+    site_rules::Redirect,
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -104,6 +108,9 @@ pub enum What {
         source: Option<SourceSpec>,
         /// As in `AppSettings`, only what differs from the default.
         settings: BTreeMap<String, Value>,
+        /// The text of a Dockerfile that was written in the other platform. It is then the source.
+        #[serde(default, with = "maybe_sealed")]
+        dockerfile: Option<Secret>,
         /// Whether a push deployed it. If not, automatic deploys are paused here too.
         auto_deploy: bool,
     },

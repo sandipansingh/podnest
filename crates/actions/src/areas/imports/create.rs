@@ -6,7 +6,7 @@ use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{domains, environments, projects, services, volumes},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, SourceKind, VolumeKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     values::Json,
 };
@@ -29,7 +29,7 @@ use crate::{
         environments::{CreateEnvironment, RenameEnvironment},
         gate,
         projects::CreateProject,
-        services::{CreateService, SourceSpec},
+        services::{CreateService, SourceSpec, copies, refused_dockerfile},
         site_rules::{ChangeSiteRules, Redirect},
         teams::limits,
         volumes::CreateVolume,
@@ -277,15 +277,33 @@ impl Walk<'_> {
         let name = tidy(&found.name);
         let mut item = Item { notes: found.notes.clone(), ..place.item("", &name) };
         let made = match &found.what {
-            What::App { source, settings, auto_deploy } => {
+            What::App { source, settings, dockerfile, auto_deploy } => {
                 item.kind = "app".to_owned();
                 item.source = source.clone();
                 item.settings = settings.clone();
+                one_copy_with_files(&found.mounts, &mut item);
                 let mut create = CreateService::new(&place.id, ServiceKind::App, &name);
                 create.server_id = self.run.server_id.clone();
                 create.source = source.clone();
-                create.settings = settings.clone();
+                create.settings = item.settings.clone();
+                match dockerfile.as_ref().map(|text| (text, refused_dockerfile(text))) {
+                    None => {}
+                    Some((text, None)) => {
+                        create.dockerfile = Some(text.clone());
+                        item.source = Some(SourceSpec::of(SourceKind::Inline));
+                    }
+                    Some((_, Some(reason))) => item.notes.push(format!(
+                        "Its Dockerfile is not brought over. {reason} Choose its source before the \
+                         first deploy."
+                    )),
+                }
                 let made = self.make_service(place, &name, ServiceKind::App, create, None).await?;
+                if let Ok(Saved { shown, .. }) = &made
+                    && !shown["dockerfile"].is_null()
+                {
+                    // How long it is. The text itself is among the hidden values.
+                    item.settings.insert("dockerfile".to_owned(), shown["dockerfile"].clone());
+                }
                 if let (Ok(made), false) = (&made, auto_deploy) {
                     self.pause(&made.id, &mut item).await?;
                 }
@@ -856,6 +874,20 @@ fn refusal(error: Error) -> Result<String> {
     match error {
         Error::Internal(_) => Err(error),
         error => Ok(error.public_message()),
+    }
+}
+
+/// Several copies of a program damage the files that they share. A folder of the old server counts
+/// too, because the app still wants its files somewhere.
+fn one_copy_with_files(mounts: &[FoundMount], item: &mut Item) {
+    let keeps = |mount: &FoundMount| !matches!(mount.what, MountKind::File { .. });
+    let there = copies(&json!(item.settings));
+    if there > 1 && mounts.iter().any(keeps) {
+        item.settings.remove("copies");
+        item.notes.push(format!(
+            "It had {there} copies there. It has one here, because it keeps files, and most \
+             programs damage their files if several copies write to them."
+        ));
     }
 }
 
