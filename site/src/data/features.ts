@@ -130,10 +130,10 @@ export const features: Feature[] = [
       ['hammer', 'Builds on GitHub', 'Build on GitHub’s machines and leave your server free.'],
       ['shopping-cart', 'Order one', 'From Hetzner, DigitalOcean, Vultr or Hostinger, with the price in front of you.'],
       ['shield', 'Safety', 'Firewall, SSH settings and updates of a server.'],
-      ['truck', 'Move an app', 'Bring an app to another server, through the API for now.'],
+      ['truck', 'Move an app', 'Bring an app and its data to another server.'],
       ['cpu', 'x86 and ARM', 'Both kinds of processors work.'],
     ],
     steps: [['Add', 'With one command, over SSH, or order a new one.'], ['Check', 'Podnest looks whether the server is ready.'], ['Use', 'Choose it when you make an app.']],
-    state: ['Several servers over SSH', 'A separate build server', 'Create servers at Hetzner, DigitalOcean, Vultr or Hostinger', 'One app on several servers with shared traffic', 'Move an app between servers (API only, no screen yet)', 'Server safety: firewall, Fail2ban, updates, CrowdSec and image scans'],
+    state: ['Several servers over SSH', 'A separate build server', 'Create servers at Hetzner, DigitalOcean, Vultr or Hostinger', 'One app on several servers with shared traffic', 'Move an app between servers', 'Server safety: firewall, Fail2ban, updates, CrowdSec and image scans'],
   },
 ];

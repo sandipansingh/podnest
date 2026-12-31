@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Preview } from '../../api/schema'
-import { canHear, originOf, stateOf } from './preview'
+import { canHear, linesOf, nameOf, originOf, stateOf } from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
   id: 'prv_1',
@@ -49,4 +49,14 @@ test('only code at a Git host that can send messages gets previews', () => {
   expect(canHear({ kind: 'git', repo: 'https://example.com/shop.git' })).toBe(false)
   expect(canHear({ kind: 'image', repo: 'nginx' })).toBe(false)
   expect(canHear(null)).toBe(false)
+})
+
+test('a branch and a pull request are named as people do', () => {
+  expect(nameOf(preview())).toBe('pull request 7')
+  expect(nameOf(preview({ pull_request: null }))).toBe('branch blue')
+})
+
+test('empty lines are no branch names', () => {
+  expect(linesOf(' feature/* \n\nfix/*\n')).toEqual(['feature/*', 'fix/*'])
+  expect(linesOf('')).toEqual([])
 })

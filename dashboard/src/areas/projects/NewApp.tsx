@@ -14,6 +14,7 @@ import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
 import { FieldGroup, Pick } from './parts'
 import { RegistryChoice } from './RegistryChoice'
+import { ServerChoice } from './ServerChoice'
 import { type Form, formOf, settingsOf } from './settings'
 import { connectedSource, gitSource } from './source'
 import { Trail } from './tabs'
@@ -146,7 +147,14 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       Object.entries(settingsOf(form)).filter(([, value]) => value !== null),
     ) as unknown as Plan['app']['settings']
     create.mutate({
-      app: { environment_id, kind: 'app', name: form.name ?? '', source: sourceOf(form), settings },
+      app: {
+        environment_id,
+        kind: 'app',
+        name: form.name ?? '',
+        source: sourceOf(form),
+        settings,
+        ...(form.server_id && { server_id: form.server_id }),
+      },
       vars,
       deploy: deploy?.dataset.deploy !== 'no',
     })
@@ -174,7 +182,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
   const mayAddVars = environments.some(({ id }) =>
     can('env_vars.create', { ...place, environment_id: id }),
   )
-  const fields = ['name', 'repo', ...(kind === 'image' ? ['connection_id'] : []), ...MORE]
+  const fields = [
+    'name',
+    'repo',
+    'server_id',
+    ...(kind === 'image' ? ['connection_id'] : []),
+    ...MORE,
+  ]
   return (
     <form
       className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]"
@@ -307,6 +321,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                 ))}
               </Select>
             )}
+            <ServerChoice teamId={project.team_id} error={create.error} />
             <p className="text-muted">
               Files that the app writes to its own disk are lost with the next deploy. Add a volume
               to keep them.

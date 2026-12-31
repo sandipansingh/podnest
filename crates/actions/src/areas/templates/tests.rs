@@ -1,8 +1,8 @@
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{DeployState, JobState, ScopeType, ServiceKind},
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
     values::Json,
@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    Actor, ActorKind, Cx, Outcome,
+    Action, Actor, ActorKind, Cx, Outcome,
     areas::{
         compose::StackSettings,
+        connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
@@ -459,6 +460,96 @@ async fn a_service_counts_in_the_limits_with_its_whole_file() {
         let one = NewAmounts { services_max: Some(Some(1)), ..Default::default() };
         done(run(cx, &team.owner, ChangeLimit { id: limit, amounts: one }).await);
         done(back().await);
+    })
+    .await;
+}
+
+/// Its env vars can name other images, so whoever chooses a login can read all that it can read.
+#[tokio::test]
+async fn private_images_need_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let connect = async |team: &Team, kind, provider: &str, fields: &[(&str, &str)]| {
+            let fields =
+                fields.iter().map(|(id, value)| ((*id).to_owned(), Some(Secret::from(*value))));
+            let (provider, name) = (provider.to_owned(), provider.to_owned());
+            let id = team.id.clone();
+            let new = CreateConnection::new(id, kind, provider, name, fields.collect());
+            done(run(cx, &team.owner, new).await).0.id
+        };
+        let login = [("username", "dana"), ("password", "hunter2")];
+        let hub = connect(team, ConnectionKind::Registry, "docker_hub", &login).await;
+        let github = connect(team, ConnectionKind::Registry, "github", &login).await;
+        let ai = connect(team, ConnectionKind::Ai, "mistral", &[("api_key", "x")]).await;
+        let other = Team::add(cx, "other").await;
+        let foreign = connect(&other, ConnectionKind::Registry, "docker_hub", &login).await;
+        let list = |ids: &[&String]| ids.iter().map(|id| (*id).clone()).collect::<Vec<_>>();
+        let with = |ids: &[&String]| {
+            let mut action = install.action();
+            action.registries = list(ids);
+            action
+        };
+
+        assert_eq!(error(preview(cx, &team.owner, with(&[&foreign])).await).code(), "not_found");
+        for wrong in [vec![&ai], vec![&hub, &hub]] {
+            let error = error(preview(cx, &team.owner, with(&wrong)).await);
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "registries"));
+        }
+        let read = |id: &String| ("connections.read".to_owned(), Some(id.clone()));
+        let needs = async |action: ChangeTemplateRegistries| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = action.needs(&tx).await.unwrap();
+            needs.into_iter().map(|(name, target)| (name, target.id)).collect::<Vec<_>>()
+        };
+        {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = with(&[&hub]).needs(&tx).await.unwrap();
+            assert!(
+                needs.iter().any(|(name, target)| (name.clone(), target.id.clone()) == read(&hub))
+            );
+        }
+        let plan = preview(cx, &team.owner, with(&[&hub])).await.unwrap();
+        assert_eq!(plan.after["registries"], json!([hub]));
+        let id = done(run(cx, &team.owner, with(&[&hub])).await).0.id;
+        let versions = async || {
+            let rows = deploys::Entity::find().order_by_asc(deploys::Column::Number);
+            let rows = rows.all(cx.db.read()).await.unwrap();
+            rows.iter()
+                .map(|row| StackSettings::read(&row.settings.0).unwrap().registries)
+                .collect::<Vec<_>>()
+        };
+        let now = async || TemplateSettings::of(&install.service().await).unwrap().registries;
+        assert_eq!((now().await, versions().await), (list(&[&hub]), vec![list(&[&hub])]));
+        let change =
+            |ids: &[&String]| ChangeTemplateRegistries { id: id.clone(), registries: list(ids) };
+        let busy = error(preview(cx, &team.owner, change(&[])).await);
+        assert!(busy.public_message().contains("still being"), "{busy}");
+        install.goes_live().await;
+        assert_eq!(error(preview(cx, &team.owner, change(&[&foreign])).await).code(), "not_found");
+        assert_eq!(error(preview(cx, &team.owner, change(&[&ai])).await).code(), "invalid");
+        assert_eq!(needs(change(&[])).await, []);
+        assert_eq!(needs(change(&[&hub])).await, []);
+        assert_eq!(needs(change(&[&hub, &github])).await, [read(&github)]);
+        done(run(cx, &team.owner, change(&[&hub, &github])).await);
+        assert_eq!(now().await, list(&[&hub, &github]));
+
+        // A version that runs has the old list, so the same version can start again with the new.
+        done(install.update(&id).await);
+        assert_eq!(versions().await[1], list(&[&hub, &github]));
+        install.goes_live().await;
+        let same = error(install.update(&id).await);
+        assert_eq!(same.public_message(), "It already has the newest version.");
+
+        // Without it, the service could not get its images again.
+        let delete = |id: &String| DeleteConnection { id: id.clone() };
+        assert_eq!(error(preview(cx, &team.owner, delete(&hub)).await).code(), "conflict");
+        let event = done(run(cx, &team.owner, change(&[])).await).1;
+        preview(cx, &team.owner, delete(&hub)).await.unwrap();
+        // One that was taken away counts at once, so nothing has to start again.
+        assert_eq!(error(install.update(&id).await).code(), "conflict");
+        done(undo(cx, &team.owner, &event).await);
+        assert_eq!(now().await, list(&[&hub, &github]));
     })
     .await;
 }

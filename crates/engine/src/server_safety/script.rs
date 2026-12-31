@@ -9,6 +9,7 @@ const REPORT: &str = include_str!("report.sh");
 const CHANGE: &str = include_str!("change.sh");
 const UNDO: &str = include_str!("undo.sh");
 const START: &str = include_str!("start.sh");
+const SWARM: &str = include_str!("swarm.sh");
 
 /// Fail2ban blocks an address after this many tries in 10 minutes, for this many minutes.
 const TRIES: &str = "5";
@@ -69,6 +70,11 @@ pub fn change(id: &str, way: &Way, step: &Step, keep_within: Option<u32>) -> Str
     }
 }
 
+/// The addresses go one per line, IPv4 and IPv6 apart, because each needs a rule of its own.
+pub fn swarm(v4: &str, v6: &str) -> String {
+    settings(&[("SWARM4", v4), ("SWARM6", v6)]) + COMMON + SWARM
+}
+
 fn start(id: &str, way: &Way, run: &str, more: &[(&str, &str)]) -> String {
     let port = way.port.map(|port| port.to_string()).unwrap_or_default();
     let mut script = settings(&[
@@ -92,7 +98,7 @@ mod tests {
     /// a change here takes itself back.
     #[test]
     fn no_script_touches_the_rules_of_others() {
-        for script in [COMMON, REPORT, CHANGE, UNDO, START] {
+        for script in [COMMON, REPORT, CHANGE, UNDO, START, SWARM] {
             for line in script.lines().filter(|line| !line.trim_start().starts_with('#')) {
                 for word in ["flush", "iptables", "PODNEST-", "podnest-firewall"] {
                     assert!(!line.contains(word), "{line}");

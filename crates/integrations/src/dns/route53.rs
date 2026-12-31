@@ -12,7 +12,7 @@ use reqwest::Method;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     aws::{Signer, set_query},
@@ -327,29 +327,58 @@ impl DnsProvider for Route53 {
         }
     }
 
-    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let start = format!("{name}.");
+        let query = [("name", start.as_str()), ("maxitems", "100")];
+        let path = ["hostedzone", &zone.id, "rrset"];
+        let answer: Sets = self.call(Method::GET, &path, &query, String::new()).await?;
+        let kinds = Record::leading(name).map(|record| record.kind.as_str());
+        let mut all = Vec::new();
+        for set in answer.resource_record_sets.sets {
+            if !kinds.contains(&&*set.kind) || !plain_name(&set.name).eq_ignore_ascii_case(name) {
+                continue;
+            }
+            match set.resource_records {
+                Some(values) => all
+                    .extend(values.records.iter().map(|one| describe(&set.kind, name, &one.value))),
+                None => all.push(describe(&set.kind, name, "alias")),
+            }
+        }
+        Ok(all)
+    }
+
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
         let existing = self.existing(zone, record).await?;
-        let new = written(record);
-        let changes = match existing {
-            // A text is added to the ones there.
-            Some(old) if record.kind == RecordKind::Txt => {
-                if old.values.iter().any(|value| is_same(value, record)) {
-                    return Ok(());
-                }
-                let mut values = old.values.clone();
-                values.push(new);
-                // Unlike an UPSERT, this fails if somebody else changed the set meanwhile, and so
-                // loses nobody's value.
+        Ok(existing.is_some_and(|set| set.values.iter().any(|value| is_same(value, record))))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        // Unlike an UPSERT, a CREATE fails if somebody else changed the set meanwhile, and so loses
+        // nobody's value.
+        let changes = match self.existing(zone, record).await? {
+            None => {
+                one_change("CREATE", record, record.ttl_seconds.unwrap_or(TTL), &[written(record)])
+            }
+            Some(old) if old.values.iter().any(|value| is_same(value, record)) => return Ok(()),
+            Some(old) => {
+                let values = [&old.values[..], &[written(record)]].concat();
                 one_change("DELETE", record, old.ttl, &old.values)
                     + &one_change("CREATE", record, record.ttl_seconds.unwrap_or(old.ttl), &values)
             }
-            Some(old) if matches!(&*old.values, [only] if is_same(only, record)) => return Ok(()),
-            old => {
-                let ttl = record.ttl_seconds.or(old.map(|old| old.ttl)).unwrap_or(TTL);
-                one_change("UPSERT", record, ttl, &[new])
-            }
         };
         self.change(zone, changes).await
+    }
+
+    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
+        let old = self.existing(zone, record).await?;
+        if old.as_ref().is_some_and(|old| matches!(&*old.values, [one] if is_same(one, record))) {
+            return Ok(());
+        }
+        let ttl = record.ttl_seconds.or(old.map(|old| old.ttl)).unwrap_or(TTL);
+        self.change(zone, one_change("UPSERT", record, ttl, &[written(record)])).await
     }
 
     async fn remove(&self, zone: &Zone, record: &Record) -> Result<()> {
@@ -602,5 +631,42 @@ mod tests {
         let error = route53(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Route 53"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = MockServer::start().await;
+        let alias = "<ResourceRecordSet><Name>x.example.com.</Name><Type>AAAA</Type><AliasTarget>\
+            <DNSName>lb.test.</DNSName></AliasTarget></ResourceRecordSet>";
+        let sets = [
+            set("x.example.com.", "A", 60, &["1.1.1.1", "2.2.2.2"]),
+            alias.to_owned(),
+            set("x.example.com.", "TXT", 60, &["\"text\""]),
+            set("y.example.com.", "A", 60, &["3.3.3.3"]),
+        ];
+        existing(&server, sets.concat()).await;
+        let found = route53(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        let expected =
+            ["A x.example.com 1.1.1.1", "A x.example.com 2.2.2.2", "AAAA x.example.com alias"];
+        assert_eq!(found, expected);
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = MockServer::start().await;
+        existing(&server, set("x.example.com.", "A", 60, &["1.1.1.1"])).await;
+        let (old, new) = (record(RecordKind::A, "1.1.1.1"), record(RecordKind::A, "2.2.2.2"));
+        assert!(route53(&server).has(&zone(), &old).await.unwrap());
+        route53(&server).add(&zone(), &old).await.unwrap();
+        route53(&server).add(&zone(), &new).await.unwrap();
+        let batch = change("DELETE", "A", 60, &["1.1.1.1"])
+            + &change("CREATE", "A", 60, &["1.1.1.1", "2.2.2.2"]);
+        assert_eq!(changes(&server).await, [batch]);
+
+        // Without one it fails if somebody else was faster.
+        let server = MockServer::start().await;
+        existing(&server, String::new()).await;
+        route53(&server).add(&zone(), &new).await.unwrap();
+        assert_eq!(changes(&server).await, [change("CREATE", "A", 300, &["2.2.2.2"])]);
     }
 }

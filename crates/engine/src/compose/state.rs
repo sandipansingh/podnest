@@ -48,7 +48,7 @@ fn part(container: &ContainerState) -> Option<PartNow> {
     })
 }
 
-fn state(container: &ContainerState) -> PartState {
+pub(crate) fn state(container: &ContainerState) -> PartState {
     match (container.restarting, container.running, container.health) {
         (true, ..) => PartState::Restarting,
         (_, true, Some(Health::Starting)) => PartState::Starting,

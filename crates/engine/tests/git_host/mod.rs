@@ -240,6 +240,27 @@ pub fn message(provider: &str, secret: &str, repo: &str, branch: &str, commit: &
     signed(provider, secret, event, &body)
 }
 
+/// The message about a branch that was deleted.
+pub fn deleted_message(provider: &str, secret: &str, repo: &str, branch: &str) -> Sent {
+    let none = "0".repeat(40);
+    if provider == "bitbucket" {
+        let old = json!({ "type": "branch", "name": branch });
+        let body = json!({
+            "repository": { "full_name": repo },
+            "push": { "changes": [{ "old": old, "new": null }] },
+        });
+        return signed(provider, secret, "repo:push", &body);
+    }
+    if provider == "gitlab" {
+        let body = json!({
+            "object_kind": "push", "ref": format!("refs/heads/{branch}"), "after": none,
+            "checkout_sha": null, "project": { "path_with_namespace": repo }, "commits": [],
+        });
+        return signed(provider, secret, "push", &body);
+    }
+    message(provider, secret, repo, branch, &none)
+}
+
 /// A pull request at the host.
 #[derive(Clone)]
 pub struct Pull<'a> {
