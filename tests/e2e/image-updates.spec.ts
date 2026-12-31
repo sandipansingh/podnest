@@ -68,3 +68,11 @@ test('a newer version shows, with the button for it', async ({ page, podnest }) 
   await page.getByRole('button', { name: 'Update now' }).click()
   await expect(page).toHaveURL(/\/deploys\/dep_/)
 })
+
+test('an app from code has no such page', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const { base } = await makeApp(page, podnest.url, { kind: 'github', repo: 'someone/shop' })
+  await page.goto(base)
+  await expect(page.getByRole('link', { name: 'Logs' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Updates' })).toHaveCount(0)
+})

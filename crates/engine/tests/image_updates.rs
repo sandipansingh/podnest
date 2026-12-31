@@ -14,12 +14,13 @@ use podnest_actions::{
         },
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, SourceSpec},
+        templates::{ChangeTeamTemplate, CreateTeamTemplate, TeamTemplateContent},
     },
     testing::Team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, environments, services, templates},
+    entities::{deploys, environments, services, settings, templates},
     kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -270,7 +271,46 @@ fn what_a_deploy_downloads_can_be_remembered_for_sure() {
         remember(&world.engine, &found().await, &source, "dep_1").await;
         let known = seen_of(&world, &app.id).await.0.known;
         assert_eq!((known.len(), known[0].sure), (1, true));
+        // Every deploy does it by itself, so its app is known to be up to date.
+        app.deploy().await;
+        look_after(&world, 0).await;
+        assert_eq!(seen_of(&world, &app.id).await.1, State::Newest);
     });
+}
+
+/// A one-click service whose first version is live.
+async fn one_click(world: &World, template: &str) -> String {
+    let id = new_id("svc");
+    let tx = world.cx.db.begin_write().await.unwrap();
+    services::Entity::insert(services::ActiveModel {
+        id: Set(id.clone()),
+        environment_id: Set(world.environment.clone()),
+        server_id: Set(podnest_actions::LOCAL_SERVER.into()),
+        kind: Set(ServiceKind::Template),
+        name: Set("Our notes".into()),
+        slug: Set("our-notes".into()),
+        settings: Set(Json(json!({ "template": template }))),
+        version: Set(Some("1".into())),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    deploys::Entity::insert(deploys::ActiveModel {
+        id: Set("dep_1".into()),
+        service_id: Set(id.clone()),
+        number: Set(1),
+        state: Set(DeployState::Ready),
+        url_id: Set("one".into()),
+        trigger: Set(DeployTrigger::Manual),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    world.set_live(&id, "dep_1").await;
+    id
 }
 
 #[test]
@@ -279,7 +319,6 @@ fn a_newer_tested_version_of_a_one_click_service_is_told_once() {
         let world = World::on(db).await;
         world.wants_messages().await;
         world.finish().await;
-        let id = new_id("svc");
         let list = async |version: &str| {
             let tx = world.cx.db.begin_write().await.unwrap();
             templates::Entity::delete_many()
@@ -303,35 +342,7 @@ fn a_newer_tested_version_of_a_one_click_service_is_told_once() {
             tx.commit().await.unwrap();
         };
         list("1").await;
-        let tx = world.cx.db.begin_write().await.unwrap();
-        services::Entity::insert(services::ActiveModel {
-            id: Set(id.clone()),
-            environment_id: Set(world.environment.clone()),
-            server_id: Set(podnest_actions::LOCAL_SERVER.into()),
-            kind: Set(ServiceKind::Template),
-            name: Set("Our notes".into()),
-            slug: Set("our-notes".into()),
-            settings: Set(Json(json!({ "template": "notes-test" }))),
-            version: Set(Some("1".into())),
-            ..Default::default()
-        })
-        .exec_without_returning(&*tx)
-        .await
-        .unwrap();
-        deploys::Entity::insert(deploys::ActiveModel {
-            id: Set("dep_1".into()),
-            service_id: Set(id.clone()),
-            number: Set(1),
-            state: Set(DeployState::Ready),
-            url_id: Set("one".into()),
-            trigger: Set(DeployTrigger::Manual),
-            ..Default::default()
-        })
-        .exec_without_returning(&*tx)
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        world.set_live(&id, "dep_1").await;
+        let id = one_click(&world, "notes-test").await;
 
         choose(&world, &id, Mode::Tell).await;
         look(&world.engine).await.unwrap();
@@ -345,6 +356,51 @@ fn a_newer_tested_version_of_a_one_click_service_is_told_once() {
         let told = world.told_of(READY).await;
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0]["title"], "A newer version for Our notes is out");
+    }));
+}
+
+#[test]
+fn a_newer_version_of_a_teams_own_template_is_told_once() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.wants_messages().await;
+        world.finish().await;
+        let content = |image: &str| -> TeamTemplateContent {
+            let compose = format!("services: {{ web: {{ image: '{image}' }} }}");
+            serde_json::from_value(json!({ "name": "Notes", "compose": compose })).unwrap()
+        };
+        let new = CreateTeamTemplate::new(&world.team.id, content("busybox:1.36"));
+        let template = world.act(new).await.id;
+        let id = one_click(&world, &template).await;
+        choose(&world, &id, Mode::Tell).await;
+        look(&world.engine).await.unwrap();
+        let (seen, state) = seen_of(&world, &id).await;
+        assert_eq!((state, seen.image.as_str(), seen.problem), (State::Newest, "Notes", None));
+
+        let content = content("busybox:1.37");
+        world.act(ChangeTeamTemplate { id: template.clone(), content }).await;
+        look_after(&world, 7).await;
+        look_after(&world, 7).await;
+        assert_eq!(seen_of(&world, &id).await.1, State::Newer);
+        let told = world.told_of(READY).await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        let text = told[0]["text"].as_str().unwrap();
+        // Podnest has tested nothing here.
+        assert!(text.starts_with("Your team saved a newer version of Notes."), "{text}");
+
+        // Another team's template does not exist for it, whatever its version.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let theirs = format!("team_template:team_other:{template}");
+        settings::Entity::update_many()
+            .set(settings::ActiveModel { key: Set(theirs), ..Default::default() })
+            .filter(settings::Column::Key.eq(format!("team_template:{}:{template}", world.team.id)))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        look_after(&world, 7).await;
+        let problem = seen_of(&world, &id).await.0.problem;
+        assert_eq!(problem.as_deref(), Some("Its template was deleted, so there are no updates."));
     }));
 }
 

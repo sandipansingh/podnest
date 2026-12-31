@@ -64,7 +64,7 @@ use crate::{
     github_builds::{self, Progress},
     gpu,
     host::Host,
-    network, patches, repo_settings, server_safety, spread,
+    image_updates, network, patches, repo_settings, server_safety, spread,
     work::Handler,
 };
 
@@ -299,6 +299,11 @@ async fn make(
         return build(engine, host, found, row, source, settings, env, on, log, stop).await;
     }
     log.say("Downloading the image").await;
+    until(stop, async {
+        image_updates::remember(engine, found, &source, &row.id).await;
+        Ok(())
+    })
+    .await?;
     let commit = row.commit_sha.as_deref();
     let port =
         until(stop, source::take(engine, found, host, &source, commit, &image_name(row))).await?;

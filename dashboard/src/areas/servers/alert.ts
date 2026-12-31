@@ -9,7 +9,7 @@ export const GROUPS = [
       'An app keeps crashing, takes too much disk space or has a new security hole, or is fine again',
   },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
-  { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
+  { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },

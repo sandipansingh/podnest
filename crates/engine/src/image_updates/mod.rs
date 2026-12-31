@@ -19,7 +19,7 @@ use podnest_actions::{
         moves::is_moving,
         notifications,
         services::{Found, SourceSpec},
-        templates::{TemplateSettings, template_id},
+        templates::{self as one_click, TemplateSettings, template_id},
     },
     run,
 };
@@ -243,6 +243,18 @@ async fn version_now(engine: &Engine, found: &Found) -> Result<(String, String)>
     }
     if found.service.kind == ServiceKind::Template {
         let slug = TemplateSettings::of(&found.service)?.template;
+        if one_click::is_own(&slug) {
+            // Only of the team it is in now, as for an update.
+            let own = match one_click::find(db, &slug).await {
+                Ok(own) if own.team_id == found.place.project.team_id => own.summary,
+                Ok(_) | Err(Error::NotFound { .. }) => {
+                    let message = "Its template was deleted, so there are no updates.";
+                    return Err(Error::conflict(message));
+                }
+                Err(error) => return Err(error),
+            };
+            return Ok((own.name, own.version.to_string()));
+        }
         let row = templates::Entity::find_by_id(template_id(&slug)).one(db).await?;
         let row = row.ok_or_else(|| Error::conflict("Podnest's list has this service no more."))?;
         return Ok((row.name, row.version));
@@ -365,6 +377,14 @@ async fn ended(engine: &Engine, id: &str, updating: &Updating) -> Result<bool> {
 async fn tell(engine: &Engine, tx: &WriteTx, found: &Found, image: &str) -> Result<()> {
     let title = format!("A newer version for {} is out", found.service.name);
     let text = match found.service.kind {
+        ServiceKind::Template
+            if one_click::is_own(&TemplateSettings::of(&found.service)?.template) =>
+        {
+            format!(
+                "Your team saved a newer version of {image}. Nothing changes until somebody \
+                 starts the update on its page."
+            )
+        }
         ServiceKind::Template => format!(
             "Podnest has a newer tested version of {image}. Nothing changes until somebody starts \
              the update on its page."
