@@ -7,6 +7,7 @@ import type { Environment, NewCompose as New, Project } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { GitFields } from '../projects/AppFields'
+import { BaseImages } from '../projects/RegistryChoice'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { readEnvFile } from '../projects/env-file'
 import { formOf } from '../projects/settings'
@@ -61,7 +62,7 @@ export default function NewCompose() {
 }
 
 /** The fields under "More settings". `web` has no field of its own to show an error at. */
-const MORE = [...REPOSITORY.slice(1), 'web', 'registries', ...SETTINGS]
+const MORE = [...REPOSITORY.slice(1), 'web', 'registries', 'base_images', ...SETTINGS]
 
 /** The project is there, but its deploy did not start because of `failed`. */
 type Made = { id: string; failed?: unknown }
@@ -228,6 +229,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
             )}
             <Pages rows={pages} change={setPages} />
             <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
+            <BaseImages teamId={project.team_id} saved={[]} />
             <StackFields error={error} />
           </div>
         </details>

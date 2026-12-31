@@ -67,7 +67,7 @@ export function settingsOf(form: Form) {
 /** Each connection has its own field, with one image on each line. */
 export const BASE_IMAGES = 'base_images:'
 
-function baseImagesOf(form: Form): BaseImage[] | undefined {
+export function baseImagesOf(form: Form): BaseImage[] | undefined {
   const fields = Object.entries(form).filter(([name]) => name.startsWith(BASE_IMAGES))
   if (fields.length === 0) return undefined
   const images = fields.flatMap(([name, text = '']) =>
@@ -76,7 +76,7 @@ function baseImagesOf(form: Form): BaseImage[] | undefined {
   return inOrder(images)
 }
 
-const inOrder = (images: BaseImage[]) =>
+export const inOrder = (images: BaseImage[]) =>
   images.toSorted((a, b) => (a.image < b.image ? -1 : a.image > b.image ? 1 : 0))
 
 const linesOf = (text: string) =>

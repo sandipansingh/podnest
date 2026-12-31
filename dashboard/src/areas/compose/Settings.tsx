@@ -8,6 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { GitFields } from '../projects/AppFields'
+import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import {
@@ -213,6 +214,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           )}
           <Pages rows={pages} change={setPages} />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
+          <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
