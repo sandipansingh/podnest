@@ -18,7 +18,14 @@ use podnest_db::{WriteTx, sea_orm::ConnectionTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
+    areas::{
+        crons::{IN_DATABASE, IN_SERVICE},
+        site_rules::ChangeSiteRules,
+    },
+    register_action,
+};
 
 pub use found::*;
 pub use remove::{RemoveImport, RestoreImport};
@@ -69,6 +76,16 @@ impl RunImport {
         if services().any(|service| !service.domains.is_empty()) {
             needs.push("domains.create");
         }
+        let mut crons = services().filter(|service| !service.crons.is_empty()).peekable();
+        if crons.peek().is_some() {
+            needs.push(IN_SERVICE);
+        }
+        if crons.any(|service| matches!(service.what, What::Database { .. })) {
+            needs.push(IN_DATABASE);
+        }
+        if services().any(|service| service.rules != FoundRules::default()) {
+            needs.push(ChangeSiteRules::PERMISSION);
+        }
         let vars = projects.iter().any(|project| !project.env.is_empty())
             || environments().any(|environment| !environment.env.is_empty())
             || services().any(|service| !service.env.is_empty());
@@ -84,7 +101,9 @@ impl RunImport {
         let services = || environments().flat_map(|environment| &environment.services);
         let vars = projects.iter().map(|project| project.env.len()).sum::<usize>()
             + environments().map(|environment| environment.env.len()).sum::<usize>()
-            + services().map(|service| service.env.len() + service.domains.len()).sum::<usize>();
+            + services()
+                .map(|service| service.env.len() + service.domains.len() + service.crons.len())
+                .sum::<usize>();
         let places = projects.len() + environments().count() + services().count();
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));
@@ -152,6 +171,7 @@ impl Action for RunImport {
     fn hidden(&self) -> Vec<(&'static str, Secret)> {
         let mut vars = Vec::new();
         let mut files = Vec::new();
+        let mut pages = Vec::new();
         let mut add = |place: &str, env: &[FoundVar]| {
             vars.extend(
                 env.iter().map(|var| format!("{place}: {}={}", var.name, var.value.expose())),
@@ -165,6 +185,8 @@ impl Action for RunImport {
                 for service in &environment.services {
                     let place = format!("{place} / {}", service.name);
                     add(&place, &service.env);
+                    let own = service.rules.pages.iter();
+                    pages.extend(own.map(|(status, page)| format!("{place}: {status}: {page}")));
                     let What::Compose { stack, .. } = &service.what else { continue };
                     let more = stack.files.iter().map(|(path, text)| (path.as_str(), text));
                     let all = [("Compose file", &stack.compose)].into_iter().chain(more);
@@ -174,8 +196,9 @@ impl Action for RunImport {
                 }
             }
         }
-        let all = [("env_vars", vars.join("\n")), ("files", files.join("\n\n"))];
-        all.into_iter()
+        // A page can hold a script, and the record only names it.
+        [("env_vars", vars.join("\n")), ("pages", pages.join("\n")), ("files", files.join("\n\n"))]
+            .into_iter()
             .filter(|(_, text)| !text.is_empty())
             .map(|(name, text)| (name, text.into()))
             .collect()

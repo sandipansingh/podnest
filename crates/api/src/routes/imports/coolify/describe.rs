@@ -106,7 +106,7 @@ pub fn describe(install: &Install) -> Found {
             install.servers
         ));
     }
-    Found { from: "Coolify".into(), projects, notes }
+    Found { from: "Coolify".into(), from_podnest: false, projects, notes }
 }
 
 fn name(row: &Row) -> String {

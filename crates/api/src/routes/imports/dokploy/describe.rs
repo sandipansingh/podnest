@@ -118,6 +118,7 @@ pub fn describe(export: &Export) -> Result<Found> {
         found.notes.push("Tags are not brought over.".into());
     }
     Ok(Found {
+        from_podnest: false,
         from: "Dokploy".into(),
         projects: vec![found],
         notes: vec![

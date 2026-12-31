@@ -10,12 +10,16 @@ use podnest_core::{Secret, secret::for_sealing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::areas::{compose::Stack, databases::Limits, services::SourceSpec};
+use crate::areas::{compose::Stack, crons::CronSpec, databases::Limits, services::SourceSpec};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Found {
     /// The platform, such as "Dokploy".
     pub from: String,
+    /// The addresses are Podnest's own. They can be usual words such as `db`, so env vars get the
+    /// new ones only where a value certainly names a host.
+    #[serde(default)]
+    pub from_podnest: bool,
     pub projects: Vec<FoundProject>,
     /// About things that belong to no project, such as servers and keys.
     pub notes: Vec<String>,
@@ -49,8 +53,13 @@ pub struct FoundService {
     pub env: Vec<FoundVar>,
     pub domains: Vec<FoundDomain>,
     pub mounts: Vec<FoundMount>,
+    /// They come over switched off, so that nothing runs twice while the old one still goes on.
+    #[serde(default)]
+    pub crons: Vec<CronSpec>,
     /// Visitors had to sign in or give a password there. Then the login gate is on here.
     pub protected: bool,
+    #[serde(default)]
+    pub rules: FoundRules,
     pub notes: Vec<String>,
 }
 
@@ -63,10 +72,22 @@ impl FoundService {
             env: Vec::new(),
             domains: Vec::new(),
             mounts: Vec::new(),
+            crons: Vec::new(),
             protected: false,
+            rules: FoundRules::default(),
             notes: Vec::new(),
         }
     }
+}
+
+/// What an app had for its visitors, as in `site_rules`. If Podnest refuses it, the login gate is on
+/// instead, so that nobody gets in who was kept out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundRules {
+    pub pages: BTreeMap<String, String>,
+    pub allow_ips: Vec<String>,
+    pub block_ips: Vec<String>,
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
