@@ -13,7 +13,7 @@ use std::{
         unix::fs::OpenOptionsExt,
     },
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, atomic::AtomicU64},
     time::{Duration, SystemTime},
 };
 
@@ -39,7 +39,6 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use tokio::{
     io::{copy, sink},
     sync::mpsc,
-    time::sleep,
 };
 use tokio_util::{
     io::{ReaderStream, StreamReader},
@@ -48,6 +47,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source, backup_id,
+    feed::{Limits, counted},
     make::{check_room, file_name},
     verify::{check_disk, memory, no_room, remove, until},
 };
@@ -154,7 +154,8 @@ impl Backups<'_> {
 
         let mut source = self.copy_of(&service, &host, trial).await?;
         source.database.spec.memory_mb = memory(&*host, source.database.spec.memory_mb).await?;
-        let data = unpacked(opened)?;
+        let moved = Arc::new(AtomicU64::new(0));
+        let data = counted(unpacked(opened)?, moved.clone());
         let image = Settings::read(&service)?.limits.image;
         let name = format!("{}{FROM_FILE_FOLDER}/{}.backup", service.slug, file_name(&row.id));
         let store = self.store(&row.store_id).await?;
@@ -166,18 +167,20 @@ impl Backups<'_> {
         let work = async {
             source.import(data, free / PART_OF_DISK).await?;
             // It all fits on this disk, so more than that is not what the database holds.
-            let dump = at_most(source.dump().await?, free);
+            let dump = at_most(counted(source.dump().await?, moved.clone()), free);
             let saved = self.save_file(&row.id, &*store, &name, dump).await;
             saved.map_err(|failed| failed.about("data of the file", |reason| source.clean(reason)))
         };
+        let limits = Limits { longest, ..self.limits };
+        let container = &source.database.spec.name;
         let work = async {
             tokio::select! {
-                made = work => made,
+                made = limits.watch(&*host, container, &moved, work) => made.unwrap_or_else(|overdue| {
+                    let why = overdue.error.public_message();
+                    Err(Error::conflict(format!("The file could not be read: {why}")))
+                }),
                 error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
                 error = no_room(&*own, LOOK_AT_DISK_EVERY) => Err(error),
-                () = sleep(longest) => Err(Error::conflict(
-                    "Reading the file took too long, so it was stopped.",
-                )),
             }
         };
         let made = until(stop, work).await;
