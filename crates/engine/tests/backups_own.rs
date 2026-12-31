@@ -29,14 +29,15 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{backup_stores, backups, deploys, environments, jobs, projects, services},
-    kinds::{BackupReason, BackupState, JobKind, JobState, StoreKind},
+    entities::{backup_stores, backups, deploys, environments, jobs, projects, services, volumes},
+    kinds::{BackupReason, BackupState, JobKind, JobState, ServiceKind, StoreKind, VolumeKind},
     queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
     },
     testing::both,
+    values::Json,
 };
 use podnest_engine::{
     Engine,
@@ -171,6 +172,34 @@ async fn podnest_comes_back_on_a_new_server() {
         old.project("First").await;
         let file = old.recovery_file().await;
         old.backup().await;
+        // An app with a volume of its own, and the folder of a database.
+        let cx = old.cx();
+        let place = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        let tx = cx.db.begin_write().await.unwrap();
+        let app = services::ActiveModel {
+            id: Set("svc_app".into()),
+            environment_id: Set(place),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::App),
+            name: Set("App".into()),
+            slug: Set("app".into()),
+            settings: Set(Json(serde_json::json!({}))),
+            ..Default::default()
+        };
+        services::Entity::insert(app).exec_without_returning(&*tx).await.unwrap();
+        for (kind, marker) in [(VolumeKind::Volume, "mark"), (VolumeKind::Database, "svc_notes")] {
+            let row = volumes::ActiveModel {
+                id: Set(new_id("vol")),
+                service_id: Set("svc_app".into()),
+                name: Set(marker.into()),
+                mount_path: Set(format!("/{marker}")),
+                kind: Set(kind),
+                marker_id: Set(Some(marker.into())),
+                ..Default::default()
+            };
+            volumes::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
         old.project("Second").await;
         let made = old.backup().await;
         assert_eq!((made.state, made.service_id.as_ref()), (BackupState::Done, None));
@@ -202,6 +231,10 @@ async fn podnest_comes_back_on_a_new_server() {
         for store in backup_stores::Entity::find().all(db.read()).await.unwrap() {
             podnest_actions::areas::backups::settings(&secrets, &store).unwrap();
         }
+        // The new disk has no marks, but the app still knows its database.
+        let rows = volumes::Entity::find().order_by_asc(volumes::Column::Id).all(db.read()).await;
+        let markers: Vec<_> = rows.unwrap().into_iter().map(|row| row.marker_id).collect();
+        assert_eq!(markers, [None, Some("svc_notes".to_owned())]);
         // The backup that was used was still running in its own copy.
         let rows = backups::Entity::find().all(db.read()).await.unwrap();
         assert_eq!(rows.len(), 2);
