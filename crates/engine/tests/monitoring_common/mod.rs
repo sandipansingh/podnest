@@ -21,7 +21,9 @@ use podnest_db::{
     },
     kinds::{EnvironmentKind, ServerKind, ServiceKind},
     queue::{self, JobKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr,
+    },
     values::Json,
 };
 use podnest_engine::{
@@ -118,6 +120,7 @@ impl Install {
     pub async fn new(db: Db) -> Self {
         use podnest_core::Clock;
 
+        podnest_integrations::network::allow_this_machine();
         let folder = tempfile::tempdir().unwrap();
         let install = Self {
             db,
@@ -143,6 +146,7 @@ impl Install {
         .insert(&*tx)
         .await
         .unwrap();
+        podnest_actions::set_instance_team(&tx, &install.team_id).await.unwrap();
         servers::ActiveModel {
             id: Set(install.server_id.clone()),
             name: Set("main".into()),
@@ -262,6 +266,27 @@ impl Install {
         id
     }
 
+    pub async fn set_host(&self, host: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        domains::Entity::update_many()
+            .col_expr(domains::Column::Host, Expr::value(host))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn set_first_team(&self, id: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        podnest_actions::set_instance_team(&tx, id).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     pub async fn set_server(&self, status: &str) {
         let tx = self.db.begin_write().await.unwrap();
         servers::ActiveModel {
@@ -290,7 +315,12 @@ impl Install {
 
     /// Runs the waiting jobs that are due, and returns how many there were.
     pub async fn work(&self) -> usize {
-        let mut count = 0;
+        self.work_with_errors().await.len()
+    }
+
+    /// The same, with the error of each message that did not arrive.
+    pub async fn work_with_errors(&self) -> Vec<Option<String>> {
+        let mut errors = Vec::new();
         while let Some(job) =
             queue::claim(&self.db, &self.clock, "test", &self.server_id, JobKind::Check, 9)
                 .await
@@ -300,10 +330,10 @@ impl Install {
             let result =
                 monitoring::notify::deliver(&self.db, &self.secrets, &self.clock, &job).await;
             let error = result.err().map(|error| error.to_string());
-            queue::finish(&self.db, &self.clock, &job.id, "test", error).await.unwrap();
-            count += 1;
+            queue::finish(&self.db, &self.clock, &job.id, "test", error.clone()).await.unwrap();
+            errors.push(error);
         }
-        count
+        errors
     }
 
     /// The events that reached the webhook, with their titles.

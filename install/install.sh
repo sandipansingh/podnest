@@ -102,9 +102,9 @@ ask_domains() {
 
 # --- The server ------------------------------------------------------------------------------
 
-# Never stops to ask. A changed config file, such as one left by an earlier containerd, is kept.
+# Never stops to ask, and never restarts other programs of the server, such as SSH. A changed config file, such as one left by an earlier containerd, is kept.
 apt() {
-  DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+  DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
     apt-get -qq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" >/dev/null
 }
 
@@ -312,6 +312,12 @@ main() {
   if [ -e $app/installed ]; then
     say "Podnest is already installed. To update it, run: podnest-admin update"
     exit 0
+  fi
+
+  if [ -s $data/updates/in-progress ]; then
+    say "An update was cut off, and Podnest was removed before it was repaired."
+    say "The database in $data/data may be half changed. Copies from before each update are in $data/updates."
+    fail "Put the database you want in $data/data, remove $data/updates/in-progress, then run this again."
   fi
 
   check_system

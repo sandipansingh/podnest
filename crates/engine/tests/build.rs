@@ -72,7 +72,9 @@ impl Host for TestHost {
         let out = load.wait_with_output().await?;
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8(out.stdout).unwrap();
-        let name = text.trim().strip_prefix("Loaded image: ").unwrap();
+        // Another line can come first, such as when the name moves to this image.
+        let name = text.lines().find_map(|line| line.strip_prefix("Loaded image: "));
+        let name = name.unwrap_or_else(|| panic!("{text}")).trim();
         Ok(docker_text(&["image", "inspect", "-f", "{{.Id}}", name]))
     }
 
