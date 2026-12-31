@@ -11,8 +11,8 @@ import { GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
-import { MoveServer } from '../servers/MoveServer'
 import SwarmSetting from '../swarm/SwarmSetting'
+import { MoveServer } from '../servers/MoveServer'
 import {
   editOf,
   type FileRow,

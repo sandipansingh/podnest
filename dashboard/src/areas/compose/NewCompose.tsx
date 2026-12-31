@@ -10,6 +10,7 @@ import { GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { readEnvFile } from '../projects/env-file'
+import { ServerChoice } from '../projects/ServerChoice'
 import { formOf } from '../projects/settings'
 import { Trail } from '../projects/tabs'
 import { choicesOf, type FileRow, filesOf, type PageRow, textOf } from './form'
@@ -117,6 +118,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
     const body: New = {
       environment_id: form.environment_id ?? environments[0]!.id,
       name: form.name ?? '',
+      ...(form.server_id && { server_id: form.server_id }),
       env: Object.fromEntries(env.vars.map(({ name, value }) => [name, value])),
       ...choicesOf(form, pages, registries),
     }
@@ -149,7 +151,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
   const mayDeploy = environments.some(({ id }) =>
     can('deploys.create', { ...place, environment_id: id }),
   )
-  const shown = ['name', ...(kind === 'git' ? REPOSITORY : ['compose'])]
+  const shown = ['name', 'server_id', ...(kind === 'git' ? REPOSITORY : ['compose'])]
   return (
     <form className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]" onSubmit={send}>
       <Card>
@@ -163,6 +165,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
             ))}
           </Select>
         )}
+        <ServerChoice teamId={project.team_id} error={error} />
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1">Where the Compose file comes from</legend>

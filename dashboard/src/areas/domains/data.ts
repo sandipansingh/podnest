@@ -9,8 +9,12 @@ export const domainsOf = (id: string) =>
     '/services/{id}/domains',
     { params: { path: { id }, query: { limit: 100 } } },
     {
-      refetchInterval: ({ state }) =>
-        state.data?.items.some(({ status }) => stateOf(status).step !== 'done') ? 10_000 : false,
+      refetchInterval: ({ state }) => {
+        const all = state.data?.items ?? []
+        // Podnest needs only seconds to create or remove a DNS record.
+        if (all.some(({ dns_account }) => dns_account?.state === 'working')) return 2_000
+        return all.some(({ status }) => stateOf(status).step !== 'done') ? 10_000 : false
+      },
     },
   )
 
