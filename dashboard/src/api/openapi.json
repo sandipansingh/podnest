@@ -319,6 +319,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "most_copies": {
+            "default": null,
+            "description": "Lets Podnest run more copies while they are busy, up to this number, and fewer again when it is\nquiet, but never fewer than `copies`. Busy means 70 percent of `cpu_milli`, or of one core.\nEmpty means always `copies`. All of them count for the limits of the team. Only on one server.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "output_dir": {
             "default": null,
             "description": "The folder with the finished files of a website, such as `dist`. Only these files are then\nserved, and no program of the app runs.",
