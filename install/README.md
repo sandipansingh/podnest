@@ -4,7 +4,7 @@
 |---|---|
 | `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sudo bash`. Checks the server, installs Docker, asks for the two domains, starts Podnest |
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
-| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `uninstall`. Passes `reset-password`, `reset-two-factor` and `change-email` on to `podnest-server admin` |
+| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor` and `change-email` on to `podnest-server admin` |
 | `tests/` | See below |
 
 ## On the server
@@ -34,6 +34,10 @@ saves today's state first and prints the command that brings it back.
 `use-postgres` moves Podnest's own data from SQLite to PostgreSQL with the same steps: copy, change, check,
 and back to SQLite if anything fails. A copy knows which of the two it came from, so `back` also works across
 the move.
+
+`restore-database` helps when the SQLite file is damaged. Podnest then stops, says so in its log and at
+`/health`, and hosted sites keep running. `engine` keeps the last four copies, one every 6 hours, in
+`data/copies`. The command tries them, the newest first, and keeps the damaged file in `data/damaged-…`.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
@@ -75,7 +79,7 @@ The scripts depend on this. Change both sides together.
 ```
 install/tests/clean-system.sh                           # three systems side by side, in containers
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres
+# or a part of it: sqlite, postgres, to-postgres, damaged-database
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 ```
 

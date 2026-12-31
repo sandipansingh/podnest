@@ -24,6 +24,8 @@ Usage: podnest-admin <command>
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
   use-postgres                 Move Podnest's own data from SQLite to PostgreSQL
+  restore-database [--from COPY]
+                               Put back a good copy of Podnest's own database after damage
   uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data] [--remove-backups]
 
   reset-password [EMAIL]       Give someone a new password
@@ -66,7 +68,7 @@ check_settings() { # command
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall | use-postgres)
+    update | back | uninstall | use-postgres | restore-database)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -475,6 +477,65 @@ copy_to_postgres() {
   return $result
 }
 
+# Podnest checks its SQLite database when it starts, and stops if the file is damaged. engine copies
+# it every 6 hours. The damaged files are only moved, so a person can still try to save more.
+restore_database() {
+  local db=$data/data/podnest.db now copy aside why=$copies/failed-restore.log from=()
+  [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --from ] && [ -s "$2" ]; } || fail "Use: podnest-admin restore-database [--from COPY]"
+  ! uses_postgres || fail "Podnest uses PostgreSQL here, so there is no database file to put back. Restore a backup instead."
+  recover quiet
+  now=$(setting PODNEST_VERSION)
+  if [ $# = 2 ]; then from=("$2"); else mapfile -t from < <(good_copies "$now"); fi
+  [ ${#from[@]} -gt 0 ] || fail "There is no copy of the database on this server. Nothing was changed. Restore a backup instead."
+  say "This puts Podnest's database back as it was at $(date -u -r "${from[0]}" '+%Y-%m-%d %H:%M') (UTC)."
+  say "Deploys and settings made in Podnest since then are undone. Hosted sites keep running, and the"
+  say "files and databases of your apps are not touched. The database of now is kept next to it."
+  confirm "Continue?"
+  trap '' HUP INT TERM
+  aside=$data/data/damaged-$(date -u +%Y%m%dT%H%M%S)
+  compose stop -t 30 web engine >/dev/null 2>&1
+  mkdir "$aside"
+  # If this is cut off, Podnest finds no database but copies of it, and asks for this command again.
+  move_database "$aside"
+  for copy in "${from[@]}"; do
+    say "Trying $copy"
+    cp "$copy" "$data/data/restore.new"
+    sync
+    mv "$data/data/restore.new" "$db"
+    if "$app/podnest-admin" start; then
+      rm -f "$why"
+      say "Podnest runs again. Its database from before this is in $aside"
+      return 0
+    fi
+    show_why >"$why"
+    compose stop -t 30 web engine >/dev/null 2>&1
+    rm -f "$db" "$db-wal" "$db-shm"
+  done
+  find "$aside" -type f -exec mv {} "$data/data/" \;
+  rmdir "$aside"
+  "$app/podnest-admin" start >/dev/null 2>&1 || true
+  cat "$why"
+  fail "Podnest did not start with any copy. Its database is as it was before. The reason is in $why"
+}
+move_database() { find "$data/data" -maxdepth 1 -type f -name 'podnest.db*' ! -name '*-start' -exec mv {} "$1/" \;; }
+# The newest first. After them, those from before updates. Never one from a newer version, because
+# this one cannot read it.
+good_copies() { # version
+  local file version
+  { find "$data/data/copies" -maxdepth 1 -name 'podnest-*_*.db' 2>/dev/null | sort -r
+    find "$copies" -maxdepth 3 -path '*/data/podnest.db' 2>/dev/null | sort -r
+  } | while read -r file; do
+    case $file in
+      "$copies"/*) version=$(cat "${file%/data/podnest.db}/version" 2>/dev/null) || continue ;;
+      *) version=${file##*_} version=${version%.db} ;;
+    esac
+    [ -s "$file" ] && ! is_older "$1" "$version" || continue
+    # Only a whole file can be put back. A copy with a "-wal" next to it was not closed well.
+    [ ! -s "$file-wal" ] || continue
+    printf '%s\n' "$file"
+  done
+}
+
 # Puts back what was there before an update that was cut off. Sets $name to its copy.
 put_back_cut_off() {
   local step
@@ -639,10 +700,10 @@ main() {
       only_one "$command"
       "$command" "$@"
       ;;
-    use-postgres)
+    use-postgres | restore-database)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
-      use_postgres
+      "${command//-/_}" "$@"
       ;;
     *) usage; exit 1 ;;
   esac

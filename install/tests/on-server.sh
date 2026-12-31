@@ -6,6 +6,7 @@
 #   export PODNEST_THROWAWAY=yes
 #   install/tests/on-server.sh [sqlite|postgres]   # without an argument, both
 #   install/tests/on-server.sh to-postgres         # moves an install from SQLite to PostgreSQL
+#   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -133,6 +134,7 @@ scenario() {
   check "nor can other users of the server" is "$(mode /var/lib/podnest/backups)" 700
   check "pins that version instead of 'latest'" grep -qx PODNEST_VERSION=0.1.0 /opt/podnest/.env
   check "web reaches engine over the socket" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
+  check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine python3 -c 'import urllib.request as r; r.urlopen("http://podnest-web.podnest-system_database:3000/api/v1/system/health", timeout=5)'
   check "web has no Docker socket" is "$(docker inspect -f '{{json .Mounts}}' podnest-web | grep -c docker.sock)" 0
   check "web has no extra rights" is "$(docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' podnest-web)" "[ALL] true [no-new-privileges:true]"
   check "no part that is ours runs as root" is "$(for p in web engine caddy; do docker exec podnest-$p id -u; done | sort -u)" 10001
@@ -383,6 +385,46 @@ to_postgres() {
   docker rm -f other-test-program >/dev/null; docker network rm podnest >/dev/null
 }
 
+damage() { # as a broken disk does
+  docker stop -t 0 podnest-web podnest-engine >/dev/null
+  rm -f "$own/podnest.db-wal" "$own/podnest.db-shm"
+  printf 'broken%.0s' $(seq 2000) >"$own/podnest.db"
+  docker start podnest-web podnest-engine >/dev/null
+}
+damaged_database() {
+  local own=/var/lib/podnest/data before
+  echo "== a damaged database"
+  newest 0.2.0; forget
+  check "installs" install_podnest
+  hosted_app; check "a hosted app answers" app_answers
+  check "says when there is no copy" no admin restore-database --yes
+  check "and that nothing changed" said "Nothing was changed"
+  site $domain "/test/add?note=first" >/dev/null
+  mkdir -p $own/copies
+  # The real engine makes these.
+  docker exec podnest-web python3 -c "import sqlite3; sqlite3.connect('$own/podnest.db').execute('VACUUM INTO \'$own/good.db\'')"
+  mv $own/good.db $own/copies/podnest-20260101T000000Z_0.2.0.db
+  echo broken >$own/copies/podnest-20260102T000000Z_0.2.0.db
+  echo newer >$own/copies/podnest-20260103T000000Z_0.9.0.db
+  site $domain "/test/add?note=second" >/dev/null
+
+  visit & visitor=$!
+  damage; before=$(cksum <$own/podnest.db)
+  check "asks first, and does nothing without an answer" no admin restore-database
+  check "the damaged file is still there" is "$(cksum <$own/podnest.db)" "$before"
+  check "puts a copy back" admin restore-database --yes
+  check "not one from a newer version" no said "0.9.0"
+  check "tries an older one if the newest is broken too" said "Trying .*20260101"
+  check "with the data of the copy" is "$(notes)" '["first"]'
+  check "keeps the damaged file" is "$(cksum <"$(ls $own/damaged-*/podnest.db)")" "$before"
+  check "hosted sites miss no visit" all_visits_good
+
+  damage; rm $own/copies/*0101T*
+  check "says when no copy works" no admin restore-database --yes
+  check "and leaves everything as it was" is "$(cksum <$own/podnest.db) $(ls -d $own/damaged-* | wc -l)" "$before 1"
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -440,12 +482,17 @@ case ${1:-all} in
     prepare
     to_postgres
     ;;
+  damaged-database)
+    trap cleanup EXIT
+    prepare
+    damaged_database
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || to_postgres
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
