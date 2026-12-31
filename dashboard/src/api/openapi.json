@@ -3672,6 +3672,24 @@
         ],
         "type": "object"
       },
+      "MapServer": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Empty if you may not see this server",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "MapService": {
         "properties": {
           "engine": {
@@ -3706,6 +3724,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "servers": {
+            "description": "Where it runs. Its own server comes first, and after it those with a copy of the app",
+            "items": {
+              "$ref": "#/components/schemas/MapServer"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3713,7 +3738,8 @@
           "environment_id",
           "kind",
           "name",
-          "live"
+          "live",
+          "servers"
         ],
         "type": "object"
       },
