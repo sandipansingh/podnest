@@ -63,7 +63,7 @@ export function StarCertificate({ app, domain, mayChange }: Props) {
         </Button>
       )}
       {mayChange && ['working', 'failed', 'made'].includes(state) && (
-        <Button look="danger-soft" onClick={() => setStopping(true)}>
+        <Button look="warn-soft" onClick={() => setStopping(true)}>
           Stop using {account}
         </Button>
       )}
