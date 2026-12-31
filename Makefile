@@ -1,5 +1,5 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check sdk-check saml-install saml-check terraform-check
+.PHONY: setup dev check lint quick format test e2e api dashboard-check dashboard-format site-check sdk-check saml-install saml-check terraform-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
 # `cargo fmt` misses the areas' files, because the compiler finds them by itself.
@@ -32,9 +32,11 @@ api:
 	cargo run -q -p podnest-server -- api-description > target/openapi.json
 	mv target/openapi.json dashboard/src/api/openapi.json
 
-check: quick
+check: lint test
+
+# Everything in `check` but the tests of the Rust code.
+lint: quick
 	cargo clippy --workspace --all-targets -- -D warnings
-	$(MAKE) test
 	$(MAKE) dashboard-check
 	$(MAKE) site-check
 	$(MAKE) saml-check
