@@ -57,7 +57,7 @@ inventory::submit! {
         run: |engine, job, stop| Box::pin(async move {
             let trial = job.payload["trial"].as_str();
             let trial = trial.ok_or_else(|| Error::not_found("backup"))?;
-            Backups::new(&engine).from_file(backup_id(&job)?, trial, &stop).await
+            Backups::new(&engine).take_file(backup_id(&job)?, trial, &stop).await
         }),
     }
 }
@@ -72,7 +72,7 @@ inventory::submit! {
 
 impl Backups<'_> {
     /// Makes the backup, whose row is already saved. It can be called again after it was interrupted.
-    async fn from_file(&self, id: &str, trial: &str, stop: &CancellationToken) -> Result<()> {
+    async fn take_file(&self, id: &str, trial: &str, stop: &CancellationToken) -> Result<()> {
         let row = self.find(id).await?;
         let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
         let file = dump_file(&self.engine.config.data_dir, service_id, id);

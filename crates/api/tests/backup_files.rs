@@ -16,6 +16,7 @@ use axum::{
 };
 
 use common::{Reply, Web, request};
+use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use podnest_actions::{
     areas::{
@@ -134,11 +135,14 @@ impl Shop {
                 return StatusCode::OK.into_response();
             }
             notes.lock().unwrap().push(uri.to_string());
-            let mut parts = vec![Ok(Bytes::from_static(b"PGDMP the data"))];
-            if !whole {
-                parts.push(Err(std::io::Error::other("damaged")));
-            }
-            Body::from_stream(futures_util::stream::iter(parts)).into_response()
+            let data = Ok(Bytes::from_static(b"PGDMP the data"));
+            let end = futures_util::stream::once(async {
+                // Late enough that the start of the answer is out by then.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                Err(std::io::Error::other("damaged"))
+            });
+            let end = end.take(usize::from(!whole));
+            Body::from_stream(futures_util::stream::iter([data]).chain(end)).into_response()
         });
         let socket = self.web.folder.path().join("engine.sock");
         std::fs::remove_file(&socket).ok();
@@ -195,7 +199,9 @@ async fn a_backup_is_downloaded_only_with_the_rights_to_its_data() {
         // A damaged file never ends like a whole one.
         shop.engine(false);
         let answer = shop.web.router.clone().oneshot(request(&shop.owner, &line, Value::Null));
-        assert!(answer.await.unwrap().into_body().collect().await.is_err());
+        let answer = answer.await.unwrap();
+        assert_eq!(answer.status(), 200);
+        assert!(answer.into_body().collect().await.is_err());
     })
     .await;
 }
