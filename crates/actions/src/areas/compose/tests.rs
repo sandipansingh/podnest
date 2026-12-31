@@ -380,3 +380,23 @@ fn a_folder_inside_one_that_may_be_written_is_refused() {
         check(fine).unwrap();
     }
 }
+
+#[test]
+fn the_larger_of_two_versions_counts() {
+    let of = |total_memory_mb, total_cpu_milli| StackSettings {
+        total_memory_mb,
+        total_cpu_milli,
+        ..Default::default()
+    };
+    let both = |mut new: StackSettings, live: StackSettings| {
+        new.count_at_least(&live);
+        (new.total_memory_mb, new.total_cpu_milli)
+    };
+    assert_eq!(both(of(Some(1), Some(5)), of(Some(9), Some(2))), (Some(9), Some(5)));
+    // No processor limit is more than any limit.
+    assert_eq!(both(of(Some(1), None), of(Some(9), Some(2))), (Some(9), None));
+    assert_eq!(both(of(Some(1), Some(5)), of(Some(9), None)), (Some(9), None));
+    // Nothing is known of a new file from Git.
+    assert_eq!(both(of(None, None), of(Some(9), Some(2))), (Some(9), Some(2)));
+    assert_eq!(both(of(Some(1), Some(5)), of(None, None)), (Some(1), Some(5)));
+}
