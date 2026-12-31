@@ -58,7 +58,7 @@ prepare() { # the part that will run, or nothing for all
     *)
       # The same code with a higher version number is the update.
       mkdir "$work/next"
-      (cd "$root" && git ls-files -co --exclude-standard -z | xargs -0 tar -c --ignore-failed-read 2>/dev/null) | tar -x -C "$work/next"
+      (cd "$root" && git ls-files -co --exclude-standard -z | tar -c --ignore-failed-read --null -T - 2>/dev/null) | tar -x -C "$work/next"
       sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
       sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
       # shellcheck disable=SC2086
