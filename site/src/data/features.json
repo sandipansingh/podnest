@@ -165,7 +165,8 @@
       },
       {
         "name": "Valkey, KeyDB, Dragonfly, ClickHouse and SQLite",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Encrypted database connections and password change",
@@ -248,7 +249,8 @@
       },
       {
         "name": "Private image registries",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; choosing the login needs the API"
       },
       {
         "name": "Heroku and Paketo buildpacks",
@@ -393,7 +395,8 @@
       },
       {
         "name": "GPU apps",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; never tried with a real card, API only"
       },
       {
         "name": "GitHub Actions jobs on your own servers",
