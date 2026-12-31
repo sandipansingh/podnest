@@ -322,3 +322,81 @@ fn a_long_text_is_not_copied_many_times() {
     });
     assert!(source_of(&found).unwrap().repo.as_ref().unwrap().len() < 100);
 }
+
+fn service_with(fields: Value) -> FoundService {
+    one(|install, base| install.services.push(with(base, fields)))
+}
+
+fn stack_in(service: &FoundService) -> &Stack {
+    match &service.what {
+        What::Compose { stack, .. } => stack,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_one_click_service_becomes_a_compose_project() {
+    let text = "services:\n  my-app:\n    image: x\n    exclude_from_hc: true\n    environment:\n      \
+                - SERVICE_URL_MY_APP_3000\n      - KEY=$KEY\n  db:\n    image: y\n    volumes: [data:/data]\n";
+    let found = service_with(json!({
+        "service_type": "umami", "docker_compose_raw": text,
+        "applications": [
+            { "name": "my-app", "fqdn": "https://a.example.com,https://b.example.com:8080" },
+            { "name": "free", "fqdn": "https://x.1.2.3.4.sslip.io:90" },
+            { "name": "none", "fqdn": null },
+        ],
+        "envs": [
+            { "key": "SERVICE_URL_MY_APP", "value": "https://a.example.com" },
+            { "key": "KEY", "value": "s3cr3t" },
+            { "key": "OTHER", "value": "s3cr3t" },
+        ],
+        "storages": { "persistent_storages": [{ "name": "abc_data", "mount_path": "/data" }], "file_storages": [
+            { "fs_path": "/data/coolify/services/abc/config/a.conf", "mount_path": "/a", "content": "s3cr3t" },
+            { "fs_path": "/data/coolify/services/abc/lost.conf", "mount_path": "/b", "content": null },
+            { "fs_path": "/data/coolify/services/abc/dir", "mount_path": "/c", "is_directory": true },
+            { "fs_path": "/data/coolify/services/abc/../../up", "mount_path": "/up", "content": "s3cr3t" },
+            { "fs_path": "/etc/hosts", "mount_path": "/hosts", "content": "s3cr3t" },
+        ] },
+    }));
+    let stack = stack_in(&found);
+    assert_eq!(
+        stack.compose.expose(),
+        text.replace("    exclude_from_hc: true\n", "") + "volumes:\n  data:\n"
+    );
+    let web = [Web::new("my-app", 3000), Web::new("my-app", 8080), Web::new("free", 90)];
+    assert_eq!(stack.web, web);
+    assert_eq!(stack.files.keys().collect::<Vec<_>>(), ["config/a.conf"]);
+    let left: Vec<_> = found.mounts.iter().map(|mount| mount.path.as_str()).collect();
+    assert_eq!(left, ["/up", "/hosts"]);
+    assert_eq!(found.old_address.as_deref(), Some("abc"));
+    for note in
+        ["list of templates", "lost.conf", "SERVICE_URL_MY_APP", "not in the file: OTHER", "sslip"]
+    {
+        assert!(noted(&found, note), "{note}: {:?}", found.notes);
+    }
+    assert!(!format!("{:?}", found.notes).contains("s3cr3t"));
+
+    let own = service_with(json!({ "docker_compose_raw": "services: {}" }));
+    assert!(!noted(&own, "list of templates"));
+}
+
+#[test]
+fn a_stack_from_git_keeps_its_folder_and_file() {
+    let found = app_with(json!({
+        "git_repository": "a/b", "git_branch": "main", "build_pack": "dockercompose",
+        "base_directory": "/deploy", "docker_compose_location": "/compose.prod.yaml",
+        "docker_compose_raw": "services:\n  web:\n    image: x\n    exclude_from_hc: true\n",
+        "docker_compose_domains": json!({ "web": { "domain": "https://a.example.com:81" } }).to_string(),
+        "settings": { "is_auto_deploy_enabled": false },
+        "storages": { "persistent_storages": [], "file_storages": [
+            { "fs_path": "/data/coolify/applications/abc/a.conf", "mount_path": "/a", "content": "x" },
+        ] },
+    }));
+    let What::Compose { stack, source, auto_deploy } = &found.what else { panic!() };
+    assert_eq!(source.as_ref().unwrap().root_dir, "deploy");
+    assert_eq!(stack.path.as_deref(), Some("compose.prod.yaml"));
+    assert_eq!(stack.web, [Web::new("web", 81)]);
+    assert!(!auto_deploy && stack.compose.expose().is_empty() && stack.files.is_empty());
+    assert_eq!(found.mounts.len(), 1);
+    assert!(noted(&found, "exclude_from_hc"));
+}

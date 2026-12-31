@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use podnest_core::{Error, Result, new_id};
+use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{environments, projects, services},
@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 use super::{FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What};
 use crate::{
-    Action, Cx,
+    Action, Change, Cx,
     areas::{
+        compose::{CreateCompose, Project, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
         env_vars::CreateEnvVar,
         environments::{CreateEnvironment, RenameEnvironment},
@@ -31,6 +32,11 @@ const LONGEST_NAME: usize = 200;
 /// The audit log keeps these forever.
 const LONGEST_NOTE: usize = 500;
 const MOST_NOTES: usize = 50;
+const MOST_PAGES: usize = 100;
+/// Shorter values, such as `1` or `yes`, are usual words in a note.
+const SHORTEST_SECRET: usize = 4;
+const ELSEWHERE: &str =
+    "which is in another environment. Environments cannot reach each other here";
 
 #[derive(Default)]
 pub struct Made {
@@ -98,12 +104,12 @@ struct Walk<'a> {
     made: Made,
 }
 
-/// A service in another environment of the same project, which cannot be reached here.
-struct Elsewhere<'a> {
-    environment: usize,
-    address: &'a str,
-    name: &'a str,
-}
+/// The host names under which others reached a service, each with the part of a stack that it led
+/// to.
+type OldHosts = Vec<(String, Option<String>)>;
+
+/// The name of the service behind each old host name.
+type Names<'a> = HashMap<&'a str, &'a str>;
 
 impl Walk<'_> {
     async fn project(&mut self, found: &FoundProject) -> Result<()> {
@@ -121,15 +127,9 @@ impl Walk<'_> {
         self.made.items.push(item);
 
         let all = &found.environments;
-        let elsewhere: Vec<_> = all
+        let hosts: Vec<Vec<OldHosts>> = all
             .iter()
-            .enumerate()
-            .flat_map(|(environment, found)| {
-                found.services.iter().filter_map(move |service| {
-                    let address = service.old_address.as_deref()?;
-                    Some(Elsewhere { environment, address, name: &service.name })
-                })
-            })
+            .map(|environment| environment.services.iter().map(old_hosts).collect())
             .collect();
         let production = all.iter().position(|environment| environment.production).unwrap_or(0);
         // The production environment comes first, because a new project already has one. After it
@@ -139,12 +139,15 @@ impl Walk<'_> {
         let mut taken = BTreeSet::new();
         for (number, environment) in order {
             let own_name = free_name(&tidy(&environment.name), &mut taken);
-            let others: Vec<_> =
-                elsewhere.iter().filter(|other| other.environment != number).collect();
+            // Those cannot be reached from this one.
+            let elsewhere = (0..all.len())
+                .filter(|other| *other != number)
+                .flat_map(|other| names(&all[other].services, &hosts[other]))
+                .collect();
             let environment_id =
                 self.make_environment(&id, &own_name, number == production).await?;
             let place = Place { id: environment_id, name: own_name, project: name.clone() };
-            self.environment(&place, environment, &others).await?;
+            self.environment(&place, environment, &hosts[number], &elsewhere).await?;
         }
         Ok(())
     }
@@ -153,37 +156,41 @@ impl Walk<'_> {
         &mut self,
         place: &Place,
         found: &FoundEnvironment,
-        elsewhere: &[&Elsewhere<'_>],
+        hosts: &[OldHosts],
+        elsewhere: &Names<'_>,
     ) -> Result<()> {
         let mut item =
             Item { notes: found.notes.clone(), ..place.item("environment", &place.name) };
         self.vars(ScopeType::Environment, &place.id, &found.env, &mut item).await?;
         self.made.items.push(item);
 
-        let mut made = Vec::new();
-        for service in &found.services {
-            made.push((service, self.service(place, service).await?));
+        // A stack is checked together with its env vars, so it comes last, when the others have
+        // their new addresses.
+        let is_stack = |service: &FoundService| matches!(service.what, What::Compose { .. });
+        let mut order: Vec<_> = (0..found.services.len()).collect();
+        order.sort_by_key(|number| is_stack(&found.services[*number]));
+        let mut addresses = HashMap::new();
+        let mut later: Names<'_> = names(&found.services, hosts).collect();
+        let mut made: Vec<_> = found.services.iter().map(|_| None).collect();
+        for number in order {
+            let service = &found.services[number];
+            for (old, _) in &hosts[number] {
+                later.remove(old.as_str());
+            }
+            let known = Known { addresses: &addresses, elsewhere, later: &later };
+            let (id, item) = self.service(place, service, &known).await?;
+            if let Some(address) = &item.address {
+                for (old, part) in &hosts[number] {
+                    let part = part.as_ref().map(|part| format!("--{part}")).unwrap_or_default();
+                    addresses.insert(old.clone(), format!("{address}{part}"));
+                }
+            }
+            made[number] = Some((id, item));
         }
-        // Only now does every service have its new address.
-        let addresses: HashMap<_, _> = made
-            .iter()
-            .filter_map(|(found, (_, item))| {
-                Some((found.old_address.clone()?, item.address.clone()?))
-            })
-            .collect();
-        for (found, (id, mut item)) in made {
-            if let Some(id) = id {
-                let vars: Vec<_> = found
-                    .env
-                    .iter()
-                    .map(|var| {
-                        let value = rename_hosts(var.value.expose(), |host| {
-                            addresses.get(host).map(String::as_str)
-                        });
-                        FoundVar { value: value.into(), ..var.clone() }
-                    })
-                    .collect();
-                note_elsewhere(&vars, elsewhere, &mut item.notes);
+        for (found, (id, mut item)) in found.services.iter().zip(made.into_iter().flatten()) {
+            if let (Some(id), false) = (id, is_stack(found)) {
+                let vars = with_new_hosts(&found.env, &addresses);
+                note_hosts(&vars, elsewhere, ELSEWHERE, &mut item.notes);
                 self.vars(ScopeType::Service, &id, &vars, &mut item).await?;
             }
             self.made.items.push(item);
@@ -196,6 +203,7 @@ impl Walk<'_> {
         &mut self,
         place: &Place,
         found: &FoundService,
+        known: &Known<'_>,
     ) -> Result<(Option<String>, Item)> {
         let name = tidy(&found.name);
         let mut item = Item { notes: found.notes.clone(), ..place.item("", &name) };
@@ -208,13 +216,9 @@ impl Walk<'_> {
                 create.server_id = self.run.server_id.clone();
                 create.source = source.clone();
                 create.settings = settings.clone();
-                let made = self.make_service(place, &name, ServiceKind::App, create).await?;
-                if let (Ok((id, _)), false) = (&made, auto_deploy) {
-                    self.pause(id).await?;
-                    item.notes.push(
-                        "A push did not deploy it there, so automatic deploys are paused here too."
-                            .to_owned(),
-                    );
+                let made = self.make_service(place, &name, ServiceKind::App, create, None).await?;
+                if let (Ok(made), false) = (&made, auto_deploy) {
+                    self.pause(&made.id, &mut item).await?;
                 }
                 made
             }
@@ -236,11 +240,16 @@ impl Walk<'_> {
                     password: Some(password.clone()),
                     limits: limits.clone(),
                 })?;
-                self.make_service(place, &name, ServiceKind::Database, create).await?
+                self.make_service(place, &name, ServiceKind::Database, create, None).await?
             }
-            What::Compose { .. } => {
+            What::Compose { stack, source, auto_deploy } => {
                 item.kind = "compose".to_owned();
-                Err("Podnest cannot bring over Docker Compose stacks yet.".to_owned())
+                item.source = source.clone();
+                let made = self.stack(place, found, stack, known, &mut item).await?;
+                if let (Ok(made), Some(_), false) = (&made, source, auto_deploy) {
+                    self.pause(&made.id, &mut item).await?;
+                }
+                made
             }
             What::LeftOut { kind, reason } => {
                 item.kind = kind.clone();
@@ -248,10 +257,10 @@ impl Walk<'_> {
             }
         };
         match made {
-            Ok((id, address)) => {
+            Ok(Saved { id, address, .. }) => {
                 item.address = Some(address);
                 item.notes.extend(around(found));
-                if found.protected && matches!(found.what, What::App { .. }) {
+                if found.protected && !matches!(found.what, What::Database { .. }) {
                     gate::save(self.tx, &id, true).await?;
                     item.notes.push(
                         "It was protected there, so its login gate is on: only people of this team \
@@ -266,22 +275,89 @@ impl Walk<'_> {
                 // Perhaps refused for a secret in them, and the audit log keeps this forever.
                 item.source = None;
                 item.settings = BTreeMap::new();
+                item.env_vars = Vec::new();
                 item.notes.insert(0, reason);
                 Ok((None, item))
             }
         }
     }
 
-    /// Gives the ID and the address, or why Podnest refuses it.
+    /// A Compose file with its env vars. The checks are those for one that a person types in.
+    async fn stack(
+        &self,
+        place: &Place,
+        found: &FoundService,
+        stack: &Stack,
+        known: &Known<'_>,
+        item: &mut Item,
+    ) -> Result<Result<Saved, String>> {
+        let mut vars = with_new_hosts(&found.env, known.addresses);
+        let mut seen = BTreeSet::new();
+        vars.retain(|var| {
+            let new = CreateEnvVar::new(ScopeType::Service, "", &var.name, var.value.clone());
+            let refused = match new.check() {
+                Ok(()) if seen.insert(var.name.clone()) => return true,
+                Ok(()) => "It is there twice.".to_owned(),
+                Err(error) => error.public_message(),
+            };
+            item.notes.push(left_out(&var.name, &refused));
+            false
+        });
+        let env = vars.iter().map(|var| (var.name.clone(), var.value.clone())).collect();
+        let mut stack = Stack {
+            env,
+            // No import gives a project folders of the server, or opens its ports.
+            server_folders: Vec::new(),
+            open_ports: false,
+            ..stack.clone()
+        };
+        let project = read_file(&stack);
+        let mut pages = BTreeSet::new();
+        stack.web.retain(|web| {
+            let there = project.as_ref().is_none_or(|all| all.services.contains_key(&web.service));
+            there && pages.len() < MOST_PAGES && pages.insert((web.service.clone(), web.port))
+        });
+
+        let mut bare = StackSettings { memory_mb: stack.memory_mb, ..Default::default() };
+        bare.count(project.as_ref());
+        let mut create = CreateCompose::new(&place.id, tidy(&found.name), stack.clone());
+        create.server_id = self.run.server_id.clone();
+        create.source = item.source.clone();
+        let made = self
+            .make_service(place, &create.name.clone(), ServiceKind::Compose, create, Some(bare))
+            .await?;
+        let saved = match made {
+            Ok(saved) => saved,
+            Err(reason) => return Ok(Err(hide(&reason, &stack.env))),
+        };
+        item.env_vars = vars.iter().map(|var| var.name.clone()).collect();
+        for name in ["images", "files", "web"] {
+            let shown = &saved.shown[name];
+            if !shown.as_array().is_some_and(Vec::is_empty) {
+                item.settings.insert(name.to_owned(), hide_in(shown, &stack.env));
+            }
+        }
+        item.notes.extend(saved.warnings.iter().map(|text| hide(text, &stack.env)));
+        note_hosts(&vars, known.elsewhere, ELSEWHERE, &mut item.notes);
+        note_hosts(&vars, known.later, "which has a new address here", &mut item.notes);
+        if let Some(project) = project {
+            item.notes.extend(around_stack(&project, &saved.address));
+        }
+        Ok(Ok(saved))
+    }
+
+    /// Or why Podnest refuses it. `bare` is what the preview saves for the limits, if the answer of
+    /// `create` does not say it.
     async fn make_service<A: Action>(
         &self,
         place: &Place,
         name: &str,
         kind: ServiceKind,
         create: A,
-    ) -> Result<Result<(String, String), String>> {
-        let shown = match create.preview(self.tx).await {
-            Ok(change) => change.after,
+        bare: Option<StackSettings>,
+    ) -> Result<Result<Saved, String>> {
+        let Change { after: shown, warnings, .. } = match create.preview(self.tx).await {
+            Ok(change) => change,
             Err(error) => return Ok(Err(refusal(error)?)),
         };
         // Nobody asks for these here, so whoever adds one also has to name it in `RunImport`.
@@ -293,20 +369,22 @@ impl Walk<'_> {
         }
         // Databases call it by what it is for people.
         let address = shown["slug"].as_str().or(shown["address"].as_str()).unwrap_or_default();
+        let address = address.to_owned();
         if let Some(cx) = self.cx {
             create.apply(cx, self.tx).await?;
-            let row = services::Entity::find().filter(services::Column::Slug.eq(address));
+            let row = services::Entity::find().filter(services::Column::Slug.eq(&address));
             let row = row.one(&**self.tx).await?.ok_or_else(|| Error::not_found("service"))?;
             limits::hold(self.tx, &place.id, Some(&row.id)).await?;
-            return Ok(Ok((row.id, row.slug)));
+            return Ok(Ok(Saved { id: row.id, address, shown, warnings }));
         }
         let id = new_id("svc");
-        let settings = match &shown["settings"] {
-            Value::Null => json!({
+        let settings = match (&bare, &shown["settings"]) {
+            (Some(bare), _) => bare.to_json(),
+            (None, Value::Null) => json!({
                 "memory_mb": shown["memory_mb"],
                 "cpu_milli": shown["cpu_milli"],
             }),
-            settings => settings.clone(),
+            (None, settings) => settings.clone(),
         };
         services::Entity::insert(services::ActiveModel {
             id: Set(id.clone()),
@@ -314,14 +392,14 @@ impl Walk<'_> {
             server_id: Set(self.run.server_id.clone()),
             kind: Set(kind),
             name: Set(name.to_owned()),
-            slug: Set(address.to_owned()),
+            slug: Set(address.clone()),
             settings: Set(Json(settings)),
             ..Default::default()
         })
         .exec_without_returning(&**self.tx)
         .await?;
         limits::hold(self.tx, &place.id, Some(&id)).await?;
-        Ok(Ok((id, address.to_owned())))
+        Ok(Ok(Saved { id, address, shown, warnings }))
     }
 
     async fn make_project(&self, name: &str) -> Result<String> {
@@ -398,8 +476,7 @@ impl Walk<'_> {
                 Err(error) => Some(refusal(error)?),
             };
             if let Some(reason) = refused {
-                let name: String = var.name.chars().take(LONGEST_NAME).collect();
-                item.notes.push(format!("The env var {name} is left out. {reason}"));
+                item.notes.push(left_out(&var.name, &reason));
                 continue;
             }
             if let Some(cx) = self.cx {
@@ -410,7 +487,10 @@ impl Walk<'_> {
         Ok(())
     }
 
-    async fn pause(&self, service_id: &str) -> Result<()> {
+    async fn pause(&self, service_id: &str, item: &mut Item) -> Result<()> {
+        item.notes.push(
+            "A push did not deploy it there, so automatic deploys are paused here too.".to_owned(),
+        );
         let Some(cx) = self.cx else { return Ok(()) };
         services::Entity::update_many()
             .col_expr(services::Column::AutoDeployPausedAt, Expr::value(cx.clock.now_ms()))
@@ -419,6 +499,24 @@ impl Walk<'_> {
             .await?;
         Ok(())
     }
+}
+
+/// A service that was made.
+struct Saved {
+    id: String,
+    address: String,
+    /// What the action's preview says.
+    shown: Value,
+    warnings: Vec<String>,
+}
+
+/// What is known about the other services when one is made.
+struct Known<'a> {
+    /// The new address for each old one.
+    addresses: &'a HashMap<String, String>,
+    elsewhere: &'a Names<'a>,
+    /// Stacks of the same environment that have no new address yet.
+    later: &'a Names<'a>,
 }
 
 /// An environment that was made.
@@ -446,6 +544,94 @@ fn refusal(error: Error) -> Result<String> {
         Error::Internal(_) => Err(error),
         error => Ok(error.public_message()),
     }
+}
+
+fn left_out(name: &str, reason: &str) -> String {
+    let name: String = name.chars().take(LONGEST_NAME).collect();
+    format!("The env var {name} is left out. {reason}")
+}
+
+/// `None` if the file is in Git or cannot be read. Missing values do not matter, as in the check.
+fn read_file(stack: &Stack) -> Option<Project> {
+    let env = |name: &str| {
+        Some(stack.env.get(name).map_or_else(|| "1".to_owned(), |value| value.expose().to_owned()))
+    };
+    Project::read(stack.compose.expose(), &env).ok()
+}
+
+fn names<'a>(
+    services: &'a [FoundService],
+    hosts: &'a [OldHosts],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let one = |(service, hosts): (&'a FoundService, &'a OldHosts)| {
+        hosts.iter().map(|(host, _)| (host.as_str(), service.name.as_str()))
+    };
+    services.iter().zip(hosts).flat_map(one)
+}
+
+fn old_hosts(found: &FoundService) -> OldHosts {
+    let Some(old) = &found.old_address else { return Vec::new() };
+    let What::Compose { stack, .. } = &found.what else { return vec![(old.clone(), None)] };
+    let parts = read_file(stack).map(|project| project.services).unwrap_or_default();
+    parts
+        .into_keys()
+        .flat_map(|part| {
+            // The containers of Coolify, and those of Docker Compose itself.
+            [format!("{part}-{old}"), format!("{old}-{part}-1")]
+                .map(|host| (host, Some(part.clone())))
+        })
+        .collect()
+}
+
+/// Reasons and warnings can quote a text of the file, where an env var is already filled in.
+fn hide(text: &str, env: &BTreeMap<String, Secret>) -> String {
+    let mut values: Vec<_> = env
+        .iter()
+        .map(|(name, value)| (name, value.expose()))
+        .filter(|(_, value)| value.len() >= SHORTEST_SECRET && text.contains(value))
+        .collect();
+    values.sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
+    let start = text.to_owned();
+    values
+        .into_iter()
+        .fold(start, |text, (name, value)| text.replace(value, &format!("${{{name}}}")))
+}
+
+fn hide_in(shown: &Value, env: &BTreeMap<String, Secret>) -> Value {
+    match shown {
+        Value::String(text) => hide(text, env).into(),
+        Value::Array(all) => all.iter().map(|one| hide_in(one, env)).collect(),
+        Value::Object(all) => {
+            all.iter().map(|(name, one)| (name.clone(), hide_in(one, env))).collect()
+        }
+        other => other.clone(),
+    }
+}
+
+/// What is different here for a stack that came over.
+fn around_stack(project: &Project, address: &str) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(part) = project.services.keys().next() {
+        notes.push(format!(
+            "Other services of the environment reach its parts at addresses such as \
+             {address}--{part}."
+        ));
+    }
+    let ports: BTreeSet<_> = project
+        .services
+        .values()
+        .flat_map(|service| &service.ports)
+        .filter_map(|port| port.server)
+        .map(|port| port.to_string())
+        .collect();
+    if !ports.is_empty() {
+        let ports = Vec::from_iter(ports).join(", ");
+        notes.push(format!(
+            "Its file opens ports of the server: {ports}. They stay closed here until you allow \
+             them in its settings. A website does not need them."
+        ));
+    }
+    notes
 }
 
 /// What the service had around it that Podnest cannot create here yet.
@@ -481,19 +667,25 @@ fn around(found: &FoundService) -> Vec<String> {
     notes
 }
 
-fn note_elsewhere(vars: &[FoundVar], elsewhere: &[&Elsewhere<'_>], notes: &mut Vec<String>) {
+fn with_new_hosts(vars: &[FoundVar], addresses: &HashMap<String, String>) -> Vec<FoundVar> {
+    let new = |var: &FoundVar| {
+        let value =
+            rename_hosts(var.value.expose(), |host| addresses.get(host).map(String::as_str));
+        FoundVar { value: value.into(), ..var.clone() }
+    };
+    vars.iter().map(new).collect()
+}
+
+fn note_hosts(vars: &[FoundVar], hosts: &Names<'_>, why: &str, notes: &mut Vec<String>) {
     for var in vars {
-        let mut hit = BTreeSet::new();
+        let mut hit = BTreeSet::<&str>::new();
         rename_hosts(var.value.expose(), |host| {
-            hit.extend(elsewhere.iter().filter(|other| other.address == host).map(|o| o.name));
+            hit.extend(hosts.get(host));
             None
         });
         for name in hit {
-            notes.push(format!(
-                "Its env var {} names {name}, which is in another environment. Environments cannot \
-                 reach each other here, so it needs a new value.",
-                var.name
-            ));
+            let var = &var.name;
+            notes.push(format!("Its env var {var} names {name}, {why}, so it needs a new value."));
         }
     }
 }

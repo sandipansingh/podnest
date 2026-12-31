@@ -10,6 +10,7 @@ mod found;
 mod remove;
 #[cfg(test)]
 mod tests;
+mod volumes;
 
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, new_id};
@@ -21,11 +22,14 @@ use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_actio
 
 pub use found::*;
 pub use remove::{RemoveImport, RestoreImport};
+pub use volumes::list_volumes;
 
 /// The change waits for nobody else while it runs, so it has to stay short.
 /// Importers should also check these before they do much work.
 pub const MOST_PLACES: usize = 200;
 pub const MOST_VARS: usize = 3_000;
+/// All Compose files together, because reading them is slow.
+const MOST_COMPOSE: usize = 2 * 1024 * 1024;
 
 /// Creates everything that was found. It deploys no app; databases start empty.
 #[derive(Serialize, Deserialize)]
@@ -52,7 +56,8 @@ impl RunImport {
         let projects = &self.found.projects;
         let environments = || projects.iter().flat_map(|project| &project.environments);
         let services = || environments().flat_map(|environment| &environment.services);
-        if services().any(|service| matches!(service.what, What::App { .. })) {
+        if services().any(|service| matches!(service.what, What::App { .. } | What::Compose { .. }))
+        {
             needs.push("services.create");
         }
         if services().any(|service| matches!(service.what, What::Database { .. })) {
@@ -78,7 +83,11 @@ impl RunImport {
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));
         }
-        if places > MOST_PLACES || vars > MOST_VARS {
+        let compose = services().map(|service| match &service.what {
+            What::Compose { stack, .. } => stack.compose.expose().len(),
+            _ => 0,
+        });
+        if places > MOST_PLACES || vars > MOST_VARS || compose.sum::<usize>() > MOST_COMPOSE {
             let message = "This is too much for one import. Bring it over in several parts.";
             return Err(Error::invalid("", message));
         }
@@ -128,6 +137,7 @@ impl Action for RunImport {
 
     fn hidden(&self) -> Vec<(&'static str, Secret)> {
         let mut vars = Vec::new();
+        let mut files = Vec::new();
         let mut add = |place: &str, env: &[FoundVar]| {
             vars.extend(
                 env.iter().map(|var| format!("{place}: {}={}", var.name, var.value.expose())),
@@ -139,11 +149,22 @@ impl Action for RunImport {
                 let place = format!("{} / {}", project.name, environment.name);
                 add(&place, &environment.env);
                 for service in &environment.services {
-                    add(&format!("{place} / {}", service.name), &service.env);
+                    let place = format!("{place} / {}", service.name);
+                    add(&place, &service.env);
+                    let What::Compose { stack, .. } = &service.what else { continue };
+                    let more = stack.files.iter().map(|(path, text)| (path.as_str(), text));
+                    let all = [("Compose file", &stack.compose)].into_iter().chain(more);
+                    for (path, text) in all.filter(|(_, text)| !text.expose().is_empty()) {
+                        files.push(format!("{place}: {path}\n{}", text.expose()));
+                    }
                 }
             }
         }
-        if vars.is_empty() { Vec::new() } else { vec![("env_vars", vars.join("\n").into())] }
+        let all = [("env_vars", vars.join("\n")), ("files", files.join("\n\n"))];
+        all.into_iter()
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(name, text)| (name, text.into()))
+            .collect()
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Imported, Undo)> {

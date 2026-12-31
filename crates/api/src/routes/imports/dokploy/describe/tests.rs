@@ -274,3 +274,47 @@ fn a_small_file_cannot_ask_for_a_huge_import() {
     refused(json!({ "services": vec![json!({}); 1_000] }));
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_stack_comes_with_its_files_and_pages() {
+    let text = "services:\n  web:\n    image: x\n    volumes:\n      - ../files/a.conf:/a\n      \
+                - \"../files:/all\"\n      - ../../files/b:/b\n      - ../filesystem:/c\n";
+    let found = one(json!({
+        "kind": "compose", "sourceType": "raw", "composeFile": text, "autoDeploy": false,
+        "domains": [
+            { "host": "a.example.com", "serviceName": "web", "port": 3000 },
+            { "host": "x.traefik.me", "serviceName": "web", "port": 81 },
+            { "host": "off.example.com", "serviceName": "web", "port": 82, "enabled": false },
+        ],
+        "mounts": [
+            { "type": "file", "filePath": "/conf/a.conf", "mountPath": "/a", "content": "s3cr3t" },
+            { "type": "file", "filePath": "../up", "mountPath": "/up", "content": "s3cr3t" },
+            { "type": "volume", "volumeName": "data", "mountPath": "/data" },
+        ],
+    }));
+    let What::Compose { stack, source: None, .. } = &found.what else { panic!() };
+    let expected = text.replace("- ../files/a", "- ./files/a").replace("\"../files:", "\"./files:");
+    assert_eq!(stack.compose.expose(), expected);
+    assert_eq!(stack.web, [Web::new("web", 3000), Web::new("web", 81)]);
+    assert_eq!(stack.files.keys().collect::<Vec<_>>(), ["files/conf/a.conf"]);
+    let left: Vec<_> = found.mounts.iter().map(|mount| mount.path.as_str()).collect();
+    assert_eq!(left, ["/data", "/up"]);
+}
+
+#[test]
+fn a_stack_from_git_needs_a_place() {
+    let found = one(json!({
+        "kind": "compose", "sourceType": "github", "owner": "o", "repository": "r",
+        "branch": "main", "composePath": "./deploy/compose.yml", "autoDeploy": false,
+        "mounts": [{ "type": "file", "filePath": "a", "mountPath": "/a", "content": "x" }],
+    }));
+    let What::Compose { stack, source: Some(source), auto_deploy: false } = &found.what else {
+        panic!()
+    };
+    assert_eq!((source.repo.as_deref(), source.root_dir.as_str()), (Some("o/r"), ""));
+    assert_eq!(stack.path.as_deref(), Some("deploy/compose.yml"));
+    assert!(stack.files.is_empty() && found.mounts.len() == 1);
+
+    let lost = one(json!({ "kind": "compose", "sourceType": "gitea" }));
+    assert!(matches!(lost.what, What::LeftOut { .. }));
+}

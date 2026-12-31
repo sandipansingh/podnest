@@ -10,7 +10,7 @@ use podnest_core::{Secret, secret::for_sealing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::areas::{databases::Limits, services::SourceSpec};
+use crate::areas::{compose::Stack, databases::Limits, services::SourceSpec};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Found {
@@ -89,10 +89,13 @@ pub enum What {
         limits: Limits,
     },
     Compose {
-        #[serde(with = "for_sealing")]
-        compose: Secret,
-        /// Instead of `compose`, for a stack whose file is in Git.
+        /// Its `env` stays empty, because `FoundService::env` has them, and folders of the server
+        /// are never allowed.
+        stack: Stack,
+        /// Instead of the file in `stack`, if it is in Git.
         source: Option<SourceSpec>,
+        /// As for an app.
+        auto_deploy: bool,
     },
     /// Something Podnest cannot create. It is only listed.
     LeftOut {
