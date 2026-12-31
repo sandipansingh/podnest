@@ -630,7 +630,9 @@ impl Backups<'_> {
             let id = service.live_deploy_id.unwrap_or_default();
             let deploy = deploys::Entity::find_by_id(id).one(db).await?;
             let commit = deploy.and_then(|deploy| deploy.commit_sha);
-            let again = CreateDeploy::new(&service.id, commit);
+            let mut again = CreateDeploy::new(&service.id, commit);
+            // The app is down.
+            again.at_any_time = true;
             match run(cx, &Actor::system("restore-server"), again).await {
                 Ok(Outcome::Done { value, .. }) if service.auto_deploy_paused_at.is_some() => {
                     waiting.push(value.id);

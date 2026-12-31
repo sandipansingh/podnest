@@ -89,7 +89,7 @@ const screens = [
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
   ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and keep nothing important on it yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
-  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. Its own parts needed about 140 MB of memory together after some use, measured on an Intel server and not counting Docker.'],
+  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. Its own parts needed about 120 MB of memory together after some use, measured on an Intel server and not counting Docker.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
   ['Can I move from Dokploy or Coolify?', 'Yes. Podnest reads an export from Dokploy, or connects to Coolify, and shows you what it will bring over before it does.'],

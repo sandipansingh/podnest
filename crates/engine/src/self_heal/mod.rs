@@ -25,7 +25,8 @@ use podnest_actions::{
     areas::{
         app_sleep::is_asleep,
         backups::is_going_back,
-        deploys::{RUNNING, is_stopped, switch_group},
+        deploy_times::is_deploying,
+        deploys::{is_stopped, switch_group},
         self_heal::{
             HealApp, RESTART, Seen, Silent, all_on, all_seen, forget, is_on, replace_seen,
         },
@@ -342,7 +343,8 @@ async fn look_at(engine: &Engine, host: &dyn Host, app: Asked, until: Instant) -
 }
 
 /// Whether something else works on the app now, or it is meant not to answer. A build is a reason
-/// too: it can take all of the server's time, and the new version may be the repair.
+/// too: it can take all of the server's time, and the new version may be the repair. One that waits
+/// for the end of a quiet time is none.
 async fn is_busy(engine: &Engine, service: &services::Model) -> Result<bool> {
     let db = engine.cx.db.read();
     let id = &service.id;
@@ -358,10 +360,7 @@ async fn is_busy(engine: &Engine, service: &services::Model) -> Result<bool> {
     if switches.one(db).await?.is_some() {
         return Ok(true);
     }
-    let builds = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(id))
-        .filter(deploys::Column::State.is_in(RUNNING));
-    Ok(builds.one(db).await?.is_some()
+    Ok(is_deploying(db, id).await?
         || is_going_back(db, id).await?
         || backups::is_restoring(db, id).await?)
 }
