@@ -299,6 +299,14 @@ async fn an_ai_needs_approval_and_strangers_see_nothing() {
         let outcome = run(&shop.cx, &ai, password()).await.unwrap();
         assert!(matches!(outcome, Outcome::Waiting { .. }));
         assert_eq!(shop.rows().await.1.next_password_sealed, None);
+        // The image decides what code runs, also when a database comes back out of the bin.
+        let outcome = run(&shop.cx, &ai, shop.create("Second")).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        shop.run(DeleteDatabase { id: shop.id.clone() }).await;
+        let restore = || RestoreDatabase { id: shop.id.clone() };
+        let outcome = run(&shop.cx, &ai, restore()).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        shop.run(restore()).await;
 
         let other = Team::add(&shop.cx, "other").await;
         let error = run(&shop.cx, &other.owner, password()).await.unwrap_err();

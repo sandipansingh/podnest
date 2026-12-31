@@ -9,7 +9,7 @@ use axum::{
     response::Response,
 };
 use podnest_actions::{
-    ActorKind, LOCAL_SERVER, Ref,
+    Access, ActorKind, LOCAL_SERVER, Ref,
     areas::{
         databases::{
             self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
@@ -18,8 +18,12 @@ use podnest_actions::{
         services::Found,
     },
 };
-use podnest_core::{Error, Secret};
-use podnest_db::kinds::ServiceKind;
+use podnest_core::{Error, Result as CoreResult, Secret};
+use podnest_db::{
+    entities::sessions,
+    kinds::ServiceKind,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -166,7 +170,8 @@ async fn connection(
 /// Connect to it from your own computer, as a WebSocket
 ///
 /// One WebSocket is one connection to the database, and carries its bytes in binary messages. The
-/// database still asks for its password. An AI cannot use this.
+/// database still asks for its password. An AI cannot use this. It closes within a minute after you lose
+/// access to the database.
 #[utoipa::path(get, path = "/databases/{id}/tunnel", operation_id = "open_database_tunnel",
     params(("id" = String, Path)), responses((status = 101, description = "Connected")))]
 async fn open_tunnel(
@@ -192,13 +197,30 @@ async fn open_tunnel(
         found.host, found.port
     );
     let database = tunnel::connect(&state.config.engine_socket, &path).await?;
-    let record = OpenTunnel { id };
+    let record = OpenTunnel { id: id.clone() };
     if !record.is_recorded(&state.cx, &caller.actor).await? {
         podnest_actions::run(&state.cx, &caller.actor, record).await?;
     }
-    Ok(upgrade
-        .max_message_size(tunnel::LARGEST_MESSAGE)
-        .on_upgrade(move |socket| tunnel::carry(socket, database)))
+    Ok(upgrade.max_message_size(tunnel::LARGEST_MESSAGE).on_upgrade(async move |socket| {
+        tunnel::carry(socket, database, || may_stay(&state, &caller, &id)).await;
+    }))
+}
+
+/// Whether the owner of an open tunnel may still have it.
+async fn may_stay(state: &AppState, caller: &Caller, id: &str) -> CoreResult<bool> {
+    let (db, now) = (state.cx.db.read(), state.cx.clock.now_ms());
+    if let Some(session) = &caller.session_id {
+        let session = sessions::Entity::find_by_id(session)
+            .filter(sessions::Column::ExpiresAt.gt(now))
+            .one(db)
+            .await?;
+        if session.is_none() {
+            return Ok(false);
+        }
+    }
+    let access = Access::load(db, &caller.actor, now).await?;
+    let (target, _) = databases::connection(db, id).await?;
+    Ok(access.is_active() && access.allows("databases.update", &target))
 }
 
 #[derive(Deserialize, ToSchema)]

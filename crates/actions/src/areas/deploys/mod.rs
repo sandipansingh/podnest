@@ -89,6 +89,11 @@ impl Action for CreateDeploy {
     const RISK: Risk = Risk::Safe;
     type Output = Ref;
 
+    /// Whoever chooses the commit chooses the code, which may even be from a stranger's fork.
+    fn risk(&self) -> Risk {
+        if self.commit_sha.is_some() { Risk::Risky } else { Self::RISK }
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         Ok(found.place.target("deploy", &self.id))
@@ -147,6 +152,7 @@ impl Action for CreateDeploy {
             branch: Set(source.and_then(|source| source.branch)),
             url_id: Set(self.url_id.clone()),
             env_sealed: Set(Some(cx.secrets.seal(&env, &env_place(&self.id))?.into())),
+            settings: Set(found.service.settings.clone()),
             trigger: Set(self.trigger),
             actor_id: Set(self.actor_id.clone()),
             ..Default::default()
@@ -340,7 +346,7 @@ fn deploy_group(service_id: &str) -> String {
 }
 
 /// Apart from the builds, so that going back never waits for one.
-fn switch_group(service_id: &str) -> String {
+pub fn switch_group(service_id: &str) -> String {
     format!("switch:{service_id}")
 }
 

@@ -207,7 +207,8 @@ register_action!(CreateDatabase);
 impl Action for CreateDatabase {
     const NAME: &'static str = "databases.create";
     const PERMISSION: &'static str = "databases.create";
-    const RISK: Risk = Risk::Safe;
+    // Its image decides what code runs.
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
