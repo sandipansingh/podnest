@@ -8,7 +8,7 @@ const written = (folder) => {
   return existsSync(path) && readdirSync(path, { recursive: true }).some((file) => /\.mdx?$/.test(file));
 };
 const group = (label, folder) =>
-  written(folder) ? [{ label, items: [{ autogenerate: { directory: folder } }] }] : [];
+  written(folder) ? [{ label, collapsed: true, items: [{ autogenerate: { directory: folder } }] }] : [];
 
 // The picture that chats and social sites show for a link.
 const picture = [

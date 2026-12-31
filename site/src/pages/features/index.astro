@@ -8,8 +8,8 @@ import { features } from '../../data/features';
 ---
 <Site title="Features of Podnest" description="Deploys, databases, backups, domains, monitoring, teams, AI with approval and several servers. All in one free edition.">
   <PageTop label="Features" title={['Everything it takes', 'to run an app.']}>One edition, with every feature in it. Each page says how far its parts are.</PageTop>
-  <section class="part tight"><div class="wrap"><ul class="tiles" data-in>
-    {features.map((feature) => <li style={`--a: var(--tone-${feature.tone})`}><a href={`/features/${feature.slug}/`}><span class="tile"><Icon name={feature.icon} size={18} /></span><h2>{feature.name}</h2><p>{feature.lead}</p><span class="go">Read more<Go /></span></a></li>)}
+  <section class="part tight"><div class="wrap"><ul class="bricks" data-in>
+    {features.map((feature) => <li><a href={`/features/${feature.slug}/`}><span><Icon name={feature.icon} size={24} /><Go size={20} /></span><h2>{feature.name}</h2><p>{feature.lead}</p></a></li>)}
   </ul></div></section>
   <Cta />
 </Site>
