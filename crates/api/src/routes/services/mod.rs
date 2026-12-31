@@ -4,6 +4,7 @@ mod domains;
 mod logs;
 mod usage;
 mod volumes;
+mod wildcard;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -162,6 +163,7 @@ pub fn routes() -> Routes {
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
         .read(routes!(domains::list))
+        .read(routes!(wildcard::read))
         .read(routes!(domains::read))
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))

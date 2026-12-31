@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.7.22",
+  "checked_at": "2026-12-31T05:22:59.192Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for OIDC_IDP_ISSUER, OIDC_IDP_CLIENT_ID, OIDC_IDP_CLIENT_SECRET"
+}

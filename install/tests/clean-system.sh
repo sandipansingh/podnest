@@ -73,15 +73,26 @@ cp /etc/os-release /tmp/os-release
 sed -i 's/^VERSION_ID=.*/VERSION_ID="9.9"/' /etc/os-release
 check "refuses another version of the system" refuses "9.9. Podnest supports" "${good[@]}"
 cat /tmp/os-release >/etc/os-release
-check "needs a domain" refuses "valid --domain" --yes
+check "needs both domains or none" refuses "valid --apps-domain" --domain deploy.example.com --yes
 check "needs a real domain" refuses '"localhost" is not a domain' --domain localhost --apps-domain apps.example.com --yes
 check "does not let a domain carry other text" refuses "is not a domain" --domain 'a.com|x' --apps-domain apps.example.com --yes
 check "needs two different domains" refuses "different domains" --domain example.com --apps-domain example.com --yes
 check "keeps the dashboard out of the apps domain" refuses "cannot be under" --domain deploy.apps.example.com --apps-domain apps.example.com --yes
 check "refuses an unknown option" refuses "Unknown option: --what" --what
 check "refuses an unknown database" refuses "sqlite or postgres" "${good[@]}" --database oracle
-head -c $(($(stat -c %s /install/install.sh) - 12)) /install/install.sh >/tmp/half.sh
-check "a download that stops half way does nothing" bash -c '[ -z "$(bash /tmp/half.sh 2>/dev/null)" ] && [ ! -e /opt/podnest ]'
+stops_half_way() { # wherever the download ends before the last bracket
+  local size cut shell
+  size=$(stat -c %s /install/install.sh)
+  for cut in $(seq 19 45) 2000 9000 $((size - 1200)); do
+    head -c $((size - cut)) /install/install.sh >/tmp/half.sh
+    for shell in sh bash; do
+      "$shell" /tmp/half.sh --yes >/tmp/half.out 2>/dev/null </dev/null
+      [ ! -s /tmp/half.out ] && [ ! -e /opt/podnest ] || { echo "$cut bytes missing, $shell:"; cat /tmp/half.out; return 1; }
+    done
+  done
+}
+check "a download that stops half way does nothing" stops_half_way
+check "runs with sh too, as people type it" bash -c 'cat /install/install.sh | sh -s -- --help | grep "^Usage: install.sh"'
 if command -v setpriv >/dev/null; then
   check "needs root" bash -c 'setpriv --reuid 65534 bash /install/install.sh 2>&1 | grep "as root" >/dev/null'
 fi
@@ -106,15 +117,18 @@ check "refuses an old Docker" refuses "27.5.1 is too old" "${good[@]}"
 pretend 29.1.0 1
 check "refuses a Docker without Compose" refuses "no Compose plugin" "${good[@]}"
 pretend 29.1.0 0
+# As people type it: no terminal, no options, no domain.
+free() { ! (cat /install/install.sh | sh -s -- --server-ip 192.0.2.10) >$out 2>&1 && ! grep -q "Add these DNS" $out && said "Could not download"; }
+check "asks nothing without domains" free
 check "says when the download fails" refuses "Could not download ghcr.io/sandipansingh/podnest:latest" "${good[@]}"
 mkdir -p /snap/bin && mv /usr/bin/docker /snap/bin/docker && ln -s /snap/bin/docker /usr/bin/docker
 check "refuses Docker from snap" refuses "installed with snap" "${good[@]}"
 rm /usr/bin/docker; pretend 29.1.0 0
 if command -v script >/dev/null; then
   # As people run it: the script comes in on standard input, the answers from the terminal.
-  (sleep 1; echo "not a domain"; sleep 1; echo "https://Deploy.Example.com/"; sleep 1; echo "*.apps.example.com"; sleep 2; echo skip; sleep 2) |
-    script -qec "bash -c 'cat /install/install.sh | bash -s -- --server-ip 192.0.2.10'" /dev/null >$out 2>&1
-  check "asks again after a wrong answer" said '"not a domain" is not a domain name'
+  (sleep 2; echo "https://Deploy.Example.com/"; sleep 1; echo "*.apps.example.com"; sleep 2; echo skip; sleep 2) |
+    script -qec "bash -c 'cat /install/install.sh | sh -s -- --server-ip 192.0.2.10 --domain not_a_domain'" /dev/null >$out 2>&1
+  check "asks again after a wrong answer" said '"not_a_domain" is not a domain name'
   check "tidies the answers and shows the records" said 'A +deploy\.example\.com +192\.0\.2\.10'
   check "for the apps too" said 'A +\*\.apps\.example\.com +192\.0\.2\.10'
   check "takes skip for an answer" said "Downloading Podnest"

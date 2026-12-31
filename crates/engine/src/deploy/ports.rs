@@ -16,9 +16,11 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use super::{SERVICE, check, sleep::stop_time, start};
+use tokio::sync::OwnedMutexGuard;
+
+use super::{SERVICE, check, start, stop_version};
 use crate::{
-    Engine,
+    Engine, compose,
     host::{ContainerState, HELPER_IMAGE, Host},
 };
 
@@ -75,7 +77,7 @@ pub(super) async fn start_with(
         let of_app = state.labels.get(SERVICE) == Some(&found.service.id);
         if of_app && state.name != spec.name && state.running && has_ports(&state) {
             let old = super::find(engine, &state.name).await?;
-            host.stop(&state.name, stop_time(&old)).await?;
+            stop_version(host, &old).await?;
         }
     }
     set(&mut spec, &ports);
@@ -99,32 +101,57 @@ pub(super) async fn start_with(
     Ok(())
 }
 
-/// Gives the live version its ports, or takes away those it should not have any more. Returns why it
-/// runs without them.
-pub(crate) async fn follow(
+/// Whether the container of the live version should start again, to get other ports or none.
+async fn is_wrong(
     engine: &Engine,
     host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
-) -> Result<Option<String>> {
+) -> Result<bool> {
     let id = &found.service.id;
     let db = engine.cx.db.read();
     let ports = wanted(engine, found, row).await?;
-    let Some(state) = host.state(&row.id).await? else { return Ok(None) };
+    let Some(state) = host.state(&row.id).await? else { return Ok(false) };
     let has = state.labels.get(PORTS).map(String::as_str).unwrap_or_default();
     if has == label(&ports) || is_stopped(db, id).await? {
-        return Ok(None);
+        return Ok(false);
     }
     // Without this, an app would restart every minute while another program has its port.
-    if has.is_empty()
-        && ports::problem(db, id).await?.is_some()
-        && !are_free(host, found, &ports).await?
-    {
+    Ok(!has.is_empty()
+        || ports::problem(db, id).await?.is_none()
+        || are_free(host, found, &ports).await?)
+}
+
+/// Gives the live version its ports, or takes away those it should not have any more. Returns why it
+/// runs without them. The caller may hold `compose::lock` of the app already.
+pub(super) async fn follow(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+    held: Option<&OwnedMutexGuard<()>>,
+) -> Result<Option<String>> {
+    if !is_wrong(engine, host, found, row).await? {
         return Ok(None);
     }
-    start(engine, found, row).await?;
+    let own;
+    let held = match held {
+        Some(held) => held,
+        None => {
+            own = compose::lock_soon(&found.service.id).await?;
+            // Whoever had it may have started, stopped or moved the app.
+            let now = Found::find_active(engine.cx.db.read(), &found.service.id).await?.service;
+            if now.server_id != found.service.server_id
+                || !is_wrong(engine, host, found, row).await?
+            {
+                return Ok(None);
+            }
+            &own
+        }
+    };
+    start(engine, found, row, held).await?;
     check::check(host, row).await?;
-    ports::problem(db, id).await
+    ports::problem(engine.cx.db.read(), &found.service.id).await
 }
 
 /// The same for the repair, unless a job of the app is about to do it.
@@ -145,7 +172,9 @@ pub(crate) async fn repair(
     if busy.one(db).await?.is_some() || deploys.one(db).await?.is_some() {
         return Ok(());
     }
-    follow(engine, host, found, row).await.map(drop)
+    // Its files are copied now, or somebody starts it.
+    let Some(held) = compose::try_lock(id) else { return Ok(()) };
+    follow(engine, host, found, row, Some(&held)).await.map(drop)
 }
 
 /// Only Docker can tell, so this opens the ports for a moment with a container that does nothing.

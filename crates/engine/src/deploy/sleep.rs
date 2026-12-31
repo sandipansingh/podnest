@@ -6,7 +6,7 @@ use podnest_actions::areas::{
     deploys::{RUNNING, is_stopped, switch_group},
     services::{AppSettings, Found},
 };
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{deploys, services},
@@ -20,16 +20,43 @@ use podnest_db::{
 use serde_json::json;
 
 use super::{deploy_id, find, start};
-use crate::{Engine, work::Handler};
+use crate::{
+    Engine, compose,
+    host::{ContainerState, Host},
+    spread,
+    work::Handler,
+};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
+/// The name of the job's handler.
+pub(super) const SLEEP: &str = "sleep";
 /// The time an app gets to end well.
 const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
 
-pub(super) fn stop_time(row: &deploys::Model) -> Duration {
+/// Stops the container of a version. One that is gone is fine too.
+pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Result<()> {
+    match host.stop(&row.id, stop_time(row)).await {
+        Err(Error::NotFound { .. }) => Ok(()),
+        stopped => stopped,
+    }
+}
+
+/// The same for one of the containers of an app.
+pub(crate) async fn stop_container(
+    engine: &Engine,
+    host: &dyn Host,
+    state: &ContainerState,
+) -> Result<()> {
+    match state.labels.get(super::DEPLOY) {
+        Some(id) => stop_version(host, &find(engine, id).await?).await,
+        None => host.stop(&state.id, STOP).await,
+    }
+}
+
+fn stop_time(row: &deploys::Model) -> Duration {
     let settings = AppSettings::read(&row.settings.0).ok();
     let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
     seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))
@@ -38,7 +65,7 @@ pub(super) fn stop_time(row: &deploys::Model) -> Duration {
 inventory::submit! {
     Handler {
         kind: JobKind::Switch,
-        name: "sleep",
+        name: SLEEP,
         run: |engine, job, _| Box::pin(async move { sleep(&engine, deploy_id(&job)?).await }),
     }
 }
@@ -54,7 +81,7 @@ pub async fn sleep_later(
 ) -> Result<()> {
     let job = NewJob {
         kind: JobKind::Switch,
-        payload: json!({ "handler": "sleep", "deploy_id": deploy_id }),
+        payload: json!({ "handler": SLEEP, "deploy_id": deploy_id }),
         server_id: service.server_id.clone(),
         group_key: Some(switch_group(&service.id)),
         run_at_ms: engine.cx.clock.now_ms() + after_ms,
@@ -73,7 +100,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     }
     let host = engine.host(&service.server_id).await?;
     if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        host.stop(&row.id, stop_time(&row)).await?;
+        stop_version(&*host, &row).await?;
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;
@@ -81,9 +108,11 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
             && is_live(engine, &now, &row).await?
         {
             let found = Found::find_active(db, &row.service_id).await?;
-            return start(engine, &found, &row).await;
+            let held = compose::lock_soon(&row.service_id).await?;
+            return start(engine, &found, &row, &held).await;
         }
     }
+    spread::sleep(engine, &row).await?;
     remove_old(engine, &service).await
 }
 
@@ -107,6 +136,7 @@ async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
         .skip(IMAGES_KEPT)
         .collect();
     let host = engine.host(&service.server_id).await?;
+    spread::remove(engine, &service.id, &old).await?;
     for row in old {
         host.remove(&row.id).await?;
         host.remove_image(row.image.as_deref().unwrap_or_default()).await?;

@@ -36,6 +36,7 @@ import { kinds, services } from '../../data/services';
       buttons.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
       show();
     });
+    field.value ||= new URLSearchParams(location.search).get('q') ?? '';
     if (field.value) show();
   </script>
 </Site>

@@ -64,7 +64,7 @@ pub async fn dev(args: Dev) -> Result<u8> {
         }
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let local = listener.local_addr()?.port();
-        let Connection { host, port } = database.connection;
+        let Connection { host, port, .. } = database.connection;
         for name in rewrite(&mut vars, &Route { host: &host, port, local }) {
             note(format!(
                 "{name} is written in a way that podnest cannot change. Set it in {} so that it \
@@ -195,6 +195,17 @@ async fn databases(
             }
             Err(error) => return Err(error),
         };
+        if connection.is_file {
+            let folder = connection.folders.iter().find(|folder| folder.service_id == service.id);
+            if let Some(folder) = folder {
+                note(format!(
+                    "The database {} is a file, so there is no tunnel to it. On this computer {} \
+                     is a file of your own, or is missing.",
+                    database.name, folder.file
+                ));
+            }
+            continue;
+        }
         let route = Route { host: &connection.host, port: connection.port, local: 0 };
         if vars.iter().any(|(name, value)| route.is_named_in(name, value)) {
             let Service { id, name, .. } = database;

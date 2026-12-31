@@ -225,6 +225,7 @@ mod tests {
             (JobKind::Switch, "rollback"),
             (JobKind::Switch, "sleep"),
             (JobKind::Switch, "power"),
+            (JobKind::Check, "wake"),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
             (JobKind::Check, "servers.check"),

@@ -2045,6 +2045,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -2273,6 +2275,29 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding",
  "hybrid-array",
+]
+
+[[package]]
+name = "instant-acme"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6960de33c1f8e1e4915a6fdf070c5c31d3befda6524a8f518b6e9a478e2f76e"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "hyper-rustls",
+ "rcgen",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
 ]
 
 [[package]]
@@ -3236,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-actions"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3268,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-api"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3317,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-cli"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3344,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-core"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3360,7 +3385,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-db"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "podnest-core",
  "sea-orm",
@@ -3373,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-engine"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3394,6 +3419,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "instant-acme",
  "inventory",
  "podnest-actions",
  "podnest-api",
@@ -3421,11 +3447,12 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "x509-parser",
 ]
 
 [[package]]
 name = "podnest-integrations"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3463,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-mcp"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -3483,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-server"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "async-trait",
  "axum",

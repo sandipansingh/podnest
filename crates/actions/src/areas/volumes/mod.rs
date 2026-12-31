@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{databases, deploys::restart_later, services::Found},
+    areas::{databases, deploys::restart_later, services::Found, spread::copies_of},
     register_action,
 };
 
@@ -165,8 +165,14 @@ pub(super) fn clean_path(path: &str) -> Result<String> {
     Ok(path)
 }
 
-/// Fails if another volume of the app has the same name or place.
+/// Fails if the app cannot have this volume, such as if another one has the same name or place.
 pub(super) async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()> {
+    if !copies_of(&**tx, &row.service_id).await?.is_empty() {
+        return Err(Error::conflict(
+            "This app runs on several servers. A volume is on one server only, so each copy would \
+             have other data. Take the app back to one server first.",
+        ));
+    }
     let mut others = of(&**tx, &row.service_id).await?;
     others.retain(|other| other.id != row.id);
     if others.len() >= MOST {

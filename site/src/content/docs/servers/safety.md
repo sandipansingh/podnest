@@ -6,11 +6,13 @@ sidebar:
 ---
 
 :::caution
-Experimental. Not tried on a real cloud server.
+Experimental. Not tried on a real cloud server. CrowdSec is not built yet.
 :::
 
-Under **Settings**, then **Server safety**, you can set a server's firewall and open ports, SSH settings and system
-updates.
+Under **Settings**, then **Server safety**, you can set a server's firewall and open ports, SSH settings, Fail2ban
+and system updates. This works for Podnest's own server and for the servers you added. Choose **Look
+again** first: looking changes nothing. A server that something else already looks after, such as
+another firewall tool, is left alone.
 
 A firewall or "no SSH passwords" change takes itself back after 10 minutes, unless you sign in again
 and keep it. So a wrong rule does not lock you out.

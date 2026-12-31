@@ -41,6 +41,14 @@
       stroke-dashoffset: -16;
     }
   }
+  /* The answer to a click, such as the check after copying. */
+  --animate-pop: pop 320ms cubic-bezier(0.3, 1.7, 0.5, 1);
+
+  @keyframes pop {
+    from {
+      transform: scale(0.3);
+    }
+  }
   --animate-panel: panel 160ms ease-out;
 
   @keyframes panel {
@@ -76,5 +84,17 @@
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+  }
+}
+
+/*
+ * iPhones zoom in when someone taps a field whose text is smaller than 16px. Not in a layer, so
+ * that no class on a field can make it smaller again.
+ */
+@media (any-pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }

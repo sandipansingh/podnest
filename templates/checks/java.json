@@ -1,8 +1,8 @@
 {
   "ok": false,
   "version": "8-21",
-  "checked_at": "2026-12-30T23:53:20.769Z",
-  "seconds": 307,
+  "checked_at": "2026-12-31T09:43:10.656Z",
+  "seconds": 313,
   "reason": "java-app keeps restarting",
   "log": "java-app-1  | Error: Unable to access jarfile ***\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0mjava -version\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | openjdk version \"21.0.13.1\" 2026-11-17 LTS\r\njava-app-1  | OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\r\njava-app-1  | OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0m***\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | Error: Unable to access jarfile ***\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0mjava -version\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | openjdk version \"21.0.13.1\" 2026-11-17 LTS\r\njava-app-1  | OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\r\njava-app-1  | OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0m***\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | Error: Unable to access jarfile ***\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0mjava -version\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | openjdk version \"21.0.13.1\" 2026-11-17 LTS\r\njava-app-1  | OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\r\njava-app-1  | OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)\r\njava-app-1  | \u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0m***\r\njava-app-1  | NOTE: Picked up JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics\r\njava-app-1  | Error: Unable to access jarfile ***\r\n"
 }

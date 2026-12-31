@@ -5,6 +5,7 @@ use podnest_actions::areas::{
     backups::refuse_while_going_back,
     deploys::{RUNNING, is_stopped, open_env, set_stopped},
     services::Found,
+    spread::{ask, copies_of},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -14,6 +15,8 @@ use podnest_db::{
     queue::JobKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
+
+use tokio::sync::OwnedMutexGuard;
 
 use super::{
     deploy_id, log,
@@ -35,7 +38,10 @@ inventory::submit! {
             }
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let row = wake_to_go_live(&engine, &row.id, "go live").await?;
-            change(&engine, &row, Who::Newer).await.map(drop)
+            if change(&engine, &row, Who::Newer).await? {
+                take_ports(&engine, &row, None).await;
+            }
+            Ok(())
         }),
     }
 }
@@ -57,7 +63,10 @@ pub async fn switch_to(engine: &Engine, service_id: &str, deploy_id: &str) -> Re
     if row.service_id != service_id {
         return Err(Error::not_found("deploy"));
     }
-    change(engine, &row, Who::Chosen).await.map(drop)
+    if change(engine, &row, Who::Chosen).await? {
+        take_ports(engine, &row, None).await;
+    }
+    Ok(())
 }
 
 /// Ends a deploy that passed its check. Returns whether it is live now.
@@ -73,17 +82,29 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> R
         // The choice is saved, so repair finishes this within a minute.
         tracing::error!("{} is live, but Caddy does not know it yet: {error}", row.id);
     }
-    // Moves start their version themselves.
-    if live && let Err(error) = take_ports(engine, row, &server_id).await {
-        tracing::error!("{} is live, but not with its ports: {error}", row.id);
-    }
     Ok(live)
 }
 
-/// It is live already, so whatever fails here is left to the repair.
-async fn take_ports(engine: &Engine, row: &deploys::Model, server_id: &str) -> Result<()> {
+/// Gives a version that just went live the ports of its app. It is live already, so whatever fails
+/// here is left to the repair. `held` is `compose::lock` of the app, if the caller has it.
+pub(super) async fn take_ports(
+    engine: &Engine,
+    row: &deploys::Model,
+    held: Option<&OwnedMutexGuard<()>>,
+) {
+    if let Err(error) = try_ports(engine, row, held).await {
+        tracing::error!("{} is live, but not with its ports: {error}", row.id);
+    }
+}
+
+async fn try_ports(
+    engine: &Engine,
+    row: &deploys::Model,
+    held: Option<&OwnedMutexGuard<()>>,
+) -> Result<()> {
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
-    if let Some(problem) = follow(engine, &*engine.host(server_id).await?, &found, row).await? {
+    let host = engine.host(&found.service.server_id).await?;
+    if let Some(problem) = follow(engine, &*host, &found, row, held).await? {
         let hidden = values(&open_env(&engine.cx, row)?);
         let log = log::Writer::start(engine, &row.id, &hidden).await?;
         log.say(&format!("The app runs without its ports: {problem}")).await;
@@ -128,6 +149,10 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
         sleep_later(engine, tx, &service, id, 0).await?;
     } else if live {
         set_stopped(tx, &service.id, false).await?;
+    }
+    if live && !copies_of(&**tx, &service.id).await?.is_empty() {
+        // The other servers may still miss this version.
+        ask(&engine.cx, tx, &service).await?;
     }
     if !live {
         sleep_later(engine, tx, &service, id, 0).await?;

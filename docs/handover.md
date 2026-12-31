@@ -28,7 +28,7 @@ The two rows were measured in different ways, so do not compare them with each o
 | Sources `upload` and `inline` | The same |
 | Moving to another server | Works for apps, databases, Compose projects and one-click services. Projects that use folders of the server are refused |
 | Monitoring and the tunnel | Their code is in `crates/engine`, but nothing in `work.rs` starts it yet. Each area registers its own part |
-| Deploy URLs, previews, waking pages | There are none. Whoever adds one must set `Site.gate` |
+| Addresses of single deploys | They work with certificates from Caddy itself, on Podnest's own server. On a real domain they stay off until the certificate for `*.<apps domain>` is there |
 | Limits on which image registries a team may use | Any team member can name any address, and Docker on the server connects to it |
 
 Not tested: a restart of the whole server, trusted certificates on a real domain, and

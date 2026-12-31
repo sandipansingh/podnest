@@ -123,7 +123,7 @@ pub(crate) async fn ask(
     let image = crate::deploy::image_name(row);
     std::fs::write(
         folder.script(),
-        script(source, settings, &commit, &image, &engine.builder.railpack_image),
+        script(source, settings, &commit, &image, &engine.builder.railpack_image)?,
     )?;
 
     let start = StartWorkflow {
@@ -202,12 +202,15 @@ fn script(
     commit: &str,
     image: &str,
     railpack: &str,
-) -> String {
+) -> Result<String> {
     let (method, path) = match &settings.build {
         BuildMethod::Auto => ("auto", ""),
         BuildMethod::Dockerfile { path } => ("dockerfile", path.as_str()),
         BuildMethod::Static { dir } => ("static", dir.as_str()),
         BuildMethod::Railpack => ("railpack", ""),
+        BuildMethod::Nixpacks | BuildMethod::Heroku | BuildMethod::Paketo => {
+            return Err(Error::conflict("Nixpacks and buildpacks work only on this server."));
+        }
     };
     let mut script = String::new();
     for (name, value) in [
@@ -224,7 +227,7 @@ fn script(
     ] {
         script += &format!("{name}={}\n", quote(value));
     }
-    script + SCRIPT
+    Ok(script + SCRIPT)
 }
 
 async fn clean(engine: &Engine) -> Result<()> {

@@ -883,6 +883,50 @@
               "method"
             ],
             "type": "object"
+          },
+          {
+            "properties": {
+              "method": {
+                "enum": [
+                  "nixpacks"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Heroku's buildpacks.",
+            "properties": {
+              "method": {
+                "enum": [
+                  "heroku"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Paketo's buildpacks.",
+            "properties": {
+              "method": {
+                "enum": [
+                  "paketo"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2150,6 +2194,31 @@
         ],
         "type": "string"
       },
+      "CrowdSec": {
+        "description": "CrowdSec looks for attacks in the log of SSH and blocks who makes them.",
+        "properties": {
+          "blocked": {
+            "description": "Addresses that are blocked now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "other": {
+            "description": "Somebody else installed it, so Podnest leaves it alone.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "other",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "DatabaseChoice": {
         "description": "What to run, for a new service of the kind `database`",
         "properties": {
@@ -2441,6 +2510,13 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/DeployTrigger"
+          },
+          "url": {
+            "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3265,6 +3341,21 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EditServiceServers": {
+        "properties": {
+          "server_ids": {
+            "description": "The servers that run a copy, besides the app's own. An empty list means only its own",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "server_ids"
+        ],
         "type": "object"
       },
       "EditSettings": {
@@ -5352,7 +5443,7 @@
       "NewBackup": {
         "properties": {
           "service_id": {
-            "description": "`podnest` for Podnest's own data",
+            "description": "A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -7584,6 +7675,13 @@
                 },
                 "trigger": {
                   "$ref": "#/components/schemas/DeployTrigger"
+                },
+                "url": {
+                  "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -10588,6 +10686,26 @@
             "type": "object"
           },
           {
+            "description": "CrowdSec also finds attackers that are slow or try many names. It sends nothing out.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "crowd_sec"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Lets an address in again that Fail2ban or CrowdSec blocked.",
             "properties": {
               "address": {
                 "type": "string"
@@ -10741,6 +10859,9 @@
             "description": "Whether it can look after the installed programs. That needs apt.",
             "type": "boolean"
           },
+          "crowdsec": {
+            "$ref": "#/components/schemas/CrowdSec"
+          },
           "firewall": {
             "$ref": "#/components/schemas/ServerFirewall"
           },
@@ -10783,6 +10904,7 @@
           "open",
           "firewall",
           "guard",
+          "crowdsec",
           "updates"
         ],
         "type": "object"
@@ -11396,6 +11518,55 @@
           "template"
         ],
         "type": "string"
+      },
+      "ServiceServer": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "own": {
+            "description": "Whether it is the app's own server",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why this copy gets no visitors",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`starting`, `running`, `away`, `failed`, or `stopped` if a person stopped the app. Empty for\nthe app's own server",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "server_id",
+          "name",
+          "own"
+        ],
+        "type": "object"
+      },
+      "ServiceServers": {
+        "properties": {
+          "items": {
+            "description": "The app's own server first. It receives all visitors and shares them with the others",
+            "items": {
+              "$ref": "#/components/schemas/ServiceServer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "Session": {
         "properties": {
@@ -12601,6 +12772,40 @@
         "required": [
           "service",
           "port"
+        ],
+        "type": "object"
+      },
+      "WildcardCertificate": {
+        "properties": {
+          "expires_at": {
+            "description": "In milliseconds. Podnest renews it by itself",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "What it is for, such as `*.apps.example.com`. Empty if there is no apps domain",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last try failed and what helps. Also there if only the renewal failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`missing`, `ready` or `failed`. Single deploys only have an address when it is `ready`. It\nis `missing` until the first team connects the DNS account that holds the domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -14348,6 +14553,7 @@
         "summary": "Backups, newest first"
       },
       "post": {
+        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself.",
         "operationId": "create_backup",
         "parameters": [
           {
@@ -14551,12 +14757,21 @@
             }
           },
           {
-            "description": "Do not save the data that is there now first. Only for a database that is too broken to be\ncopied, because this restore cannot be undone.",
+            "description": "Do not save the data that is there now first. Only for one that is too broken to be copied,\nbecause this restore cannot be undone.",
             "in": "query",
             "name": "without_copy",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Put the data into this service instead of the one it was made from, which may be gone. It must\nbe of the same kind. The backup is tried first, and nothing changes if it does not fit",
+            "in": "query",
+            "name": "into",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -16871,6 +17086,23 @@
         "x-podnest-permission": "deploys.rollback"
       }
     },
+    "/domains/wildcard": {
+      "get": {
+        "operationId": "read_wildcard_certificate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WildcardCertificate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The certificate for all addresses below the apps domain"
+      }
+    },
     "/environments": {
       "get": {
         "operationId": "list_environments",
@@ -17304,6 +17536,12 @@
           },
           "403": {
             "description": "No"
+          },
+          "404": {
+            "description": "There is no deploy at this address"
+          },
+          "410": {
+            "description": "This deploy is expired"
           }
         },
         "summary": "Whether a visitor may open an app. Caddy asks this before every request"
@@ -17349,6 +17587,24 @@
           }
         },
         "summary": "Go back to an app after signing in"
+      }
+    },
+    "/gate/waking": {
+      "get": {
+        "description": "Always after `check` let the same request through, so it does not ask who the visitor is.",
+        "operationId": "wake_deploy",
+        "responses": {
+          "404": {
+            "description": "There is no deploy at this address"
+          },
+          "502": {
+            "description": "It is live and does not answer"
+          },
+          "503": {
+            "description": "It wakes up, or it cannot start"
+          }
+        },
+        "summary": "Wake up a deploy that sleeps. Caddy asks this when the deploy at an address does not answer"
       }
     },
     "/git/build-place": {
@@ -23036,7 +23292,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Run a command on the server itself at fixed times, as root. Planned: it answers 501",
+        "summary": "Run a command on the server itself at fixed times, as root",
         "x-podnest-action": "servers.crons.create",
         "x-podnest-permission": "servers.run"
       }
@@ -28220,6 +28476,123 @@
         "summary": "Give an app a folder of the server itself. Only the owner of the install can do this",
         "x-podnest-action": "volumes.add_server_folder",
         "x-podnest-permission": "volumes.create"
+      }
+    },
+    "/services/{id}/servers": {
+      "get": {
+        "operationId": "list_service_servers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceServers"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The servers that run an app"
+      },
+      "put": {
+        "operationId": "change_service_servers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditServiceServers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose the servers that run an app",
+        "x-podnest-action": "services.spread",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/site-rules": {

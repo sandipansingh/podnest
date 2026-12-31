@@ -10,7 +10,7 @@ use std::{
 };
 
 use podnest_actions::areas::{
-    deploys::Rollback,
+    deploys::{Rollback, Waking, wake},
     ports::{self, PortProtocol, SetPorts, WantedPort},
     volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
 };
@@ -204,5 +204,33 @@ fn folders_and_options_reach_docker() {
         assert_eq!(app.visit("/").await, (200, "old".into()));
         let look = "cat /films/film 2>/dev/null || echo gone";
         assert_eq!(docker(&["exec", &old, "sh", "-c", look]).trim(), "gone");
+    }));
+}
+
+/// Visitors must not start code that nobody with the right to the folder agreed to.
+#[test]
+fn a_visit_never_starts_a_version_older_than_a_server_folder() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("before");
+        let before = app.deploy().await.id;
+        let folder = tempfile::Builder::new().prefix("films").tempdir_in("/mnt").unwrap();
+        let path = folder.path().to_str().unwrap();
+        world.act(AddServerFolder::new(&app.id, "Films", path, false, "/films")).await;
+        app.push_text("after");
+        let after = app.deploy().await.id;
+        app.push_text("live");
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!((runs(&before), runs(&after)), (Some(false), Some(false)));
+
+        let service = world.service(&app.id).await;
+        for id in [&before, &after] {
+            assert_eq!(wake(&world.cx, &service, id).await.unwrap(), Waking::Soon);
+            world.finish().await;
+        }
+        assert_eq!((runs(&before), runs(&after)), (Some(false), Some(true)));
     }));
 }

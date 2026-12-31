@@ -17,7 +17,7 @@ use super::{
     switch::{Who, switch_to},
     values,
 };
-use crate::{Engine, work::Handler};
+use crate::{Engine, compose, spread, work::Handler};
 
 inventory::submit! {
     Handler {
@@ -36,9 +36,11 @@ inventory::submit! {
 pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
     let row = find(engine, deploy_id).await?;
     if row.service_id == service_id && is_stack(engine, service_id).await? {
-        return crate::compose::switch_to(engine, &row, Who::Chosen).await;
+        return compose::switch_to(engine, &row, Who::Chosen).await;
     }
-    wake_to_go_live(engine, deploy_id, "go live again").await?;
+    let row = wake_to_go_live(engine, deploy_id, "go live again").await?;
+    let found = Found::find_active(engine.cx.db.read(), service_id).await?;
+    spread::wake(engine, &found, &row).await?;
     switch_to(engine, service_id, deploy_id).await
 }
 
@@ -48,23 +50,13 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
     Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
-/// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.
-/// `goal` completes "It could not …".
+/// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added
+/// to its log. `goal` completes "It could not …".
 ///
 /// Refuses one that is older than a folder of the server that the app has now. It would get that
 /// folder, and nobody with `servers.mount` agreed to its code.
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
-    let row = find(engine, deploy_id).await?;
-    let db = engine.cx.db.read();
-    let service = Found::find_active(db, &row.service_id).await?.service;
-    let is_live = service.live_deploy_id.as_ref() == Some(&row.id);
-    if !is_live && is_from_before_folders(db, &service.id, &row.id).await? {
-        return Err(Error::conflict(
-            "This version is older than a folder of the server that the app has now, so it only \
-             runs again if the owner of the install goes back to it.",
-        ));
-    }
-    wake_to_go_live(engine, deploy_id, goal).await
+    wake_if(engine, deploy_id, goal, false).await
 }
 
 /// The same for a version that a person makes live. The action asked for what that needs.
@@ -73,11 +65,32 @@ pub(super) async fn wake_to_go_live(
     deploy_id: &str,
     goal: &str,
 ) -> Result<deploys::Model> {
+    wake_if(engine, deploy_id, goal, true).await
+}
+
+async fn wake_if(
+    engine: &Engine,
+    deploy_id: &str,
+    goal: &str,
+    goes_live: bool,
+) -> Result<deploys::Model> {
+    let service_id = find(engine, deploy_id).await?.service_id;
+    // Before the look: a backup stops the app while its files are copied, and a move takes it to
+    // another server.
+    let held = compose::lock_soon(&service_id).await?;
+    let db = engine.cx.db.read();
     let row = find(engine, deploy_id).await?;
+    let found = Found::find_active(db, &service_id).await?;
+    let is_live = found.service.live_deploy_id.as_ref() == Some(&row.id);
+    if !goes_live && !is_live && is_from_before_folders(db, &service_id, &row.id).await? {
+        return Err(Error::conflict(
+            "This version is older than a folder of the server that the app has now, so it only \
+             runs again if the owner of the install goes back to it.",
+        ));
+    }
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
-    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
     let state = host.state(&row.id).await?.filter(|state| state.running);
     // One that did not sleep yet has the volumes and folders that the app had when it started.
@@ -87,7 +100,7 @@ pub(super) async fn wake_to_go_live(
     };
     let result = async {
         if !awake {
-            start(engine, &found, &row).await?;
+            start(engine, &found, &row, &held).await?;
         }
         check::check(&*host, &row).await
     }

@@ -1,7 +1,7 @@
 {
   "ok": false,
   "version": "latest",
-  "checked_at": "2026-12-30T23:08:02.928Z",
-  "seconds": 1,
-  "reason": "an image could not be pulled: Error response from daemon: failed to resolve reference \"docker.io/bytebase/bytebase:3.3.0\": docker.io/bytebase/bytebase:3.3.0: not found"
+  "checked_at": "2026-12-31T09:15:46.443Z",
+  "seconds": 3,
+  "reason": "an image could not be pulled: Error response from daemon: manifest for bytebase/bytebase:3.3.0 not found: manifest unknown: manifest unknown"
 }

@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SPARE, at_most};
 use crate::{
-    Engine, compose, databases, deploy,
+    Engine, backups, compose, databases, deploy,
     deploy::SERVICE,
     host::{HELPER_IMAGE, Host},
     network,
@@ -42,7 +42,6 @@ use crate::{
 
 /// The other moves wait for this one.
 const TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
-const STOP: Duration = Duration::from_secs(10);
 const FOLDER: &str = "/data";
 const GB: u64 = 1024 * 1024 * 1024;
 
@@ -65,23 +64,28 @@ struct Move<'a> {
     volumes: Vec<String>,
     /// The number of the last deploy when this began.
     number: i64,
-    _taken: Option<Taken<'a>>,
+    taken: Option<Taken<'a>>,
 }
 
-/// While this is there, no version of the app can start on the old server.
-struct Taken<'a>(&'a Engine);
+/// While this is there, no version of the app can start on the old server, and no backup or restore
+/// of its files begins.
+struct Taken<'a> {
+    engine: &'a Engine,
+    held: OwnedMutexGuard<()>,
+}
 
 impl<'a> Taken<'a> {
-    fn new(engine: &'a Engine, service: &services::Model) -> Self {
+    async fn new(engine: &'a Engine, service: &services::Model) -> Result<Self> {
+        let held = compose::lock_soon(&service.id).await?;
         let mut taken = engine.taken.lock().unwrap_or_else(PoisonError::into_inner);
         *taken = Some((service.id.clone(), service.server_id.clone()));
-        Self(engine)
+        Ok(Self { engine, held })
     }
 }
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.engine.taken.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -109,7 +113,7 @@ pub(super) async fn run(
         return Ok(());
     }
     let number = last_number(engine.cx.db.read(), &found).await?;
-    let mut this = Move { engine, found, to, volumes: Vec::new(), number, _taken: None };
+    let mut this = Move { engine, found, to, volumes: Vec::new(), number, taken: None };
     let slow = |_| Error::conflict("Moving it took more than 12 hours.");
     this.check().await?;
     // It still runs, so nothing is lost if this fails.
@@ -121,10 +125,11 @@ pub(super) async fn run(
     }
     let moved = async {
         if this.is_app() {
-            this._taken = Some(Taken::new(engine, &this.found.service));
+            this.taken = Some(Taken::new(engine, &this.found.service).await?);
         }
         let moved = async {
             this.check_no_deploy(engine.cx.db.read()).await?;
+            this.check_not_restoring().await?;
             this.check_not_shared().await?;
             this.take_down().await?;
             this.copy_all().await?;
@@ -140,7 +145,8 @@ pub(super) async fn run(
     if let Err(error) = moved {
         // It can be there although saving it failed, if the database could not answer any more.
         let is_there = this.end_failed().await;
-        this._taken = None;
+        // The repair needs the lock.
+        this.taken = None;
         match is_there {
             Some(true) => return super::apply_routes(engine, &[to, &from]).await,
             Some(false) => this.bring_back().await,
@@ -196,6 +202,7 @@ impl Move<'_> {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         self.check_no_deploy(engine.cx.db.read()).await?;
+        self.check_not_restoring().await?;
         refuse_shared(engine.cx.db.read(), self.id()).await?;
         // Normally that is an old copy. But if the database is one, the newest data may be there.
         let there = engine.host(self.to).await?.volumes(&service.environment_id).await?;
@@ -218,6 +225,16 @@ impl Move<'_> {
             return Err(Error::conflict(
                 "Wait until the running deploy is over. Then move it again.",
             ));
+        }
+        Ok(())
+    }
+
+    /// The files may be half restored, also while nobody holds the lock: between the two parts of a
+    /// restore, and after a crash in it. A database has a lock of its own, for the whole restore.
+    async fn check_not_restoring(&self) -> Result<()> {
+        let is_database = self.found.service.kind == ServiceKind::Database;
+        if !is_database && backups::is_restoring(self.engine.cx.db.read(), self.id()).await? {
+            return Err(Error::conflict("Its files are being restored. Move it after that."));
         }
         Ok(())
     }
@@ -302,7 +319,7 @@ impl Move<'_> {
             for state in host.list().await? {
                 if state.labels.get(SERVICE).is_some_and(|id| id == self.id()) {
                     if state.running {
-                        host.stop(&state.id, STOP).await?;
+                        deploy::stop_container(self.engine, &*host, &state).await?;
                     }
                     host.remove(&state.id).await?;
                 }
@@ -380,7 +397,10 @@ impl Move<'_> {
             databases::on(self.engine, self.to).await?.apply_held(self.id()).await
         } else if self.is_app() {
             let Some(live) = self.live().await? else { return Ok(()) };
-            deploy::start(self.engine, &self.there(), &live).await?;
+            let Some(Taken { held, .. }) = &self.taken else {
+                return Err(anyhow::anyhow!("nothing keeps others away from this app").into());
+            };
+            deploy::start(self.engine, &self.there(), &live, held).await?;
             deploy::check::check(&*self.engine.host(self.to).await?, &live).await
         } else {
             compose::start(self.engine, &self.there()).await
