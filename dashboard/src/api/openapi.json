@@ -3069,6 +3069,16 @@
       "EditCompose": {
         "description": "What is left out stays as it is.",
         "properties": {
+          "base_images": {
+            "description": "Replaces all of them",
+            "items": {
+              "$ref": "#/components/schemas/BaseImage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "compose": {
             "type": [
               "string",
@@ -5869,6 +5879,13 @@
       },
       "NewCompose": {
         "properties": {
+          "base_images": {
+            "description": "The private images that its Dockerfiles may use",
+            "items": {
+              "$ref": "#/components/schemas/BaseImage"
+            },
+            "type": "array"
+          },
           "compose": {
             "description": "The Compose file. Leave it out if it comes from Git",
             "type": [

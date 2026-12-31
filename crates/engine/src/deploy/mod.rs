@@ -352,7 +352,7 @@ async fn build(
         return Ok(Built::Later);
     }
     let bases = match in_dockerfile {
-        true => until(stop, source::bases(engine, found, settings)).await?,
+        true => until(stop, source::bases(engine, found, &settings.base_images)).await?,
         false => vec![],
     };
     let request = BuildRequest {

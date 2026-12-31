@@ -890,6 +890,46 @@ fn a_compose_project_moves_with_its_volumes() {
     });
 }
 
+/// After an update that visitors do not notice, they reach a container by a name of its own.
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_compose_project_moves_after_an_update() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let file = |text: &str| {
+            format!(
+                "services:\n  web:\n    image: busybox:1.37\n    init: true\n    command: sh -c \
+                 'mkdir /www; echo {text} > /www/index.html; httpd -f -h /www'\n    expose: [80]\n"
+            )
+        };
+        let id = world
+            .act(CreateCompose::new(&world.environment, "shop", Stack::new(file("one"))))
+            .await
+            .id;
+        world.remember_images(&id);
+        let deploy = async || {
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            let row = world.deploy(&deploy).await;
+            assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+            row
+        };
+        deploy().await;
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(file("two").into());
+        world.act(change).await;
+        let row = deploy().await;
+        assert!(row.settings.0["doors"]["web"].is_string(), "{:?}", row.settings);
+
+        moved(&world, &id, &second.id).await.unwrap();
+        assert_eq!(second.visit("shop.apps.test"), "two");
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        assert_eq!(second.visit("shop.apps.test"), "two");
+    });
+}
+
 /// It counts its starts in its volume and shows them, with the password it was given.
 fn blog() -> Definition {
     let compose = "services:\n  app:\n    image: busybox:1.37\n    init: true\n    \
