@@ -311,6 +311,8 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
 
 - Moves the pointer to an earlier deploy, waking and checking it first.
 - A deploy keeps the env vars it was built with, so rolling back restores those too.
+  That counts also for values from a secret store: they are read once at the start of a deploy and
+  saved with it, encrypted. If the store does not answer, the deploy fails and the site stays.
 - After a rollback, new pushes still build but do not go live until the user presses
   "Resume automatic deploys" **(call)**. Otherwise the next push could bring the bug back.
 - **Resume** asks: publish the newest ready build now, or wait for the next push.
@@ -367,6 +369,9 @@ lives in `/var/lib/podnest`.
 - The database is one SQLite file both can open, or PostgreSQL. It also holds the job queue.
 - The dashboard has no private back door: it uses the same HTTP API that API keys, the CLI
   and AI tools will use later. **(foundation)**
+- The terminal of a server itself is off by default, and `engine` checks that by itself, so access to
+  its socket alone opens no shell. `web` can write to the database, though: whoever takes over `web`
+  completely could switch it on.
 - Caddy's admin API uses a Unix socket shared only with `engine`. App containers share a
   network with Caddy, so a network port would let them rewrite routes. `engine` listens on a Unix
   socket too, shared only with `web`.
@@ -396,6 +401,8 @@ lives in `/var/lib/podnest`.
   behind the firewall. **(call)**
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
+- Sandboxes run code that nobody checked. They are off by default, and their limits and what they
+  cannot promise are in [sandboxes.md](sandboxes.md).
 - `engine` reaches Docker through one server interface with a local implementation.
   Stage 4 adds an SSH one. **(foundation)**
 

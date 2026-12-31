@@ -46,6 +46,12 @@ kind!(
 );
 kind!(CronState: Waiting Running Done Failed Skipped);
 kind!(AlertState: Open Closed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge);
+kind!(
+    /// `Ending` until its container is gone for certain.
+    SandboxState: Waiting Running Ending Ended
+);
+kind!(SandboxRunKind: Command Write Read);
+kind!(SandboxRunState: Waiting Running Done Failed);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

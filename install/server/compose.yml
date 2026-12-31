@@ -18,6 +18,8 @@ x-settings: &settings
   PODNEST_DASHBOARD_DOMAIN: ${PODNEST_DASHBOARD_DOMAIN:?}
   PODNEST_APPS_DOMAIN: ${PODNEST_APPS_DOMAIN:?}
   PODNEST_TLS: ${PODNEST_TLS:-public}
+  # Otherwise each thread keeps freed memory to itself. After some use that was 10 to 30 MB more.
+  MALLOC_ARENA_MAX: "2"
 
 services:
   # Faces the internet, so it gets no Docker socket, no certificates and no extra rights.

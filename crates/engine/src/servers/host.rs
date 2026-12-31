@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
@@ -27,7 +28,7 @@ use crate::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, Task, of_server, only,
     },
-    inspect::Inside,
+    inspect::{Inside, ServerShell},
     routes::Caddy,
 };
 
@@ -185,6 +186,10 @@ impl Host for SshHost {
         self.there(self.calls.stop(id, grace)).await
     }
 
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        self.there(self.calls.rename(id, name)).await
+    }
+
     async fn remove(&self, id: &str) -> Result<()> {
         self.there(self.calls.remove(id)).await
     }
@@ -258,6 +263,12 @@ impl Host for SshHost {
         Ok(Box::pin(Whole { output, door }))
     }
 
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let [calls, _] = self.there(self.calls.for_sandboxes()).await?;
+        let [streams, _] = self.streams.for_sandboxes().await?;
+        Ok([calls, streams])
+    }
+
     async fn pull_image(&self, image: &str) -> Result<()> {
         self.there(self.streams.pull_image(image)).await
     }
@@ -318,6 +329,10 @@ impl Host for SshHost {
     async fn inside(&self) -> Result<Inside> {
         let docker = self.there(self.calls.inside()).await?.docker;
         Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
+    }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::OverSsh(self.link.shell(size).await?))
     }
 
     async fn save_image(&self, image: &str) -> Result<BoxRead> {

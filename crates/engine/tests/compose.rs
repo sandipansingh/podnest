@@ -26,8 +26,8 @@ use podnest_actions::{
 };
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
-    entities::{deploys, domains, services, volumes},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    entities::{connections, deploys, domains, services, volumes},
+    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -45,7 +45,11 @@ use podnest_engine::{
 };
 use serde_json::json;
 use tower::ServiceExt;
-use world::{World, docker, registry::Registry, run, runs};
+use world::{
+    World, docker,
+    registry::{PASSWORD, Registry, USERNAME},
+    run, runs,
+};
 
 /// A database, a task that uses it, and a website that shows the result.
 const SHOP: &str = r#"
@@ -775,5 +779,158 @@ fn a_copy_runs_next_to_its_original_with_data_of_its_own() {
         assert_eq!(copy.visit("/").await, ok("the shop"));
         assert_eq!(copy.visit("/starts").await, ok("1"));
         assert_eq!(shop.visit("/starts").await, ok("2"));
+    });
+}
+
+#[test]
+fn a_private_image_gets_the_login_of_its_own_registry() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let image = registry.publish("acme/shop:1", "private");
+        // Not with the action, because that refuses the address of this machine.
+        let connection = async |address: &str| {
+            let id = new_id("con");
+            let settings =
+                json!({ "address": address, "username": USERNAME, "password": PASSWORD });
+            let settings = settings.to_string();
+            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+            let row = connections::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(world.team.id.clone()),
+                kind: Set(ConnectionKind::Registry),
+                provider: Set("plain".into()),
+                name: Set("A registry".into()),
+                settings_sealed: Set(sealed.unwrap().into()),
+                status: Set("unchecked".into()),
+            };
+            let tx = world.cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        let (other, right) =
+            (connection("registry.example.com").await, connection(&registry.address).await);
+        let file = format!("{}  own:\n    image: {image}\n", site("both"));
+        let app = Shop::new(&world, "shop", Stack::new(file)).await;
+        let reason = async || app.deploy().await.reason.unwrap();
+        // Neither without a login, nor with one that is for another registry.
+        assert!(reason().await.contains(&image));
+        app.change(|change| change.registries = Some(vec![other.clone()])).await;
+        assert!(reason().await.contains(&image));
+        let twice = connection(&registry.address).await;
+        app.change(|change| change.registries = Some(vec![right.clone(), twice])).await;
+        let two = reason().await;
+        assert!(two.contains("Two connections are for"), "{two}");
+
+        app.change(|change| change.registries = Some(vec![other, right])).await;
+        let deploy = app.works().await;
+        assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
+
+        // A registry that was taken away is not used any more, also not by an older version.
+        app.change(|change| change.registries = Some(vec![])).await;
+        docker(&["rm", "-f", &app.container("own")]);
+        docker(&["rmi", "-f", &format!("podnest-app/{}:{}-own", app.id, deploy.id)]);
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&app.container("own")), None);
+    });
+}
+
+#[test]
+fn visitors_notice_nothing_of_an_update() {
+    run(async {
+        let world = World::new().await;
+        // The new one is slow, as many are.
+        let file = |text: &str, db: &str| {
+            format!(
+                "{}  db: {{ image: 'busybox:1.37', init: true, command: 'sleep {db}', volumes: \
+                 ['data:/data'] }}\nvolumes: {{ data: }}\n",
+                site(text).replace("mkdir /www", "sleep 2; mkdir /www")
+            )
+        };
+        let shop = Shop::new(&world, "shop", Stack::new(file("one", "1000"))).await;
+        shop.works().await;
+        let old = shop.docker_id("web");
+
+        // Asks again and again, and says what it saw, without repeating.
+        let watch = async |stop: &std::cell::Cell<bool>| {
+            let mut seen: Vec<(u16, String)> = Vec::new();
+            while !stop.get() {
+                let host = "shop.apps.test";
+                let answer = match world.visit(host, "/").await {
+                    Ok((status, text)) => (status, text.trim().to_owned()),
+                    Err(error) => (0, error.to_string()),
+                };
+                if seen.last() != Some(&answer) {
+                    seen.push(answer);
+                }
+            }
+            seen
+        };
+        let during = async |work: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
+            let stop = std::cell::Cell::new(false);
+            let done = async {
+                work.await;
+                stop.set(true);
+            };
+            tokio::join!(watch(&stop), done).0
+        };
+        let update = async |file: String, works: bool| {
+            shop.change(|change| change.compose = Some(file.into())).await;
+            during(Box::pin(async {
+                if works {
+                    shop.works().await;
+                } else {
+                    assert_eq!(shop.deploy().await.state, DeployState::Failed);
+                }
+            }))
+            .await
+        };
+
+        // Also when the part with the data changes, which stops before its next one starts.
+        assert_eq!(update(file("two", "1001"), true).await, [ok("one"), ok("two")]);
+        let new = shop.docker_id("web");
+        assert_ne!(new, old);
+        assert_eq!(runs(&old), None);
+        assert_eq!(shop.sh("db", "wget -qO- http://web/"), "two");
+        assert_eq!(shop.states().await.len(), 2);
+
+        // One that does not work was never seen.
+        shop.change(|change| change.timeout_seconds = Some(6)).await;
+        let broken = file("three", "1001").replace("httpd -f", "httpd -f -p 81");
+        assert_eq!(update(broken, false).await, [ok("two")]);
+        assert_eq!(shop.docker_id("web"), new);
+        assert_eq!(runs(&format!("next-{}", shop.container("web"))), None);
+
+        // The file can say that two of it must never run.
+        let alone = file("alone", "1001").replace(
+            "    init: true\n",
+            "    init: true\n    deploy: { update_config: { order: stop-first } }\n",
+        );
+        let seen = update(alone, true).await;
+        assert!(seen.iter().any(|(status, _)| *status >= 500), "{seen:?}");
+
+        assert_eq!(update(file("four", "1001"), true).await, [ok("alone"), ok("four")]);
+        let first = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&shop.id))
+            .filter(deploys::Column::Number.eq(1))
+            .one(world.cx.db.read())
+            .await;
+        let first = first.unwrap().unwrap().id;
+        let back = during(Box::pin(async {
+            world.act(Rollback { deploy_id: first }).await;
+            world.finish().await;
+        }));
+        assert_eq!(back.await, [ok("four"), ok("one")]);
+
+        // It comes back at the name that visitors are led to.
+        docker(&["rm", "-f", &shop.container("web")]);
+        compose::repair(&world.engine).await.unwrap();
+        while shop.visit("/").await != ok("one") {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let kept = shop.docker_id("web");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("web"), kept);
     });
 }

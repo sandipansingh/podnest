@@ -171,6 +171,19 @@ pub struct Way {
     own: bool,
 }
 
+/// An open shell on the server.
+pub struct Shell {
+    pub channel: Channel<Msg>,
+    connection: Connection,
+}
+
+impl Shell {
+    pub async fn end(self) {
+        let goodbye = self.connection.disconnect(Disconnect::ByApplication, "", "");
+        timeout(ANSWER_TIMEOUT, goodbye).await.ok();
+    }
+}
+
 impl Link {
     /// Does not connect yet.
     pub fn new(login: Login) -> Result<Self> {
@@ -357,6 +370,40 @@ impl Link {
         // Caddy may not go around the rights of files, although it is root in its container.
         self.succeed(&format!("chown 0:0 {0} && chmod 600 {0}", quote(&socket))).await?;
         Ok(Visitors { from, _connection: connection })
+    }
+
+    /// A shell for a person, as the user that Podnest signs in as. It has an SSH connection of its
+    /// own, and the server ends it when that is gone.
+    pub async fn shell(&self, (columns, rows): (u16, u16)) -> Result<Shell> {
+        let connection = self.connect(None).await?;
+        let work = async {
+            let mut channel = connection.channel_open_session().await?;
+            let (columns, rows) = (columns.into(), rows.into());
+            channel.request_pty(true, "xterm-256color", columns, rows, 0, 0, &[]).await?;
+            channel.request_shell(true).await?;
+            // One answer for each. What the shell says only comes after them.
+            let mut allowed = 0;
+            while allowed < 2 {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => allowed += 1,
+                    Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                    _ => return anyhow::Ok(None),
+                }
+            }
+            Ok(Some(channel))
+        };
+        let channel = timeout(ANSWER_TIMEOUT, work)
+            .await
+            .map_err(|_| anyhow!("no answer in time"))
+            .flatten()
+            .with_context(|| format!("a shell on {}", self.login.host))?;
+        let channel = channel.ok_or_else(|| {
+            Error::conflict(format!(
+                "The SSH server on {} does not allow a terminal for {}.",
+                self.login.host, self.login.user
+            ))
+        })?;
+        Ok(Shell { channel, connection })
     }
 
     async fn succeed(&self, command: &str) -> Result<()> {

@@ -164,6 +164,7 @@ impl Bench {
             args: BTreeMap::new(),
             env: BTreeMap::new(),
             login: None,
+            bases: vec![],
             image,
             memory_mb: 2048,
         }
