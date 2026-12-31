@@ -348,7 +348,9 @@ impl Install {
             let result =
                 monitoring::notify::deliver(&self.db, &self.secrets, &self.clock, &job).await;
             let error = result.err().map(|error| error.to_string());
-            queue::finish(&self.db, &self.clock, &job.id, "test", error.clone()).await.unwrap();
+            queue::finish(&self.db, &self.clock, &job.id, "test", job.tries, error.clone())
+                .await
+                .unwrap();
             errors.push(error);
         }
         errors
