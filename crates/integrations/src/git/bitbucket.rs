@@ -48,7 +48,10 @@ inventory::submit! {
             .optional(),
         ],
         open: |settings| {
-            Ok(Box::new(Bitbucket::new(settings, "https://api.bitbucket.org/2.0")?))
+            // Only set in tests, like in `new`.
+            let stand_in = settings.get("url").map(|url| format!("{}/2.0", url.expose()));
+            let api = stand_in.as_deref().unwrap_or("https://api.bitbucket.org/2.0");
+            Ok(Box::new(Bitbucket::new(settings, api)?))
         },
     }
 }
