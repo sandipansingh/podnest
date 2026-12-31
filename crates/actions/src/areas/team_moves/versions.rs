@@ -46,9 +46,15 @@ async fn from_outside(
     for row in rows.all(db).await? {
         own.extend(open(cx, &row)?.map(|value| value.expose().to_owned()));
     }
-    let outside = env
-        .into_iter()
-        .filter(|(_, value)| value.store.is_some() || !own.contains(value.value.expose()));
+    // The address or password of a database that comes along.
+    let mut databases = HashSet::new();
+    if env.values().any(|value| value.database.is_some()) {
+        databases.extend(services_of(db, project_id).await?.into_iter().map(|one| one.id));
+    }
+    let outside = env.into_iter().filter(|(_, value)| match &value.database {
+        Some(from) => !databases.contains(&from.database_id),
+        None => value.store.is_some() || !own.contains(value.value.expose()),
+    });
     Ok(outside.map(|(name, _)| name).collect())
 }
 

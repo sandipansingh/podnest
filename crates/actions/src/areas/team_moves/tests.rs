@@ -26,7 +26,7 @@ use crate::{
         compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
         deploys::{DeployEnv, EnvValue, seal_env},
-        env_vars::CreateEnvVar,
+        env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
         git::{Pushed, received},
         projects::{CreateProject, RenameProject},
         services::{CreateService, SourceSpec},
@@ -223,6 +223,7 @@ impl Agency {
             build_time: false,
             secret: true,
             store: None,
+            database: None,
         };
         let env: DeployEnv =
             env.iter().map(|(name, one)| ((*name).to_owned(), value(one))).collect();
@@ -1266,6 +1267,36 @@ async fn texts_that_may_hold_values_of_the_old_team_go() {
         assert!(build_logs::Entity::find().all(db.read()).await.unwrap().is_empty());
         let runs = cron_runs::Entity::find().all(db.read()).await.unwrap();
         assert_eq!(runs.iter().map(|run| &run.output).collect::<Vec<_>>(), [&None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_address_of_a_database_that_comes_along_is_its_own() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        for (database, stops) in [(all.database.clone(), false), (new_id("svc"), true)] {
+            let id = all.version(&all.app, true, &[]).await;
+            let from = FromDatabase { database_id: database, part: DatabasePart::Url };
+            let value = EnvValue {
+                value: "postgres://db:some-password@db/db".into(),
+                build_time: false,
+                secret: true,
+                store: None,
+                database: Some(from),
+            };
+            let env = DeployEnv::from([("DATABASE_URL".to_owned(), value)]);
+            all.save(async |tx| {
+                let row = deploys::ActiveModel {
+                    id: Set(id.clone()),
+                    env_sealed: Set(Some(seal_env(&all.cx, &id, &env).unwrap())),
+                    ..Default::default()
+                };
+                row.update(&**tx).await.unwrap();
+            })
+            .await;
+            assert_eq!(!all.look().await.blockers.is_empty(), stops);
+        }
     })
     .await;
 }
