@@ -46,19 +46,17 @@ test('shows where the code comes from', () => {
   expect(sourceName(null)).toBe('No code yet')
 })
 
-test('a repo of a connection is found by its name', () => {
-  const repos = [{ name: 'acme/web', url: 'https://gitlab.com/acme/web.git', private: true }]
-  expect(connectedSource('acme/web', { id: 'con_1', provider: 'gitlab' }, repos)).toEqual({
+test('a repo of a connection is saved by its name', () => {
+  const gitlab = { id: 'con_1', provider: 'gitlab' }
+  const github = { id: 'con_2', provider: 'github' }
+  expect(connectedSource(' group/sub/web ', gitlab)).toEqual({
     kind: 'git',
-    repo: 'https://gitlab.com/acme/web.git',
+    repo: 'group/sub/web',
     connection_id: 'con_1',
   })
-  expect(connectedSource('acme/web', { id: 'con_2', provider: 'github' }, repos)).toEqual({
+  expect(connectedSource('https://github.com/acme/web', github)).toEqual({
     kind: 'github',
     repo: 'acme/web',
     connection_id: 'con_2',
   })
-  expect(
-    connectedSource('https://a.example/b', { id: 'con_1', provider: 'gitlab' }, repos),
-  ).toEqual({ kind: 'git', repo: 'https://a.example/b', connection_id: 'con_1' })
 })
