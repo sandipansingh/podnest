@@ -17,8 +17,10 @@ export const owner = {
 export type Podnest = { url: string; token: string }
 
 /** Gives each test its own fresh install: only `web`, with SQLite and no owner yet. */
-export const test = base.extend<{ podnest: Podnest }>({
-  podnest: async ({}, use) => {
+export const test = base.extend<{ podnest: Podnest; domain: string }>({
+  /** The address of the dashboard for people, such as `podnest.localhost`. */
+  domain: ['', { option: true }],
+  podnest: async ({ domain, page }, use) => {
     const folder = await mkdtemp(join(tmpdir(), 'podnest-e2e-'))
     const token = 'a-setup-token-for-tests'
     await writeFile(join(folder, 'setup-token'), token)
@@ -28,6 +30,7 @@ export const test = base.extend<{ podnest: Podnest }>({
         PODNEST_DATA_DIR: folder,
         PODNEST_WEB_ADDR: '127.0.0.1:0',
         PODNEST_ENGINE_SOCKET: join(folder, 'engine.sock'),
+        ...(domain && { PODNEST_DASHBOARD_DOMAIN: domain }),
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     })
@@ -44,6 +47,8 @@ export const test = base.extend<{ podnest: Podnest }>({
         })
       })
       await use({ url: `http://localhost:${port}`, token })
+      // The page may still ask through a test's own route, which would fail once `web` is gone.
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     } finally {
       web.kill()
       await stopped
