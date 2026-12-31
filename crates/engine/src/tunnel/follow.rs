@@ -420,6 +420,13 @@ impl Follower {
         }
     }
 
+    /// The ones of all teams, those of the install first.
+    pub(super) async fn all_hosts(&self, cx: &Cx) -> Result<Vec<String>> {
+        let Hosts { mut ours, foreign } = self.hosts(cx).await?;
+        ours.extend(foreign.into_iter().take(MOST_FOREIGN));
+        Ok(ours)
+    }
+
     /// Every address that visitors use.
     async fn hosts(&self, cx: &Cx) -> Result<Hosts> {
         let db = cx.db.read();

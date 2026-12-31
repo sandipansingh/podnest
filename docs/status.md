@@ -106,14 +106,14 @@ evening of 3 January.
 - Templates: all 948 have a result. 782 work, 78 do not, and 88 were not tested, mostly because they want
   control over the server. Only those that work are listed.
 - Trials with real accounts of outside services. Only GitHub, Let's Encrypt, Cloudflare
-  in front of a site and Cloudflare DNS for one certificate for all apps were tried.
+  in front of a site, Cloudflare DNS for one certificate for all apps and the Cloudflare Tunnel were tried.
 
 ## Known gaps
 
 - One app on several servers, moves with data and backups of volumes were tried only in tests, not on real
   servers. An app is offline while its volumes are copied.
 - Graphics cards were never tried with a real card.
-- Not tried on a real server: a restart, a tunnel, the renewal of a certificate over DNS,
+- Not tried on a real server: a restart, a tunnel without a public address, the renewal of a certificate over DNS,
   DNS records made by Podnest, a second server.
   Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
 - Five tests in `server_safety.rs` need Debian's package server, which many cloud machines block. The
