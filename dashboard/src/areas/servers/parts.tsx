@@ -1,5 +1,5 @@
-import { Bell, BellRing, Check, Copy as CopyIcon, type LucideIcon, Server } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { Bell, BellRing, type LucideIcon, Server } from 'lucide-react'
+import { type ReactNode, useId } from 'react'
 import { Button } from '../../ui'
 import { Status } from '../../ui/Status'
 import { Tabs as TabRow } from '../../ui/Tabs'
@@ -9,38 +9,20 @@ type StateProps = { status: string; checking?: boolean; quiet?: boolean; announc
 
 export function State({ status, checking, quiet, announce }: StateProps) {
   const { word, look } = stateOf(status, checking)
-  return (
-    <Status look={look} quiet={quiet} announce={announce ? word : undefined}>
+  const shown = (
+    <Status look={look} quiet={quiet}>
       {word}
     </Status>
   )
-}
-
-/** Text to use on the server, with a button to copy it. */
-export function Copy({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
+  if (!announce) return shown
+  // People wait for this one, so it moves a little when it changes. The part that is read out stays,
+  // or screen readers would miss the change.
   return (
-    <div className="flex items-start justify-between gap-3 rounded-md border border-line-strong/80 bg-page py-2 pr-2 pl-3">
-      <code className="min-w-0 py-1 font-mono text-[13px] break-all select-all">{text}</code>
-      {/* Browsers have no clipboard for pages without HTTPS. */}
-      {navigator.clipboard && (
-        <Button
-          look="plain"
-          className="shrink-0"
-          aria-label={`Copy ${label}`}
-          onBlur={() => setCopied(false)}
-          onClick={() =>
-            navigator.clipboard.writeText(text).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          {copied ? <Check size={16} /> : <CopyIcon size={16} />}
-          <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-        </Button>
-      )}
-    </div>
+    <output aria-label={word} className="inline-flex">
+      <span key={word} className="inline-flex motion-safe:animate-pop">
+        {shown}
+      </span>
+    </output>
   )
 }
 

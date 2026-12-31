@@ -1,8 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "v0.33.0",
-  "checked_at": "2026-12-30T22:57:30.610Z",
-  "seconds": 5,
-  "reason": "not tested: it downloads packages at start, and this machine's network breaks that (did not start: service \"kopia-certs\" didn't complete successfully: exit 1)",
-  "log": "kopia-certs-1  | 280B35016A7F0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2104:\nkopia-certs-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.20/main: Permission denied\nkopia-certs-1  | 280B35016A7F0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2104:\nkopia-certs-1  | WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.20/community: Permission denied\nkopia-certs-1  | ERROR: unable to select packages:\nkopia-certs-1  |   openssl (no such package):\nkopia-certs-1  |     required by: world[openssl]\n"
+  "checked_at": "2026-12-31T09:15:59.761Z",
+  "seconds": 37
 }

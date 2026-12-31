@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-actions"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3268,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-api"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3317,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-cli"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-core"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-db"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "podnest-core",
  "sea-orm",
@@ -3373,7 +3373,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-engine"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3425,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-integrations"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3463,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-mcp"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-server"
-version = "0.1.0"
+version = "0.1.5-preview.1"
 dependencies = [
  "async-trait",
  "axum",
