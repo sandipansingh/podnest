@@ -6,11 +6,14 @@ use std::{fmt::Write, time::Duration};
 
 use futures_util::TryStreamExt;
 use podnest_core::{ContainerSpec, Error, Mount, Result};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::host::{Host, RESERVED_BYTES};
 
 const IMAGE: &str = "busybox:1.37";
+/// What the copy says is a number or a reason.
+const MOST_TEXT: usize = 1024 * 1024;
+const LONGEST_READ: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 /// `cp` needs next to nothing, but what waits for the disk counts too. With 256 MB, newer versions of
 /// Linux end the copy of a large file when the disk is slower than the reading.
@@ -171,11 +174,19 @@ impl Copies<'_> {
             }
             sleep(LOOK_EVERY).await;
         };
-        let mut text = String::new();
-        let mut lines = self.host.logs(id, 0, false).await?;
-        while let Some(line) = lines.try_next().await? {
-            writeln!(text, "{}", line.text).ok();
-        }
+        let read = async {
+            let mut text = String::new();
+            let mut lines = self.host.logs(id, 0, false).await?;
+            while let Some(line) = lines.try_next().await? {
+                writeln!(text, "{}", line.text).ok();
+                if text.len() > MOST_TEXT {
+                    return Err(Error::conflict("The copy wrote more than Podnest can keep."));
+                }
+            }
+            Ok(text)
+        };
+        let late = |_| Error::conflict("Reading what the copy says took too long.");
+        let text = timeout(LONGEST_READ, read).await.map_err(late)??;
         if state.exit_code == Some(0) {
             return Ok(text);
         }

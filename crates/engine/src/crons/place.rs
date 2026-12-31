@@ -11,7 +11,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::ServiceKind;
 use tokio::{
     io::AsyncReadExt,
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 
 use crate::{
@@ -26,6 +26,9 @@ const PART: &str = "dev.podnest.compose";
 /// How long a command may take to end by itself when it is asked to.
 const GRACE: Duration = Duration::from_secs(10);
 const GIVE_UP: Duration = Duration::from_secs(60);
+/// How long a server may take to find or end the processes of a run, and how much it may say.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+const LONGEST_ANSWER: u64 = 64 * 1024;
 const LOOK: Duration = Duration::from_millis(500);
 
 /// `$1` is the ID of the run and `$2` the command. The last line says how it ended.
@@ -174,9 +177,14 @@ impl Place {
                 }
             },
             Self::Server { host } => {
-                let mut found = Vec::new();
-                host.run_on_server(Task::Job, &command).await?.read_to_end(&mut found).await?;
-                found
+                let read = async {
+                    let mut found = Vec::new();
+                    let output = host.run_on_server(Task::Job, &command).await?;
+                    output.take(LONGEST_ANSWER).read_to_end(&mut found).await?;
+                    Ok::<_, Error>(found)
+                };
+                let late = |_| Error::conflict("The server did not answer in time.");
+                timeout(ANSWERS_WITHIN, read).await.map_err(late)??
             }
         };
         // Without the last line, nobody looked, and what was written is only the reason.

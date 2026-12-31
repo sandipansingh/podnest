@@ -40,4 +40,4 @@ example to follow.
 - Icons come from `lucide-react`, 16 px. The marks of products, such as PostgreSQL or GitHub, come
   from `simple-icons` through `Tile`. They keep their own color. Nothing else has one, except a
   status and some buttons.
-- Every hover and focus is visible. Nothing moves for people who asked for less motion.
+- Every hover and focus is visible. A text field in use only gets a lighter ground, no line around it. Nothing moves for people who asked for less motion.
