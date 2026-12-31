@@ -2,15 +2,14 @@
 //! file. The database keeps the volume, and an app only has a row in `volumes` that points to it.
 //!
 //! All of them must be on one server, because the programs that use the file see each other's locks
-//! only there. The row is a volume like others, so whatever refuses an app with volumes, such as a
-//! move, refuses this one too.
+//! only there. `moves::refuse_shared` keeps them together.
 
 use std::path::Path;
 
-use podnest_db::sea_orm::{Condition, QueryOrder};
+use podnest_db::sea_orm::QueryOrder;
 
 use super::*;
-use crate::areas::{services::Found as FoundService, volumes as volumes_area};
+use crate::areas::{moves::is_moving, services::Found as FoundService, volumes as volumes_area};
 
 /// Fails for a database that is a file. `what` is what cannot be done, such as "opened to the
 /// internet".
@@ -89,34 +88,6 @@ pub(super) async fn check_unused(tx: &WriteTx, found: &Found) -> Result<()> {
     Err(Error::conflict(message))
 }
 
-/// Fails if this service cannot go to another server: an app that has the folder of a database, or a
-/// database that is a file and that an app has. They must stay together. Whatever moves a service with
-/// its data has to ask this, because the row of the app is not a volume that can be copied.
-pub async fn check_can_leave(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
-    let row = volumes::Entity::find()
-        .filter(volumes::Column::Kind.eq(VolumeKind::Database))
-        .filter(volumes::Column::DeletedAt.is_null())
-        .filter(
-            Condition::any()
-                .add(volumes::Column::ServiceId.eq(service_id))
-                .add(volumes::Column::MarkerId.eq(service_id)),
-        )
-        .one(db)
-        .await?;
-    match row {
-        None => Ok(()),
-        Some(row) if row.service_id == service_id => Err(Error::conflict(format!(
-            "This app has the folder of the database \"{}\", which is a file on this server. Take it \
-             away from the app first, under Volumes.",
-            row.name
-        ))),
-        Some(_) => Err(Error::conflict(
-            "This database is a file, and an app on this server has its folder. Take it away from \
-             the app first.",
-        )),
-    }
-}
-
 /// The name in Docker of the volume that an app's row of the kind `database` points to. Fails if the
 /// app cannot have it, because without the folder it would write into itself and lose everything.
 pub async fn volume_of(
@@ -136,7 +107,7 @@ pub async fn volume_of(
         .await
         .map_err(|error| if matches!(error, Error::NotFound { .. }) { gone() } else { error })?
         .service;
-    check_place(app, &service)?;
+    check_place(db, app, &service).await?;
     let own = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.eq(&service.id))
         .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
@@ -163,7 +134,11 @@ pub(in crate::areas) async fn needs_for(
     }
 }
 
-fn check_place(app: &services::Model, database: &services::Model) -> Result<()> {
+async fn check_place(
+    db: &impl ConnectionTrait,
+    app: &services::Model,
+    database: &services::Model,
+) -> Result<()> {
     if app.environment_id != database.environment_id {
         return Err(Error::conflict("The app and the database must be in the same environment."));
     }
@@ -171,6 +146,15 @@ fn check_place(app: &services::Model, database: &services::Model) -> Result<()> 
         let message = "The app and the database must be on the same server, because the database is \
                        a file there.";
         return Err(Error::conflict(message));
+    }
+    // It still says the old server then.
+    for service in [app, database] {
+        if is_moving(db, &service.id).await? {
+            return Err(Error::conflict(format!(
+                "\"{}\" is moving to another server. Try again when it is there.",
+                service.name
+            )));
+        }
     }
     Ok(())
 }
@@ -207,7 +191,7 @@ impl ConnectApp {
             return Err(Error::conflict(message));
         }
         let app = FoundService::find_active(&**tx, &self.service_id).await?.app()?.service;
-        check_place(&app, &database.service)?;
+        check_place(&**tx, &app, &database.service).await?;
         let apps = folders(&**tx, &self.database_id, "").await?;
         if apps.iter().any(|folder| folder.service_id == app.id) {
             return Err(Error::conflict("This app already has the folder of this database."));

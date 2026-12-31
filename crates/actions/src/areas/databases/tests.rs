@@ -620,19 +620,11 @@ async fn an_app_gets_the_folder_of_a_file_and_the_database_stays_while_it_has_it
         let of_app = crate::areas::volumes::of(db, &app).await.unwrap().remove(0);
         assert_eq!(volume_of(db, &service, &of_app).await.unwrap(), shop.rows().await.2.id);
 
-        // They stay on one server as long as they belong together.
-        for id in [&app, &shop.id] {
-            let error = check_can_leave(db, id).await.unwrap_err();
-            assert_eq!(error.code(), "conflict");
-        }
         let delete = || DeleteDatabase { id: shop.id.clone() };
         assert!(shop.refused(delete()).await.contains("Web"));
         // Undoing it takes the folder away again, and leaves the data.
         shop.undo(&event).await.unwrap();
         assert!(connection(db, &shop.id).await.unwrap().1.folders.is_empty());
-        for id in [&app, &shop.id] {
-            check_can_leave(db, id).await.unwrap();
-        }
         let change = crate::preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
         assert!(change.warnings[0].contains("restart it first"), "{:?}", change.warnings);
         shop.run(delete()).await;
@@ -769,6 +761,41 @@ async fn a_file_has_no_password_no_internet_and_no_stop() {
         assert_eq!(files, ["sqlite"]);
         let kind = kinds.iter().find(|kind| kind.is_file).unwrap();
         assert!(kind.has_database_name && !kind.has_username && !kind.tls);
+    })
+    .await;
+}
+
+/// Its data would stay behind on the old server, or be copied while the app writes.
+#[tokio::test]
+async fn no_app_gets_the_folder_while_one_of_them_moves() {
+    use crate::areas::{
+        deploys::switch_group,
+        moves,
+        volumes::{DeleteVolume, RestoreVolume},
+    };
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        let connect = || ConnectApp::new(&shop.id, &app, None);
+        let id = shop.run(connect()).await.0.id;
+        shop.run(DeleteVolume { service_id: app.clone(), id: id.clone() }).await;
+        for moving in [&app, &shop.id] {
+            let job = NewJob {
+                kind: JobKind::Update,
+                payload: json!({ "handler": moves::HANDLER }),
+                server_id: "srv_1".to_owned(),
+                group_key: Some(switch_group(moving)),
+                run_at_ms: 0,
+            };
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            queue::enqueue(&tx, job).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(shop.refused(connect()).await.contains("moving"));
+            assert!(shop.refused(RestoreVolume { id: id.clone() }).await.contains("moving"));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            queue::cancel_waiting(&tx, &switch_group(moving)).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        shop.run(connect()).await;
     })
     .await;
 }

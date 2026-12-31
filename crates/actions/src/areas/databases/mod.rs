@@ -39,7 +39,7 @@ use crate::{
 };
 
 pub(in crate::areas) use folder::needs_for;
-pub use folder::{ConnectApp, Folder, check_can_leave, folders, volume_of};
+pub use folder::{ConnectApp, Folder, folders, volume_of};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::SetPassword;
