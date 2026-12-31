@@ -1,8 +1,9 @@
 use std::{
+    collections::HashSet,
     io,
     path::PathBuf,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{self, Poll, ready},
     time::Duration,
 };
@@ -15,6 +16,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
     door::Door,
+    gate::{self, Gate},
     link::{Link, Login},
     set_up::{Places, set_up},
 };
@@ -46,6 +48,8 @@ pub struct SshHost {
     caddy: Caddy,
     places: Places,
     config: Config,
+    /// Only while an app there has a login gate.
+    gate: Mutex<Option<Gate>>,
     _doors: [Door; 3],
 }
 
@@ -71,10 +75,12 @@ impl SshHost {
             streams: host(&streams),
             caddy: Caddy::new(routes.path().clone())
                 .with_container(&places.caddy)
-                .with_docker(calls.path().clone()),
+                .with_docker(calls.path().clone())
+                .with_web(format!("unix/{}/{}", gate::INSIDE, gate::SOCKET)),
             link,
             places,
             config,
+            gate: Mutex::default(),
             _doors: [calls, streams, routes],
         })
     }
@@ -88,10 +94,34 @@ impl SshHost {
         self.caddy.clone()
     }
 
+    /// Lets this server's Caddy ask `web` about visitors of these apps, and of no others.
+    pub fn let_ask(&self, services: HashSet<String>) {
+        let mut gate = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if services.is_empty() {
+            *gate = None;
+        } else if let Some(gate) = &*gate {
+            gate.set(services);
+        } else {
+            let (folder, web) = (self.places.gate.clone(), self.places.web.clone());
+            *gate = Some(Gate::open(self.link.clone(), folder, web, services));
+        }
+    }
+
     /// Installs Docker if it is missing, and starts Caddy. The error is for the person who added
     /// the server.
     pub async fn set_up(&self) -> Result<()> {
         set_up(&self.link, &self.places).await
+    }
+
+    /// Runs a fixed script on the server as the administrator. Values that change go through
+    /// `input`, or through `quote`. It may stop halfway when the connection is lost.
+    pub(crate) async fn run_as_admin(
+        &self,
+        command: &str,
+        input: &[u8],
+        limit: Duration,
+    ) -> Result<ExecOutput> {
+        self.link.run(command, input, limit).await
     }
 
     /// A door for one command, which then knows whether its own connection was lost.
@@ -172,6 +202,10 @@ impl Host for SshHost {
         self.there(self.streams.logs(id, since_ms, follow)).await
     }
 
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.there(self.streams.last_logs(id, lines)).await
+    }
+
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
         let output = self.there(host.exec(id, command)).await;
@@ -201,6 +235,10 @@ impl Host for SshHost {
 
     async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
         self.there(self.streams.take_image(image, name)).await
+    }
+
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.there(self.calls.image_id(name)).await
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {

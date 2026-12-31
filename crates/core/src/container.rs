@@ -32,6 +32,65 @@ pub struct ContainerSpec {
     pub labels: BTreeMap<String, String>,
     /// Whether Docker starts it again after a crash or a reboot.
     pub restart: bool,
+    /// What only Compose projects ask for.
+    pub extras: Extras,
+}
+
+/// Settings of a container that most have no use for. None of them gives a right over the server,
+/// and `Host::start` checks that again.
+#[derive(Clone, Debug, Default, Hash)]
+pub struct Extras {
+    /// Names that only this container uses for others in its network: `(container, name)`. They
+    /// win over the names everybody sees, so that two projects can both have a `db`. The other
+    /// container may be made later.
+    pub links: Vec<(String, String)>,
+    /// Files and folders inside a volume.
+    pub parts: Vec<VolumePart>,
+    pub health: Option<HealthTest>,
+    /// Folders in memory, with Docker's options.
+    pub tmpfs: BTreeMap<String, String>,
+    pub user: Option<String>,
+    pub working_dir: Option<String>,
+    pub hostname: Option<String>,
+    pub shm_bytes: Option<u64>,
+    /// Name, soft and hard limit.
+    pub ulimits: Vec<(String, i64, i64)>,
+    /// Only `net.…`, which counts in the container's own network.
+    pub sysctls: BTreeMap<String, String>,
+    /// Lines such as `name:address` for its own `/etc/hosts`.
+    pub hosts: Vec<String>,
+    /// Rights to take away, and which of the usual ones to keep of them.
+    pub drop_rights: Vec<String>,
+    pub keep_rights: Vec<String>,
+    pub init: bool,
+    pub tty: bool,
+    pub stdin: bool,
+    /// Its own disk cannot be written.
+    pub read_only: bool,
+    pub stop_signal: Option<String>,
+    pub stop_seconds: Option<u32>,
+    /// With `restart`: not after it ended well.
+    pub only_after_failure: bool,
+}
+
+/// A file or folder of a volume, which must be there already.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VolumePart {
+    pub volume: String,
+    pub path: String,
+    pub target: String,
+    pub read_only: bool,
+}
+
+/// How Docker finds out whether an app works.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HealthTest {
+    /// Empty keeps the test of the image, and `["NONE"]` switches it off.
+    pub test: Vec<String>,
+    pub interval_ms: u64,
+    pub timeout_ms: u64,
+    pub start_ms: u64,
+    pub retries: u32,
 }
 
 /// A TCP port of a container that is opened on all addresses of the server.

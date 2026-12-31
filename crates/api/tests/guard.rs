@@ -177,7 +177,13 @@ fn no_two_types_share_a_name_in_the_description() {
 async fn a_planned_route_says_so() {
     both(|db| async move {
         let (web, _) = Web::with_team(db).await;
-        web.call("", "GET /templates", Value::Null).await.fails(501, "not_built_yet");
+        // Whichever is left, so that building one breaks no test.
+        let planned = operations().into_iter().find(|(method, path, operation)| {
+            method == "GET" && !path.contains('{') && operation["x-podnest-planned"] == true
+        });
+        if let Some((_, path, _)) = planned {
+            web.call("", &format!("GET {path}"), Value::Null).await.fails(501, "not_built_yet");
+        }
         web.call("", "GET /nothing", Value::Null).await.fails(404, "not_found");
         web.call("", "DELETE /me", Value::Null).await.fails(405, "invalid");
     })

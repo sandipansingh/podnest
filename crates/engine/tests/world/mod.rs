@@ -8,6 +8,7 @@ mod repository;
 use std::{
     collections::BTreeMap,
     fs,
+    net::Ipv4Addr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -124,7 +125,8 @@ impl World {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let id = format!("dw{}x{count}", std::process::id());
-        let git = serve_git(dir.path().to_owned()).await;
+        podnest_integrations::network::allow_this_machine();
+        let git = serve_git(dir.path().to_owned(), Ipv4Addr::LOCALHOST.into()).await;
         for name in ["run", "config", "data"] {
             fs::create_dir(dir.path().join(name)).unwrap();
         }
@@ -175,6 +177,8 @@ impl World {
 
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
+        // The old one is gone, and its checks with it.
+        self.work.kill();
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 
@@ -232,6 +236,11 @@ impl World {
         }
     }
 
+    /// The images of this service are removed with the world.
+    pub fn remember_images(&self, service_id: &str) {
+        fs::create_dir_all(self.dir.path().join("images").join(service_id)).unwrap();
+    }
+
     pub async fn deploy(&self, id: &str) -> deploys::Model {
         deploys::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
     }
@@ -250,16 +259,33 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
-        let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
+        let answer = self.ask(host, path).await?;
+        Ok((answer.status().as_u16(), answer.text().await?))
+    }
+
+    /// The certificate that a visitor sees. `None` while there is no answer.
+    pub async fn certificate(&self, host: &str) -> Option<Vec<u8>> {
+        let answer = self.ask(host, "/").await.ok()?;
+        let info = answer.extensions().get::<reqwest::tls::TlsInfo>()?;
+        info.peer_certificate().map(<[u8]>::to_vec)
+    }
+
+    /// The name of Caddy's container.
+    pub fn caddy(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
+    async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
+        let port = docker(&["port", &self.caddy(), "443/tcp"]);
         let address = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
+            .tls_info(true)
             .timeout(Duration::from_secs(10))
             .build()?;
-        let answer = client.get(format!("https://{host}:{}{path}", address.port())).send().await?;
-        Ok((answer.status().as_u16(), answer.text().await?))
+        client.get(format!("https://{host}:{}{path}", address.port())).send().await
     }
 }
 
@@ -278,6 +304,9 @@ impl Drop for World {
             for id in list(&["ps", "-aq", "--filter", &label]) {
                 let _ = run(&["rm", "-f", "-v", &id]);
             }
+            for volume in list(&["volume", "ls", "-q", "--filter", &label]) {
+                let _ = run(&["volume", "rm", &volume]);
+            }
             let _ = run(&["network", "rm", &format!("podnest-{environment}")]);
         }
         let _ = run(&["network", "rm", &format!("{}-base", self.id)]);
@@ -285,6 +314,7 @@ impl Drop for World {
         let folders = fs::read_dir(self.dir.path().join("images")).into_iter().flatten().flatten();
         for service in folders {
             let name = format!("podnest-app/{}", service.file_name().display());
+            // By name. An ID would also remove the names that other tests still use.
             for image in list(&["images", "--format", "{{.Repository}}:{{.Tag}}", &name]) {
                 let _ = run(&["rmi", "-f", &image]);
             }
@@ -300,6 +330,11 @@ pub struct App<'a> {
 }
 
 impl App<'_> {
+    /// The address of its repository.
+    pub fn repo(&self) -> String {
+        format!("http://{}/{}/.git", self.world.git, self.name)
+    }
+
     /// Saves these files as a new commit, in place of all earlier ones.
     pub fn push(&self, files: &[(&str, &str)]) -> String {
         commit(&self.folder, files)
@@ -316,8 +351,7 @@ impl App<'_> {
     }
 
     async fn queue_commit(&self, commit: Option<String>) -> String {
-        // The images are removed with the world.
-        fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
+        self.world.remember_images(&self.id);
         self.world.act(CreateDeploy::new(&self.id, commit)).await.id
     }
 
