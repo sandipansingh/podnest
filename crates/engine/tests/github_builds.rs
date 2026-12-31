@@ -62,6 +62,8 @@ struct Inner {
     web: String,
     started: Mutex<Vec<Started>>,
     has_file: Mutex<bool>,
+    /// How the run ended, and the steps that it did.
+    ended: Mutex<Option<(&'static str, Value)>>,
 }
 
 impl GitHub {
@@ -81,6 +83,7 @@ impl GitHub {
             web,
             started: Mutex::default(),
             has_file: Mutex::new(true),
+            ended: Mutex::default(),
         }));
         let code = Serves {
             root: shop.app.folder.parent().unwrap().to_owned(),
@@ -95,6 +98,8 @@ impl GitHub {
                 "/api/v3/repos/acme/shop/actions/workflows/podnest.yml/dispatches",
                 post(dispatch),
             )
+            .route("/api/v3/repos/acme/shop/actions/runs/99", get(the_run))
+            .route("/api/v3/repos/acme/shop/actions/runs/99/jobs", get(the_jobs))
             .route("/token", get(token))
             .with_state(github.clone())
             .fallback_service(code);
@@ -270,7 +275,23 @@ async fn dispatch(State(github): State<GitHub>, Json(body): Json<Value>) -> Resp
         branch: body["ref"].as_str().unwrap().to_owned(),
         inputs: serde_json::from_value(body["inputs"].clone()).unwrap(),
     });
+    // Like GitHub, which names the run only if it is asked to.
+    if body["return_run_details"] != true {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     Json(json!({ "workflow_run_id": 99 })).into_response()
+}
+
+async fn the_run(State(github): State<GitHub>) -> Json<Value> {
+    let ended = github.0.ended.lock().unwrap().as_ref().map(|(conclusion, _)| *conclusion);
+    let status = if ended.is_some() { "completed" } else { "queued" };
+    Json(json!({ "id": 99, "status": status, "conclusion": ended }))
+}
+
+async fn the_jobs(State(github): State<GitHub>) -> Json<Value> {
+    let ended = github.0.ended.lock().unwrap();
+    let steps = ended.as_ref().map_or(json!([]), |(_, steps)| steps.clone());
+    Json(json!({ "jobs": [{ "id": 1, "steps": steps }] }))
 }
 
 /// Gives a running workflow its token.
@@ -548,6 +569,41 @@ fn an_image_that_never_comes_ends_the_deploy_and_holds_up_nobody() {
             .unwrap();
         assert!(open.iter().all(|job| job.payload.0["deploy_id"] != *third.id), "{open:?}");
     });
+}
+
+/// Such as when the free minutes are used up. Then the workflow never calls.
+#[test]
+fn a_build_that_github_ends_without_a_word_ends_the_deploy_soon() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        for (conclusion, steps, words) in [
+            ("cancelled", json!([]), "canceled at GitHub"),
+            ("failure", json!([{ "name": "Build" }]), "without sending the image"),
+            ("failure", json!([]), "before it started"),
+        ] {
+            *github.0.ended.lock().unwrap() = None;
+            let deploy = pushed(&shop, &shop.app.push_text(words)).await;
+            watch(&world).await;
+            assert_eq!(world.deploy(&deploy.id).await.state, DeployState::Building);
+            *github.0.ended.lock().unwrap() = Some((conclusion, steps));
+            watch(&world).await;
+            world.finish().await;
+            let deploy = world.deploy(&deploy.id).await;
+            assert_eq!(deploy.state, DeployState::Failed, "{words}");
+            let reason = deploy.reason.unwrap();
+            assert!(reason.contains(words), "{reason}");
+            assert!(reason.contains("/acme/shop/actions/runs/99"), "{reason}");
+        }
+    });
+}
+
+/// Does the check now that otherwise comes every 30 seconds.
+async fn watch(world: &World) {
+    let mut checks = inventory::iter::<podnest_engine::work::Every>.into_iter();
+    let check = checks.find(|check| check.name == "github_builds.watch").unwrap();
+    (check.run)(world.engine.clone()).await.unwrap();
 }
 
 #[test]
