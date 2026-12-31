@@ -497,7 +497,7 @@ impl Source {
         spec.labels.insert(CHECK.to_owned(), id.to_owned());
         until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
-        host.start(&spec).await?;
+        image.start(&**host, &spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));
         loop {
             let state = host.state(&spec.name).await?;
