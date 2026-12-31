@@ -32,8 +32,9 @@ export default function Disk() {
         <Load query={query}>
           {({ rules, servers }) => (
             <div className="flex flex-col gap-8 pb-20">
-              {/* New values from the server, for example after an undo, start the forms again. */}
-              <Choices key={JSON.stringify(rules)} rules={rules} />
+              {/* A new number from the server, for example after an undo, starts its form again. */}
+              <Versions key={`kept-${rules.kept}`} rules={rules} />
+              <FullDisk key={`percent-${rules.percent}`} rules={rules} />
               <Servers servers={servers} />
             </div>
           )}
@@ -43,12 +44,9 @@ export default function Disk() {
   )
 }
 
-function Choices({ rules }: { rules: Rules }) {
-  const mayEdit = useCan()('settings.update')
+function useSave() {
   const queries = useQueryClient()
-  const [kept, setKept] = useState(String(rules.kept))
-  const [percent, setPercent] = useState(String(rules.percent))
-  const { ask, pending, error, question } = useAskFirst<Rules>({
+  return useAskFirst<Rules>({
     title: 'Save this for all servers?',
     action: 'Save',
     send: async (body, plan) =>
@@ -58,38 +56,54 @@ function Choices({ rules }: { rules: Rules }) {
       await queries.invalidateQueries()
     },
   })
-  const wantedKept = numberIn(kept, 1, 50)
-  const wantedPercent = numberIn(percent, 50, 95)
+}
+
+function Versions({ rules }: { rules: Rules }) {
+  const mayEdit = useCan()('settings.update')
+  const [kept, setKept] = useState(String(rules.kept))
+  const { ask, pending, error, question } = useSave()
+  const wanted = numberIn(kept, 1, 50)
+  return (
+    <Section
+      title="Earlier versions"
+      about="The versions of each app that stay on its server, so that you can go back at once. The one before the live version always stays."
+    >
+      <form
+        className="flex max-w-80 flex-col items-start gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (wanted) ask({ ...rules, kept: wanted })
+        }}
+      >
+        <Field
+          label="Versions to keep"
+          name="kept"
+          inputMode="numeric"
+          autoComplete="off"
+          hint="From 1 to 50. An app can have a number of its own, on its page Usage."
+          disabled={!mayEdit}
+          value={kept}
+          onChange={(event) => setKept(event.target.value)}
+        />
+        <Problem error={error} />
+        {kept !== String(rules.kept) && (
+          <Button type="submit" look="plain" disabled={pending || !wanted}>
+            Save the number
+          </Button>
+        )}
+      </form>
+      {question}
+    </Section>
+  )
+}
+
+function FullDisk({ rules }: { rules: Rules }) {
+  const mayEdit = useCan()('settings.update')
+  const [percent, setPercent] = useState(String(rules.percent))
+  const { ask, pending, error, question } = useSave()
+  const wanted = numberIn(percent, 50, 95)
   return (
     <>
-      <Section
-        title="Earlier versions"
-        about="The versions of each app that stay on its server, so that you can go back at once. The one before the live version always stays."
-      >
-        <form
-          className="flex max-w-80 flex-col items-start gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (wantedKept) ask({ ...rules, kept: wantedKept })
-          }}
-        >
-          <Field
-            label="Versions to keep"
-            name="kept"
-            inputMode="numeric"
-            autoComplete="off"
-            hint="From 1 to 50. An app can have a number of its own, on its page Usage."
-            disabled={!mayEdit}
-            value={kept}
-            onChange={(event) => setKept(event.target.value)}
-          />
-          {kept !== String(rules.kept) && (
-            <Button type="submit" look="plain" disabled={pending || !wantedKept}>
-              Save the number
-            </Button>
-          )}
-        </form>
-      </Section>
       <Section title="When a disk fills up">
         <List label="When a disk fills up">
           <Row
@@ -119,7 +133,7 @@ function Choices({ rules }: { rules: Rules }) {
           className="flex max-w-80 flex-col items-start gap-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (wantedPercent) ask({ ...rules, percent: wantedPercent })
+            if (wanted) ask({ ...rules, percent: wanted })
           }}
         >
           <Field
@@ -133,7 +147,7 @@ function Choices({ rules }: { rules: Rules }) {
             onChange={(event) => setPercent(event.target.value)}
           />
           {percent !== String(rules.percent) && (
-            <Button type="submit" look="plain" disabled={pending || !wantedPercent}>
+            <Button type="submit" look="plain" disabled={pending || !wanted}>
               Save the limit
             </Button>
           )}

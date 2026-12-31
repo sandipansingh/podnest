@@ -46,7 +46,7 @@ With **Only what I choose**, tick what the place gets:
 | A backup failed or cannot be restored, or works again | `backup.*` | |
 | A deploy failed, or went back by itself | `deploy.*` | |
 | A server does not answer, is back, or was restarted | `server.*` | |
-| A disk is almost full, or has space again | `disk.*` | |
+| A disk is almost full, has space again, or Podnest [made room](/docs/servers/full-disks/) | `disk.*` | |
 | The Cloudflare Tunnel is away, or back | `tunnel.*` | |
 
 **Also when a deploy worked** (`deploy.live`) is a tick of its own. **Everything** does not include

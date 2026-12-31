@@ -25,6 +25,7 @@ test('a person chooses how many versions stay and when to make room', async ({ p
   await expect(question).toContainText('In 10 minutes, Podnest deletes the versions')
   expect((await rules()).kept).toBe(10)
   await question.getByRole('button', { name: 'Save' }).click()
+  await expect(question).toBeHidden()
   await expect.poll(rules).toEqual({ kept: 3, automatic: true, percent: 85 })
 
   await page.getByLabel('Start when a disk is this full').fill('70')
@@ -33,6 +34,7 @@ test('a person chooses how many versions stay and when to make room', async ({ p
   await page.getByRole('button', { name: 'Switch making room by itself off' }).click()
   await expect(question).toContainText('Nothing makes room by itself any more')
   await question.getByRole('button', { name: 'Save' }).click()
+  await expect(question).toBeHidden()
   await expect.poll(rules).toEqual({ kept: 3, automatic: false, percent: 70 })
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect.poll(rules).toEqual({ kept: 3, automatic: true, percent: 70 })

@@ -119,7 +119,10 @@ pub(super) async fn give_up(
         _ => return Ok(Vec::new()),
     };
     rows.retain(|row| removed.contains(&row.id));
-    delete(engine, &service, &rows).await?;
+    // The database gave them up, so people must hear of it in any case.
+    if let Err(error) = delete(engine, &service, &rows).await {
+        tracing::warn!("old versions of {service_id} stay on the server for now: {error}");
+    }
     let place = Found::find(db, service_id).await?.place;
     Ok(rows
         .into_iter()
