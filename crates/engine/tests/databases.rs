@@ -516,6 +516,36 @@ async fn closing_always_closes() {
 }
 
 #[tokio::test]
+async fn closing_also_closes_a_database_that_keeps_crashing() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.open_to_internet(free_port(), false).await;
+        shop.apply().await.unwrap();
+        let break_it = r#"rm "$PGDATA/global/pg_control"; kill -QUIT 1"#;
+        docker(&["exec", &shop.name, "sh", "-c", break_it]).ok();
+        let start = Instant::now();
+        while shop.host.state(&shop.name).await.unwrap().unwrap().restarts < 2 {
+            assert!(start.elapsed() < Duration::from_secs(60), "it does not crash");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        while shop.container().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let image = "postgres:there-is-no-such-tag";
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        let tx = shop.db.begin_write().await.unwrap();
+        let mut row = shop.row().await.into_active_model();
+        row.public_port = Set(None);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.apply().await.unwrap_err();
+        assert!(shop.host.state(&shop.name).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_database_keeps_its_data() {
     both(|db| async move {
         let shop = Shop::new(db, &POSTGRES).await;

@@ -138,11 +138,10 @@ impl Rows {
         state.running && state.labels.get(MADE_FROM) == Some(&self.made_from())
     }
 
-    /// Whether the internet still reaches it in a way that nobody wants anymore.
+    /// Whether the internet still reaches it in a way that nobody wants anymore. Also when it does not
+    /// run right now, because Docker keeps starting one that crashes.
     fn is_too_open(&self, state: &ContainerState) -> bool {
-        let Some(port) = state.labels.get(PUBLIC_PORT).filter(|_| state.running) else {
-            return false;
-        };
+        let Some(port) = state.labels.get(PUBLIC_PORT) else { return false };
         let wanted = self.database.public_port.map(|port| port.to_string());
         let plain = state.labels.get(PUBLIC_TLS).is_none_or(|tls| tls != "true");
         wanted.as_ref() != Some(port) || (self.database.tls && plain)
