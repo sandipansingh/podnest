@@ -19,6 +19,7 @@ import {
   Files,
   Pages,
   PathField,
+  Registries,
   SETTINGS,
   StackFields,
   useShownSettings,
@@ -61,7 +62,7 @@ export default function NewCompose() {
 }
 
 /** The fields under "More settings". `web` has no field of its own to show an error at. */
-const MORE = ['branch', 'root_dir', 'path', 'web', ...SETTINGS]
+const MORE = ['branch', 'root_dir', 'path', 'web', 'registries', ...SETTINGS]
 
 /** The project is there, but its deploy did not start because of `failed`. */
 type Made = { id: string; failed?: unknown }
@@ -78,6 +79,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
   const connection = usable?.find((one) => one.id === connectionId)
   const [pages, setPages] = useState<PageRow[]>([])
   const [files, setFiles] = useState<FileRow[]>([])
+  const [registries, setRegistries] = useState<string[]>([])
   const [more, setMore] = useState(false)
   const [problem, setProblem] = useState<string>()
   const navigate = useNavigate()
@@ -129,7 +131,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
       environment_id: form.environment_id ?? environments[0]!.id,
       name: form.name ?? '',
       env: Object.fromEntries(env.vars.map(({ name, value }) => [name, value])),
-      ...choicesOf(form, pages),
+      ...choicesOf(form, pages, registries),
     }
     if (kind === 'paste') {
       Object.assign(body, { compose: textOf(event.currentTarget, 'compose'), files: next.files })
@@ -265,6 +267,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
               </>
             )}
             <Pages rows={pages} change={setPages} />
+            <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
             <StackFields error={error} />
           </div>
         </details>

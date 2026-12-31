@@ -14,7 +14,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 use podnest_integrations::{
     network::Reach,
-    registries::{ImageRegistry, Login, login_for},
+    registries::{ImageRegistry, Login, login_for, registry_of},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +60,34 @@ async fn login(engine: &Engine, found: &Found, id: &str, image: &str) -> Result<
     let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
     let registry = open::<dyn ImageRegistry>(&engine.cx, &row).await?;
     login_for(&*registry, image).await
+}
+
+/// The login for an image, if one of these connections is for its registry.
+pub(crate) async fn login_among(
+    engine: &Engine,
+    found: &Found,
+    connections: &[String],
+    image: &str,
+) -> Result<Option<Login>> {
+    let mut fits = None;
+    for id in connections {
+        let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
+        let registry = open::<dyn ImageRegistry>(&engine.cx, &row).await?;
+        if registry.address() != registry_of(image) {
+            continue;
+        }
+        if fits.replace(registry).is_some() {
+            let message = format!(
+                "Two connections are for {}. Leave only one of them in the settings.",
+                registry_of(image)
+            );
+            return Err(Error::invalid("registries", message));
+        }
+    }
+    match fits {
+        Some(registry) => login_for(&*registry, image).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Downloads an image whose name a person typed. Every such download goes through here, because

@@ -157,7 +157,10 @@ async fn images(
         let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
             log.say(&format!("Downloading {image}")).await;
-            until(stop, source::take_image(engine, found, &*host, image, None, &own)).await?;
+            let registries = &version.settings.registries;
+            let login = until(stop, source::login_among(engine, found, registries, image)).await?;
+            let login = login.as_ref();
+            until(stop, source::take_image(engine, found, &*host, image, login, &own)).await?;
             ids.extend(host.image_id(&own).await?.map(|id| (name.clone(), id)));
             continue;
         };

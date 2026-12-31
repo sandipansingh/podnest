@@ -15,7 +15,7 @@ use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::{deploys, servers, services},
-    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    kinds::{ConnectionKind, DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
@@ -30,6 +30,7 @@ use utoipa::ToSchema;
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
+        connections::{find_in_team, target_of},
         crons,
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
@@ -53,6 +54,7 @@ pub use state::{PartNow, PartState};
 pub const APPLY: &str = "compose.apply";
 
 const MOUNT: &str = "servers.mount";
+const MOST_REGISTRIES: usize = 20;
 
 /// Folders of the server give control over it, so the owner of the install must agree.
 async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
@@ -158,6 +160,7 @@ impl Action for CreateCompose {
         if !self.stack.server_folders.is_empty() {
             needs.extend(mount_needed(&**tx).await?);
         }
+        needs.extend(self.stack.registries.iter().map(|id| read_connection(&team_id, id)));
         Ok(needs)
     }
 
@@ -168,6 +171,7 @@ impl Action for CreateCompose {
             .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
             .ok_or_else(|| Error::not_found("server"))?;
         let checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
+        check_registries(tx, &team_id, &self.stack.registries).await?;
         let name = clean_name(&self.name)?;
         for var in self.env_vars() {
             var.check()?;
@@ -182,6 +186,7 @@ impl Action for CreateCompose {
             "web": self.stack.web,
             "open_ports": self.stack.open_ports,
             "server_folders": self.stack.server_folders,
+            "registries": self.stack.registries,
         });
         Ok(Change { after, warnings: checked.warnings, ..Default::default() })
     }
@@ -218,6 +223,42 @@ impl Action for CreateCompose {
         };
         Ok((Ref { id: self.id.clone() }, undo))
     }
+}
+
+/// Whoever chooses the images can read every one in the registry, as with code from Git.
+fn read_connection(team_id: &str, id: &str) -> (String, Target) {
+    ("connections.read".to_owned(), target_of(team_id, id))
+}
+
+async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
+    if ids.len() > MOST_REGISTRIES {
+        let message = format!("There is room for {MOST_REGISTRIES} registries.");
+        return Err(Error::invalid("registries", message));
+    }
+    for (n, id) in ids.iter().enumerate() {
+        if find_in_team(&**tx, team_id, id).await?.kind != ConnectionKind::Registry {
+            let message = "One of these connections is not for a registry.";
+            return Err(Error::invalid("registries", message));
+        }
+        if ids[..n].contains(id) {
+            return Err(Error::invalid("registries", "The same registry is there twice."));
+        }
+    }
+    Ok(())
+}
+
+/// How many projects get images through this connection, counting the bin.
+pub async fn projects_with_registry(tx: &WriteTx, connection_id: &str) -> Result<u64> {
+    let all = services::Entity::find()
+        .filter(services::Column::Kind.eq(ServiceKind::Compose))
+        .all(&**tx)
+        .await?;
+    let mut count = 0;
+    for service in all {
+        let settings = StackSettings::read(&service.settings.0)?;
+        count += u64::from(settings.registries.iter().any(|id| id == connection_id));
+    }
+    Ok(count)
 }
 
 /// The file is either given here or comes from Git, never both.
@@ -260,6 +301,8 @@ pub struct ChangeCompose {
     pub path: Option<String>,
     pub open_ports: Option<bool>,
     pub server_folders: Option<Vec<String>>,
+    /// Replaces all of them.
+    pub registries: Option<Vec<String>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
@@ -282,6 +325,7 @@ impl ChangeCompose {
             path: None,
             open_ports: None,
             server_folders: None,
+            registries: None,
             memory_mb: None,
             timeout_seconds: None,
             back_to: None,
@@ -297,6 +341,7 @@ impl ChangeCompose {
             && self.path.is_none()
             && self.open_ports.is_none()
             && self.server_folders.is_none()
+            && self.registries.is_none()
             && self.memory_mb.is_none()
             && self.timeout_seconds.is_none()
             && self.back_to.is_none()
@@ -320,6 +365,9 @@ impl ChangeCompose {
         settings.open_ports = self.open_ports.unwrap_or(settings.open_ports);
         if let Some(folders) = &self.server_folders {
             settings.server_folders.clone_from(folders);
+        }
+        if let Some(registries) = &self.registries {
+            settings.registries.clone_from(registries);
         }
         settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
         settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
@@ -370,6 +418,12 @@ impl Action for ChangeCompose {
             // What runs now still has the folders.
             needs.extend(needs_inside(&**tx, &found.service).await?);
         }
+        let now = StackSettings::read(&found.service.settings.0)?.registries;
+        // Other images could come through those it has already.
+        let images = self.compose.is_some() || self.source.is_some() || self.back_to.is_some();
+        let new = self.settings(&found.service)?.registries;
+        let new = new.iter().filter(|id| images || !now.contains(id));
+        needs.extend(new.map(|id| read_connection(&found.place.project.team_id, id)));
         Ok(needs)
     }
 
@@ -377,6 +431,9 @@ impl Action for ChangeCompose {
         let found = compose(tx, &self.id, false).await?;
         let settings = self.settings(&found.service)?;
         settings.check()?;
+        if !self.only_name() {
+            check_registries(tx, &found.place.project.team_id, &settings.registries).await?;
+        }
         let before = self.state(tx).await?;
         let mut after = before.clone();
         after["settings"] = settings.chosen();

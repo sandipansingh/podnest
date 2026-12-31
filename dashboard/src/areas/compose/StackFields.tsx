@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useCan } from '../../api/access'
-import { Button, Field } from '../../ui'
+import { api } from '../../api/client'
+import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
 import type { ComposeSettings, FileRow, PageRow } from './form'
 
@@ -129,6 +130,50 @@ export function Files(props: RowsProps<FileRow>) {
       <Button look="plain" onClick={() => add({ path: '', text: '' })}>
         Add file
       </Button>
+    </fieldset>
+  )
+}
+
+type RegistriesProps = {
+  teamId: string
+  chosen: string[]
+  change: (chosen: string[]) => void
+}
+
+/** The logins for private images. */
+export function Registries({ teamId, chosen, change }: RegistriesProps) {
+  const can = useCan()
+  const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
+  if (!connections.data) return <Problem error={connections.error} />
+  const all = connections.data.items.filter(
+    (one) => one.kind === 'registry' && one.team_id === teamId,
+  )
+  const hidden = chosen.filter((id) => !all.some((one) => one.id === id)).length
+  return (
+    <fieldset className="flex flex-col items-start gap-2">
+      <legend className="mb-1">Registries of its private images</legend>
+      {all.map(({ id, name }) => (
+        <Check
+          key={id}
+          label={name}
+          checked={chosen.includes(id)}
+          onChange={(event) =>
+            change(event.target.checked ? [...chosen, id] : chosen.filter((one) => one !== id))
+          }
+        />
+      ))}
+      {hidden > 0 && (
+        <p className="text-muted">
+          It uses {hidden} {hidden === 1 ? 'registry' : 'registries'} that your role does not show.
+        </p>
+      )}
+      <p className="text-muted">
+        {all.length > 0
+          ? 'Everyone who can deploy this project, push to its repository or change its env vars can use every image that the login can read.'
+          : can('connections.create', { team_id: teamId })
+            ? 'Public images need none. For private ones, add a registry under Connections first.'
+            : 'Public images need none. For private ones, an Owner of the team can add a registry.'}
+      </p>
     </fieldset>
   )
 }

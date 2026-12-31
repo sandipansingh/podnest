@@ -45,8 +45,9 @@ test('a file keeps its spaces, and a path is given only once', () => {
 })
 
 test('the choices of a new project', () => {
-  expect(choicesOf({ ...form, open_ports: 'on' }, pages)).toEqual({
+  expect(choicesOf({ ...form, open_ports: 'on' }, pages, ['con_1'])).toEqual({
     web: [{ service: 'web', port: 80, host: null, path: '/' }],
+    registries: ['con_1'],
     open_ports: true,
     server_folders: ['/mnt/films:ro'],
     memory_mb: 1024,
@@ -55,14 +56,23 @@ test('the choices of a new project', () => {
 })
 
 test('only what changed is sent', () => {
-  expect(editOf(service, form, pages)).toBeUndefined()
-  expect(editOf(service, { ...form, name: 'Shop 2' }, pages)).toEqual({ name: 'Shop 2' })
-  expect(editOf(service, { ...form, memory_mb: '512' }, [])).toEqual({ memory_mb: 512, web: [] })
+  expect(editOf(service, form, pages, [])).toBeUndefined()
+  expect(editOf(service, { ...form, name: 'Shop 2' }, pages, [])).toEqual({ name: 'Shop 2' })
+  expect(editOf(service, { ...form, memory_mb: '512' }, [], [])).toEqual({
+    memory_mb: 512,
+    web: [],
+  })
+})
+
+test('registries are sent only when others are chosen', () => {
+  const saved = { ...service, settings: { ...service.settings, registries: ['con_1'] } }
+  expect(editOf(saved, form, pages, ['con_1'])).toBeUndefined()
+  expect(editOf(saved, form, pages, [])).toEqual({ registries: [] })
 })
 
 test('folders that the person may not see as a field stay as they are', () => {
   const { server_folders: _, ...rest } = form
-  expect(editOf(service, rest, pages)).toBeUndefined()
+  expect(editOf(service, rest, pages, [])).toBeUndefined()
 })
 
 test('the file and the files next to it are compared with what was shown', () => {

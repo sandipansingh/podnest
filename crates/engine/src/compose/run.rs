@@ -100,7 +100,10 @@ pub(super) async fn apply(
                     plan.name
                 )));
             };
-            source::take_image(engine, found, &*host, image, None, &plan.spec.image).await?;
+            let registries = &version.settings.registries;
+            let login = source::login_among(engine, found, registries, image).await?;
+            source::take_image(engine, found, &*host, image, login.as_ref(), &plan.spec.image)
+                .await?;
         }
         network::ensure(&engine.cx.db, &*host, &found.service.environment_id).await?;
     }

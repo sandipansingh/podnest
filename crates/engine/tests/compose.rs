@@ -26,8 +26,8 @@ use podnest_actions::{
 };
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
-    entities::{deploys, domains, services, volumes},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    entities::{connections, deploys, domains, services, volumes},
+    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -40,7 +40,11 @@ use podnest_engine::{
 };
 use serde_json::json;
 use tower::ServiceExt;
-use world::{World, docker, registry::Registry, run, runs};
+use world::{
+    World, docker,
+    registry::{PASSWORD, Registry, USERNAME},
+    run, runs,
+};
 
 /// A database, a task that uses it, and a website that shows the result.
 const SHOP: &str = r#"
@@ -731,5 +735,52 @@ fn a_copy_runs_next_to_its_original_with_data_of_its_own() {
         assert_eq!(copy.visit("/").await, ok("the shop"));
         assert_eq!(copy.visit("/starts").await, ok("1"));
         assert_eq!(shop.visit("/starts").await, ok("2"));
+    });
+}
+
+#[test]
+fn a_private_image_gets_the_login_of_its_own_registry() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let image = registry.publish("acme/shop:1", "private");
+        // Not with the action, because that refuses the address of this machine.
+        let connection = async |address: &str| {
+            let id = new_id("con");
+            let settings =
+                json!({ "address": address, "username": USERNAME, "password": PASSWORD });
+            let settings = settings.to_string();
+            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+            let row = connections::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(world.team.id.clone()),
+                kind: Set(ConnectionKind::Registry),
+                provider: Set("plain".into()),
+                name: Set("A registry".into()),
+                settings_sealed: Set(sealed.unwrap().into()),
+                status: Set("unchecked".into()),
+            };
+            let tx = world.cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        let (other, right) =
+            (connection("registry.example.com").await, connection(&registry.address).await);
+        let file = format!("{}  own:\n    image: {image}\n", site("both"));
+        let app = Shop::new(&world, "shop", Stack::new(file)).await;
+        let reason = async || app.deploy().await.reason.unwrap();
+        // Neither without a login, nor with one that is for another registry.
+        assert!(reason().await.contains(&image));
+        app.change(|change| change.registries = Some(vec![other.clone()])).await;
+        assert!(reason().await.contains(&image));
+        let twice = connection(&registry.address).await;
+        app.change(|change| change.registries = Some(vec![right.clone(), twice])).await;
+        let two = reason().await;
+        assert!(two.contains("Two connections are for"), "{two}");
+
+        app.change(|change| change.registries = Some(vec![other, right])).await;
+        let deploy = app.works().await;
+        assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
     });
 }

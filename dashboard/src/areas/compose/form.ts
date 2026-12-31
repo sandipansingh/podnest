@@ -7,6 +7,8 @@ export type ComposeSettings = {
   web: Web[]
   open_ports: boolean
   server_folders: string[]
+  /** IDs of connections. Left out if there are none. */
+  registries?: string[]
   memory_mb: number
   timeout_seconds: number
   stopped: boolean
@@ -63,8 +65,9 @@ export const textOf = (form: HTMLFormElement, name: string) =>
   String(new FormData(form).get(name) ?? '')
 
 /** The settings that a pasted file and one from Git have in common. */
-export const choicesOf = (form: Form, pages: PageRow[]) => ({
+export const choicesOf = (form: Form, pages: PageRow[], registries: string[]) => ({
   web: pagesOf(pages),
+  registries,
   open_ports: form.open_ports === 'on',
   server_folders: linesOf(form.server_folders ?? ''),
   memory_mb: Number(form.memory_mb),
@@ -83,13 +86,15 @@ export function editOf(
   service: Service,
   form: Form,
   pages: PageRow[],
+  registries: string[],
   pasted?: Pasted,
 ): EditCompose | undefined {
   const saved = settingsOf(service)
   const edit: EditCompose = {}
   if (form.name && form.name !== service.name) edit.name = form.name
-  const next = choicesOf(form, pages)
+  const next = choicesOf(form, pages, registries)
   if (!same(next.web, pagesOf(pageRows(saved.web)))) edit.web = next.web
+  if (!same(next.registries, saved.registries ?? [])) edit.registries = next.registries
   if (next.open_ports !== saved.open_ports) edit.open_ports = next.open_ports
   if (form.server_folders !== undefined && !same(next.server_folders, saved.server_folders)) {
     edit.server_folders = next.server_folders

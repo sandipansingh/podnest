@@ -11,7 +11,15 @@ import { GitFields } from '../projects/AppFields'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import { editOf, type FileRow, filesOf, type Pasted, pageRows, settingsOf, textOf } from './form'
-import { Card, Files, Pages, PathField, StackFields, useShownSettings } from './StackFields'
+import {
+  Card,
+  Files,
+  Pages,
+  PathField,
+  Registries,
+  StackFields,
+  useShownSettings,
+} from './StackFields'
 
 type Props = { service: Service; project: Project }
 
@@ -22,21 +30,30 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, memory_mb, timeout_seconds } = settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, memory_mb, timeout_seconds }
+  const { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds } =
+    settingsOf(service)
+  const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   return (
     <>
-      <SettingsForm key={saved} service={service} mayEdit={can('services.update', place)} />
+      <SettingsForm
+        key={saved}
+        service={service}
+        teamId={project.team_id}
+        mayEdit={can('services.update', place)}
+      />
       {can('services.delete', place) && <Delete service={service} />}
     </>
   )
 }
 
-function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean }) {
+type FormProps = { service: Service; teamId: string; mayEdit: boolean }
+
+function SettingsForm({ service, teamId, mayEdit }: FormProps) {
   const settings = settingsOf(service)
   const [pages, setPages] = useState(() => pageRows(settings.web))
+  const [registries, setRegistries] = useState(settings.registries ?? [])
   const [pasted, setPasted] = useState<Pasted['shown']>()
   const [files, setFiles] = useState<FileRow[]>([])
   const [problem, setProblem] = useState<string>()
@@ -77,7 +94,7 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
       files: next.files,
       shown: pasted,
     }
-    const body = editOf(service, formOf(form), pages, text)
+    const body = editOf(service, formOf(form), pages, registries, text)
     if (body) save.mutate({ params: { path: { id: service.id } }, body })
   }
 
@@ -134,6 +151,7 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
             </>
           )}
           <Pages rows={pages} change={setPages} />
+          <Registries teamId={teamId} chosen={registries} change={setRegistries} />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
