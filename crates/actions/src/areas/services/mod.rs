@@ -296,6 +296,7 @@ impl Action for DeleteService {
     const NAME: &'static str = "services.delete";
     const PERMISSION: &'static str = "services.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
