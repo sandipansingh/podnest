@@ -1,6 +1,5 @@
 import type { EditServer, NewServer, Server } from '../../api/schema'
-
-export type Look = 'live' | 'building' | 'failed' | 'asleep'
+import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
 export function stateOf(status: string, checking = false): { word: string; look: Look } {
@@ -8,7 +7,7 @@ export function stateOf(status: string, checking = false): { word: string; look:
   // Podnest's own server is `ok` until it was looked at for the first time.
   if (status === 'online' || status === 'ok') return { word: 'Online', look: 'live' }
   if (status === 'offline') return { word: 'Offline', look: 'failed' }
-  if (status === 'waiting') return { word: 'Not checked yet', look: 'asleep' }
+  if (status === 'waiting') return { word: 'Not checked', look: 'asleep' }
   return { word: status, look: 'asleep' }
 }
 
@@ -41,6 +40,8 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.host && form.host !== server.host) edit.host = form.host
   if (form.username && form.username !== server.username) edit.username = form.username
   if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
+  const builds = Number(form.builds_at_once)
+  if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
   return Object.keys(edit).length > 0 ? edit : undefined
 }
 
@@ -48,4 +49,10 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
 export function commandFor(publicKey: string): string {
   const key = publicKey.trim().replaceAll("'", '')
   return `umask 077; mkdir -p ~/.ssh && echo '${key}' >> ~/.ssh/authorized_keys`
+}
+
+/** Whether a server has this text in its name or address. */
+export function finds(server: Server, text: string): boolean {
+  const wanted = text.trim().toLowerCase()
+  return [server.name, addressOf(server)].some((one) => one?.toLowerCase().includes(wanted))
 }

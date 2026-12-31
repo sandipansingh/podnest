@@ -554,3 +554,213 @@ async fn a_database_without_tls_warns_before_it_is_opened() {
     })
     .await;
 }
+
+/// A SQLite database and an app next to it.
+async fn with_file(db: Db) -> (Shop, String) {
+    let mut shop = Shop::new(db).await;
+    let new = NewDatabase {
+        environment_id: shop.environment.clone(),
+        server_id: "srv_1".into(),
+        name: "Orders".into(),
+        engine: "sqlite".into(),
+        ..Default::default()
+    };
+    shop.id = shop.run(CreateDatabase::new(new).unwrap()).await.0.id;
+    let app = shop.app("Web", &shop.environment, "srv_1").await;
+    (shop, app)
+}
+
+impl Shop {
+    async fn app(&self, name: &str, environment: &str, server: &str) -> String {
+        let id = new_id("svc");
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::insert(services::ActiveModel {
+            id: Set(id.clone()),
+            environment_id: Set(environment.into()),
+            server_id: Set(server.into()),
+            kind: Set(ServiceKind::App),
+            name: Set(name.into()),
+            slug: Set(id.to_lowercase().replace('_', "-")),
+            settings: Set(podnest_db::values::Json(json!({}))),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn refused<A: Action>(&self, action: A) -> String {
+        let error = run(&self.cx, &self.team.owner, action).await.err().expect("an error");
+        assert_eq!(error.code(), "conflict", "{error}");
+        error.public_message()
+    }
+}
+
+#[tokio::test]
+async fn an_app_gets_the_folder_of_a_file_and_the_database_stays_while_it_has_it() {
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        let db = shop.cx.db.read();
+        let (_, before) = connection(db, &shop.id).await.unwrap();
+        assert!(before.is_file && before.folders.is_empty() && before.username.is_none());
+        assert_eq!(before.url_without_password, "file:/data/app.db");
+
+        let (row, event) =
+            shop.run(ConnectApp::new(&shop.id, &app, Some("/srv//db/".into()))).await;
+        let (_, now) = connection(db, &shop.id).await.unwrap();
+        assert_eq!(now.folders.len(), 1);
+        assert_eq!(now.folders[0].file, "/srv/db/app.db");
+        assert_eq!((&now.folders[0].id, &*now.folders[0].app), (&row.id, "Web"));
+        assert!(shop.refused(ConnectApp::new(&shop.id, &app, None)).await.contains("already"));
+
+        // The app's row leads to the database's own volume.
+        let service = services::Entity::find_by_id(&app).one(db).await.unwrap().unwrap();
+        let of_app = crate::areas::volumes::of(db, &app).await.unwrap().remove(0);
+        assert_eq!(volume_of(db, &service, &of_app).await.unwrap(), shop.rows().await.2.id);
+
+        let delete = || DeleteDatabase { id: shop.id.clone() };
+        assert!(shop.refused(delete()).await.contains("Web"));
+        // Undoing it takes the folder away again, and leaves the data.
+        shop.undo(&event).await.unwrap();
+        assert!(connection(db, &shop.id).await.unwrap().1.folders.is_empty());
+        let change = crate::preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
+        assert!(change.warnings[0].contains("restart it first"), "{:?}", change.warnings);
+        shop.run(delete()).await;
+        let back = crate::areas::volumes::RestoreVolume { id: row.id.clone() };
+        assert!(shop.refused(back).await.contains("not there any more"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_someone_with_a_right_to_the_database_brings_a_folder_back() {
+    use crate::areas::volumes::{DeleteVolume, RestoreVolume};
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        let id = shop.run(ConnectApp::new(&shop.id, &app, None)).await.0.id;
+        let admin = &shop.team.admin;
+        let may = async |permissions: &[&str]| {
+            let role = new_id("role");
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = roles::ActiveModel {
+                id: Set(role.clone()),
+                team_id: Set(Some(shop.team.id.clone())),
+                name: Set(role.clone()),
+                permissions: Set(podnest_db::values::Json(json!(permissions))),
+                built_in: Set(false),
+            };
+            roles::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            members::Entity::update_many()
+                .set(members::ActiveModel { role_id: Set(role), ..Default::default() })
+                .filter(members::Column::UserId.eq(&admin.id))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        may(&["*.read", "volumes.*"]).await;
+        // Taking it away is safe, so the rights to the app are enough.
+        let delete = DeleteVolume { service_id: app.clone(), id: id.clone() };
+        done(run(&shop.cx, admin, delete).await);
+        let restore = || RestoreVolume { id: id.clone() };
+        let error = run(&shop.cx, admin, restore()).await.expect_err("an error");
+        assert_eq!(error.code(), "forbidden");
+        may(&["*.read", "volumes.*", "databases.update"]).await;
+        done(run(&shop.cx, admin, restore()).await);
+        assert_eq!(connection(shop.cx.db.read(), &shop.id).await.unwrap().1.folders.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_is_only_for_apps_next_to_it() {
+    both(|db| async move {
+        let (shop, _) = with_file(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_2".into()),
+            name: Set("Second".into()),
+            kind: Set(ServerKind::Ssh),
+            roles: Set(podnest_db::values::Json(json!([]))),
+            builds_at_once: Set(1),
+            status: Set("ok".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let far = shop.app("Far", &shop.environment, "srv_2").await;
+        let said = shop.refused(ConnectApp::new(&shop.id, &far, None)).await;
+        assert!(said.contains("same server"), "{said}");
+
+        let project = shop.run(CreateProject::new(&shop.team.id, "Other")).await.0.id;
+        let all = environments::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let other = all.into_iter().find(|one| one.project_id == project).unwrap().id;
+        let elsewhere = shop.app("Elsewhere", &other, "srv_1").await;
+        let said = shop.refused(ConnectApp::new(&shop.id, &elsewhere, None)).await;
+        assert!(said.contains("same environment"), "{said}");
+
+        // PostgreSQL needs no folder.
+        let postgres = shop.run(shop.create("Shop DB")).await.0.id;
+        let near = shop.app("Near", &shop.environment, "srv_1").await;
+        let said = shop.refused(ConnectApp::new(&postgres, &near, None)).await;
+        assert!(said.contains("address"), "{said}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_the_file_cannot_leave_and_a_copy_gets_its_own() {
+    use crate::areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateService};
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        shop.run(ConnectApp::new(&shop.id, &app, None)).await;
+        let owner = &shop.team.owner;
+        let copy = DuplicateEnvironment::new(&shop.environment, "staging");
+        let copy = done(run(&shop.cx, owner, copy).await).0.id;
+        let db = shop.cx.db.read();
+        let mut copied = services::Entity::find().all(db).await.unwrap();
+        copied.retain(|service| service.environment_id == copy);
+        let file = copied.iter().find(|service| service.name == "Orders").unwrap();
+        let web = copied.iter().find(|service| service.name == "Web").unwrap();
+        let folders = connection(db, &file.id).await.unwrap().1.folders;
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].service_id, web.id);
+        assert_eq!(connection(db, &shop.id).await.unwrap().1.folders.len(), 1);
+
+        let to = copy;
+        let leave = ChangeEnvironment { service_id: app.clone(), environment_id: to };
+        assert!(shop.refused(leave).await.contains("storage"));
+
+        let alone = DuplicateService::new(&app, "Web 2");
+        let said = crate::preview(&shop.cx, owner, alone).await.unwrap().warnings.join(" ");
+        assert!(said.contains("\"Orders\" at /data"), "{said}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_has_no_password_no_internet_and_no_stop() {
+    both(|db| async move {
+        let (shop, _) = with_file(db).await;
+        let id = || shop.id.clone();
+        let open = SetPublicAccess { id: id(), enabled: true, port: None, tls: None };
+        for said in [
+            shop.refused(StopDatabase { id: id() }).await,
+            shop.refused(SetPassword::new(id(), None).unwrap()).await,
+            shop.refused(open).await,
+        ] {
+            assert!(said.contains("a file"), "{said}");
+        }
+        shop.run(RestartDatabase { id: id() }).await;
+        let kinds = kinds().unwrap();
+        let files: Vec<_> = kinds.iter().filter(|kind| kind.is_file).map(|kind| kind.id).collect();
+        assert_eq!(files, ["sqlite"]);
+        let kind = kinds.iter().find(|kind| kind.is_file).unwrap();
+        assert!(kind.has_database_name && !kind.has_username && !kind.tls);
+    })
+    .await;
+}

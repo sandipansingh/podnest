@@ -18,33 +18,36 @@ test('a place for alerts is added, tested, changed, deleted and brought back', a
   await page.getByRole('radio', { name: 'Only what I choose' }).check()
   await page.getByRole('checkbox', { name: 'A site is down, or back' }).check()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByText('Gets: A site is down, or back')).toBeVisible()
-  await expect(page.getByText('smtp.example.com')).toBeVisible()
-  await expect(page.getByText('very secret')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'On call' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'A site is down, or back' })).toBeChecked()
+  const server = page.getByLabel('Server', { exact: true })
+  await expect(server).toHaveValue('smtp.example.com')
 
   // Only `web` runs in this test, so nothing sends the message.
   await page.getByRole('button', { name: 'Send a test message to On call' }).click()
-  await expect(page.getByText(/still on its way/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(/still on its way/)).toBeVisible({
+    timeout: 20_000,
+  })
 
   // A saved password must not be sent to a new address.
-  await page.getByRole('button', { name: 'Change On call' }).click()
   const password = page.getByLabel(/^Password/)
   await expect(password).toHaveValue('')
   await expect(page.getByText(/Leave it empty to keep it/)).toBeVisible()
-  await page.getByLabel('Server', { exact: true }).fill('mail.example.com')
+  await server.fill('mail.example.com')
   await expect(page.getByText(/Fill it in again/)).toBeVisible()
   await password.fill('very secret')
   await page.getByRole('radio', { name: 'Nothing for now' }).check()
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('mail.example.com')).toBeVisible()
-  await expect(page.getByText('Paused, gets nothing')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'On call Email, paused' })).toBeVisible()
+  await expect(server).toHaveValue('mail.example.com')
+  await expect(password).toHaveValue('')
 
   await page.getByRole('button', { name: 'Delete On call' }).click()
   const question = page.getByRole('dialog', { name: 'Delete On call?' })
   await question.getByRole('button', { name: 'Delete place' }).click()
   await expect(page.getByText(/No place gets alerts yet/)).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(page.getByText('mail.example.com')).toBeVisible()
+  await expect(server).toHaveValue('mail.example.com')
 })
 
 test('alerts are shown with the name of what is wrong', async ({ page, podnest }) => {
@@ -52,30 +55,49 @@ test('alerts are shown with the name of what is wrong', async ({ page, podnest }
   // Only `engine` makes alerts, and it does not run here.
   const [server] = (await (await page.request.get(`${podnest.url}/api/v1/servers`)).json()).items
   const at = Date.now() - 3 * 60 * 60 * 1000
-  const alert = { id: 'alt_1', team_id: 't', service_id: null, server_id: server.id, opened_at: at }
+  const alert = {
+    id: 'alt_1',
+    team_id: 't',
+    service_id: null,
+    server_id: server.id,
+    opened_at: at,
+  }
   await page.route('**/api/v1/alerts?*', (route) => {
     const closed = route.request().url().includes('state=closed')
     const item = closed
-      ? { ...alert, rule: 'server.lost', state: 'closed', closed_at: at + 5 * 60 * 1000 }
+      ? {
+          ...alert,
+          rule: 'server.lost',
+          state: 'closed',
+          closed_at: at + 5 * 60 * 1000,
+        }
       : { ...alert, rule: 'disk.full', state: 'open', closed_at: null }
     return route.fulfill({ json: { items: [item], next: null } })
   })
   await page.goto(`${podnest.url}/servers/alerts`)
   await expect(
-    page.getByRole('region', { name: 'Now' }).getByText(`The disk of ${server.name} is almost full`),
+    page
+      .getByRole('region', { name: 'Now' })
+      .getByText(`The disk of ${server.name} is almost full`),
   ).toBeVisible()
   const earlier = page.getByRole('region', { name: 'Earlier' })
   await expect(earlier.getByText(`${server.name} did not answer`)).toBeVisible()
-  await expect(earlier.getByText(/for 5 min/)).toBeVisible()
+  await expect(earlier.getByRole('cell', { name: '5 min' })).toBeVisible()
+  await page.getByRole('region', { name: 'Now' }).getByRole('listitem').click()
+  await expect(page.getByRole('heading', { name: server.name, level: 1 })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Parts of the server' }).getByText('Alerts').click()
+  await expect(page.getByRole('region', { name: 'Now' }).getByText(/almost full/)).toBeVisible()
 })
 
 test('site checks are switched on and off again', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/servers/alerts`)
   await expect(page.getByText('Nothing is wrong right now.')).toBeVisible()
-  await expect(page.getByText('Site checks and usage are off.')).toBeVisible()
-  await page.getByRole('button', { name: 'Switch on' }).click()
-  await expect(page.getByText('Site checks and usage are on.')).toBeVisible()
+  const on = page.getByRole('button', {
+    name: 'Switch on site checks and usage',
+  })
+  await on.click()
+  await expect(page.getByRole('button', { name: 'Switch off site checks and usage' })).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(page.getByText('Site checks and usage are off.')).toBeVisible()
+  await expect(on).toBeVisible()
 })
