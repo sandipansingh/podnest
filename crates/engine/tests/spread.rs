@@ -20,7 +20,7 @@ use std::{
 use machine::{CADDY, Elsewhere, IMAGE, Machine, more_dockers};
 use podnest_actions::areas::{
     copies::ChangeEnvironment,
-    deploys::Rollback,
+    deploys::{RestartApp, Rollback, StartApp, StopApp},
     environments::CreateEnvironment,
     servers::{AddServer, CheckServer},
     spread::{CopyState, Spread, State, keys, states},
@@ -369,4 +369,59 @@ fn a_version_that_does_not_work_on_one_server_does_not_go_live() {
         world.finish().await;
         assert_eq!(b.runs(&three.id), None);
     });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn copies_stop_and_start_with_their_app() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, c] = &servers;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        world.act(Spread::new(&app.id, [&b.id, &c.id])).await;
+        world.finish().await;
+        until_answers(&app, &["version one"]).await;
+        let both_run =
+            |deploy: &str, is: bool| servers.iter().all(|server| server.runs(deploy) == Some(is));
+
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert!(both_run(&one.id, false));
+        // Nothing wakes them, whoever looks.
+        look(&world.engine).await.unwrap();
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert!(both_run(&one.id, false));
+        assert_ne!(app.visit("/").await.0, 200);
+
+        // One that was out of reach at that time stops later.
+        b.elsewhere.docker(&["start", &one.id]).unwrap();
+        repair(&world.engine).await.unwrap();
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert!(both_run(&one.id, false));
+
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert!(both_run(&one.id, true));
+        assert_eq!(seen(&world, &app).await.len(), 2);
+        name_copies(&servers, &one.id);
+        until_answers(&app, &["own", "b", "c"]).await;
+
+        // A restart is one for all of them.
+        let started = |server: &Server| {
+            let format = "{{.State.StartedAt}}";
+            server.elsewhere.docker(&["inspect", "-f", format, &one.id]).unwrap()
+        };
+        let before = [started(b), started(c)];
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert!(both_run(&one.id, true));
+        assert!(before[0] != started(b) && before[1] != started(c));
+        until_answers(&app, &["own", "b", "c"]).await;
+    }));
 }

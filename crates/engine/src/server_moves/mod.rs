@@ -7,10 +7,11 @@
 use std::time::Duration;
 
 use podnest_actions::areas::{
-    deploys::{RUNNING, open_env},
+    deploys::{RUNNING, is_stopped, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
     servers::OFFLINE,
     services::Found,
+    volumes,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -27,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine, deploy,
     host::{ContainerState, Host},
+    repair::repair_server,
     work::{Every, Handler},
 };
 
@@ -111,6 +113,10 @@ async fn copy(
         let slow = |_| Error::conflict("Copying the image took more than an hour.");
         timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
     }
+    if is_stopped(engine.cx.db.read(), &found.service.id).await? {
+        log.say("The app is stopped, so it is not tried there").await;
+        return Ok(());
+    }
     // After a move back, it may still run there and have visitors.
     if !there.state(&row.id).await?.is_some_and(|state| state.running) {
         log.say("Starting it there").await;
@@ -148,6 +154,9 @@ async fn save(
         || service.server_id != from
     {
         return Err(Error::conflict("It was deployed again meanwhile. Move it again."));
+    }
+    if !volumes::of(&*tx, &service.id).await?.is_empty() {
+        return Err(Error::conflict("It keeps data in a volume now, so it cannot move yet."));
     }
 
     let mut all = left(&*tx, &service.id).await?;
@@ -203,6 +212,17 @@ async fn clean_up(engine: &Engine, row: &deploys::Model, to: &str) -> Result<()>
 async fn remove(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     host.remove(&row.id).await?;
     host.remove_image(&deploy::image_name(row)).await
+}
+
+/// After an app stopped or started, its old servers do the same. What fails here is done by a later
+/// repair.
+pub(crate) async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
+    for left in left(engine.cx.db.read(), service_id).await? {
+        if let Err(error) = repair_server(engine, &left.server_id).await {
+            tracing::warn!("{service_id} did not follow on {} yet: {error}", left.server_id);
+        }
+    }
+    Ok(())
 }
 
 /// Removes the apps from the servers that they left a while ago.
@@ -310,9 +330,10 @@ pub(crate) async fn remove_lost(
         return Ok(false);
     }
     // It may have moved after the list of the live ones was made.
-    let in_bin = Found::find_active(db, &row.service_id).await.is_err();
+    let off = Found::find_active(db, &row.service_id).await.is_err()
+        || is_stopped(db, &row.service_id).await?;
     let stays = still_on(engine, server_id).await?;
-    if !in_bin && stays.iter().any(|(_, deploy_id)| *deploy_id == row.id) {
+    if !off && stays.iter().any(|(_, deploy_id)| *deploy_id == row.id) {
         return Ok(false);
     }
     host.remove(&state.id).await?;

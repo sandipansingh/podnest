@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec};
@@ -28,6 +28,8 @@ struct MongoDb;
 
 /// Runs as root before the image's own start, which then changes to the user `mongodb`.
 ///
+/// It makes the user itself, because the image would put the password in the arguments of a program.
+///
 /// It switches off the telemetry of `mongosh`, which the image and these commands use. The files of
 /// the certificate are not in the volume, so they are never copied with the data, and their folder
 /// stays with root. MongoDB does not start with TLS unless it is given a chain to trust. It only uses
@@ -35,6 +37,13 @@ struct MongoDb;
 const START: &str = r#"
 set -e
 printf 'mongosh:\n  enableTelemetry: false\n' > /etc/mongosh.conf
+cat > /docker-entrypoint-initdb.d/podnest.js <<'JS'
+db.getSiblingDB('admin').createUser({
+    user: process.env.PODNEST_USERNAME,
+    pwd: process.env.PODNEST_PASSWORD,
+    roles: [{ role: 'root', db: 'admin' }],
+});
+JS
 if [ -n "$PODNEST_TLS_KEY" ]; then
     folder=/etc/podnest-tls
     mkdir -p "$folder"
@@ -48,31 +57,33 @@ if [ -n "$PODNEST_TLS_KEY" ]; then
     set -- --tlsMode allowTLS --tlsCertificateKeyFile "$folder/server.pem" \
         --tlsCAFile "$folder/chain.pem" --tlsAllowConnectionsWithoutCertificates
 fi
-exec docker-entrypoint.sh mongod "$@"
+exec docker-entrypoint.sh mongod --auth "$@"
 "#;
 
-/// `hostname` is the container's own address in the network, not the local one, which the image
-/// already answers on while it sets itself up.
-const READY: &str = r#"HOME=/root exec mongosh --quiet --norc --host "$(hostname)" \
+/// While the image sets itself up, it already answers on `127.0.0.1`. The finished server answers on
+/// every address, also in a container without a network, so this asks another one of its own.
+const READY: &str = r#"HOME=/root exec mongosh --quiet --norc --host 127.0.0.2 \
     --eval 'db.adminCommand({ ping: 1 })'"#;
 
 /// Loads the copy into a spare database first, so a damaged copy changes nothing. Then it loads it
 /// again in place of the old data.
 const RESTORE: &str = r#"
 set -e
-user=$1 password=$2 database=$3 spare=podnest_restore
+user=$1 database=$2 spare=podnest_restore
 copy=$(mktemp)
 trap 'rm -f "$copy"' EXIT
 cat > "$copy"
 drop() {
-    HOME=/root NAME=$1 mongosh --quiet --norc --username="$user" --password="$password" \
-        --authenticationDatabase=admin admin \
+    HOME=/root WHO=$user NAME=$1 mongosh --quiet --norc admin \
+        --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD)' \
         --eval 'db.getSiblingDB(process.env.NAME).dropDatabase()' > /dev/null
 }
 load() {
-    mongorestore --username="$user" --password="$password" \
+    mongorestore --config=/dev/fd/3 --username="$user" \
         --authenticationDatabase=admin --archive="$copy" --gzip --stopOnError \
-        --nsFrom='$any$.$collection$' --nsTo="$1.\$collection\$"
+        --nsFrom='$any$.$collection$' --nsTo="$1.\$collection\$" 3<<END
+$PODNEST_CONFIG
+END
 }
 drop "$spare"
 if ! load "$spare"; then
@@ -84,25 +95,28 @@ drop "$database"
 load "$database"
 "#;
 
-const SET_PASSWORD: &str = r#"HOME=/root WHO=$1 NEW=$3 exec mongosh --quiet --norc \
-    --username="$1" --password="$2" --authenticationDatabase=admin admin \
-    --eval 'db.changeUserPassword(process.env.WHO, process.env.NEW)'"#;
+const SET_PASSWORD: &str = r#"HOME=/root WHO=$1 exec mongosh --quiet --norc admin \
+    --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD)' \
+    --eval 'db.changeUserPassword(process.env.WHO, process.env.PODNEST_NEW_PASSWORD)'"#;
 
-fn login(db: &DbSpec) -> [String; 3] {
-    [
-        format!("--username={}", db.username),
-        format!("--password={}", db.password.expose()),
-        "--authenticationDatabase=admin".into(),
-    ]
-}
+/// The arguments are the user, the database, and where the copy goes.
+const READ_ALL: &str = r#"
+user=$1 database=$2
+shift 2
+exec mongodump --config=/dev/fd/3 --username="$user" --authenticationDatabase=admin \
+    --db="$database" "$@" 3<<END
+$PODNEST_CONFIG
+END
+"#;
 
-/// Reads all of the app's database, and writes it where `archive` says.
-fn read_all(db: &DbSpec, archive: &[&str]) -> Vec<String> {
-    let mut command = vec!["mongodump".into()];
-    command.extend(login(db));
-    command.push(format!("--db={}", db.database));
-    command.extend(archive.iter().map(|&flag| flag.into()));
-    command
+/// `mongosh` gets the password as it is, and the other programs get it as a configuration file.
+fn script(script: &str, db: &DbSpec, args: &[&str]) -> ContainerCommand {
+    let all = ["sh", "-c", script, "podnest", &db.username, &db.database];
+    // A string in JSON is one in YAML too.
+    let config = format!("password: {}", serde_json::json!(db.password.expose()));
+    ContainerCommand::new(all.iter().chain(args).copied())
+        .env("PODNEST_PASSWORD", db.password.clone())
+        .env("PODNEST_CONFIG", config)
 }
 
 impl DatabaseEngine for MongoDb {
@@ -120,8 +134,8 @@ impl DatabaseEngine for MongoDb {
 
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let mut env = BTreeMap::from([
-            ("MONGO_INITDB_ROOT_USERNAME".into(), Secret::from(&*db.username)),
-            ("MONGO_INITDB_ROOT_PASSWORD".into(), db.password.clone()),
+            ("PODNEST_USERNAME".into(), Secret::from(&*db.username)),
+            ("PODNEST_PASSWORD".into(), db.password.clone()),
         ]);
         if let Some(tls) = &db.tls {
             env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
@@ -145,28 +159,24 @@ impl DatabaseEngine for MongoDb {
         })
     }
 
-    fn ready(&self, _: &DbSpec) -> Vec<String> {
-        ["sh", "-c", READY].map(String::from).into()
+    fn ready(&self, _: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new(["sh", "-c", READY])
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
-        read_all(db, &["--archive", "--gzip"])
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
+        script(READ_ALL, db, &["--archive", "--gzip"])
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
-        ["sh", "-c", RESTORE, "restore", &db.username, db.password.expose(), &db.database]
-            .map(String::from)
-            .into()
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
+        script(RESTORE, db, &[])
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
-        read_all(db, &["--archive=/dev/null"])
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
+        script(READ_ALL, db, &["--archive=/dev/null"])
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
-        ["sh", "-c", SET_PASSWORD, "password", &db.username, db.password.expose(), new.expose()]
-            .map(String::from)
-            .into()
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
+        script(SET_PASSWORD, db, &[]).env("PODNEST_NEW_PASSWORD", new.clone())
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -208,6 +218,8 @@ mod tests {
         assert_eq!(spec.mounts[0].source, "vol_1");
         assert_eq!(spec.mounts[0].target, "/data/db");
         assert!(!spec.env.keys().any(|name| name.contains("TLS")));
+        // With these, the image shows the password in the arguments of `jq`.
+        assert!(!spec.env.keys().any(|name| name.starts_with("MONGO_INITDB")));
     }
 
     fn docker(args: &[&str]) -> String {
@@ -252,10 +264,14 @@ mod tests {
             panic!("MongoDB did not start");
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.id])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.id)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -266,14 +282,14 @@ mod tests {
             child.wait_with_output().unwrap()
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             out.stdout
         }
 
         fn shell(&self, script: &str) -> String {
-            let out = self.ok(&["sh", "-c", script].map(String::from), b"");
+            let out = self.ok(&ContainerCommand::new(["sh", "-c", script]), b"");
             String::from_utf8(out).unwrap().trim().to_owned()
         }
 

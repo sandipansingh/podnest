@@ -13,6 +13,7 @@ use crate::{
         servers::{OFFLINE, WAITING},
         services::CreateService,
         teams::limits::{Amounts, CreateLimit},
+        volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
     run,
     testing::Team,
@@ -227,6 +228,31 @@ async fn above_a_limit_an_app_gets_no_more_servers_but_can_leave_them() {
         assert_eq!(shop.copies().await, ["srv_b"]);
         done(shop.to(&[]).await);
         assert!(shop.copies().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_copies_gets_no_volume() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (app, owner) = (shop.app.clone(), &shop.team.owner);
+        let volume = done(run(&shop.cx, owner, CreateVolume::new(&app, "data", "/data")).await).id;
+        assert!(shop.refused(&["srv_b"]).await.contains("keeps data in a volume"));
+        let delete = DeleteVolume { service_id: app.clone(), id: volume.clone() };
+        done(run(&shop.cx, owner, delete).await);
+        done(shop.to(&["srv_b"]).await);
+
+        let why = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        let new = why(run(&shop.cx, owner, CreateVolume::new(&app, "more", "/more")).await);
+        assert!(new.contains("runs on several servers"), "{new}");
+        let restore = || RestoreVolume { id: volume.clone() };
+        let back = why(run(&shop.cx, owner, restore()).await);
+        assert!(back.contains("runs on several servers"), "{back}");
+        done(shop.to(&[]).await);
+        done(run(&shop.cx, owner, restore()).await);
     })
     .await;
 }

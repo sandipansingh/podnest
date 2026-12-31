@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
-    deploys::RUNNING,
+    deploys::{RUNNING, is_stopped},
     moves::left,
     servers::{OFFLINE, WAITING},
     services::Found,
@@ -149,7 +149,9 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         // A person may have switched since the list was made.
         let mut found = Found::find_active(db, &service.id).await?;
         let moved = found.service.server_id != server_id;
-        if !moved && found.service.live_deploy_id.as_ref() != Some(&row.id) {
+        if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
+            || is_stopped(db, &service.id).await?
+        {
             continue;
         }
         found.service.server_id = server_id.to_owned();
@@ -222,7 +224,9 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
         .any(|job| job.payload.0["deploy_id"] == *row.id);
     let service = services::Entity::find_by_id(&row.service_id).one(&*tx).await?;
     let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
-    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
+    let live = service.live_deploy_id.as_ref() == Some(&row.id)
+        && service.deleted_at.is_none()
+        && !is_stopped(&*tx, &service.id).await?;
     if live {
         return Ok(false);
     }
@@ -247,8 +251,9 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
         if service.is_none_or(|service| service.server_id != server_id) {
             continue;
         }
+        // One-click services start with a job of another kind.
         let jobs = jobs::Entity::find()
-            .filter(jobs::Column::Kind.eq(JobKind::Deploy))
+            .filter(jobs::Column::Kind.is_in([JobKind::Deploy, JobKind::Update]))
             .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
             .all(&*tx)
             .await?;

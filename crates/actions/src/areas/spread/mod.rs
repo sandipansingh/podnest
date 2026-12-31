@@ -231,8 +231,10 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
     Ok(())
 }
 
-/// Volumes in the bin count too, because they can come back.
+/// Those in the bin do not count. They cannot come back while the app has copies.
 pub async fn has_volumes(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
-    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(service_id));
+    let volumes = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(service_id))
+        .filter(volumes::Column::DeletedAt.is_null());
     Ok(volumes.one(db).await?.is_some())
 }

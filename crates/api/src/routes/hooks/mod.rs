@@ -15,7 +15,7 @@ use podnest_actions::{
     Actor,
     areas::{
         connections::{open, read_settings},
-        git::{Pushed, received},
+        git::{Pushed, TAGS, received},
         previews::{self, Pull},
     },
 };
@@ -34,7 +34,7 @@ use crate::{Answer, AppState, Routes, guard::address, later};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Received {
-    /// Whether something here follows this repository and branch
+    /// Whether something here follows this repository, and this branch or tag
     pub accepted: bool,
 }
 
@@ -127,11 +127,13 @@ async fn accept(
         signed = true;
         match event {
             Some(HookEvent::Push(push)) => {
-                if let PushTarget::Branch(branch) = push.target {
-                    let (repo, commit, message) = (push.repo, push.commit, push.message);
-                    let pushed = Pushed { repo, branch, commit, message };
-                    services += received(&state.cx, actor, &row, &pushed).await?;
-                }
+                let branch = match push.target {
+                    PushTarget::Branch(branch) => branch,
+                    PushTarget::Tag(tag) => format!("{TAGS}{tag}"),
+                };
+                let (repo, commit, message) = (push.repo, push.commit, push.message);
+                let pushed = Pushed { repo, branch, commit, message };
+                services += received(&state.cx, actor, &row, &pushed).await?;
             }
             Some(HookEvent::PullRequest(pull)) => {
                 services += previews::received(&state.cx, actor, &row, &pull_of(pull)).await?;

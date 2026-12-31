@@ -4,9 +4,10 @@
   color-scheme: dark;
 
   --page: #000000;
-  --panel: #0b0b0c;
+  --panel: #0c0c0e;
+  --raised: #141417; /* cards on a panel or on the map */
   --selected: #1f1f22;
-  --line: #242427;
+  --line: #232327;
   --line-strong: #3a3a3f; /* button outlines; decorative, not for text */
 
   --text: #ffffff;

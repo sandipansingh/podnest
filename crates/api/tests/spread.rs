@@ -3,7 +3,11 @@
 mod common;
 
 use common::Web;
-use podnest_actions::{LOCAL_SERVER, areas::spread, testing::Team};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{deploys::set_stopped, spread},
+    testing::Team,
+};
 use podnest_db::{
     entities::{environments, servers},
     kinds::ServerKind,
@@ -65,6 +69,12 @@ async fn the_servers_of_an_app_are_chosen_and_listed() {
         tx.commit().await.unwrap();
         let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
         assert_eq!((&copy["state"], &copy["problem"]), (&json!("failed"), &json!("Why")));
+
+        let tx = db.begin_write().await.unwrap();
+        set_stopped(&tx, &app, true).await.unwrap();
+        tx.commit().await.unwrap();
+        let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
+        assert_eq!((&copy["state"], &copy["problem"]), (&json!("stopped"), &json!(null)));
     })
     .await;
 }

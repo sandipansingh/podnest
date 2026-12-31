@@ -15,8 +15,8 @@ use podnest_actions::{
 };
 use podnest_core::Error;
 use podnest_db::{
-    entities::{deploy_hooks, deploys},
-    kinds::{DeployState, DeployTrigger},
+    entities::deploy_hooks,
+    kinds::DeployTrigger,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::Expr},
 };
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,8 @@ pub fn routes(routes: Routes) -> Routes {
         .change::<DeleteDeployHook>(routes!(delete))
 }
 
-/// Start a deploy of the newest commit. The secret address is the only thing it needs
+/// Start a deploy of the newest commit, also if an older one was chosen before. The secret address
+/// is the only thing it needs, and it works until someone deletes the hook
 #[utoipa::path(post, path = "/hooks/deploy/{token}", operation_id = "deploy_hook",
     params(("token" = String, Path)), responses((status = 200, body = Received)))]
 async fn from_hook(
@@ -83,22 +84,13 @@ async fn from_hook(
         .await?;
     tx.commit().await?;
 
-    // One that has not started yet will take the newest commit as well.
-    let last = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&hook.service_id))
-        .order_by_desc(deploys::Column::Number)
-        .one(db)
-        .await?;
-    let waits =
-        last.is_some_and(|last| last.state == DeployState::Queued && last.commit_sha.is_none());
-    if !waits {
-        let (parts, _) = request.into_parts();
-        let ip = Some(guard::address(&parts)).filter(|ip| !ip.is_unspecified());
-        let mut action = CreateDeploy::new(hook.service_id, None);
-        action.trigger = DeployTrigger::Api;
-        run(&state.cx, &Actor { ip, ..Actor::system(hook.id) }, action).await?;
-        state.engine.wake();
-    }
+    // It replaces one that still waits, because that one has the settings from before.
+    let (parts, _) = request.into_parts();
+    let ip = Some(guard::address(&parts)).filter(|ip| !ip.is_unspecified());
+    let mut action = CreateDeploy::new(hook.service_id, None);
+    action.trigger = DeployTrigger::Api;
+    run(&state.cx, &Actor { ip, ..Actor::system(hook.id) }, action).await?;
+    state.engine.wake();
     Ok(Json(Received { accepted: true }))
 }
 

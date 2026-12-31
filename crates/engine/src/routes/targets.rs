@@ -15,12 +15,16 @@ use bollard::{
 };
 use futures_util::TryStreamExt;
 use podnest_core::{OrInternal, Result};
+use serde_json::Value;
 
 /// In Caddy's own volume, next to the config it saves, so that both survive a restart together.
 const DIR: &str = "/config/podnest/targets";
 
 /// The host is the name of the file, and the file holds the address to dial.
 pub(super) type Targets = BTreeMap<String, String>;
+
+/// While this file is there, Caddy closes each connection after its answer, see `Caddy::apply`.
+pub(super) const CLOSING: &str = "/config/podnest/closing";
 
 /// Arguments: `add` or `replace`, then a name and an address for each site. A file is made under
 /// another name first, so that Caddy never reads half of it.
@@ -39,7 +43,8 @@ done
 [ "$how" = replace ] || exit 0
 for name in *; do
   case "$names" in *" $name "*) ;; *) rm -f "$name" ;; esac
-done"#;
+done
+rm -f "$CLOSING""#;
 
 /// The file for a host. Only for hosts that passed `check_host`, which allows no `/`.
 pub(super) fn file_name(host: &str) -> String {
@@ -62,6 +67,30 @@ pub(super) async fn add(docker: &Docker, container: &str, targets: &Targets) -> 
 /// Makes these the only sites. From here on, new requests go to the new addresses.
 pub(super) async fn replace(docker: &Docker, container: &str, targets: &Targets) -> Result<()> {
     run(docker, container, "replace", targets).await
+}
+
+/// From here on, no connection stays open without a request in it.
+pub(super) async fn close_connections(docker: &Docker, container: &str) -> Result<()> {
+    set_closing(docker, container, "mkdir -p /config/podnest; : > \"$CLOSING\"").await
+}
+
+/// Whether this config looks at that file.
+pub(super) fn can_close(config: &Value) -> bool {
+    config.to_string().contains(CLOSING)
+}
+
+/// As before. `replace` does it too, also after a crash in between.
+pub(super) async fn keep_connections(docker: &Docker, container: &str) -> Result<()> {
+    set_closing(docker, container, "rm -f \"$CLOSING\"").await
+}
+
+async fn set_closing(docker: &Docker, container: &str, script: &str) -> Result<()> {
+    let command = ["sh", "-c", script].map(str::to_owned).into();
+    exec(docker, container, command, places())
+        .await
+        .map(drop)
+        .with_context(|| format!("preparing the container {container} for new sites"))
+        .internal()
 }
 
 /// Runs inside Caddy's container, because Caddy may be on another server.
@@ -92,9 +121,14 @@ pub(super) async fn certificates(docker: &Docker, container: &str) -> Result<Has
     Ok(said.lines().filter_map(name).collect())
 }
 
+/// What the scripts here work with.
+fn places() -> Vec<String> {
+    vec![format!("DIR={DIR}"), format!("CLOSING={CLOSING}")]
+}
+
 /// Runs a command that has to work, and gives back what it says.
 async fn ask(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
-    match exec(docker, container, command, vec![format!("DIR={DIR}")]).await? {
+    match exec(docker, container, command, places()).await? {
         (0, said) => Ok(said),
         (code, said) => bail!("exit code {code}: {said}"),
     }

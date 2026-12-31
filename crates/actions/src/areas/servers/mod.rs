@@ -427,7 +427,9 @@ async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
 
 /// The work of `handler` for one server. A newer one replaces one that has not started, but
 /// nothing replaces giving the server back, or it would be paid for on and on.
-async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
+///
+/// `engine` also calls it by itself, for a server that an older Podnest made ready.
+pub async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
     if is_going(tx, server_id).await? {
         return Ok(());
     }

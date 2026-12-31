@@ -17,14 +17,15 @@ use machine::{CADDY, Machine, second_docker, there};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        deploys::Rollback,
+        databases::{CreateDatabase, NewDatabase},
+        deploys::{Rollback, StartApp, StopApp},
         gate::SetLoginGate,
         moves::{MoveService, left},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE},
         services::{DeleteService, RestoreService},
     },
 };
-use podnest_core::Secret;
+use podnest_core::{Result as Answer, Secret};
 use podnest_db::{
     entities::{jobs, servers, service_servers, services},
     kinds::DeployState,
@@ -32,9 +33,16 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::{repair::repair, server_moves::end_old, servers::Places};
+use podnest_engine::{
+    Engine, databases::tunnel, host::Host, monitoring::Hosts, repair::repair,
+    server_moves::end_old, servers::Places,
+};
 use serde_json::json;
-use tokio::{net::TcpListener, time::sleep};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::sleep,
+};
 use world::{App, World, docker, run, runs};
 
 /// The cookie of somebody who may open the app.
@@ -139,6 +147,10 @@ impl Drop for Second {
         for id in there(&["ps", "-aq", "--filter", &label]).unwrap_or_default().split_whitespace() {
             there(&["rm", "-fv", id]).ok();
         }
+        let volumes = there(&["volume", "ls", "-q", "--filter", &label]).unwrap_or_default();
+        for volume in volumes.lines() {
+            there(&["volume", "rm", volume]).ok();
+        }
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
     }
@@ -174,6 +186,18 @@ fn an_app_deploys_to_a_second_server() {
         let started = repair(&world.engine).await.unwrap().started;
         assert_eq!(started, std::slice::from_ref(&one.id));
         assert_eq!(second.visit("shop.example.com"), "version one");
+
+        // A full disk or a power cut left only half of what Caddy saved.
+        let saved = "/config/caddy/autosave.json";
+        let cut = format!("head -c 300 {saved} >/tmp/half && cat /tmp/half >{saved}");
+        there(&["exec", &second.places.caddy, "sh", "-c", &cut]).unwrap();
+        there(&["restart", "-t", "0", &second.places.caddy]).unwrap();
+        let start = Instant::now();
+        while second.try_visit("shop.example.com", "") != Ok("version one".to_owned()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "the sites stay away");
+            repair(&world.engine).await.ok();
+            sleep(Duration::from_millis(200)).await;
+        }
 
         // The login gate closes it there too, and asks `web` back here.
         second.web.answer_for(&app.id);
@@ -366,6 +390,40 @@ fn the_next_deploy_goes_to_the_new_server_and_old_versions_are_gone() {
 
 #[test]
 #[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_stopped_app_moves_and_both_servers_follow_a_stop() {
+    assert!(has_its_own_docker());
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app("shop").await;
+        app.domain("shop.example.com").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        move_to(&world, &app, &second.id).await;
+        let log = world.log(&one).await.join("\n");
+        assert_eq!(server_of(&world, &app).await, second.id, "{log}");
+        repair(&world.engine).await.unwrap();
+        assert!(!runs_there(&one));
+        assert_ne!(runs(&one), Some(true));
+
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(second.visit("shop.example.com"), "version one");
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert!(!runs_there(&one));
+        assert_ne!(runs(&one), Some(true));
+        assert_eq!(app.visit("/").await.0, 503);
+        assert!(second.try_visit("shop.example.com", "").is_err());
+    }));
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
 fn a_version_that_is_on_both_servers_can_come_back() {
     assert!(has_its_own_docker());
     run(async {
@@ -446,5 +504,73 @@ fn an_app_that_does_not_work_there_stays() {
         assert!(!runs_there(&one.id));
         assert_eq!(images_there(&app), "");
         assert_eq!(runs(&one.id), Some(true));
+    });
+}
+
+struct All(Arc<Engine>);
+
+#[async_trait::async_trait]
+impl Hosts for All {
+    async fn host(&self, server_id: &str) -> Answer<Arc<dyn Host>> {
+        self.0.servers.host(server_id).await
+    }
+}
+
+/// Opens a tunnel and asks PostgreSQL for TLS. Returns the status of the tunnel and the answer.
+async fn ask_through_tunnel(address: &str, path: &str) -> (String, Option<u8>) {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: engine\r\nConnection: upgrade\r\nUpgrade: tcp\r\n\r\n"
+    );
+    stream.write_all(ask.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let status = String::from_utf8(head).unwrap().split(' ').nth(1).unwrap().to_owned();
+    if status != "101" {
+        return (status, None);
+    }
+    stream.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).await.unwrap();
+    (status, Some(stream.read_u8().await.unwrap()))
+}
+
+#[test]
+fn a_tunnel_reaches_a_database_on_a_second_server() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "deploy").await;
+        let new = NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: second.id.clone(),
+            name: "Far DB".into(),
+            engine: "postgres".into(),
+            version: Some("17-alpine".into()),
+            ..Default::default()
+        };
+        let id = world.act(CreateDatabase::new(new).unwrap()).await.id;
+        world.finish().await;
+
+        let servers = Arc::new(All(world.engine.clone()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let routes = tunnel::routes(servers, Default::default());
+        tokio::spawn(async { axum::serve(listener, routes).await });
+        let (_, found) =
+            podnest_actions::areas::databases::connection(world.cx.db.read(), &id).await.unwrap();
+        assert_eq!(found.server_id, second.id);
+        let path = |server: &str| {
+            let (name, environment) = (&found.host, &world.environment);
+            format!(
+                "/servers/{server}/databases/{id}/tunnel?name={name}&environment_id={environment}&port=5432"
+            )
+        };
+        let (status, answer) = ask_through_tunnel(&address, &path(&second.id)).await;
+        assert_eq!((status.as_str(), answer), ("101", Some(b'N')));
+        assert_eq!(ask_through_tunnel(&address, &path("srv_missing")).await.0, "404");
+
+        docker(&["stop", "-t", "1", &second.machine.name]);
+        let (status, _) = ask_through_tunnel(&address, &path(&second.id)).await;
+        assert_eq!(status, "409");
     });
 }

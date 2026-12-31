@@ -9,6 +9,7 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::{
+        deploys::is_stopped,
         services::Found,
         spread::{self, Spread},
     },
@@ -38,7 +39,8 @@ pub struct ServiceServer {
     pub name: String,
     /// Whether it is the app's own server
     pub own: bool,
-    /// `starting`, `running`, `away` or `failed`. Empty for the app's own server
+    /// `starting`, `running`, `away`, `failed`, or `stopped` if a person stopped the app. Empty for
+    /// the app's own server
     pub state: Option<&'static str>,
     /// Why this copy gets no visitors
     pub problem: Option<String>,
@@ -67,6 +69,10 @@ async fn read(
     caller.require("services.read", &found.target())?;
     let copies = spread::copies_of(db, &id).await?;
     let mut states = spread::states(db, &id).await?;
+    let stopped = is_stopped(db, &id).await?;
+    if stopped {
+        states.clear();
+    }
     let own = found.service.server_id;
     let ids = || std::iter::once(&own).chain(&copies);
     let rows = servers::Entity::find().filter(servers::Column::Id.is_in(ids())).all(db).await?;
@@ -81,6 +87,7 @@ async fn read(
                 name: names.remove(server_id).unwrap_or_default(),
                 own,
                 state: (!own).then(|| match seen.as_ref().map(|seen| seen.state) {
+                    None if stopped => "stopped",
                     None => "starting",
                     Some(spread::State::Running) => "running",
                     Some(spread::State::Away) => "away",

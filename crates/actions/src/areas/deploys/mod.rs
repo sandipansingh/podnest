@@ -3,6 +3,7 @@
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
 mod hide;
+mod power;
 
 use std::{
     collections::BTreeMap,
@@ -31,11 +32,13 @@ use crate::{
         env_vars::open,
         previews,
         services::{Found, SourceSpec},
+        teams::limits,
     },
     register_action,
 };
 
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
@@ -144,7 +147,8 @@ impl Action for CreateDeploy {
             "branch": source.branch,
             "commit_sha": self.commit_sha,
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -265,7 +269,8 @@ impl Action for UploadDeploy {
             "service": service.name,
             "files": { "size_bytes": self.size_bytes, "sha256": self.sha256 },
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.deploy.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -359,6 +364,12 @@ impl Action for Rollback {
         if found.service.live_deploy_id.as_deref() == Some(&*deploy.id) {
             return Err(Error::conflict("This deploy is already live."));
         }
+        if found.service.kind == ServiceKind::Template {
+            return Err(Error::conflict(
+                "The old version may not understand data that a newer one has changed. Restore a \
+                 backup instead.",
+            ));
+        }
         Ok(Change {
             before: json!({ "live_deploy_id": found.service.live_deploy_id }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
@@ -368,6 +379,7 @@ impl Action for Rollback {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (deploy, found) = find(tx, &self.deploy_id).await?;
+        limits::hold_version(tx, &found.service, &deploy).await?;
         queue::cancel_waiting(tx, &switch_group(&deploy.service_id)).await?;
         enqueue(cx, tx, &found, JobKind::Switch, "rollback", &deploy.id).await?;
         let mut service = found.service.into_active_model();
@@ -421,6 +433,7 @@ impl Action for ResumeDeploys {
         if self.publish_newest
             && let Some(newest) = self.newest(tx).await?
         {
+            limits::hold_version(tx, &found.service, &newest).await?;
             queue::cancel_waiting(tx, &switch_group(&self.service_id)).await?;
             enqueue(cx, tx, &found, JobKind::Switch, "switch", &newest.id).await?;
         }

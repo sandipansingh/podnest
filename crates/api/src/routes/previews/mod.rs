@@ -21,7 +21,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
@@ -78,18 +78,30 @@ pub fn routes() -> Routes {
         .change::<ClosePreview>(routes!(close))
 }
 
+/// Only the ones that are open, or only the closed ones.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct WhichPreviews {
+    open: Option<bool>,
+}
+
 /// The previews of an app, newest first
 #[utoipa::path(get, path = "/services/{id}/previews", operation_id = "list_previews",
-    params(("id" = String, Path), PageQuery), responses((status = 200, body = Page<Preview>)))]
+    params(("id" = String, Path), PageQuery, WhichPreviews), responses((status = 200, body = Page<Preview>)))]
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
     Query(page): Query<PageQuery>,
+    Query(which): Query<WhichPreviews>,
 ) -> Answer<Page<Preview>> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let rows = previews::Entity::find().filter(previews::Column::ServiceId.eq(id));
+    let mut rows = previews::Entity::find().filter(previews::Column::ServiceId.eq(id));
+    if let Some(open) = which.open {
+        let closed_at = previews::Column::ClosedAt;
+        rows = rows.filter(if open { closed_at.is_null() } else { closed_at.is_not_null() });
+    }
     let id_of = |row: &previews::Model| row.id.clone();
     let page = page.read(db, rows, previews::Column::Id, Order::NewestFirst, id_of, Some).await?;
     let mut details = all_details(db, page.items.iter().map(|row| &*row.id)).await?;

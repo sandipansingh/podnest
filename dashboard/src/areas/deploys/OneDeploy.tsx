@@ -39,7 +39,12 @@ function Page({ id }: { id: string }) {
           steps={[
             { to: '/projects', title: 'Projects' },
             { to: `${up}`, title: inside.name },
-            { to: `${up}/apps/${app.id}/deploys`, title: app.name },
+            {
+              to: isTemplate(app)
+                ? `/templates/installed/${app.id}/deploys`
+                : `${up}/apps/${app.id}/deploys`,
+              title: app.name,
+            },
           ]}
         />
       )}
@@ -96,6 +101,9 @@ function Page({ id }: { id: string }) {
   )
 }
 
+/** Its own page has the update. An old version could not read data that a newer one has changed. */
+const isTemplate = (service: Service) => service.kind === 'template'
+
 function Actions(props: {
   deploy: Deploy
   service: Service
@@ -124,15 +132,18 @@ function Actions(props: {
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap gap-2">
-        {deploy.state === 'ready' && !deploy.live && can('deploys.rollback', place) && (
-          <Button onClick={() => setAsking(true)}>Go back to this deploy</Button>
-        )}
+        {!isTemplate(service) &&
+          deploy.state === 'ready' &&
+          !deploy.live &&
+          can('deploys.rollback', place) && (
+            <Button onClick={() => setAsking(true)}>Go back to this deploy</Button>
+          )}
         {isRunning(deploy) && can('deploys.create', place) && (
           <Button look="plain" disabled={stop.isPending} onClick={() => stop.mutate(path)}>
             Stop
           </Button>
         )}
-        {!isRunning(deploy) && can('deploys.create', place) && (
+        {!isTemplate(service) && !isRunning(deploy) && can('deploys.create', place) && (
           <Button
             look="plain"
             disabled={again.isPending}

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use podnest_actions::areas::{
-    deploys::{RUNNING, switch_group},
+    deploys::{RUNNING, is_stopped, switch_group},
     services::Found,
 };
 use podnest_core::Result;
@@ -24,7 +24,7 @@ use crate::{Engine, spread, work::Handler};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
-const STOP: Duration = Duration::from_secs(10);
+pub(super) const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
 
@@ -61,7 +61,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     let db = engine.cx.db.read();
     let service = services::Entity::find_by_id(&row.service_id).one(db).await?;
     let Some(service) = service else { return Ok(()) };
-    if is_live(&service, &row) || RUNNING.contains(&row.state) {
+    if is_live(engine, &service, &row).await? || RUNNING.contains(&row.state) {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
@@ -70,7 +70,9 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;
-        if now.is_some_and(|now| is_live(&now, &row)) {
+        if let Some(now) = now
+            && is_live(engine, &now, &row).await?
+        {
             let found = Found::find_active(db, &row.service_id).await?;
             return start(engine, &found, &row).await;
         }
@@ -79,8 +81,10 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     remove_old(engine, &service).await
 }
 
-fn is_live(service: &services::Model, row: &deploys::Model) -> bool {
-    service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none()
+/// Whether it has to run.
+async fn is_live(engine: &Engine, service: &services::Model, row: &deploys::Model) -> Result<bool> {
+    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
+    Ok(live && !is_stopped(engine.cx.db.read(), &service.id).await?)
 }
 
 /// Only the last versions can come back, because images are what fills a disk.

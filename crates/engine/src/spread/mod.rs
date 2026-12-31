@@ -14,7 +14,7 @@ use std::{
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
-    deploys::{hidden_of_deploy, switch_group},
+    deploys::{hidden_of_deploy, is_stopped, switch_group},
     servers::{OFFLINE, WAITING},
     services::{AppSettings, Found},
     spread::{
@@ -130,6 +130,7 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
 }
 
 /// The copies that a server should run, each with its live deploy, as `sites::live` returns them.
+/// Those of stopped apps are left out.
 pub(crate) async fn live_on(
     engine: &Engine,
     server_id: &str,
@@ -139,6 +140,9 @@ pub(crate) async fn live_on(
     for (service_id, _) in all(db).await?.into_iter().filter(|(_, server)| server == server_id) {
         let Ok(here) = Found::find_active(db, &service_id).await else { continue };
         let Some(live) = here.service.live_deploy_id.clone() else { continue };
+        if is_stopped(db, &service_id).await? {
+            continue;
+        }
         let row = deploy::find(engine, &live).await?;
         found.push((services::Model { server_id: server_id.to_owned(), ..here.service }, row));
     }
@@ -286,7 +290,7 @@ async fn there(engine: &Engine, service_id: &str) -> Result<Vec<servers::Model>>
     Ok(servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?)
 }
 
-/// Has the copies made again after their app was moved to another environment.
+/// Brings the copies to where their app is, after it moved to another environment or was started.
 pub(crate) async fn follow(engine: &Engine, found: &Found) -> Result<()> {
     if copies_of(engine.cx.db.read(), &found.service.id).await?.is_empty() {
         return Ok(());
@@ -305,9 +309,10 @@ async fn settle(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<
     let left: Vec<String> = serde_json::from_value(job.payload["left"].clone()).unwrap_or_default();
     let copies = there(engine, service_id).await?;
     let mut seen = BTreeMap::new();
+    let stopped = is_stopped(engine.cx.db.read(), service_id).await?;
     let live = match &found.service.live_deploy_id {
-        Some(live) => Some(deploy::find(engine, live).await?),
-        None => None,
+        Some(live) if !stopped => Some(deploy::find(engine, live).await?),
+        _ => None,
     };
     if let Some(row) = &live {
         let work = join_all(copies.iter().map(|server| copy(engine, &found, row, server)));
@@ -416,6 +421,9 @@ async fn look_at(engine: &Engine, service_id: &str) -> Result<()> {
     let db = engine.cx.db.read();
     let Ok(found) = Found::find_active(db, service_id).await else { return Ok(()) };
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+    if is_stopped(db, service_id).await? {
+        return Ok(());
+    }
     let (row, before) = (deploy::find(engine, live).await?, states(db, service_id).await?);
     let copies = there(engine, service_id).await?;
     let now = engine.cx.clock.now_ms();
@@ -441,7 +449,7 @@ async fn look_at(engine: &Engine, service_id: &str) -> Result<()> {
     let current = Found::find_active(&*tx, service_id).await;
     let same = current.is_ok_and(|now| now.service.live_deploy_id == found.service.live_deploy_id);
     // Whoever works on this app now knows better.
-    if settles || !same {
+    if settles || !same || is_stopped(&*tx, service_id).await? {
         return Ok(());
     }
     if missing {
@@ -490,7 +498,7 @@ async fn look_on(
     }
 }
 
-/// Stops a version that is not live any more on the other servers.
+/// Stops a version on the other servers.
 pub(crate) async fn sleep(engine: &Engine, row: &deploys::Model) -> Result<()> {
     let copies = in_reach(engine, &row.service_id).await?;
     warn(join_all(copies.iter().map(|server| sleep_on(engine, server, row))).await);

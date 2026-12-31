@@ -2,7 +2,9 @@ import { expect, test } from 'vitest'
 import type { Backup, Service } from '../../api/schema'
 import {
   backupStatus,
+  canBeChecked,
   checkStatus,
+  checkWarning,
   hasOpenWork,
   keepText,
   restoreProblem,
@@ -69,6 +71,25 @@ test('the result of the automatic check is never better than it is', () => {
   })
   expect(checkStatus({ ...backup, state: 'running' })).toBeUndefined()
   expect(checkStatus({ ...backup, state: 'failed' })).toBeUndefined()
+})
+
+test('only a finished backup with its database can be checked, once at a time', () => {
+  expect(canBeChecked(backup, service)).toBe(true)
+  expect(canBeChecked({ ...backup, verified_at: at, verify_result: 'Bad.' }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'failed' } }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'waiting' } }, service)).toBe(false)
+  expect(canBeChecked({ ...backup, state: 'running' }, service)).toBe(false)
+  expect(canBeChecked(backup, undefined)).toBe(false)
+})
+
+test('only a backup that failed its check gets a warning', () => {
+  expect(checkWarning({ ...backup, verified_at: at, verify_result: 'Bad.' })).toContain(
+    'Do not rely on this backup',
+  )
+  expect(checkWarning({ ...backup, verified_at: at })).toBeUndefined()
+  expect(
+    checkWarning({ ...backup, check: { state: 'failed', error: 'No space.' } }),
+  ).toBeUndefined()
 })
 
 test('a restore shows until it is known how it ended', () => {
