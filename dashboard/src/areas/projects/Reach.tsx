@@ -17,7 +17,8 @@ const HINTS: Record<Reach, string> = {
 /** What the person should know before saving. */
 function warningOf(saved: Reach | undefined, reach: Reach) {
   if (!saved || saved === reach) return
-  if (saved === 'public') return 'Its address and its domains stop answering when you save.'
+  if (saved === 'public')
+    return 'Its address, its domains and its open previews stop answering when you save.'
   if (reach === 'public' && saved === 'private')
     return 'Everyone on the internet can open it when you save.'
   return 'This counts from the next deploy.'

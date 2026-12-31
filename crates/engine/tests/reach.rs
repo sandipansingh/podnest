@@ -4,6 +4,7 @@ mod world;
 
 use std::time::Instant;
 
+use podnest_actions::{areas::deploys::Rollback, preview};
 use podnest_db::{entities::deploys::Model, kinds::DeployState, testing::both};
 use serde_json::json;
 use world::{World, docker, run, runs};
@@ -142,5 +143,8 @@ fn a_version_without_a_port_stays_closed_until_the_next_deploy() {
         app.push_text("open now");
         is_live(&app.deploy().await);
         assert_eq!(app.visit("/").await, (200, "open now".into()));
+        let back = Rollback { deploy_id: worker.id };
+        let change = preview(&world.cx, &world.team.owner, back).await.unwrap();
+        assert!(change.warnings.iter().any(|text| text.contains("opens no port")), "{change:?}");
     });
 }

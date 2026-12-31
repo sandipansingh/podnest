@@ -17,7 +17,7 @@ use crate::{
         env_vars::{CreateEnvVar, FromStore},
         gate,
         projects::CreateProject,
-        services::{ChangeService, CreateService, DeleteService, SourceSpec},
+        services::{ChangeService, CreateService, DeleteService, Reach, SourceSpec},
         site_rules::{self, ChangeSiteRules},
     },
     preview,
@@ -566,6 +566,33 @@ async fn switching_on_the_login_gate_covers_open_previews() {
             shop.act(gate::SetLoginGate { service_id: shop.app.clone(), on }).await;
             assert!(gate::is_on(shop.cx.db.read(), &copy).await.unwrap());
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_that_closes_takes_its_open_previews_along() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let copy = async || Reach::of(&shop.one().await.2);
+        assert_eq!(copy().await, Reach::Public);
+        let memory = shop.one().await.2.settings.0["memory_mb"].clone();
+        let reach = async |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            shop.act(change).await;
+        };
+        reach("private").await;
+        assert_eq!(copy().await, Reach::Private);
+        assert_eq!(shop.one().await.2.settings.0["memory_mb"], memory);
+        // It opens again with its next commit.
+        reach("public").await;
+        assert_eq!(copy().await, Reach::Private);
+        shop.hear(&pull(TWO)).await;
+        assert_eq!(copy().await, Reach::Public);
+        reach("nobody").await;
+        assert_eq!(copy().await, Reach::Nobody);
     })
     .await;
 }

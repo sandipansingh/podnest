@@ -25,7 +25,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, gate, projects::move_services, spread::copies_of, teams::limits},
+    areas::{
+        environments::Place, gate, previews::open_copies, projects::move_services,
+        spread::copies_of, teams::limits,
+    },
     register_action,
 };
 
@@ -269,6 +272,9 @@ impl Action for ChangeService {
         row.settings = Set(Json(settings));
         let changed = row.update(&**tx).await?;
         if Reach::of(&changed) != Reach::of(&found.service) {
+            if Reach::of(&changed) != Reach::Public {
+                close_previews(tx, &changed).await?;
+            }
             gate::apply_routes(cx, tx, &self.id).await?;
         }
         if grows {
@@ -282,6 +288,22 @@ impl Action for ChangeService {
         let expects = self.current(tx, &Found::find(&**tx, &self.id).await?).await?;
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
     }
+}
+
+/// The open previews of an app show the same app, so they close with it. After it is open again, each
+/// follows with its next commit.
+async fn close_previews(tx: &WriteTx, app: &services::Model) -> Result<()> {
+    for copy in open_copies(&**tx, &app.id).await? {
+        let Some(copy) = services::Entity::find_by_id(copy).one(&**tx).await? else { continue };
+        if Reach::of(&copy) == Reach::Public {
+            let mut settings = copy.settings.0.clone();
+            settings["reach"] = app.settings.0["reach"].clone();
+            let mut copy = copy.into_active_model();
+            copy.settings = Set(Json(settings));
+            copy.update(&**tx).await?;
+        }
+    }
+    Ok(())
 }
 
 impl ChangeService {
@@ -298,7 +320,9 @@ impl ChangeService {
             ));
         }
         let warning = match (old, new) {
-            (Reach::Public, _) => "Its addresses and own domains stop answering at once.",
+            (Reach::Public, _) => {
+                "Its addresses, own domains and open previews stop answering at once."
+            }
             (Reach::Private, Reach::Public) => "Everyone on the internet can open it at once.",
             (_, Reach::Public) => {
                 "Everyone on the internet can open it after its next deploy, which must answer \

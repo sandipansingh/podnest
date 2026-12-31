@@ -33,7 +33,7 @@ use crate::{
         backups::{refuse_while_going_back, warn_of_new_structure},
         env_vars::{FromStore, open},
         previews,
-        services::{Found, SourceSpec},
+        services::{Found, Reach, SourceSpec},
         teams::limits,
     },
     register_action,
@@ -404,9 +404,14 @@ impl Action for Rollback {
             ));
         }
         refuse_while_going_back(&**tx, &found.service.id).await?;
+        let is_public = Reach::of(&found.service) == Reach::Public;
         let live = found.service.live_deploy_id;
         let mut warnings = vec!["New deploys wait until you resume automatic deploys.".to_owned()];
         warnings.extend(warn_of_new_structure(tx, live.as_deref(), &deploy).await?);
+        if is_public && Reach::opens_no_port(&deploy) {
+            warnings
+                .push("This version opens no port, so visitors cannot open the app.".to_owned());
+        }
         Ok(Change {
             before: json!({ "live_deploy_id": live }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
