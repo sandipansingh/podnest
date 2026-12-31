@@ -147,16 +147,20 @@ impl GitHub {
             let of_commit = [("head_sha", commit)];
             let runs = self.pages(&path, &of_commit, &token, |page: Runs| page.workflow_runs);
             let own = |run: &Run| {
-                run.event == "workflow_dispatch"
-                    && run.path.split('@').next() == Some(OWN_WORKFLOW)
+                run.event == "workflow_dispatch" && run.path.split('@').next() == Some(OWN_WORKFLOW)
             };
-            let own: HashSet<_> =
-                runs.await?.iter().filter(|run| own(run)).filter_map(|r| r.check_suite_id).collect();
+            let own: HashSet<_> = runs
+                .await?
+                .iter()
+                .filter(|run| own(run))
+                .filter_map(|r| r.check_suite_id)
+                .collect();
             suites.retain(|suite| !own.contains(&suite.id));
         }
 
         let mut tests = Vec::new();
-        let suite_state = |suite: &Suite| state(suite.status.as_deref(), suite.conclusion.as_deref());
+        let suite_state =
+            |suite: &Suite| state(suite.status.as_deref(), suite.conclusion.as_deref());
         // The names are only needed for what did not pass.
         let mut checks = Vec::new();
         if suites.iter().any(|suite| suite_state(suite) != TestState::Passed) {

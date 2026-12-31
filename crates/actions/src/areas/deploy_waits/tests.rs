@@ -1,19 +1,11 @@
 use podnest_db::{
-    Db,
-    entities::environments,
-    kinds::ServiceKind,
-    sea_orm::EntityTrait,
-    testing::both,
+    Db, entities::environments, kinds::ServiceKind, sea_orm::EntityTrait, testing::both,
 };
 
 use super::*;
 use crate::{
     Outcome,
-    areas::{
-        deploys::CreateDeploy,
-        projects::CreateProject,
-        services::CreateService,
-    },
+    areas::{deploys::CreateDeploy, projects::CreateProject, services::CreateService},
     run,
     testing::Team,
     undo,

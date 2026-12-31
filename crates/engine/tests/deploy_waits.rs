@@ -205,3 +205,24 @@ fn a_branch_that_goes_back_leaves_nothing_waiting() {
         assert_eq!(shop.deploys().await.len(), 1);
     });
 }
+
+#[test]
+fn a_commit_that_is_not_to_be_deployed_does_not_end_the_wait_of_the_one_before() {
+    run(async {
+        let world = World::new().await;
+        let shop = waiting(&world, false).await;
+        let two = shop.app.push_text("two");
+        shop.host.tests.say(&two, &[("unit", "")]);
+        shop.pushed(&two).await;
+        std::fs::write(shop.app.folder.join("README"), "words").unwrap();
+        git(&shop.app.folder, &["add", "-A"]);
+        git(&shop.app.folder, &["commit", "-qm", "words [skip ci]"]);
+        shop.pushed(&git(&shop.app.folder, &["rev-parse", "HEAD"])).await;
+        minutes(&shop, 2).await;
+        assert_eq!(held_of(&shop).await.unwrap().commit, two);
+        shop.host.tests.say(&two, &[("unit", "success")]);
+        minutes(&shop, 1).await;
+        shop.shows("/", "two").await;
+        assert_eq!(shop.deploys().await[1].commit_sha, Some(two));
+    });
+}

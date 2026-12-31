@@ -440,6 +440,8 @@ async fn clean_up(
             .filter(backups::Column::ServiceId.eq(&service.id))
             .filter(backups::Column::State.eq(BackupState::Done))
             .filter(backups::Column::VerifyResult.is_null())
+            // Somebody sent it, so it never was the data of the service.
+            .filter(backups::Column::Reason.ne(BackupReason::Upload))
             .order_by_desc(backups::Column::Id)
             .one(&**tx)
             .await?;

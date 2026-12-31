@@ -5,6 +5,7 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Problem } from '../../ui'
 import { Held } from '../deploy-waits/Held'
 import { useRefresh } from '../projects/data'
+import { NewFiles } from './NewFiles'
 import { DeployList } from './parts'
 
 /** The tab with the deploys of one app. The page around it has the button to deploy. */
@@ -15,6 +16,7 @@ export default function AppDeploys({ app, project }: { app: Service; project: Pr
     <div className="flex flex-col gap-6">
       {app.auto_deploy_paused_at && <Paused app={app} may={can('deploys.rollback', place)} />}
       <Held app={app} project={project} />
+      {app.source?.kind === 'upload' && can('deploys.create', place) && <NewFiles app={app} />}
       <DeployList serviceId={app.id} />
     </div>
   )

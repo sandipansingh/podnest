@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost, PullRequest, Push, PushTarget,
-    Repo, StartWorkflow, Workflow, WorkflowEnd, moment,
+    Branch, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost, PullRequest, Push,
+    PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,

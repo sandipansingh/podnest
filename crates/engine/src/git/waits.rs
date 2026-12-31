@@ -61,7 +61,8 @@ pub async fn may_deploy(
         Ok(tests) => {
             let of = |state| tests.iter().filter(move |test| test.state == state);
             let named = |tests: &mut dyn Iterator<Item = &CommitTest>| -> Vec<Test> {
-                let test = |test: &CommitTest| Test { name: test.name.clone(), url: test.url.clone() };
+                let test =
+                    |test: &CommitTest| Test { name: test.name.clone(), url: test.url.clone() };
                 tests.take(MOST_NAMES).map(test).collect()
             };
             let failed = named(&mut of(TestState::Failed));
@@ -115,7 +116,9 @@ async fn tests(
     commit: &str,
 ) -> Result<Vec<CommitTest>> {
     let (Some(connection), Some(repo)) = (&source.connection_id, &source.repo) else {
-        return Err(Error::conflict("Podnest can only read the tests through a GitHub connection."));
+        return Err(Error::conflict(
+            "Podnest can only read the tests through a GitHub connection.",
+        ));
     };
     host(engine, &found.place.project.team_id, connection).await?.tests(repo, commit).await
 }

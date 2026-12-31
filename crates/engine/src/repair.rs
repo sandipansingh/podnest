@@ -5,7 +5,7 @@ mod crashes;
 mod start;
 mod tell;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
@@ -28,8 +28,12 @@ use podnest_db::{
 use crate::{
     Engine,
     backups::{self, with_deploy},
-    compose, deploy,
-    host::{ENVIRONMENT, Host},
+    compose,
+    deploy::{
+        self,
+        copies::{names, wanted},
+    },
+    host::{ContainerState, ENVIRONMENT, Host},
     server_moves,
     sites::live,
     spread, swarm,
@@ -43,7 +47,7 @@ pub use start::{Machine, after_start, may_build};
 #[derive(Default)]
 pub struct Memory {
     start: start::Start,
-    /// By the ID of the deploy.
+    /// By the name of the container.
     crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
 }
 
@@ -146,11 +150,12 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     let live = live(engine, server_id).await?;
     // `spread` starts these itself, because they may need their image first.
     let copies = spread::live_on(engine, server_id).await?;
-    let mut keep: HashSet<&str> = copies.iter().map(|(_, row)| &*row.id).collect();
+    let keep: HashSet<String> =
+        copies.iter().chain(&live).flat_map(|(_, row)| names(row)).collect();
+    let runs = |state: &ContainerState| state.running || state.restarting;
     for (service, row) in &live {
-        keep.insert(row.id.as_str());
-        let there = containers.get(&row.id).is_some_and(|state| state.running || state.restarting);
-        if there {
+        let wanted = wanted(engine, row).await?;
+        if wanted.iter().all(|name| containers.get(name).is_some_and(runs)) {
             if service.kind == ServiceKind::App
                 && service.server_id == server_id
                 && let Err(error) = ports_of(engine, &*host, service, row).await
@@ -171,8 +176,16 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         let moved = found.service.server_id != server_id;
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
-            || host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting)
         {
+            continue;
+        }
+        let mut missing = Vec::new();
+        for name in wanted {
+            if !host.state(&name).await?.as_ref().is_some_and(runs) {
+                missing.push(name);
+            }
+        }
+        if missing.is_empty() {
             continue;
         }
         // It moved with its data since the list was made, and must never run on both.
@@ -185,15 +198,17 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         found.service.server_id = server_id.to_owned();
-        match deploy::start(engine, &found, row, &held).await {
-            Ok(()) => report.started.push(row.id.clone()),
+        match deploy::start_these(engine, &found, row, &missing, &held).await {
+            Ok(_) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
         }
     }
 
-    let names: Vec<&str> = containers.keys().map(String::as_str).collect();
-    let rows = deploys::Entity::find().filter(deploys::Column::Id.is_in(names)).all(db).await?;
+    // Several copies of a version have its ID in their labels.
+    let version = |state: &ContainerState| state.labels.get(deploy::DEPLOY).cloned();
+    let ids: BTreeSet<String> = containers.values().filter_map(version).collect();
+    let rows = deploys::Entity::find().filter(deploys::Column::Id.is_in(ids)).all(db).await?;
     let known = environments::Entity::find().all(db).await?;
     let environments: HashSet<String> = known.into_iter().map(|known| known.id).collect();
     let rows: HashMap<&str, &deploys::Model> = rows.iter().map(|row| (&*row.id, row)).collect();
@@ -201,7 +216,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         if keep.contains(name.as_str()) {
             continue;
         }
-        match rows.get(name.as_str()) {
+        match state.labels.get(deploy::DEPLOY).and_then(|id| rows.get(id.as_str())) {
             Some(row) if RUNNING.contains(&row.state) => {}
             Some(row) if row.state == DeployState::Ready => {
                 if server_moves::remove_lost(engine, &*host, server_id, row, state).await? {

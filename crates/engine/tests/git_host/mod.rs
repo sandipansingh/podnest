@@ -171,9 +171,8 @@ pub async fn answer(
         serves.statuses.lock().unwrap().push((path.to_owned(), body));
         return axum::Json(json!({})).into_response();
     }
-    if let Some((commit, what)) = path
-        .strip_prefix("/api/v3/repos/acme/shop/commits/")
-        .and_then(|rest| rest.split_once('/'))
+    if let Some((commit, what)) =
+        path.strip_prefix("/api/v3/repos/acme/shop/commits/").and_then(|rest| rest.split_once('/'))
     {
         return axum::Json(serves.tests.answer(commit, what)).into_response();
     }

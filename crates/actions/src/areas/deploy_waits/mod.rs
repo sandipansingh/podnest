@@ -111,7 +111,10 @@ async fn read<T: DeserializeOwned>(
         .filter(settings::Column::Key.eq(format!("{key}{service_id}")))
         .one(db)
         .await?;
-    row.and_then(|row| row.value).map(|value| serde_json::from_value(value.0)).transpose().internal()
+    row.and_then(|row| row.value)
+        .map(|value| serde_json::from_value(value.0))
+        .transpose()
+        .internal()
 }
 
 async fn save<T: Serialize>(
