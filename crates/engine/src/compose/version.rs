@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{Content, MOST_FILLED_IN, Project, StackSettings, read_env_file},
-    deploys::open_env,
+    deploys::{DeployEnv, Hidden, open_env},
     services::Found,
 };
 use podnest_core::{Error, OrInternal, Result, Secret};
@@ -13,7 +13,7 @@ use podnest_db::entities::deploys;
 
 use crate::{
     Engine,
-    deploy::{renew, values},
+    deploy::{newer_env, save_newer, values},
 };
 
 pub(super) struct Version {
@@ -32,15 +32,31 @@ pub(super) struct Version {
 }
 
 impl Version {
-    /// The same as `open`, for a version that ran before and starts again.
+    /// The same as `open`, for the live version that starts again. If it cannot start with the new
+    /// address of a database, it starts as it was: a project must not stay offline for that.
     pub async fn open_again(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<Self> {
-        Self::open(engine, found, &renew(engine, found, row).await?)
+        match renew(engine, found, row).await {
+            Ok(row) => Self::open(engine, found, &row),
+            Err(error) => {
+                tracing::warn!("{} starts with its old env vars: {error}", row.id);
+                Self::open(engine, found, row)
+            }
+        }
     }
 
     pub fn open(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<Self> {
+        Self::open_with(engine, found, row, &open_env(&engine.cx, row)?)
+    }
+
+    fn open_with(
+        engine: &Engine,
+        found: &Found,
+        row: &deploys::Model,
+        env: &DeployEnv,
+    ) -> Result<Self> {
         let settings = StackSettings::read(&row.settings.0)?;
         let content = settings.open(&engine.cx, &found.service.id)?;
-        let env = values(&open_env(&engine.cx, row)?);
+        let env = values(env);
         let now = StackSettings::read(&found.service.settings.0)?;
         let mut version = Self::read(&row.id, settings, &content, env)?;
         version.restarted_at = now.restarted_at;
@@ -96,6 +112,37 @@ impl Version {
         }
         all.extend(service.env.clone());
         Ok(all)
+    }
+}
+
+/// A version that ran before, with the addresses that its databases have now. Its file can use them
+/// anywhere, so it must still be right with them, and ask for no more than its deploy did: that was
+/// checked against the limits of the team. Nothing is saved otherwise.
+pub(super) async fn renew(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<deploys::Model> {
+    let Some(env) = newer_env(engine, found, row).await? else { return Ok(row.clone()) };
+    let checked = Version::open_with(engine, found, row, &env).and_then(|version| {
+        let mut now = version.settings.clone();
+        now.count(Some(&version.project));
+        if now.is_more_than(&version.settings) {
+            return Err(Error::conflict(
+                "With the new address of its database, this version would use more memory or \
+                 processor than before. Deploy it again.",
+            ));
+        }
+        Ok(())
+    });
+    match checked {
+        Ok(()) => save_newer(engine, row, &env).await,
+        Err(Error::Internal(cause)) => Err(Error::Internal(cause)),
+        // It can name the part of the file that is wrong, and the password stands there.
+        Err(error) => {
+            let hidden = Hidden::new(values(&env).into_values());
+            Err(Error::conflict(hidden.hide(&error.public_message())))
+        }
     }
 }
 

@@ -7,11 +7,15 @@ use std::time::{Duration, Instant};
 use podnest_actions::areas::{
     compose::{CreateCompose, RestartCompose, Stack},
     databases::{CreateDatabase, DeleteDatabase, NewDatabase, SetPassword},
-    deploys::{CreateDeploy, RestartApp, Rollback, hidden_of_deploy, open_env},
-    env_vars::{ConnectDatabase, DatabasePart, DisconnectDatabase},
+    deploys::{CreateDeploy, RestartApp, ResumeDeploys, Rollback, hidden_of_deploy, open_env},
+    env_vars::{ConnectDatabase, DatabasePart, DeleteEnvVar},
 };
 use podnest_core::new_id;
-use podnest_db::{entities::deploys, kinds::DeployState};
+use podnest_db::{
+    entities::{build_logs, deploys, env_vars, jobs},
+    kinds::DeployState,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use tokio::time::sleep;
 use world::{World, run};
 
@@ -68,8 +72,8 @@ fn an_app_gets_in_after_every_change_of_the_password() {
         let world = World::new().await;
         let (database, name) = database(&world).await;
         let site = world.app("site").await;
-        let url = [("DATABASE_URL", DatabasePart::Url)];
-        world.act(ConnectDatabase::new(&site.id, &database, url)).await;
+        let parts = [("DATABASE_URL", DatabasePart::Url), ("DATABASE_HOST", DatabasePart::Host)];
+        world.act(ConnectDatabase::new(&site.id, &database, parts)).await;
 
         site.push(&[("Dockerfile", &app("one"))]);
         let first = site.deploy().await;
@@ -101,10 +105,19 @@ fn an_app_gets_in_after_every_change_of_the_password() {
         world.finish().await;
         shows(&world, "site.apps.test", "app one").await;
 
-        // Whoever took the database away from the app does not find it there again.
-        world.act(DisconnectDatabase::new(&site.id, &database)).await;
+        // The newest version still runs too, and is the next one that visitors see.
+        world.act(ResumeDeploys { service_id: site.id.clone(), publish_newest: true }).await;
+        world.finish().await;
+        assert_eq!(site.live().await.as_ref(), Some(&second.id));
+        shows(&world, "site.apps.test", "app two").await;
+
+        // Whoever took the password away from the app does not find it there again. That it still
+        // gets the host does not change that.
+        let vars = env_vars::Entity::find().filter(env_vars::Column::Name.eq("DATABASE_URL"));
+        let var = vars.one(world.cx.db.read()).await.unwrap().unwrap();
+        world.act(DeleteEnvVar { id: var.id }).await;
         new_password(&world, &database, "fourth-password-4").await;
-        world.act(Rollback { deploy_id: second.id.clone() }).await;
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
         world.finish().await;
         world.act(RestartApp { id: site.id.clone() }).await;
         world.finish().await;
@@ -158,5 +171,80 @@ fn a_compose_project_gets_it_too() {
         world.act(RestartCompose { id }).await;
         world.finish().await;
         shows(&world, "stack.apps.test", "second-password-2").await;
+    });
+}
+
+/// Shows the password, but only as long as it starts with the right word.
+const PICKY: &str = "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+    environment:\n      KEY: ${PASSWORD}\n    command: sh -c 'echo \"got $$KEY\"; case $$KEY in \
+    first*) ;; *) exit 3;; esac; mkdir /www; echo ok > /www/index.html; httpd -f -h /www -p 80'\n";
+
+#[test]
+fn a_new_password_is_not_in_the_log_of_a_project_that_crashes_with_it() {
+    run(async {
+        let world = World::new().await;
+        let (database, _) = database(&world).await;
+        let id =
+            world.act(CreateCompose::new(&world.environment, "stack", Stack::new(PICKY))).await.id;
+        world.remember_images(&id);
+        let password = [("PASSWORD", DatabasePart::Password)];
+        world.act(ConnectDatabase::new(&id, &database, password)).await;
+        let first = world.act(CreateDeploy::new(&id, None)).await.id;
+        world.finish().await;
+        world.act(CreateDeploy::new(&id, None)).await;
+        world.finish().await;
+        shows(&world, "stack.apps.test", "ok").await;
+
+        new_password(&world, &database, "second-password-2").await;
+        world.act(Rollback { deploy_id: first.clone() }).await;
+        world.finish().await;
+        let db = world.cx.db.read();
+        let logs = build_logs::Entity::find().filter(build_logs::Column::DeployId.eq(&first));
+        let log = format!("{:?}", logs.all(db).await.unwrap());
+        assert!(log.contains("It could not go live again") && log.contains("got ***"), "{log}");
+        assert!(!log.contains("second-password-2"), "{log}");
+        let jobs = format!("{:?}", jobs::Entity::find().all(db).await.unwrap());
+        assert!(jobs.contains("got ***") && !jobs.contains("second-password-2"), "{jobs}");
+    });
+}
+
+#[test]
+fn a_new_password_cannot_raise_what_a_project_may_use() {
+    run(async {
+        let world = World::new().await;
+        let (database, _) = database(&world).await;
+        new_password(&world, &database, "00000064m").await;
+        let file = "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+                    mem_limit: ${PASSWORD}\n    command: sh -c 'mkdir /www; echo ok > \
+                    /www/index.html; httpd -f -h /www -p 80'\n";
+        let stack = CreateCompose::new(&world.environment, "stack", Stack::new(file));
+        let id = world.act(stack).await.id;
+        world.remember_images(&id);
+        let password = [("PASSWORD", DatabasePart::Password)];
+        world.act(ConnectDatabase::new(&id, &database, password)).await;
+        let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+        world.finish().await;
+        let saved = async || open_env(&world.cx, &world.deploy(&deploy).await).unwrap();
+        assert_eq!(saved().await["PASSWORD"].value.expose(), "00000064m");
+
+        new_password(&world, &database, "00000064g").await;
+        world.act(RestartCompose { id: id.clone() }).await;
+        world.finish().await;
+        let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+        let errors: Vec<_> = jobs.into_iter().filter_map(|job| job.error).collect();
+        assert!(errors.iter().any(|error| error.contains("Deploy it again")), "{errors:?}");
+        assert_eq!(saved().await["PASSWORD"].value.expose(), "00000064m");
+
+        // The repair starts nothing with it either.
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        shows(&world, "stack.apps.test", "ok").await;
+        assert_eq!(saved().await["PASSWORD"].value.expose(), "00000064m");
+
+        // Less is fine.
+        new_password(&world, &database, "00000032m").await;
+        world.act(RestartCompose { id }).await;
+        world.finish().await;
+        shows(&world, "stack.apps.test", "ok").await;
+        assert_eq!(saved().await["PASSWORD"].value.expose(), "00000032m");
     });
 }

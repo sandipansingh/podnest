@@ -136,11 +136,14 @@ function Form({ from, others, done, close }: FormProps) {
           </fieldset>
         )}
       </Load>
-      <Check
-        name="build_time"
-        label="The build sees them too"
-        hint="Only if the app needs them while it is built. A build cannot reach the database."
-      />
+      {/* The builds of a Compose project get all its env vars. */}
+      {app.kind === 'app' && (
+        <Check
+          name="build_time"
+          label="The build sees them too"
+          hint="Only if the app needs them while it is built. A build cannot reach the database."
+        />
+      )}
       <p className="text-muted">
         It is connected with its next deploy. If somebody changes the password, the next deploy or
         restart uses the new one.

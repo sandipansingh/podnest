@@ -142,7 +142,7 @@ pub struct NewEnvVar {
     pub database: Option<FromDatabase>,
     /// On by default. From a database, only the address and the password are secret
     pub secret: Option<bool>,
-    /// On by default, but not from a database
+    /// On by default, but not from a database. The builds of a Compose project get all of them
     pub build_time: Option<bool>,
     /// The service by default. Its project or team shares the env var with all services in it
     pub scope_type: Option<ScopeType>,

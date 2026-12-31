@@ -18,7 +18,7 @@ use super::{
     lock_soon,
     run::{self, Mode},
     stop, try_lock,
-    version::Version,
+    version::{self, Version},
 };
 use crate::{
     Engine, backups,
@@ -122,10 +122,8 @@ async fn follow(engine: &Engine, service_id: &str, asked: bool) -> Result<()> {
     }
     let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
     let row = find(engine, id).await?;
-    let version = match asked {
-        true => Version::open_again(engine, &found, &row).await?,
-        false => Version::open(engine, &found, &row)?,
-    };
+    let row = if asked { version::renew(engine, &found, &row).await? } else { row };
+    let version = Version::open(engine, &found, &row)?;
     run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await?;
     Ok(())
 }

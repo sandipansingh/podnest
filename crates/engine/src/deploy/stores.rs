@@ -6,7 +6,7 @@
 //! because the password in an old one opens nothing.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     time::Duration,
 };
 
@@ -15,7 +15,7 @@ use podnest_actions::areas::{
     connections::{self, find_in_team},
     databases::read_part,
     deploys::{DeployEnv, RUNNING, open_env, seal_env},
-    env_vars::{FromStore, check_value},
+    env_vars::{FromDatabase, FromStore, check_value},
     services::Found,
 };
 use podnest_core::{Error, Result, Secret};
@@ -78,17 +78,26 @@ pub(super) async fn fill(
 /// The same version with the addresses that its databases have now, before it starts again. What
 /// cannot be read stays as it was: a version that ran before must not depend on more than then.
 ///
-/// Only while the app is still connected to the database. Whoever took it away from the app must not
-/// find it there again after somebody goes back.
+/// Only while the app is still connected to the database, and the password only while it still gets
+/// that. Whoever took it away from the app must not find it there again after somebody goes back.
 pub(crate) async fn renew(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
 ) -> Result<deploys::Model> {
     match newer_env(engine, found, row).await? {
-        Some(env) => save(engine, row, &env, &[DeployState::Ready]).await,
+        Some(env) => save_newer(engine, row, &env).await,
         None => Ok(row.clone()),
     }
+}
+
+/// Saves what `newer_env` gave.
+pub(crate) async fn save_newer(
+    engine: &Engine,
+    row: &deploys::Model,
+    env: &DeployEnv,
+) -> Result<deploys::Model> {
+    save(engine, row, env, &[DeployState::Ready]).await
 }
 
 /// Whether `renew` would change something.
@@ -100,7 +109,8 @@ pub(super) async fn is_outdated(
     Ok(newer_env(engine, found, row).await?.is_some())
 }
 
-async fn newer_env(
+/// The env vars with the addresses of today, or nothing if they are the same.
+pub(crate) async fn newer_env(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
@@ -109,21 +119,23 @@ async fn newer_env(
     if env.values().all(|value| value.database.is_none()) {
         return Ok(None);
     }
-    let connected: HashSet<String> = env_vars::Entity::find()
+    let connected: Vec<FromDatabase> = env_vars::Entity::find()
         .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
         .filter(env_vars::Column::ScopeId.eq(&found.service.id))
         .filter(env_vars::Column::DatabaseId.is_not_null())
         .all(engine.cx.db.read())
         .await?
-        .into_iter()
-        .filter_map(|var| var.database_id)
+        .iter()
+        .filter_map(FromDatabase::of)
         .collect();
+    let still_gets = |from: &FromDatabase| {
+        connected.iter().any(|now| {
+            now.database_id == from.database_id && (now.part.is_secret() || !from.part.is_secret())
+        })
+    };
     let mut is_new = false;
     for (name, value) in &mut env {
-        let Some(from) = value.database.as_ref().filter(|it| connected.contains(&it.database_id))
-        else {
-            continue;
-        };
+        let Some(from) = value.database.as_ref().filter(|from| still_gets(from)) else { continue };
         match read_part(&engine.cx, &found.service, from).await {
             Ok(now) if now.expose() != value.value.expose() => {
                 value.value = now;

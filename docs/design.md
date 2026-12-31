@@ -508,7 +508,8 @@ not enough to read them. The installer tells the owner to back up that file. Val
 An app can be connected to a database in its own environment and on its own server. Its env vars then
 only say which database and which part, such as the whole address or the password. `engine` reads them
 when a deploy starts, and again when a person goes back to a version or restarts it, because an old
-password opens nothing. That happens only while the app is still connected. A running version never
+password opens nothing. That happens only while the app is still connected, and a Compose project
+cannot use more memory or processor that way than its deploy was allowed. A running version never
 restarts by itself. Connecting takes the permission to change the database, because that already lets a
 person choose its password. Copying the app takes it too. Previews never get such an env var, and an
 app cannot leave the environment before it is disconnected.

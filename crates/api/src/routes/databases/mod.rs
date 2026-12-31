@@ -394,7 +394,7 @@ pub struct NewAppConnection {
     pub service_id: String,
     /// The whole address under the usual name by default, such as `DATABASE_URL`
     pub variables: Option<Vec<DatabaseVariable>>,
-    /// Whether its builds get them too. Off by default
+    /// Whether its builds get them too. Off by default. The builds of a Compose project always do
     pub build_time: Option<bool>,
 }
 

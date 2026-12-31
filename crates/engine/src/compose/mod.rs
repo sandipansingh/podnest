@@ -265,11 +265,13 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     if who != Who::Chosen && !is_newer(engine, &found, row).await? {
         return Ok(());
     }
-    let hidden = values(&open_env(&engine.cx, row)?);
+    // First of all, so that the log hides the values that it starts with.
+    let renewed = version::renew(engine, &found, row).await;
+    let hidden = values(&open_env(&engine.cx, renewed.as_ref().unwrap_or(row))?);
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let mut version = Version::open_again(engine, &found, row).await?;
+        let mut version = Version::open(engine, &found, &renewed?)?;
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(

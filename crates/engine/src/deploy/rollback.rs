@@ -52,7 +52,7 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
 
 /// An earlier version can still run, with the password that its database had then. It must start again
 /// before visitors come to it.
-async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
+pub(super) async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
     let old = find(engine, deploy_id).await?;
     let _held = compose::lock_soon(&old.service_id).await?;
     let found = Found::find_active(engine.cx.db.read(), &old.service_id).await?;
