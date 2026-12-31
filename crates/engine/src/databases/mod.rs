@@ -47,6 +47,9 @@ const MADE_FROM: &str = "dev.podnest.made-from";
 /// The port that a container has open to the internet.
 const PUBLIC_PORT: &str = "dev.podnest.public-port";
 
+/// Whether that port uses TLS.
+const PUBLIC_TLS: &str = "dev.podnest.public-tls";
+
 /// Databases write their data to the disk before they stop, which can take a while.
 const GRACE: Duration = Duration::from_secs(60);
 const ASK_EVERY: Duration = Duration::from_millis(500);
@@ -135,6 +138,16 @@ impl Rows {
         state.running && state.labels.get(MADE_FROM) == Some(&self.made_from())
     }
 
+    /// Whether the internet still reaches it in a way that nobody wants anymore.
+    fn is_too_open(&self, state: &ContainerState) -> bool {
+        let Some(port) = state.labels.get(PUBLIC_PORT).filter(|_| state.running) else {
+            return false;
+        };
+        let wanted = self.database.public_port.map(|port| port.to_string());
+        let plain = state.labels.get(PUBLIC_TLS).is_none_or(|tls| tls != "true");
+        wanted.as_ref() != Some(port) || (self.database.tls && plain)
+    }
+
     /// Docker keeps trying to start it. Starting it from here would only throw its log away.
     fn keeps_crashing(&self, state: Option<&ContainerState>) -> bool {
         self.wanted() == Wanted::Running
@@ -220,7 +233,9 @@ impl Databases {
 
     async fn repair_one(&self, state: Option<&ContainerState>, id: &str) -> Result<bool> {
         let rows = self.rows(id).await?;
-        if rows.fits(state) || rows.keeps_crashing(state) || download::failed_lately(id) {
+        let must_close = state.is_some_and(|state| rows.is_too_open(state));
+        let wait = rows.keeps_crashing(state) || (download::failed_lately(id) && !must_close);
+        if rows.fits(state) || wait {
             return Ok(false);
         }
         self.apply(id).await?;
@@ -299,6 +314,7 @@ impl Databases {
             };
             spec.ports.push(Port { container, server });
             spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
+            spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
         }
         Ok(spec)
     }
@@ -309,6 +325,15 @@ impl Databases {
         let spec = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
+            // Closing comes first and cannot fail because of the new container, such as when its image
+            // is missing. The database does not run then, because it would still be open.
+            let state = match state {
+                Some(state) if rows.is_too_open(&state) => {
+                    self.remove(&state).await?;
+                    None
+                }
+                state => state,
+            };
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
             download::image(&self.db, &*self.host, &rows.service.id, &spec.image).await?;

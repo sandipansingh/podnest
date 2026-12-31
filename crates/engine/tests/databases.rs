@@ -371,7 +371,7 @@ impl Shop {
         row.tls = Set(tls);
         row.update(&*tx).await.unwrap();
         if tls {
-            let id = new_id("crt");
+            let id = self.service.replace("svc_", "crt_");
             let place = format!("certificates.key:{id}");
             let sealed = self.secrets.seal(key.serialize_pem().as_bytes(), &place).unwrap();
             certificates::Entity::insert(certificates::ActiveModel {
@@ -468,6 +468,49 @@ async fn a_missing_image_is_downloaded() {
         shop.settings(json!({ "memory_mb": 512, "image": image })).await;
         shop.apply().await.unwrap();
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn closing_always_closes() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        let port = free_port();
+        shop.open_to_internet(port, false).await;
+        shop.apply().await.unwrap();
+        let wrong = "postgres:there-is-no-such-tag";
+        shop.settings(json!({ "memory_mb": 512, "image": wrong })).await;
+        shop.apply().await.unwrap_err();
+        let reached = async || TcpStream::connect(("127.0.0.1", port)).await.is_ok();
+        assert!(reached().await, "a wrong image alone does not stop it");
+
+        let close = async || {
+            let tx = shop.db.begin_write().await.unwrap();
+            let mut row = shop.row().await.into_active_model();
+            row.public_port = Set(None);
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        close().await;
+        // engine was killed before it did that, so the repair does it, although it does not try the
+        // download again so soon otherwise.
+        let repaired = shop.databases.repair(&shop.server).await.unwrap();
+        assert_eq!(repaired.failed.len(), 1);
+        assert!(!reached().await);
+
+        shop.settings(json!({ "memory_mb": 512 })).await;
+        shop.apply().await.unwrap();
+        assert!(shop.container().await.is_some() && !reached().await);
+
+        // The same when it only gets TLS.
+        shop.open_to_internet(port, false).await;
+        shop.apply().await.unwrap();
+        assert!(reached().await);
+        shop.settings(json!({ "memory_mb": 512, "image": wrong })).await;
+        shop.open_to_internet(port, true).await;
+        shop.apply().await.unwrap_err();
+        assert!(!reached().await);
     })
     .await;
 }

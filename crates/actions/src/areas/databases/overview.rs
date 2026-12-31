@@ -37,6 +37,12 @@ pub(super) fn shows_password(engine: &dyn DatabaseEngine) -> bool {
     engine.url(&example("")).expose().contains(EXAMPLE_PASSWORD)
 }
 
+/// Whether TLS has a port of its own. The others offer it on their usual port, and there each program
+/// chooses whether to use it.
+pub(super) fn refuses_plain(engine: &dyn DatabaseEngine) -> bool {
+    engine.supports_tls() && engine.tls_port() != engine.port()
+}
+
 /// A kind of database that this install offers.
 #[derive(Clone, Debug)]
 pub struct Kind {
@@ -45,6 +51,8 @@ pub struct Kind {
     /// The default first.
     pub versions: &'static [&'static str],
     pub tls: bool,
+    /// Whether a program outside that does not ask for TLS is refused.
+    pub tls_only: bool,
     pub least_memory_mb: u64,
     /// False if a username does nothing.
     pub has_username: bool,
@@ -74,6 +82,7 @@ fn kind(provider: &Provider<dyn DatabaseEngine>) -> Result<Kind> {
         name: provider.name,
         versions,
         tls: engine.supports_tls(),
+        tls_only: refuses_plain(&*engine),
         least_memory_mb: least_memory_mb.context("a kind of database never starts")?,
         has_username: url.expose().contains(EXAMPLE_USER),
         has_database_name: url.expose().contains(EXAMPLE_DATABASE),

@@ -31,13 +31,15 @@ struct Access {
     port: Option<i64>,
     tls: bool,
     can_tls: bool,
+    tls_only: bool,
 }
 
 impl SetPublicAccess {
     async fn access(&self, tx: &WriteTx, found: &Found) -> Result<Access> {
-        let can_tls = input::engine(&found.database.engine)?.supports_tls();
+        let engine = input::engine(&found.database.engine)?;
+        let (can_tls, tls_only) = (engine.supports_tls(), refuses_plain(&*engine));
         if !self.enabled {
-            return Ok(Access { port: None, tls: false, can_tls });
+            return Ok(Access { port: None, tls: false, can_tls, tls_only });
         }
         if self.tls == Some(true) && !can_tls {
             let message = "This kind of database cannot encrypt its connections.";
@@ -76,7 +78,7 @@ impl SetPublicAccess {
                 .find(|port| !others.contains(port))
                 .ok_or_else(|| Error::conflict("No port is free on this server."))?,
         };
-        Ok(Access { port: Some(port), tls: self.tls.unwrap_or(can_tls), can_tls })
+        Ok(Access { port: Some(port), tls: self.tls.unwrap_or(can_tls), can_tls, tls_only })
     }
 }
 
@@ -97,7 +99,7 @@ impl Action for SetPublicAccess {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find_active(&**tx, &self.id).await?;
-        let Access { port, tls, can_tls } = self.access(tx, &found).await?;
+        let Access { port, tls, can_tls, tls_only } = self.access(tx, &found).await?;
         let mut warnings = vec!["The database restarts, so apps lose it for a moment.".to_owned()];
         if port.is_some() {
             warnings.push(
@@ -112,6 +114,14 @@ impl Action for SetPublicAccess {
             let end = if can_tls { "" } else { ", because this kind of database cannot do that" };
             warnings
                 .push(format!("The password and all data are not encrypted on their way{end}."));
+        }
+        if port.is_some() && tls && !tls_only {
+            warnings.push(
+                "This kind of database also lets programs in that do not ask for encryption. Set \
+                 it in every program that connects from outside, such as with sslmode=verify-ca for \
+                 PostgreSQL."
+                    .to_owned(),
+            );
         }
         Ok(Change {
             before: describe(found.database.public_port, found.database.tls),
@@ -146,8 +156,13 @@ impl Action for SetPublicAccess {
     }
 }
 
-/// The table also holds the certificates that people add for their sites. This is how those of
-/// databases are told apart.
+/// The table also holds the certificates that people add for their sites, under names that they
+/// choose. So a database finds its own by the ID, which nobody can choose.
+fn certificate_id(service_id: &str) -> String {
+    format!("crt_{}", service_id.trim_start_matches("svc_"))
+}
+
+/// What the list of a team's certificates can leave out.
 fn certificate_name(service_id: &str) -> String {
     format!("database:{service_id}")
 }
@@ -156,8 +171,7 @@ pub async fn certificate(
     db: &impl ConnectionTrait,
     service_id: &str,
 ) -> Result<Option<certificates::Model>> {
-    let named = certificates::Column::Name.eq(certificate_name(service_id));
-    Ok(certificates::Entity::find().filter(named).one(db).await?)
+    Ok(certificates::Entity::find_by_id(certificate_id(service_id)).one(db).await?)
 }
 
 /// With its key, for the engines.
@@ -173,7 +187,7 @@ fn key_place(certificate_id: &str) -> String {
 /// It is its own authority: whoever has the certificate can check that they talk to this database.
 /// A public authority would need a name of its own for every database.
 async fn make_certificate(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
-    let id = new_id("crt");
+    let id = certificate_id(&found.service.id);
     let mut params = CertificateParams::new(vec![found.service.slug.clone()]).internal()?;
     params.distinguished_name.push(DnType::CommonName, &found.service.slug);
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));

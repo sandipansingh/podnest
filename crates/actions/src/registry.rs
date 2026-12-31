@@ -14,12 +14,20 @@ pub struct Entry {
     pub name: &'static str,
     pub permission: &'static str,
     pub risk: Risk,
+    /// Whether the setting `mcp.allowed_actions` may name it.
+    pub ai_may_be_allowed: bool,
     parse: fn(Value) -> Result<Box<dyn AnyAction>>,
 }
 
 impl Entry {
     pub const fn of<A: Action>() -> Self {
-        Self { name: A::NAME, permission: A::PERMISSION, risk: A::RISK, parse: parse::<A> }
+        Self {
+            name: A::NAME,
+            permission: A::PERMISSION,
+            risk: A::RISK,
+            ai_may_be_allowed: A::AI_MAY_BE_ALLOWED,
+            parse: parse::<A>,
+        }
     }
 }
 

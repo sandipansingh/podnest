@@ -25,6 +25,7 @@ macro_rules! switch {
             const NAME: &'static str = $name;
             const PERMISSION: &'static str = "databases.update";
             const RISK: Risk = $risk;
+            const AI_MAY_BE_ALLOWED: bool = matches!($risk, Risk::Risky);
             type Output = Ref;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -91,6 +92,7 @@ impl Action for RestartDatabase {
     // The same as for every other service.
     const PERMISSION: &'static str = "services.restart";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -129,6 +131,7 @@ impl Action for DeleteDatabase {
     const NAME: &'static str = "databases.delete";
     const PERMISSION: &'static str = "databases.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -182,12 +185,18 @@ impl Action for RestoreDatabase {
         let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(false);
-        Ok(Change { before, after, warnings: Vec::new() })
+        let warnings = found
+            .database
+            .public_port
+            .map(|port| format!("It was open to the internet, and will be again, on port {port}."));
+        Ok(Change { before, after, warnings: warnings.into_iter().collect() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find(&**tx, &self.id).await?.service;
+        let environment_id = service.environment_id.clone();
         let expects = move_to(cx, tx, service, None).await?;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: DeleteDatabase::NAME, args, expects };
         Ok((Ref { id: self.id.clone() }, undo))
