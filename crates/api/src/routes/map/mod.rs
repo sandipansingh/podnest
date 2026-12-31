@@ -130,7 +130,7 @@ async fn read(
     }
     let links = links(&state, &project, &rows, &domains, &with("env_vars.read")).await?;
     let mut last = last_deploys(db, &rows, &with("deploys.read")).await?;
-    let mut engines = engines(db, &rows).await?;
+    let mut engines = engines(db, &rows, &with("databases.read")).await?;
 
     let environments = environments.iter().filter_map(|id| places.get(id));
     let services = rows.into_iter().map(|row| MapService {
@@ -173,15 +173,17 @@ async fn domains_of(
     Ok(domains.all(db).await?)
 }
 
-/// The kind of each database, by its service.
+/// The kind of each database in these environments, by its service.
 async fn engines(
     db: &impl ConnectionTrait,
     rows: &[services::Model],
+    environments: &[String],
 ) -> podnest_core::Result<HashMap<String, String>> {
+    let rows = rows.iter().filter(|row| environments.contains(&row.environment_id));
     let engines = databases::Entity::find()
         .select_only()
         .columns([databases::Column::ServiceId, databases::Column::Engine])
-        .filter(databases::Column::ServiceId.is_in(ids(rows)));
+        .filter(databases::Column::ServiceId.is_in(rows.map(|row| &*row.id)));
     Ok(engines.into_tuple().all(db).await?.into_iter().collect())
 }
 

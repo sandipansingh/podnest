@@ -373,3 +373,99 @@ async fn others_learn_nothing() {
     })
     .await;
 }
+
+/// Reads the map with an API key that has only these permissions.
+async fn map_with_key(shop: &Shop, permissions: Value, project: Option<&str>) -> common::Reply {
+    let new = json!({
+        "team_id": shop.team.id, "name": "CI", "permissions": permissions, "project_id": project,
+    });
+    let made = shop.web.call(&shop.owner, "POST /api-keys", new).await.is(200);
+    let mut request = common::request("", &shop.line(), Value::Null);
+    let token = format!("Bearer {}", made["token"].as_str().unwrap());
+    request.headers_mut().insert("authorization", token.parse().unwrap());
+    shop.web.send(request).await
+}
+
+#[tokio::test]
+async fn a_limited_key_sees_only_what_it_was_given() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app(&shop.production, "Web").await;
+        shop.database(&shop.production, "Shop DB").await;
+        shop.domain(&app, "shop.example.com", "/").await;
+        shop.env(
+            &app,
+            json!({ "name": "MY_SECRET_NAME", "value": "postgres://u:hunter2@shop-db/x" }),
+        )
+        .await;
+
+        let none = map_with_key(&shop, json!(["projects.read"]), None).await.is(200);
+        for part in ["environments", "services", "domains", "links"] {
+            assert_eq!(none[part], json!([]), "{part}");
+        }
+
+        let some = json!(["projects.read", "environments.read", "services.read"]);
+        let reply = map_with_key(&shop, some, None).await;
+        for word in ["MY_SECRET_NAME", "hunter2", "shop.example.com"] {
+            assert!(!reply.text.contains(word), "{word}: {}", reply.text);
+        }
+        let map = reply.is(200);
+        assert_eq!(map["services"].as_array().unwrap().len(), 2);
+        assert_eq!(map["links"], json!([]));
+
+        let without = json!(["services.read", "env_vars.read"]);
+        assert_eq!(map_with_key(&shop, without, None).await.status, 403);
+        let elsewhere = shop.web.new_project(&shop.owner, &shop.team, "Other").await;
+        let reply = map_with_key(&shop, json!(["*.read"]), Some(&elsewhere)).await;
+        assert_ne!(reply.status, 200);
+        assert!(!reply.text.contains("Web"), "{}", reply.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_engine_of_a_database_needs_databases_read() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.database(&shop.production, "Shop DB").await;
+        let some = json!(["projects.read", "environments.read", "services.read"]);
+        let map = map_with_key(&shop, some, None).await.is(200);
+        assert_eq!(map["services"][0]["engine"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn services_of_another_project_or_team_never_appear() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app(&shop.production, "Web").await;
+        // Another project of the same team.
+        let project = shop.web.new_project(&shop.owner, &shop.team, "Other").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = shop.web.call(&shop.owner, &line, Value::Null).await.is(200);
+        let near = shop.app(list["items"][0]["id"].as_str().unwrap(), "Near").await;
+        shop.domain(&near, "near.example.com", "/").await;
+        // A project of another team.
+        let other = Team::add(&shop.web.cx, "other").await;
+        let stranger = shop.web.session(&other.owner).await;
+        let project = shop.web.new_project(&stranger, &other, "Far").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = shop.web.call(&stranger, &line, Value::Null).await.is(200);
+        let new = json!({
+            "environment_id": list["items"][0]["id"], "kind": "app", "name": "Far",
+        });
+        let far = shop.web.call(&stranger, "POST /services", new).await.is(200);
+        let far = far["id"].as_str().unwrap().to_owned();
+        shop.domain(&far, "far.example.com", "/").await;
+
+        let value = "https://near.example.com https://far.example.com http://near http://far";
+        shop.env(&app, json!({ "name": "USES", "value": value })).await;
+        let reply = shop.web.call(&shop.owner, &shop.line(), Value::Null).await;
+        for word in [&*near, &*far, "near.example.com", "far.example.com"] {
+            assert!(!reply.text.contains(word), "{word}: {}", reply.text);
+        }
+        assert_eq!(reply.is(200)["links"], json!([]));
+    })
+    .await;
+}

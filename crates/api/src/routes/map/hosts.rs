@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-/// An env var whose name ends in one of these may hold a host and nothing around it.
-const HOST_NAMES: [&str; 14] = [
+/// An env var may hold a host and nothing around it if the last word of its name is one of these.
+const HOST_NAMES: [&str; 18] = [
     "HOST",
     "HOSTS",
     "HOSTNAME",
@@ -18,6 +18,11 @@ const HOST_NAMES: [&str; 14] = [
     "URL",
     "URI",
     "NODES",
+    // Known names without a line between the words.
+    "PGHOST",
+    "MYSQLHOST",
+    "REDISHOST",
+    "MONGOHOST",
 ];
 
 /// The hosts in a value, in lower case and without their ports.
@@ -29,13 +34,17 @@ pub fn hosts(name: &str, value: &str) -> BTreeSet<String> {
     // postgres://user:password@host:5432/name
     for (at, mark) in value.match_indices("://") {
         let rest = &value[at + mark.len()..];
-        let end = |c: char| c.is_whitespace() || "/?#\"'`<>\\".contains(c);
-        let place = rest.split(end).next().unwrap_or_default();
+        let whole = |c: char| c.is_whitespace() || "\"'`<>\\".contains(c);
+        let rest = rest.split(whole).next().unwrap_or_default();
+        let (place, after) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        // The password may hold a `/` that is not escaped, and then `place` is a part of it.
+        if after.contains('@') {
+            continue;
+        }
         add(&mut found, place.rsplit('@').next().unwrap_or_default());
     }
-    // user:password@tcp(host:3306)/name
-    for (at, mark) in value.match_indices("@tcp(") {
-        let rest = &value[at + mark.len()..];
+    // user:password@tcp(host:3306)/name, where the password may hold the same mark.
+    if let Some((_, rest)) = value.rsplit_once("@tcp(") {
         add(&mut found, rest.split(')').next().unwrap_or_default());
     }
     // host=... port=... and Server=...;Database=...
@@ -47,7 +56,8 @@ pub fn hosts(name: &str, value: &str) -> BTreeSet<String> {
         }
     }
     let name = name.to_ascii_uppercase();
-    if !value.contains("://") && HOST_NAMES.iter().any(|end| name.ends_with(end)) {
+    let last = name.rsplit('_').next().unwrap_or_default();
+    if !value.contains("://") && HOST_NAMES.contains(&last) {
         add(&mut found, value);
     }
     found
@@ -122,5 +132,17 @@ mod tests {
         finds("DB_HOST", "not a host", &[]);
         finds("DB_URL", "shop:password", &[]);
         finds("URL", "http://[fd00::1]:80/", &[]);
+    }
+
+    #[test]
+    fn a_part_of_a_password_is_never_a_host() {
+        finds("DB", "postgres://admin:x://guess@db/x", &["db"]);
+        finds("DB", "postgres://admin:a,guess@db/x", &["db"]);
+        // Not escaped, so the end of the host is not clear.
+        finds("DB", "postgres://admin:12/guess@db/x", &[]);
+        finds("DB", "postgres://admin:a,guess/b@db/x", &[]);
+        finds("DB", "admin:x@tcp(guess)y@tcp(db:3306)/x", &["db"]);
+        finds("GHOST", "guess", &[]);
+        finds("CURL", "guess", &[]);
     }
 }
