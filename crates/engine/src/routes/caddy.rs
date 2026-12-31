@@ -122,12 +122,18 @@ impl Caddy {
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
         if current.as_ref() != Some(&config) {
-            if current.is_some_and(|current| targets::can_close(&current)) {
+            let close = current.is_some_and(|current| targets::can_close(&current));
+            if close {
                 targets::close_connections(&docker, &self.container).await?;
                 sleep(CLOSING_TIME).await;
             }
             if let Err(error) = self.load(&config).await {
-                targets::keep_connections(&docker, &self.container).await?;
+                // The first error is the one that helps.
+                if close
+                    && let Err(also) = targets::keep_connections(&docker, &self.container).await
+                {
+                    tracing::warn!("Caddy still closes each connection after an answer: {also}");
+                }
                 return Err(error);
             }
         }
