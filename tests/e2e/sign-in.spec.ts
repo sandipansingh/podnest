@@ -162,7 +162,17 @@ test('the sign-in page finds the company login, and keeps where to go', async ({
   })
   expect(made.ok(), await made.text()).toBe(true)
   await page.goto(`${podnest.url}/account`)
-  await expect(region(page, 'Company login').getByRole('button')).toHaveText('Connect')
+  await page.route('**/api/v1/sso/*/link', (route) => {
+    const error = { code: 'sign_in_again', message: 'Please sign in again first.' }
+    return route.fulfill({ status: 403, json: { error } })
+  })
+  await region(page, 'Company login').getByRole('button', { name: 'Connect Acme' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
+  await dialog.getByRole('button', { name: 'Use company login' }).click()
+  await dialog.getByRole('link', { name: 'Continue with Acme' }).click()
+  await expect(page).toHaveURL(/problem=unavailable$/)
+  await page.goto(podnest.url)
+  await expect(page).toHaveURL(`${podnest.url}/account`)
   await signOut(page)
 
   await page.goto(`${podnest.url}/sign-in?next=/teams`)

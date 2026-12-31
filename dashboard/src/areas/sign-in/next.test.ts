@@ -15,6 +15,9 @@ test.each([
   '?next=/%09/bad.example',
   '?next=/a%0A',
   '?next=javascript:alert(1)',
+  '?next=/.//bad.example',
+  '?next=/a/..//bad.example',
+  '?next=/a/..%5C%5Cbad.example',
 ])('never leaves Podnest: %s', (search) => {
   expect(nextPage(search)).toBe('/projects')
 })
@@ -30,7 +33,7 @@ beforeEach(() => {
 
 test('keeps the page over the login page of a company, once', () => {
   keepNext('?next=%2Fteams%3Fa%3D1+2')
-  expect(takeNext()).toBe('/teams?a=1 2')
+  expect(takeNext()).toBe('/teams?a=1%202')
   expect(takeNext()).toBe('/projects')
 })
 

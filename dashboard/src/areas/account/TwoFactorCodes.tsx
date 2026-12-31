@@ -150,6 +150,8 @@ function On({ show }: Show) {
       closeUndo()
       if ('recovery_codes' in answer) show(answer.recovery_codes)
       setAsking(undefined)
+      // Forgets the codes here too.
+      renew.reset()
       await refresh()
     },
   })

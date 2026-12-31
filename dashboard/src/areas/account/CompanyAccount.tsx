@@ -1,11 +1,18 @@
-import { api } from '../../api/client'
+import { useMutation } from '@tanstack/react-query'
+import { api, client } from '../../api/client'
 import { Button, Problem } from '../../ui'
 import { List, Section } from '../teams/parts'
+import { useAgain } from './again'
 
 /** Only for people whose email belongs to a company login. */
 export function CompanyAccount({ email }: { email: string }) {
   const found = api.useQuery('get', '/sso/find', { params: { query: { email } } })
-  const link = api.useMutation('post', '/sso/{connection}/link', {
+  const again = useAgain()
+  const link = useMutation({
+    mutationFn: async (connection: string) => {
+      const params = { path: { connection } }
+      return (await again(() => client.POST('/sso/{connection}/link', { params }))).data!
+    },
     onSuccess: ({ url }) => window.location.assign(url),
   })
   if (!found.data?.length) return null
@@ -24,7 +31,7 @@ export function CompanyAccount({ email }: { email: string }) {
               look="plain"
               aria-label={`Connect ${name}`}
               disabled={link.isPending}
-              onClick={() => link.mutate({ params: { path: { connection: id } } })}
+              onClick={() => link.mutate(id)}
             >
               Connect
             </Button>

@@ -23,7 +23,10 @@ export default function SignIn() {
       )}
       {/* A full load: the next page may not be one of the dashboard, and nothing of the time before
           stays in memory. */}
-      <SignInForm done={() => window.location.replace(nextPage(window.location.search))} />
+      <SignInForm
+        search={window.location.search}
+        done={() => window.location.replace(nextPage(window.location.search))}
+      />
     </SignedOutFrame>
   )
 }

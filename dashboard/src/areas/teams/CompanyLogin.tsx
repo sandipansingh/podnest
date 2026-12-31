@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
@@ -6,6 +6,7 @@ import type { SsoConnection, Team } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
+import { AskAgain, useAgain } from '../account/again'
 import { readAll, useRefresh } from '../projects/data'
 import { domainsIn, filledIn } from './connection'
 import { Copy, List, Section } from './parts'
@@ -28,15 +29,20 @@ const useConnections = () =>
 
 export default function CompanyLogin({ team }: { team: Team }) {
   const can = useCan()
+  const me = api.useQuery('get', '/me')
   if (!can('sso.read', { team_id: team.id })) {
     return <Empty>You need the permission to read the company login of this team.</Empty>
   }
   return (
-    <>
-      <Connections team={team} />
-      <OnlyThis team={team} />
-      <UserSync team={team} />
-    </>
+    <Load query={me}>
+      {(person) => (
+        <AskAgain me={person}>
+          <Connections team={team} />
+          <OnlyThis team={team} />
+          <UserSync team={team} />
+        </AskAgain>
+      )}
+    </Load>
   )
 }
 
@@ -304,7 +310,12 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
   const remove = api.useMutation('delete', '/sso-connections/{id}', {
     onSuccess: done(`The company login ${name} was deleted.`),
   })
-  const link = api.useMutation('post', '/sso/{connection}/link', {
+  const again = useAgain()
+  const link = useMutation({
+    mutationFn: async () => {
+      const init = { params: { path: { connection: id } } }
+      return (await again(() => client.POST('/sso/{connection}/link', init))).data!
+    },
     onSuccess: ({ url }) => window.location.assign(url),
   })
 
@@ -360,7 +371,7 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
             look="plain"
             aria-label={`Connect my account to ${name}`}
             disabled={link.isPending}
-            onClick={() => link.mutate({ params: { path: { connection: id } } })}
+            onClick={() => link.mutate()}
           >
             Connect my account
           </Button>

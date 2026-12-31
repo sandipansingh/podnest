@@ -9,18 +9,25 @@ import { hasPasskeys, signInWithPasskey } from './passkey'
 type Props = {
   /** The person who has to sign in again. Anyone may sign in without it. */
   email?: string
+  /** Where to go after the company login, such as `?next=/projects`. */
+  search: string
   /** Gets the ID of the person. */
   done: (userId: string) => void
 }
 
 /** Every way to sign in: a password and maybe a code, a passkey, or the company login. */
-export function SignInForm({ email, done }: Props) {
+export function SignInForm({ email, search, done }: Props) {
   const [ticket, setTicket] = useState<string>()
   if (ticket) return <Code ticket={ticket} done={done} again={() => setTicket(undefined)} />
-  return <FirstStep email={email} done={done} needsCode={setTicket} />
+  return <FirstStep email={email} search={search} done={done} needsCode={setTicket} />
 }
 
-function FirstStep({ email, done, needsCode }: Props & { needsCode: (ticket: string) => void }) {
+function FirstStep({
+  email,
+  search,
+  done,
+  needsCode,
+}: Props & { needsCode: (ticket: string) => void }) {
   const [company, setCompany] = useState<string>()
   // `gcTime` forgets the password as soon as this is closed.
   const signIn = api.useMutation('post', '/sign-in', {
@@ -85,13 +92,14 @@ function FirstStep({ email, done, needsCode }: Props & { needsCode: (ticket: str
           Use company login
         </Button>
       ) : (
-        <Companies email={company} close={() => setCompany(undefined)} />
+        <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}
     </form>
   )
 }
 
-function Companies({ email, close }: { email: string; close: () => void }) {
+function Companies(props: { email: string; search: string; close: () => void }) {
+  const { email, search, close } = props
   const found = api.useQuery('get', '/sso/find', { params: { query: { email } } })
   return (
     <section aria-label="Company login" className="flex flex-col gap-3">
@@ -106,7 +114,7 @@ function Companies({ email, close }: { email: string; close: () => void }) {
                 key={id}
                 ref={items.length === 1 ? focus : undefined}
                 href={`/api/v1/sso/${encodeURIComponent(id)}/start`}
-                onClick={() => keepNext(window.location.search)}
+                onClick={() => keepNext(search)}
                 className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium break-words"
               >
                 Continue with {name}

@@ -79,10 +79,11 @@ function Dialog({ me, signedIn, close }: Waiting & { me: Me }) {
         </p>
         <SignInForm
           email={me.email}
+          search={`?next=${encodeURIComponent(window.location.pathname)}`}
           done={(userId) => {
             // A passkey can belong to someone else, who is signed in from now on.
             if (userId === me.id) signedIn()
-            else window.location.replace('/account')
+            else window.location.reload()
           }}
         />
         <Button look="plain" onClick={close}>
