@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
@@ -28,6 +31,9 @@ pub struct Engine {
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
+    /// The image that scans others. Only tests set it, before the first scan.
+    #[doc(hidden)]
+    pub scanner: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -54,6 +60,7 @@ impl Engine {
             servers,
             tunnel,
             memory: Memory::default(),
+            scanner: OnceLock::new(),
             routing: Mutex::default(),
         }
     }

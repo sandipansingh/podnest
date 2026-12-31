@@ -34,7 +34,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    network,
+    network, server_safety,
     work::Handler,
 };
 
@@ -134,6 +134,11 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    // Before anything of it runs. Going back to an older version takes another way, so it always works.
+    let image = row.image.as_deref().unwrap_or_default();
+    if let Some(note) = until(stop, server_safety::allow(engine, &*host, image)).await? {
+        log.say(&note).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;

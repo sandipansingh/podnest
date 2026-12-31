@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Empty, Load, Screen } from '../../ui'
+import { BlockDeploys } from './BlockDeploys'
 
 export default function Servers() {
   const can = useCan()
@@ -15,7 +16,9 @@ export default function Servers() {
   }
   return (
     <Screen title="Server safety">
-      <p className="text-muted">Firewall, SSH, blocked addresses and updates of each server.</p>
+      <p className="text-muted">
+        Firewall, SSH, blocked addresses, updates and images of each server.
+      </p>
       <Load query={servers}>
         {({ items }) => (
           <ul className="divide-y divide-line rounded-md border border-line bg-panel">
@@ -33,6 +36,7 @@ export default function Servers() {
           </ul>
         )}
       </Load>
+      <BlockDeploys />
     </Screen>
   )
 }

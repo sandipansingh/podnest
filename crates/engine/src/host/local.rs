@@ -32,8 +32,8 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
-    MANAGED, ServerUsage, beside,
+    Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Files,
+    Health, Host, MANAGED, ServerUsage, apart, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -370,6 +370,19 @@ impl Host for LocalHost {
         let (id, name) = self.find_id(id).await?;
         self.pull_image(beside::IMAGE).await?;
         beside::run(self.docker().await?, &id, &name, command).await
+    }
+
+    async fn run_apart(&self, wanted: &Apart) -> Result<ExecOutput> {
+        let files = match &wanted.files {
+            None => None,
+            Some(Files::OfImage(name)) => Some(name.clone()),
+            Some(Files::OfContainer(id)) => {
+                let found = self.find(id).await?.ok_or_else(|| Error::not_found("container"))?;
+                Some(found.image.context("Docker does not say which image a container has")?)
+            }
+        };
+        self.ensure_volume(&wanted.volume, apart::OWNER).await?;
+        apart::run(self.docker().await?, wanted, files).await
     }
 
     async fn exec_stream(
