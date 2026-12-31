@@ -4,7 +4,10 @@ mod world;
 
 use std::time::{Duration, Instant};
 
-use podnest_actions::areas::{deploys::StopApp, request_logs::SetRequestLogs};
+use podnest_actions::areas::{
+    deploys::{StopApp, UndoDeploy},
+    request_logs::SetRequestLogs,
+};
 use podnest_db::{
     entities::{audit_events, deploys},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
@@ -131,6 +134,19 @@ fn the_new_version_stays_when_going_back_is_off_or_not_safe() {
         minutes(1).await;
         world.requests(&third, 50).await;
         assert_eq!(look(&third).await, None);
+
+        // Another version went live before the job got its turn.
+        let action = UndoDeploy {
+            deploy_id: third.id.clone(),
+            back_to: second.id.clone(),
+            why: "Errors.".into(),
+        };
+        world.act(action).await;
+        world.set_live(&app.id, &first.id).await;
+        world.finish().await;
+        assert_eq!(app.live().await.as_ref(), Some(&first.id));
+        world.set_live(&app.id, &third.id).await;
+        assert_eq!(world.deploy(&third.id).await.reason, None);
 
         // The version before does not work any more.
         minutes(1).await;
