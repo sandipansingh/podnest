@@ -58,7 +58,7 @@ use crate::{
     Engine, backups,
     compose::{self, MADE_FROM, Mode, Planned, Version, files, say},
     deploy::{SERVICE, log},
-    host::{ENVIRONMENT, labels},
+    host::{ContainerState, ENVIRONMENT, labels},
     network as environments,
     work::Every,
 };
@@ -422,10 +422,9 @@ async fn wait_until_gone(
         loop {
             let runs = host.list().await?.iter().any(|state| {
                 let label = |label: &str| state.labels.get(label).map(String::as_str);
-                (state.running || state.restarting)
+                runs_on_a_swarm(state)
                     && label(SERVICE) == Some(service_id)
-                    && label(SWARM)
-                        .is_some_and(|own| !own.is_empty() && name.is_none_or(|n| n == own))
+                    && name.is_none_or(|name| label(SWARM) == Some(name))
             });
             if !runs {
                 break;
@@ -441,6 +440,12 @@ async fn wait_until_gone(
 
 async fn cluster_of(engine: &Engine, server_id: &str, placed: &Placed) -> Result<Cluster> {
     Cluster::find(engine, server_id, Some((&placed.cluster, &placed.own_node))).await
+}
+
+/// The container belongs to a Podnest project on a Swarm, and is not at its end.
+fn runs_on_a_swarm(state: &ContainerState) -> bool {
+    (state.running || state.restarting)
+        && state.labels.get(SWARM).is_some_and(|name| !name.is_empty())
 }
 
 /// Stops a project on its Swarm. Its volumes and networks stay. Fine if it is on none.

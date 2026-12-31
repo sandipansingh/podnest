@@ -246,6 +246,13 @@ fn a_project_runs_on_a_swarm() {
 
         // The Swarm may not use its own server any more, and is still stopping what writes there.
         lab.sh(1, "docker node update --availability drain s1");
+        // A container of another project that the Swarm could not end on this server.
+        lab.sh(
+            3,
+            "docker run -d --name left --network none --label dev.podnest.managed=true \
+             --label dev.podnest.service=gone --label dev.podnest.swarm=web --entrypoint sleep \
+             $(docker inspect -f '{{.Image}}' podnest-caddy) 900",
+        );
         shop.set_swarm(false).await;
         shop.works().await;
         assert_eq!(placed(world.cx.db.read(), &shop.id).await.unwrap(), None);
@@ -259,7 +266,8 @@ fn a_project_runs_on_a_swarm() {
             assert!(!labels.contains(&shop.id), "{labels}");
             // Other stacks on the Swarm are left alone again. Apps on a server never are.
             let rules = lab.sh(number, "iptables -t mangle -S");
-            assert!(!rules.contains("gwbridge") && rules.contains("-i podnest-+ -j PODNEST-OUT"));
+            assert_eq!(rules.contains("gwbridge"), number == 3, "server {number}: {rules}");
+            assert!(rules.contains("-i podnest-+ -j PODNEST-OUT"));
         }
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         // Two never used the data at once.
