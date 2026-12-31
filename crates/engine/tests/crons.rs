@@ -10,6 +10,7 @@ use podnest_actions::{
         ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron, RunCron,
         RunServerCron,
     },
+    testing::Team,
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
@@ -722,6 +723,10 @@ fn a_job_that_did_not_run_is_told() {
         world.start_now(&slow, &live).await;
         world.go_to(&slow, Duration::ZERO).await;
         start_due(&world.engine).await.unwrap();
+        // One time is nothing to hear about if it comes again within an hour.
+        assert_eq!(world.events().await.len(), 3);
+        world.go_to(&slow, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
         let told = world.told().await;
         assert_eq!(told.len(), 4);
         assert_eq!(told[3]["title"], "The job \"Job\" of shop did not run");
@@ -838,4 +843,68 @@ fn a_job_on_a_server_is_told_to_the_first_team() {
         assert_eq!(alert.team_id, world.team.id);
         assert_eq!((alert.service_id, alert.server_id.as_deref()), (None, Some(LOCAL_SERVER)));
     }));
+}
+
+#[test]
+fn a_job_that_never_starts_in_time_is_told() {
+    run(async {
+        let world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("true")).await;
+        let late = async || {
+            world.go_to(&cron, Duration::ZERO).await;
+            start_due(&world.engine).await.unwrap();
+            // The server has no place for it for five minutes.
+            world.team.clock.advance(Duration::from_secs(300));
+            world.finish().await;
+            assert_eq!(world.last(&cron).await.state, CronState::Skipped);
+        };
+        // Every second time is no trouble. This is what a job does that takes a bit too long.
+        for _ in 0..2 {
+            late().await;
+            world.due(&cron, Duration::ZERO).await;
+        }
+        assert!(world.told().await.is_empty());
+
+        for _ in 0..3 {
+            late().await;
+        }
+        let told = world.told().await;
+        let [notice] = &*told else { panic!("{told:?}") };
+        assert_eq!(notice["title"], "The job \"Job\" of shop did not run");
+        assert!(notice["text"].as_str().unwrap().contains("could not start it in time"));
+    });
+}
+
+#[test]
+fn what_another_team_was_told_does_not_count() {
+    run(async {
+        let world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("false")).await;
+        world.due(&cron, Duration::ZERO).await;
+        world.go_to(&cron, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+
+        // As if the project came from another team just now.
+        let other = Team::add(&world.cx, "other").await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let mut alert = world.alerts().await.remove(0).into_active_model();
+        alert.team_id = Set(other.id.clone());
+        alert.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        assert_eq!(world.events().await, ["cron.failed"; 2]);
+
+        // The alert of the other team ends, and it hears nothing.
+        start_due(&world.engine).await.unwrap();
+        let open: Vec<_> = world.alerts().await;
+        let open = open.iter().filter(|alert| alert.state == AlertState::Open);
+        assert_eq!(open.map(|alert| &alert.team_id).collect::<Vec<_>>(), [&world.team.id]);
+        assert_eq!(world.events().await.len(), 2);
+    });
 }

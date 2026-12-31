@@ -4,7 +4,7 @@
 //! server. The page of the job shows it.
 
 use podnest_actions::areas::{
-    crons::{Owner, Schedule},
+    crons::{OPEN, Owner, Schedule},
     notifications,
 };
 use podnest_core::{Error, Result, new_id};
@@ -14,7 +14,7 @@ use podnest_db::{
     kinds::{AlertState, CronReason, CronState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
-        PaginatorTrait, QueryFilter,
+        PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
     },
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
@@ -27,7 +27,7 @@ const RECOVERED: &str = "cron.recovered";
 /// A job that fails now and then says that it works again at most once in this time. Until then its
 /// alert stays open, so it cannot fail anew either.
 const CALM_MS: i64 = 60 * 60 * 1000;
-/// If a job comes again this soon, nobody needs to hear that one of its times was missed.
+/// If a job comes again this soon, nobody needs to hear that it was skipped once.
 const SOON_MS: i64 = 60 * 60 * 1000;
 
 /// What there is to say about a job.
@@ -35,10 +35,8 @@ pub(super) enum News<'a> {
     Worked,
     /// The reason must be fit for people to read.
     Failed(&'a str),
-    /// It did not start, because of a run before.
+    /// It did not start. Call this after the skipped run was saved.
     Skipped(&'a str),
-    /// It did not start, because Podnest was away.
-    Missed(&'a str),
 }
 
 /// Each job has an alert of its own.
@@ -61,7 +59,7 @@ pub(super) async fn ended(
         CronState::Done => News::Worked,
         // Somebody who starts a run by hand sees for themselves how it ends.
         _ if run.reason == CronReason::Manual => return Ok(()),
-        CronState::Skipped => News::Missed(why),
+        CronState::Skipped => News::Skipped(why),
         _ => News::Failed(why),
     };
     match Owner::of(&**tx, &cron).await {
@@ -84,13 +82,13 @@ pub(super) async fn tell(
         News::Worked => return worked(engine, tx, cron, owner, now).await,
         // It was switched off while it ran.
         _ if !cron.enabled => return Ok(()),
-        News::Missed(_) if comes_soon(cron, now)? => return Ok(()),
+        News::Skipped(_) if comes_soon(cron, now)? && !skipped_twice(tx, cron).await? => {
+            return Ok(());
+        }
         News::Failed(why) => ("failed", why),
-        News::Skipped(why) | News::Missed(why) => ("did not run", why),
+        News::Skipped(why) => ("did not run", why),
     };
-    let known = alerts::Entity::find()
-        .filter(alerts::Column::Rule.eq(rule(&cron.id)))
-        .filter(alerts::Column::State.eq(AlertState::Open));
+    let known = alerts_of(cron, owner).filter(alerts::Column::State.eq(AlertState::Open));
     if known.count(&**tx).await? > 0 {
         return Ok(());
     }
@@ -117,7 +115,7 @@ async fn worked(
     owner: &Owner,
     now: i64,
 ) -> Result<()> {
-    let all = alerts::Entity::find().filter(alerts::Column::Rule.eq(rule(&cron.id)));
+    let all = alerts_of(cron, owner);
     let open = all.clone().filter(alerts::Column::State.eq(AlertState::Open)).one(&**tx).await?;
     let Some(open) = open else { return Ok(()) };
     let just_before = all.filter(alerts::Column::ClosedAt.gt(now - CALM_MS));
@@ -168,6 +166,26 @@ async fn close(tx: &WriteTx, alert: alerts::Model, now: i64) -> Result<()> {
 fn comes_soon(cron: &crons::Model, now: i64) -> Result<bool> {
     let next = Schedule::parse(&cron.schedule, &cron.time_zone)?.after(now);
     Ok(next.is_some_and(|next| next - now <= SOON_MS))
+}
+
+/// Whether the last two times were both skipped. Such a job may never run at all.
+async fn skipped_twice(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
+    let last = cron_runs::Entity::find()
+        .filter(cron_runs::Column::CronId.eq(&cron.id))
+        .filter(cron_runs::Column::Reason.ne(CronReason::Manual))
+        .filter(cron_runs::Column::State.is_not_in(OPEN))
+        .order_by_desc(cron_runs::Column::Id)
+        .limit(2)
+        .all(&**tx)
+        .await?;
+    Ok(last.len() == 2 && last.iter().all(|run| run.state == CronState::Skipped))
+}
+
+/// What its team was told. Another team may have had the project before.
+fn alerts_of(cron: &crons::Model, owner: &Owner) -> Select<alerts::Entity> {
+    alerts::Entity::find()
+        .filter(alerts::Column::Rule.eq(rule(&cron.id)))
+        .filter(alerts::Column::TeamId.eq(team_of(owner)))
 }
 
 fn team_of(owner: &Owner) -> &str {

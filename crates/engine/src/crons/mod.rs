@@ -69,7 +69,7 @@ async fn start(engine: &Engine, cron: &crons::Model) -> Result<()> {
             if missed && !cron.run_if_missed {
                 let why = "It was skipped, because Podnest was not running at this time.";
                 skip(&tx, &cron, due_at, now, why).await?;
-                alert::tell(engine, &tx, &cron, &owner, News::Missed(why)).await?;
+                alert::tell(engine, &tx, &cron, &owner, News::Skipped(why)).await?;
             } else if missed && busy {
                 // The one before was cut off by the same restart. It is cleared up first.
                 return Ok(());
