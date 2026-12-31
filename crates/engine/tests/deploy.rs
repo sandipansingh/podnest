@@ -47,7 +47,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use world::{
     Bench, SITE, World, docker, git,
@@ -415,7 +415,12 @@ fn the_newest_push_wins() {
                 sleep(Duration::from_millis(20)).await;
             }
         };
-        tokio::join!(watch, world.finish());
+        // If a build fails, the third one never goes live, and the others would wait for ever.
+        let both = async { tokio::join!(watch, world.finish()) };
+        if timeout(Duration::from_secs(180), both).await.is_err() {
+            let (first, third) = (world.deploy(&first).await, world.deploy(&third).await);
+            panic!("{:?} {:?}, {:?} {:?}", first.state, first.reason, third.state, third.reason);
+        }
         assert_eq!(app.live().await, Some(third));
         assert_eq!(world.deploy(&second).await.state, DeployState::Canceled);
         assert_eq!(app.visit("/").await.1, "third");
