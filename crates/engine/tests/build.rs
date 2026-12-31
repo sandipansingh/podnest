@@ -780,6 +780,8 @@ fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, S
         // Its last version is from 2025 and has no newer Go.
         ("go", Method::Nixpacks) => write("go.mod", "module podnest-sample-go\n\ngo 1.23\n"),
         (_, Method::Nixpacks) => {}
+        // It takes only names that look like an address.
+        ("go", Method::Heroku) => write("go.mod", "module example.com/hello\n\ngo 1.26\n"),
         ("python", _) => {
             write("requirements.txt", "");
             write("Procfile", "web: python main.py\n");
@@ -787,7 +789,8 @@ fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, S
         ("php", _) => {
             let lock = r#"{"content-hash": "", "packages": [], "packages-dev": [], "aliases": [],
                 "minimum-stability": "stable", "stability-flags": {}, "prefer-stable": false,
-                "prefer-lowest": false, "platform": {"php": "^8.3"}, "platform-dev": {}}"#;
+                "prefer-lowest": false, "platform": {"php": "^8.3"}, "platform-dev": {},
+                "plugin-api-version": "2.6.0"}"#;
             write("composer.lock", lock);
             env.insert("BP_PHP_WEB_DIR".into(), Secret::from("."));
         }
