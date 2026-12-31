@@ -10,7 +10,7 @@ type Stand = {
   connections: { response: ServerResponse; lastId: string | undefined }[]
 }
 
-/** Stands in for the live logs until their route is built. */
+/** Stands in for the live logs, so that a test can choose the lines and break the connection. */
 const test = base.extend<{ stand: Stand }>({
   stand: async ({}, use) => {
     const connections: Stand['connections'] = []
@@ -72,11 +72,12 @@ async function openLogs(page: Page, podnest: Podnest, stand: Stand) {
 }
 const send = (stand: Stand, text: string) => stand.connections.at(-1)?.response.write(text)
 
-test('logs that are not built yet say so', async ({ page, podnest }) => {
+test('the logs of an app that never ran are live and empty', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const app = await createApp(page, podnest)
   await page.goto(`${podnest.url}/logs/${app.id}`)
-  await expect(page.getByText('Planned')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('status')).toHaveText('Live')
+  await expect(page.getByText('Nothing was written yet.')).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
