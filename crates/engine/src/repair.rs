@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    backups::is_going_back,
     deploys::{RUNNING, is_stopped},
     moves::left,
     servers::{OFFLINE, WAITING},
@@ -25,7 +26,9 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy,
+    Engine,
+    backups::with_deploy,
+    compose, deploy,
     host::ENVIRONMENT,
     server_moves,
     sites::live,
@@ -126,6 +129,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     let mut report =
         RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
+    with_deploy::end_given_up(engine).await?;
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let all = host.list().await?;
     deploy::end_forgotten(engine, &*host, &all).await?;
@@ -149,6 +153,10 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
         {
+            continue;
+        }
+        // Its database is being restored, and nothing may write to it meanwhile.
+        if is_going_back(db, &service.id).await? {
             continue;
         }
         found.service.server_id = server_id.to_owned();

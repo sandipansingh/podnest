@@ -24,7 +24,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (source && !same(source, app.source)) edit.source = source
   const saved = app.settings as Record<string, unknown>
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
-    return !same(value, saved[name] ?? null)
+    // A switch that is off is not in the form, and off is the default.
+    return !same(value, saved[name] || null)
   })
   if (changed.length > 0) edit.settings = Object.fromEntries(changed) as EditService['settings']
   return Object.keys(edit).length > 0 ? edit : undefined
@@ -44,6 +45,7 @@ export function settingsOf(form: Form) {
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
+    save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies { [name in keyof AppSettings]: unknown }

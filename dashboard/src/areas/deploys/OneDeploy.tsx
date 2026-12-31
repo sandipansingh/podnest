@@ -4,11 +4,11 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Deploy, Project, Service } from '../../api/schema'
 import { Button, Load, Panel, Problem, Screen } from '../../ui'
-import { Confirm } from '../../ui/changes'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
 import { Trail } from '../projects/tabs'
 import { useDeploy, useService } from './data'
+import { GoBack } from './GoBack'
 import { Facts, Status, useStartDeploy } from './parts'
 import { isRunning, stepsOf, summaryOf } from './words'
 
@@ -20,6 +20,7 @@ export default function OneDeploy() {
 
 function Page({ id }: { id: string }) {
   const [askedBack, setAskedBack] = useState<number>()
+  const [withDatabase, setWithDatabase] = useState(false)
   const query = useDeploy(id, askedBack !== undefined)
   const goingBack = askedBack !== undefined && query.data?.live === false
   const service = useService(query.data?.service_id, goingBack)
@@ -66,7 +67,10 @@ function Page({ id }: { id: string }) {
                     service={app}
                     project={inside}
                     goingBack={goingBack}
-                    onBack={() => setAskedBack(Date.now())}
+                    onBack={(database) => {
+                      setWithDatabase(database)
+                      setAskedBack(Date.now())
+                    }}
                   />
                 )}
               </div>
@@ -81,7 +85,7 @@ function Page({ id }: { id: string }) {
                   {deploy.reason}
                 </p>
               )}
-              {goingBack && <GoingBack key={askedBack} />}
+              {goingBack && <GoingBack key={askedBack} withDatabase={withDatabase} />}
               <Steps deploy={deploy} />
               {!deploy.live && !goingBack && <LiveNow id={app?.live_deploy_id} />}
               <section
@@ -109,7 +113,7 @@ function Actions(props: {
   service: Service
   project: Project
   goingBack: boolean
-  onBack: () => void
+  onBack: (withDatabase: boolean) => void
 }) {
   const { deploy, service, project } = props
   const refresh = useRefresh()
@@ -121,13 +125,6 @@ function Actions(props: {
   const stop = api.useMutation('post', '/deploys/{id}/cancel', {
     // Also if it was refused, because then the deploy is already over.
     onSettled: refresh,
-  })
-  const back = api.useMutation('post', '/deploys/{id}/rollback', {
-    onSuccess: async () => {
-      setAsking(false)
-      props.onBack()
-      await refresh()
-    },
   })
   return (
     <div className="flex flex-col items-end gap-2">
@@ -160,48 +157,42 @@ function Actions(props: {
       </div>
       <Problem error={stop.error ?? again.error} />
       {asking && (
-        <Confirm
-          title={`Go back to deploy ${deploy.number} of ${service.name}?`}
-          action="Go back"
-          pending={back.isPending}
-          error={back.error}
-          onConfirm={() => back.mutate({ ...path, body: {} })}
-          close={() => {
-            setAsking(false)
-            back.reset()
-          }}
-        >
-          <p>
-            Visitors will see it as soon as it answers. It uses the env vars it was built with. New
-            deploys wait until you resume automatic deploys.
-          </p>
-        </Confirm>
+        <GoBack
+          deploy={deploy}
+          service={service}
+          project={project}
+          onBack={props.onBack}
+          close={() => setAsking(false)}
+        />
       )}
     </div>
   )
 }
 
-/** A bit longer than an app gets to answer. */
+/** A bit longer than an app gets to answer. A database can take much longer. */
 const LATE_MS = 90_000
+const LATE_WITH_DATABASE_MS = 15 * 60_000
+
+const SOON =
+  'It starts and must answer first. If it cannot, the reason is at the end of the log below. Until it is live, visitors see what they saw before.'
+const LATE =
+  'It probably could not start. The reason is then at the end of the log below. Until it is live, visitors see what they saw before.'
+const WITH_DATABASE =
+  'The data that is there now is saved, and then the database goes back. The app is offline until that is done. If something fails, the newer version goes on with its own data. The reason is at the end of the log below, and also what to do if the data could not be put back.'
 
 /** The API does not tell whether going back failed, so after a while it says where to look. */
-function GoingBack() {
+function GoingBack({ withDatabase }: { withDatabase: boolean }) {
   const [late, setLate] = useState(false)
   useEffect(() => {
-    const timer = setTimeout(() => setLate(true), LATE_MS)
+    const timer = setTimeout(() => setLate(true), withDatabase ? LATE_WITH_DATABASE_MS : LATE_MS)
     return () => clearTimeout(timer)
-  }, [])
+  }, [withDatabase])
   return (
     <Panel>
       <p className="font-medium">
         {late ? 'This deploy is still not live' : 'Going back to this deploy'}
       </p>
-      <p className="text-muted">
-        {late
-          ? 'It probably could not start. The reason is then at the end of the log below.'
-          : 'It starts and must answer first. If it cannot, the reason is at the end of the log below.'}{' '}
-        Until it is live, visitors see what they saw before.
-      </p>
+      <p className="text-muted">{withDatabase ? WITH_DATABASE : late ? LATE : SOON}</p>
     </Panel>
   )
 }

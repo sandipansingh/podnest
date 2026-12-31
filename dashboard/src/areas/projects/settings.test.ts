@@ -58,6 +58,15 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
   })
+  expect(editOf(app, { ...form, save_database: 'on' })).toEqual({
+    settings: { save_database: true },
+  })
+  const saving = (save_database: boolean) => ({
+    ...app,
+    settings: { ...(app.settings as object), save_database },
+  })
+  expect(editOf(saving(true), form)).toEqual({ settings: { save_database: null } })
+  expect(editOf(saving(false), form)).toBeUndefined()
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },
   })

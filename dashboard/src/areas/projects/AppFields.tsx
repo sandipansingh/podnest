@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
+import { SaveDatabase } from './SaveDatabase'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
@@ -96,6 +97,7 @@ export function AppFields({ settings = {}, error, builds }: Props) {
         hint="Such as 0.5. Empty means no limit."
         error={error}
       />
+      <SaveDatabase settings={settings} />
     </>
   )
 }

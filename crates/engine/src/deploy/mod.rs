@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
+    backups::with_deploy,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
     git,
@@ -171,6 +172,9 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    if let Some(line) = with_deploy::wait_for_database(engine, &row, stop).await? {
+        log.say(&line).await;
+    }
     // Before anything of it runs. Going back to an older version takes another way, so it always works.
     let image = row.image.as_deref().unwrap_or_default();
     let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
@@ -178,11 +182,16 @@ async fn steps(
         log.say(&note).await;
     }
     before::run(engine, &*host, found, &row, log, stop).await?;
+    if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
+        log.say(&line).await;
+    }
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
-    until(stop, check::check(&*host, &row)).await?;
+    let checked = until(stop, check::check(&*host, &row)).await;
+    with_deploy::after(engine, id).await;
+    checked?;
 
     let live = switch::finish(engine, &row).await?;
     if let Err(error) = before::remove(&*host, &row).await {

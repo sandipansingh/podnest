@@ -205,6 +205,11 @@
               "null"
             ]
           },
+          "save_database": {
+            "default": false,
+            "description": "Saves a copy of the app's database before each new version starts. If that fails, the new\nversion does not start.",
+            "type": "boolean"
+          },
           "start_command": {
             "default": null,
             "description": "Replaces the command of the image. It runs in a shell.",
@@ -3678,7 +3683,7 @@
       "GoBack": {
         "properties": {
           "with_database": {
-            "description": "Not built yet",
+            "description": "Give the app's database the data from the time of this version too. What was saved since is\ntaken out, and kept as a backup for 7 days",
             "type": [
               "boolean",
               "null"
@@ -14993,6 +14998,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only shows what would happen",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
