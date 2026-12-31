@@ -21,6 +21,8 @@ pub struct Lab {
     net: String,
     pub key: Secret,
     count: usize,
+    /// A server that comes back needs its files again.
+    images: tempfile::TempDir,
 }
 
 pub fn try_docker(args: &[&str]) -> Result<String, String> {
@@ -42,14 +44,14 @@ impl Lab {
         let net = format!("172.30.{}", std::process::id() % 250);
         let id = format!("podnest-test-{}", new_id("lab"));
         docker(&["network", "create", "--subnet", &format!("{net}.0/24"), &id]);
-        let mut lab = Self { id, net, key: Secret::from(""), count };
         let images = tempfile::tempdir().unwrap();
+        let mut lab = Self { id, net, key: Secret::from(""), count, images };
         for image in READY {
             if try_docker(&["image", "inspect", image]).is_err() {
                 docker(&["pull", "-q", image]);
             }
         }
-        let tar = images.path().join("images.tar");
+        let tar = lab.images.path().join("images.tar");
         docker(&[&["save", "-o", tar.to_str().unwrap()][..], &READY].concat());
         for number in 1..=count {
             let (name, address) = (lab.name(number), lab.address(number));

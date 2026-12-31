@@ -164,7 +164,10 @@ fn is_same(found: &NetworkInspect, wanted: &NetworkCreateRequest) -> Result<()> 
         && found.internal.unwrap_or(false) == wanted.internal.unwrap_or(false)
         && found.config_only.unwrap_or(false) == wanted.config_only.unwrap_or(false)
         && from(&found.config_from) == from(&wanted.config_from)
-        && (wanted.ipam.is_none() || subnet(&found.ipam) == subnet(&wanted.ipam));
+        // Docker does not show the range of a network that others are made from. Its bridge has the
+        // number of the range in its name.
+        && (subnet(&found.ipam).is_none_or(|range| Some(range) == subnet(&wanted.ipam))
+            || wanted.ipam.is_none());
     if fine {
         return Ok(());
     }
@@ -244,6 +247,30 @@ mod tests {
             NetworkInspect { internal: Some(false), ..same.clone() },
             NetworkInspect { options: None, ..same.clone() },
             NetworkInspect { labels: None, ..same.clone() },
+        ] {
+            assert_eq!(is_same(&wrong, &wanted).unwrap_err().code(), "conflict");
+        }
+
+        // What Docker 29 shows of a bridge that it has made just as wanted.
+        let bridge = |name: &str| Some(HashMap::from([(BRIDGE_NAME.to_owned(), name.to_owned())]));
+        let ipam = IpamConfig { subnet: Some("10.210.0.0/26".into()), ..Default::default() };
+        let wanted = NetworkCreateRequest {
+            config_only: Some(true),
+            ipam: Some(Ipam { config: Some(vec![ipam]), ..Default::default() }),
+            options: bridge("podnest-xs0"),
+            ..Default::default()
+        };
+        let same = NetworkInspect {
+            config_only: Some(true),
+            ipam: Some(Ipam::default()),
+            options: bridge("podnest-xs0"),
+            ..Default::default()
+        };
+        is_same(&same, &wanted).unwrap();
+        for wrong in [
+            NetworkInspect { options: bridge("podnest-xs1"), ..same.clone() },
+            NetworkInspect { options: None, ..same.clone() },
+            NetworkInspect { config_only: None, ..same.clone() },
         ] {
             assert_eq!(is_same(&wrong, &wanted).unwrap_err().code(), "conflict");
         }

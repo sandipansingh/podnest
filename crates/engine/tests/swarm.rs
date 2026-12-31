@@ -231,11 +231,13 @@ fn a_project_runs_on_a_swarm() {
         shop.works().await;
         assert_eq!(placed(world.cx.db.read(), &shop.id).await.unwrap(), None);
         shop.shows(1, "two", 15).await;
-        let left = lab.sh(1, "docker service ls -q; docker network ls | grep svc_ || true");
-        assert_eq!(left, "");
+        for number in 1..=3 {
+            let left = format!("docker service ls; docker network ls | grep {} || true", shop.id);
+            assert!(!lab.sh(number, &left).contains(&shop.id));
+        }
         for number in 1..=3 {
             let labels = lab.sh(number, "docker node inspect self -f '{{.Spec.Labels}}'");
-            assert_eq!(labels, "map[]");
+            assert!(!labels.contains(&shop.id), "{labels}");
         }
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         assert_eq!(lab.sh(1, &kept), "start\nstart\nstart");

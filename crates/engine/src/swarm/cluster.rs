@@ -174,13 +174,18 @@ impl Cluster {
     }
 
     /// Lets the containers of a project come only to these nodes. On all others, what runs there
-    /// stops and moves away.
+    /// stops and moves away. A server that is down keeps what it had, so that a database is back
+    /// the moment its server is.
     pub async fn mark(&self, service_id: &str, ready: &[&str]) -> Result<()> {
         let label = node_label(service_id);
         let nodes = self.manager.list_nodes(None::<ListNodesOptions>).await.map_err(explain)?;
         for node in nodes {
             let id = node.id.clone().unwrap_or_default();
             let wanted = ready.contains(&&*id);
+            let state = node.status.as_ref().and_then(|status| status.state);
+            if !wanted && !ready.is_empty() && state == Some(NodeState::DOWN) {
+                continue;
+            }
             self.mark_one(node, &id, &label, wanted).await?;
         }
         Ok(())
