@@ -33,7 +33,7 @@ async function makeApp(page: Page, url: string) {
   return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
 }
 
-/** Stands in for the server, so that a domain can go live without a real one. */
+/** Stands in for the routes of domains, to show states that need real DNS. */
 async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   const sent: { method: string; body: unknown }[] = []
   await page.route(`**/api/v1/services/${serviceId}/domains**`, async (route) => {
@@ -64,22 +64,50 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   return { domains, sent }
 }
 
-test('a domain is saved by the server and can be removed', async ({ page, podnest }) => {
+test('a domain is added, changed, removed and brought back through the real routes', async ({
+  page,
+  podnest,
+}) => {
   await setUp(page, podnest)
   const app = await makeApp(page, podnest.url)
+  const saved = async () =>
+    (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/domains`)).json())
+      .items
   await page.getByRole('link', { name: 'Domains' }).first().click()
   await page.getByRole('link', { name: 'Web' }).click()
   await expect(page).toHaveURL(podnest.url + app.path)
-  await expect(page.getByRole('heading', { name: 'Your domains' })).toBeVisible()
+
   await page.getByRole('button', { name: 'Add domain' }).click()
   await page.getByLabel('Domain', { exact: true }).fill('shop.example')
   await page.getByRole('button', { name: 'Add domain' }).click()
-  const row = page.getByRole('listitem').filter({ hasText: 'shop.example' }).first()
-  await expect(row.getByText('Waiting for DNS')).toBeVisible()
-  await page.reload()
-  await page.getByRole('button', { name: 'Remove shop.example' }).click()
+  await expect(page.getByText('Waiting for DNS')).toBeVisible()
+  await expect(page.getByText('must lead to this server')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await page.getByLabel('Port of the app').fill('8080')
+  await page.getByLabel('Headers').fill('Set-Cookie: a=1')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByLabel('Headers')).toHaveAttribute('aria-invalid', 'true')
+  await page.getByLabel('Headers').fill('X-Frame-Options: DENY')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Port 8080')).toBeVisible()
+  expect(await saved()).toMatchObject([{ port: 8080, headers: { 'X-Frame-Options': 'DENY' } }])
+
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await page.getByLabel('Port of the app').fill('')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Port 8080')).toHaveCount(0)
+  expect((await saved())[0].port ?? null).toBeNull()
+
+  await page.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
+  await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Remove www.shop.example' }).click()
   await page.getByRole('button', { name: 'Remove domain' }).click()
-  await expect(page.getByText('This app has no domain of its own yet.')).toBeVisible()
+  await expect(page.getByText('Leads visitors to shop.example')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
+  expect(await saved()).toHaveLength(2)
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
