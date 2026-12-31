@@ -13,7 +13,7 @@ A push to the pull request updates its preview. Closing the pull request removes
 ## Branches without a pull request
 
 Under **Previews of branches**, choose **Choose branches**. The next push to a branch then makes its
-copy at `https://<app>-git-<branch>.<apps domain>`. This is newer than 0.1.5-preview.2.
+copy at `https://<app>-git-<branch>.<apps domain>`. This works from version 0.1.5-preview.3.
 
 - Give names to take only some branches, one in each line. `*` is any text and `?` is one character,
   such as `feature/*`. Without a name, every branch except the app's own gets a preview.

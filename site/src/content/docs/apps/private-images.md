@@ -44,9 +44,9 @@ In the project, tick the connection under **Registries of its private images**.
 **Everyone who can deploy the project, push to its repository or change its env vars can use every
 image that the login can read.**
 
-If a `Dockerfile` of the project starts from a private image, list it in `base_images` of the project
-over the [API](/docs/tools/api/), as `{"image": "ghcr.io/acme/base", "connection_id": "CONNECTION-ID"}`.
-There is no field for it in the dashboard yet. This is newer than 0.1.5-preview.2.
+If a `Dockerfile` of the project starts from a private image, list it in the project under
+**Private base images from** and the name of the connection, one on each line and without a version.
+This works from version 0.1.5-preview.3.
 
 ## For a one-click service
 

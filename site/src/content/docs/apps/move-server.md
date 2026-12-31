@@ -7,7 +7,8 @@ sidebar:
 
 :::caution
 **Experimental**, from version 0.1.5-preview.2. Tried with several Dockers on one machine, not with
-real servers. The dashboard has it from the version after that; before, use the API.
+real servers. The dashboard has it from version
+0.1.5-preview.3; before that, use the API.
 :::
 
 ## Move it
