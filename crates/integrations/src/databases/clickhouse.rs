@@ -138,6 +138,19 @@ cat "$copy"
 "#
 );
 
+const LEFT_OUT: &str = concat!(
+    login!(),
+    r#"
+sql --param_database="$database" -q "
+    SELECT 'the database ' || name FROM system.databases WHERE name NOT IN
+        ('system', 'default', 'information_schema', 'INFORMATION_SCHEMA', {database:String})
+    UNION ALL SELECT DISTINCT 'tables in the database default' FROM system.tables
+        WHERE database = 'default' AND {database:String} != 'default'
+    UNION ALL SELECT 'the user ' || name FROM system.users WHERE storage = 'local_directory'
+    UNION ALL SELECT 'the role ' || name FROM system.roles WHERE storage = 'local_directory'"
+"#
+);
+
 /// The tables that hold the data of views are left out. Their names change with every restore.
 const STRUCTURE: &str = concat!(
     login!(),
@@ -349,6 +362,10 @@ impl DatabaseEngine for ClickHouse {
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
         Some(script(STRUCTURE, db))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(script(LEFT_OUT, db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {

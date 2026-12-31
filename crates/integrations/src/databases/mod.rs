@@ -79,6 +79,12 @@ pub trait DatabaseEngine: Send + Sync {
         None
     }
 
+    /// Prints what the server holds that `dump` leaves out, one thing on each line, such as `the
+    /// database "old"`. A copy of the data alone would lose it. Empty if there cannot be anything.
+    fn left_out(&self, _db: &DbSpec) -> Option<ContainerCommand> {
+        None
+    }
+
     /// Changes the password from `db.password` to `new`.
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand;
 

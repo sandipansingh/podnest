@@ -1,5 +1,7 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/upgrade.rs"]
+mod upgrade;
 #[path = "backups/verify.rs"]
 mod verify;
 
@@ -227,6 +229,10 @@ struct Shop {
 
 impl Shop {
     async fn new(db: Db, sample: &'static Sample) -> Self {
+        Self::of_version(db, sample, None).await
+    }
+
+    async fn of_version(db: Db, sample: &'static Sample, version: Option<&str>) -> Self {
         let (cx, team) = Team::new(db).await;
         let folder = tempfile::tempdir().unwrap();
         let config = Config {
@@ -264,6 +270,7 @@ impl Shop {
             server_id: LOCAL_SERVER.into(),
             name,
             engine: sample.engine.into(),
+            version: version.map(str::to_owned),
             // Long, because a short name can turn up in an encrypted file by chance.
             username: Some("shop_owner".into()),
             password: Some(Secret::from(PASSWORD)),
@@ -338,7 +345,7 @@ impl Shop {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify] {
+            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify, JobKind::Update] {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)

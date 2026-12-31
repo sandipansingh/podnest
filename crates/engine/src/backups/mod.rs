@@ -13,6 +13,7 @@ mod recover;
 mod restore;
 mod schedule;
 mod seal;
+mod upgrade;
 pub mod verify;
 pub mod with_deploy;
 

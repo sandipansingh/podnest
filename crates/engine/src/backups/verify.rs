@@ -21,7 +21,7 @@ use std::{
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{Subject, VERIFY, is_checked, is_tried, open_jobs, trial_of, verify_later},
-    databases::Settings,
+    databases::{Settings, Upgrade},
     notifications,
 };
 use podnest_core::{Error, Result, created_at_ms};
@@ -312,9 +312,47 @@ impl Backups<'_> {
         tx.commit().await
     }
 
-    /// `id` names the container and the volume of this check.
     async fn examine(
         &self,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
+        self.examine_with(None, row, id, service, host, stop).await
+    }
+
+    /// Tries a backup with the version that its database gets next.
+    pub(super) async fn try_version(
+        &self,
+        next: &Upgrade,
+        service: &services::Model,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let host = self.engine.host(&service.server_id).await?;
+        let row = self.find(&next.before_id).await?;
+        let trial = trial_of(&row.id);
+        remove(&*host, &trial).await?;
+        let verdict = self.examine_with(Some(next), &row, &trial, service, &host, stop).await;
+        if let Err(error) = remove(&*host, &trial).await {
+            // `clear` does it later.
+            tracing::warn!("the trial of {} could not be removed: {error}", row.id);
+        }
+        match verdict? {
+            Verdict::Good => Ok(()),
+            Verdict::Broken(reason) => Err(Error::conflict(format!(
+                "The data does not fit into version {}. {reason}",
+                next.version
+            ))),
+        }
+    }
+
+    /// `id` names the container and the volume of this check. `next` is the version to try it with, in
+    /// place of the one that the database has.
+    async fn examine_with(
+        &self,
+        next: Option<&Upgrade>,
         row: &backups::Model,
         id: &str,
         service: &services::Model,
@@ -344,15 +382,20 @@ impl Backups<'_> {
         check_disk(&**host, size).await?;
 
         let mut source = self.copy_of(service, host, id).await?;
+        let mut image = Settings::read(service)?.limits.image;
+        if let Some(next) = next {
+            source.database.spec.version.clone_from(&next.version);
+            image.clone_from(&next.image);
+        }
         let wanted = source.database.spec.memory_mb;
         source.database.spec.memory_mb = memory(&**host, wanted).await?;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
-        if self.refusal(&source, service, row, id, wanted, stop).await?.is_none() {
+        if self.refusal(&source, service, image.clone(), row, id, wanted, stop).await?.is_none() {
             return Ok(Verdict::Good);
         }
         remove(&**host, id).await?;
-        let refusal = self.refusal(&source, service, row, id, wanted, stop).await?;
+        let refusal = self.refusal(&source, service, image, row, id, wanted, stop).await?;
         Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
     }
 
@@ -398,13 +441,13 @@ impl Backups<'_> {
         &self,
         source: &Source,
         service: &services::Model,
+        image: Option<String>,
         row: &backups::Model,
         id: &str,
         wanted_mb: u64,
         stop: &CancellationToken,
     ) -> Result<Option<String>> {
         let (host, spec) = (&*source.host, &source.database.spec);
-        let image = Settings::read(service)?.limits.image;
         source.start_empty(&service.id, id, image, stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
@@ -479,7 +522,7 @@ impl Backups<'_> {
 
 impl Source {
     /// Starts this database for the first time, and waits until it answers.
-    async fn start_empty(
+    pub(super) async fn start_empty(
         &self,
         service_id: &str,
         id: &str,
@@ -530,11 +573,11 @@ async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>
 }
 
 /// The name of the container of a check, and of its volume.
-fn name(backup_id: &str) -> String {
+pub(super) fn name(backup_id: &str) -> String {
     format!("{NAME}{backup_id}")
 }
 
-async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
+pub(super) async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
     host.remove(&name(backup_id)).await?;
     // If the check was cut off while the container started, Docker can need a moment to let go.
     let start = Instant::now();
@@ -547,14 +590,14 @@ async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
 }
 
 /// Lets the data pass, and notes whether reading it failed.
-fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
+pub(super) fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024)
         .inspect_err(move |_| failed.store(true, Ordering::Relaxed));
     Box::pin(StreamReader::new(data))
 }
 
 /// The live databases and sites must not run out of space because of a check.
-async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
+pub(super) async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
     let needed = RESERVED_BYTES + size.saturating_mul(GROWS);
     if host.disk().await?.free_bytes >= needed {
         return Ok(());
@@ -566,7 +609,7 @@ async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
 }
 
 /// Ends when the data takes more room than expected, before the live databases have none left.
-async fn no_room(host: &dyn Host) -> Error {
+pub(super) async fn no_room(host: &dyn Host) -> Error {
     loop {
         sleep(LOOK_AT_DISK_EVERY).await;
         // Docker may be busy for a moment.
@@ -597,7 +640,7 @@ fn wants_network(reason: &str) -> bool {
 }
 
 /// How much memory the check may use, at most as much as the database itself.
-async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
+pub(super) async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
     let usage = host.server_usage().await?;
     let free = usage.memory_total_bytes.saturating_sub(usage.memory_used_bytes) / (1024 * 1024);
     let most = wanted_mb.min(free.saturating_sub(MEMORY_KEPT_MB));

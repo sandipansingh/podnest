@@ -63,6 +63,21 @@ pub(super) struct Server {
 /// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
 const BEGIN: &str = "set -eo pipefail\n";
 
+/// Only `root` sees everything. The image makes it without a password, for connections from inside.
+/// Whoever gave it one looks after what they made with it.
+const LEFT_OUT: &str = r#"
+ask() { MYSQL_PWD= "$client" -u root --default-character-set=utf8mb4 -N -B -e "$1" 2> /dev/null; }
+if ! ask 'SELECT 1' > /dev/null; then exit 0; fi
+ask "SELECT CONCAT('the database ', schema_name) FROM information_schema.schemata
+    WHERE schema_name NOT IN
+        ('information_schema', 'performance_schema', 'mysql', 'sys', '$2')"
+ask "SELECT CONCAT('the user ', user, '@', host) FROM mysql.user
+    WHERE user NOT IN ('', 'root', 'healthcheck', '$1') AND user NOT LIKE 'mysql.%'
+        AND user NOT LIKE 'mariadb.%'"
+[ "$client" != mysql ] || ask "SELECT 'settings from SET PERSIST'
+    FROM performance_schema.persisted_variables LIMIT 1"
+"#;
+
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
 /// could otherwise put a link there that root writes through.
@@ -262,6 +277,10 @@ gzip -dc "$file" | {sql} "$2"
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
         Some(self.script(&self.structure_only(), "structure", db))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(self.script(&format!("client={}\n{LEFT_OUT}", self.client), "left-out", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {

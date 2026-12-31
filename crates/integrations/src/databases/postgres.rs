@@ -47,6 +47,24 @@ const SET_PASSWORD: &str =
 /// Reads every row, and throws the result away.
 const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 
+const LEFT_OUT: &str = r#"
+set -e
+psql -XqAt -U "$1" -d "$2" -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'the database ' || quote_ident(datname) FROM pg_database
+    WHERE NOT datistemplate AND datname NOT IN ('postgres', 'podnest_restore', current_database());
+SELECT 'the user ' || quote_ident(rolname) FROM pg_roles
+    WHERE rolname !~ '^pg_' AND rolname <> current_user;
+SELECT 'settings from ALTER DATABASE or ALTER ROLE' FROM pg_db_role_setting LIMIT 1;
+SELECT 'settings from ALTER SYSTEM' FROM pg_file_settings
+    WHERE sourcefile LIKE '%/postgresql.auto.conf' LIMIT 1;
+SQL
+[ "$2" = postgres ] || psql -XqAt -U "$1" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'tables in the database postgres' FROM pg_class
+    WHERE relkind IN ('r', 'p') AND relnamespace NOT IN (SELECT oid FROM pg_namespace
+        WHERE nspname ~ '^pg_' OR nspname = 'information_schema') LIMIT 1;
+SQL
+"#;
+
 /// Without what changes by itself: comments name the version, and `\restrict` holds a random word.
 const STRUCTURE: &str = r#"
 set -e
@@ -223,6 +241,10 @@ impl DatabaseEngine for Postgres {
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
         Some(Self::script(STRUCTURE, "structure", db))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(Self::script(LEFT_OUT, "left-out", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {

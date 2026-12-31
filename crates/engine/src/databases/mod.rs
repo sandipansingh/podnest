@@ -25,7 +25,7 @@ use podnest_core::{ContainerSpec, Error, OrInternal, Port, Result, Secret, Secre
 use podnest_db::{
     Db,
     entities::{certificates, databases, services, volumes},
-    kinds::{ServiceKind, VolumeKind},
+    kinds::ServiceKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     values::Sealed,
 };
@@ -234,6 +234,42 @@ impl Databases {
         }
     }
 
+    /// Starts it again without a network, so that nobody changes its data any more. The container keeps
+    /// its name, so whatever happens, the next `apply` replaces it before anything else uses the
+    /// volume. The caller has `hold`.
+    pub(crate) async fn start_alone(&self, service_id: &str) -> Result<OpenDatabase> {
+        let rows = self.rows(service_id).await?;
+        let mut open = self.open_rows(&rows)?;
+        open.spec.tls = None;
+        let (mut spec, image) = Self::container(&rows, &open)?;
+        spec.offline = true;
+        spec.aliases.clear();
+        spec.ports.clear();
+        for label in [MADE_FROM, PUBLIC_PORT, PUBLIC_TLS] {
+            spec.labels.remove(label);
+        }
+        image.get(&*self.host).await?;
+        self.take_down(service_id).await?;
+        self.host.start(&spec).await?;
+        self.wait(&open, None).await?;
+        Ok(open)
+    }
+
+    /// Leaves a mark in the volume of a database that runs under this name, before it is used.
+    pub(crate) async fn mark(&self, open: &OpenDatabase, volume: &volumes::Model) -> Result<()> {
+        let spec = open.engine.container(&open.spec)?;
+        volume::mark(&self.db, &*self.host, &spec, volume).await?;
+        Ok(())
+    }
+
+    /// Stops a container of a database and waits until its data is on the disk.
+    pub(crate) async fn stop_and_remove(&self, name: &str) -> Result<()> {
+        match self.host.state(name).await? {
+            Some(state) => self.remove(&state).await,
+            None => Ok(()),
+        }
+    }
+
     /// Compares every database of a server with Docker, and corrects what differs.
     pub async fn repair(&self, server_id: &str) -> Result<Repaired> {
         let found = self.host.list().await?;
@@ -294,12 +330,7 @@ impl Databases {
             .one(db)
             .await?
             .ok_or_else(missing)?;
-        let volume = volumes::Entity::find()
-            .filter(volumes::Column::ServiceId.eq(service_id))
-            .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
-            .one(db)
-            .await?
-            .with_context(|| format!("the database {service_id} has no volume"))?;
+        let volume = area::volume_in_use(db, &service).await?;
         let certificate = match database.tls {
             true => {
                 let row = area::certificate(db, service_id).await?;

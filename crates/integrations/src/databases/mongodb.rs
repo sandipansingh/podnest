@@ -135,6 +135,18 @@ const SET_PASSWORD: &str = r#"HOME=/root WHO=$1 exec mongosh --quiet --norc admi
     --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD)' \
     --eval 'db.changeUserPassword(process.env.WHO, process.env.PODNEST_NEW_PASSWORD)'"#;
 
+const LEFT_OUT: &str = r#"HOME=/root WHO=$1 DATABASE=$2 exec mongosh --quiet --norc admin \
+    --eval 'db.auth(process.env.WHO, process.env.PODNEST_PASSWORD).ok || quit(1)' --eval '
+const usual = ["admin", "config", "local", process.env.DATABASE];
+for (const { name } of db.adminCommand({ listDatabases: 1, nameOnly: true }).databases) {
+    if (!usual.includes(name)) print("the database " + name);
+}
+for (const { user, db: place } of db.system.users.find().toArray()) {
+    if (place !== "admin" || user !== process.env.WHO) print("the user " + place + "." + user);
+}
+if (db.system.roles.countDocuments() > 0) print("roles");
+'"#;
+
 /// The arguments are the user, the database, and where the copy goes.
 const READ_ALL: &str = r#"
 user=$1 database=$2
@@ -237,6 +249,10 @@ impl DatabaseEngine for MongoDb {
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
         script(READ_ALL, db, &["--archive=/dev/null"])
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(script(LEFT_OUT, db, &[]))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
