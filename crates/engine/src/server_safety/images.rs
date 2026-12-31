@@ -57,7 +57,7 @@ static TURNS: LazyLock<Mutex<Turns>> = LazyLock::new(Mutex::default);
 
 /// The container and the list of a server have one name each, so only one program runs at a time
 /// there. Who waits gets its turn in order, also between two apps of a scan.
-async fn turn(server_id: &str) -> OwnedMutexGuard<()> {
+pub(crate) async fn turn(server_id: &str) -> OwnedMutexGuard<()> {
     let turn = TURNS.lock().await.entry(server_id.to_owned()).or_default().clone();
     turn.lock_owned().await
 }
@@ -105,6 +105,11 @@ impl Scanner<'_> {
 
     /// What is known about an image.
     pub async fn look(&self, files: Files) -> Result<ScannedApp> {
+        Ok(self.holes(files).await?.sum_up())
+    }
+
+    /// The same with every hole, not only the worst.
+    pub async fn holes(&self, files: Files) -> Result<Holes> {
         let command = [
             "rootfs",
             FILES,
@@ -126,7 +131,7 @@ impl Scanner<'_> {
             tracing::warn!("no scan: {}", String::from_utf8_lossy(&output.err));
             return Err(Error::conflict("The scanner could not read the image of this app."));
         }
-        Ok(sum_up(&String::from_utf8_lossy(&output.out)))
+        Ok(Holes::read(&String::from_utf8_lossy(&output.out)))
     }
 
     pub async fn clean_up(&self) -> Result<()> {
@@ -136,51 +141,65 @@ impl Scanner<'_> {
     }
 }
 
-/// The names in it come from the image, so an app can only spoil what is said about itself.
-fn sum_up(output: &str) -> ScannedApp {
-    let mut app = ScannedApp::default();
-    let mut holes = HashSet::new();
-    for line in output.lines() {
-        let parts: Vec<_> = line.split('\t').collect();
-        match parts[..] {
-            ["part", _] => app.known = true,
-            [severity, id, program, version, fixed_in] => {
-                let short = |text: &str| text.chars().take(100).collect::<String>();
-                let severity = match severity {
-                    "CRITICAL" => Severity::Critical,
-                    "HIGH" => Severity::High,
-                    "MEDIUM" => Severity::Medium,
-                    "LOW" => Severity::Low,
-                    _ => Severity::Unknown,
-                };
-                // The same program is often in an image more than once.
-                holes.insert(Hole {
-                    severity,
-                    id: short(id),
-                    program: short(program),
-                    version: short(version),
-                    fixed_in: Some(short(fixed_in)).filter(|version| !version.is_empty()),
-                });
+/// Every known hole in one image, or in all images of one service.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Holes {
+    /// Whether the scanner found any programs it knows.
+    pub known: bool,
+    pub all: HashSet<Hole>,
+}
+
+impl Holes {
+    /// The names in it come from the image, so an app can only spoil what is said about itself.
+    fn read(output: &str) -> Self {
+        let mut found = Self::default();
+        for line in output.lines() {
+            let parts: Vec<_> = line.split('\t').collect();
+            match parts[..] {
+                ["part", _] => found.known = true,
+                [severity, id, program, version, fixed_in] => {
+                    let short = |text: &str| text.chars().take(100).collect::<String>();
+                    let severity = match severity {
+                        "CRITICAL" => Severity::Critical,
+                        "HIGH" => Severity::High,
+                        "MEDIUM" => Severity::Medium,
+                        "LOW" => Severity::Low,
+                        _ => Severity::Unknown,
+                    };
+                    // The same program is often in an image more than once.
+                    found.all.insert(Hole {
+                        severity,
+                        id: short(id),
+                        program: short(program),
+                        version: short(version),
+                        fixed_in: Some(short(fixed_in)).filter(|version| !version.is_empty()),
+                    });
+                }
+                _ => {}
             }
-            _ => {}
         }
+        found
     }
-    for hole in &holes {
-        *match hole.severity {
-            Severity::Critical => &mut app.critical,
-            Severity::High => &mut app.high,
-            Severity::Medium => &mut app.medium,
-            Severity::Low | Severity::Unknown => &mut app.other,
-        } += 1;
-        app.fixable += u32::from(hole.fixed_in.is_some());
+
+    pub fn sum_up(self) -> ScannedApp {
+        let mut app = ScannedApp { known: self.known, ..Default::default() };
+        for hole in &self.all {
+            *match hole.severity {
+                Severity::Critical => &mut app.critical,
+                Severity::High => &mut app.high,
+                Severity::Medium => &mut app.medium,
+                Severity::Low | Severity::Unknown => &mut app.other,
+            } += 1;
+            app.fixable += u32::from(hole.fixed_in.is_some());
+        }
+        app.worst = self.all.into_iter().collect();
+        app.worst.sort_by(|a, b| {
+            let order = |hole: &Hole| (hole.severity, hole.fixed_in.is_none());
+            order(a).cmp(&order(b)).then_with(|| a.cmp(b))
+        });
+        app.worst.truncate(MOST_LISTED);
+        app
     }
-    app.worst = holes.into_iter().collect();
-    app.worst.sort_by(|a, b| {
-        let order = |hole: &Hole| (hole.severity, hole.fixed_in.is_none());
-        order(a).cmp(&order(b)).then_with(|| a.cmp(b))
-    });
-    app.worst.truncate(MOST_LISTED);
-    app
 }
 
 /// The running apps and databases of a server, each with one of its containers.
@@ -257,13 +276,19 @@ pub async fn scan_with(
         () = stopped => Err(Error::conflict("It was stopped.")),
         result = scan(engine, &scanner, server_id) => result,
     };
+    leave(engine, &scanner, server_id).await?;
+    result
+}
+
+/// Removes the scanner and its list after a scan, unless the next deploy needs them.
+pub(crate) async fn leave(engine: &Engine, scanner: &Scanner<'_>, server_id: &str) -> Result<()> {
     let _turn = turn(server_id).await;
     if !area::blocks_deploys(engine.cx.db.read()).await?
         && let Err(error) = scanner.clean_up().await
     {
         tracing::warn!("something of an image scan is left: {error}");
     }
-    result
+    Ok(())
 }
 
 /// Whether a new version may start, asked before anything of it runs. `image` is the name that
@@ -335,6 +360,10 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    fn sum_up(output: &str) -> ScannedApp {
+        Holes::read(output).sum_up()
+    }
 
     #[test]
     fn holes_are_counted_once_and_the_worst_come_first() {
