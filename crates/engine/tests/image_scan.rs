@@ -375,3 +375,25 @@ async fn a_new_version_with_a_critical_hole_is_refused_only_if_the_owner_wants_t
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_apart_that_ends_while_docker_makes_it_leaves_nothing() {
+    let host = local();
+    host.pull_image("busybox:1.37").await.unwrap();
+    let mut names = vec![];
+    for limit in 1..=60 {
+        let volume = "podnest-test-cut-off".to_owned();
+        let one = Apart { limit: Duration::from_millis(limit), volume, ..apart("sleep 60", None) };
+        host.run_apart(&one).await.unwrap_err();
+        names.push(one.name);
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let there = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+    let left: Vec<_> = names.iter().filter(|name| there.contains(name.as_str())).collect();
+    let count = left.len();
+    for name in left {
+        docker(&["rm", "-f", name]);
+    }
+    docker(&["volume", "rm", "podnest-test-cut-off"]);
+    assert_eq!(count, 0, "of {}", names.len());
+}

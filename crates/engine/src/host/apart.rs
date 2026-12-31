@@ -127,7 +127,7 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
         }),
         ..Default::default()
     };
-    let helper = Helper { docker: docker.clone(), name: apart.name.clone() };
+    let helper = Helper::new(docker, apart.name.clone());
     let result = timeout(apart.limit, run_to_end(&helper, body)).await.unwrap_or_else(|_| {
         let seconds = apart.limit.as_secs();
         Err(Error::conflict(format!("It did not end in {seconds} seconds, so it was stopped.")))
