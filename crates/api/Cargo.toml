@@ -35,10 +35,13 @@ tracing = "0.1"
 url = "2"
 utoipa = "6"
 utoipa-axum = "0.3"
+webauthn-rs = { version = "0.6", features = ["conditional-ui", "danger-allow-state-serialisation"] }
 
 [dev-dependencies]
 async-trait = "0.1"
 openidconnect = { version = "4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+totp-rs = "6"
 tower = { version = "0.5", features = ["util"] }
+webauthn-authenticator-rs = { version = "0.6", features = ["softpasskey"] }
