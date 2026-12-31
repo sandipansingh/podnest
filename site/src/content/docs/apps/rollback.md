@@ -21,6 +21,11 @@ The command before going live does not run when you go back. Your database stays
 tick **Bring the database back too**. Podnest offers this only if it saved the database for that
 version, which you can switch on in the app's settings. Read what will be lost before you confirm.
 
+This also works for a [SQLite database](/docs/databases/sqlite/), from version 0.1.5-preview.2
+(experimental). The app must still have the folder of the database. The app is offline until the data
+is back. Other apps that use the file are not stopped, so stop them first, or what they save in the
+meantime can be lost.
+
 ## An address for every version
 
 From version 0.1.5-preview.2, each version of an app can have its own address, such as

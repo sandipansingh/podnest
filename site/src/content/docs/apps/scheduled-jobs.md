@@ -15,4 +15,7 @@ Open the app and choose **Scheduled jobs**. A job has:
 
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
 
+For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs
+the command. This is experimental.
+
 Everyone who may see the app can read the command, so put secrets in an env var.

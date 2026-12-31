@@ -9,6 +9,10 @@ on:
         description: Publish this version for everyone. Leave it off to only build and test
         type: boolean
         default: false
+      public:
+        description: Build nothing, and only install what is public from podnest.dev on every system
+        type: boolean
+        default: false
   # A change of the downloads is tried on every system before it goes into main.
   pull_request:
     paths: [.github/workflows/cli.yml, crates/cli/install/**]
@@ -22,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    if: ${{ !inputs.publish || github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.public && (!inputs.publish || github.ref == 'refs/heads/main') }}
     strategy:
       fail-fast: false
       matrix:
@@ -159,3 +163,25 @@ jobs:
           case "$version" in *-*) note="This is a preview, for trying Podnest out. $note" ;; esac
           gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Podnest $version" --notes "$note How to install it: https://podnest.dev/docs/tools/cli/" ./*
+
+  # What a person gets who follows the docs today.
+  public:
+    if: inputs.public
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://podnest.dev/cli.sh | sh
+          ~/.local/bin/podnest --version
+          ~/.local/bin/podnest --help
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm https://podnest.dev/cli.ps1 | iex
+          podnest --version
+          podnest --help
