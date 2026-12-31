@@ -3,6 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 
@@ -10,6 +11,7 @@ import { SaveDatabase } from './SaveDatabase'
 export const SETTINGS = [
   'build',
   'patch',
+  'reach',
   'start_command',
   'before_live_command',
   'port',
@@ -32,6 +34,7 @@ type Props = {
 /** How an app is built and run. `settingsOf` reads what was written. */
 export function AppFields({ settings = {}, error, builds, teamId }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
+  const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
       {builds && (
@@ -52,6 +55,7 @@ export function AppFields({ settings = {}, error, builds, teamId }: Props) {
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
+        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
         <Field
           label="Start command"
           name="start_command"
@@ -66,26 +70,44 @@ export function AppFields({ settings = {}, error, builds, teamId }: Props) {
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
           error={error}
         />
+        {reach === 'nobody' ? (
+          <>
+            {/* They mean nothing now, and stay for a later change of mind. */}
+            <input type="hidden" name="port" value={settings.port ?? ''} />
+            <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+          </>
+        ) : (
+          <>
+            <Field
+              label="Port"
+              name="port"
+              type="number"
+              min={1}
+              max={65535}
+              defaultValue={settings.port ?? ''}
+              hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
+              error={error}
+            />
+            <Field
+              label="Health check path"
+              name="health_path"
+              required
+              defaultValue={settings.health_path ?? '/'}
+              hint={
+                reach === 'private'
+                  ? 'A deploy goes live when this address answers without a server error, or when the port is open and does not speak HTTP.'
+                  : 'A deploy goes live when this address answers without a server error.'
+              }
+              error={error}
+            />
+          </>
+        )}
         <Field
-          label="Port"
-          name="port"
-          type="number"
-          min={1}
-          max={65535}
-          defaultValue={settings.port ?? ''}
-          hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
-          error={error}
-        />
-        <Field
-          label="Health check path"
-          name="health_path"
-          required
-          defaultValue={settings.health_path ?? '/'}
-          hint="A deploy goes live when this address answers without a server error."
-          error={error}
-        />
-        <Field
-          label="Seconds to wait for the health check"
+          label={
+            reach === 'nobody'
+              ? 'Seconds to wait until it keeps running'
+              : 'Seconds to wait for the health check'
+          }
           name="health_timeout_seconds"
           type="number"
           required

@@ -24,6 +24,7 @@ import { isRunning } from '../deploys/words'
 import { marksOf, shortOf } from '../map/more'
 import { PanelDeploys } from '../map/PanelDeploys'
 import { useEnvironments, useRefresh } from './data'
+import { NoAddress, reachOf } from './Reach'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
 import { stateOfApp } from './words'
@@ -169,6 +170,11 @@ function Details({ app, project, base }: { app: Service; project: Project; base:
   return (
     <section aria-label="Details" className="rounded-lg border border-line bg-panel">
       <dl className="divide-y divide-line">
+        {reachOf(app) !== 'public' && (
+          <Item icon={Globe} title="Address">
+            <NoAddress app={app} />
+          </Item>
+        )}
         {app.url && (
           <Item icon={Globe} title="Address">
             {app.live_deploy_id && !app.stopped ? (
