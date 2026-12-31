@@ -46,7 +46,7 @@ impl Shop {
         .insert(&*tx)
         .await
         .unwrap();
-        only::save(&tx, &id, &[self.service.clone()]).await.unwrap();
+        only::save(&tx, &id, std::slice::from_ref(&self.service)).await.unwrap();
         tx.commit().await.unwrap();
     }
 
