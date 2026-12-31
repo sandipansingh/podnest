@@ -168,6 +168,10 @@ async fn look_for_missed(engine: &Engine) -> Result<()> {
             .filter(sources::Column::ConnectionId.eq(&connection.id))
             .filter(sources::Column::TagPattern.is_null());
         for source in used.all(db).await? {
+            // The code of a fork is only deployed after a person allowed it.
+            if source.branch.as_ref().is_some_and(|branch| branch.starts_with("refs/")) {
+                continue;
+            }
             let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };
             let push = PushJob {
                 service_id: source.service_id,

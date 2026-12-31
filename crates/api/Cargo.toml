@@ -37,6 +37,10 @@ utoipa-axum = "0.3"
 
 [dev-dependencies]
 async-trait = "0.1"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+hex = "0.4"
+hmac = "0.13"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
+wiremock = "0.6"
