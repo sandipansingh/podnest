@@ -79,6 +79,8 @@ test('the list says what to change and what is cleaned up first', async ({ page,
     warnings: ['Undo moves the project back, but not what it lost on the way.'],
   }
   await page.route('**/projects/*/team-move?*', (route) => route.fulfill({ json: look }))
+  const web = { id: 'svc_web', kind: 'app', name: 'web' }
+  await page.route('**/services?*', (route) => route.fulfill({ json: { items: [web] } }))
   await page.route('**/projects/*/team-move/prepare', (route) => {
     look.preparing = true
     return route.fulfill({ json: { id: 'prj_1', audit_event_id: 'aud_1', undo: false } })
@@ -86,6 +88,11 @@ test('the list says what to change and what is cleaned up first', async ({ page,
   await page.getByRole('button', { name: 'Move project' }).click()
   const form = page.getByRole('dialog', { name: 'Move Shop to another team' })
   await expect(form).toContainText('Change this first')
+  const link = form.getByRole('link', { name: 'web', exact: true })
+  // The list of apps is read again every 10 seconds.
+  await expect(link).toHaveAttribute('href', /\/projects\/.+\/apps\/svc_web\/settings$/, {
+    timeout: 15_000,
+  })
   await expect(form.getByRole('button', { name: 'Move project' })).toBeDisabled()
   await picture(page, 'blocked')
 
