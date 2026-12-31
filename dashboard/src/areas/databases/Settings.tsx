@@ -10,6 +10,7 @@ import { type Database, type Place, targetOf, useChanged, useEngines } from './d
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
+import { Version } from './Version'
 
 export function Settings({ database, place }: { database: Database; place: Place | undefined }) {
   const can = useCan()
@@ -19,6 +20,7 @@ export function Settings({ database, place }: { database: Database; place: Place
   return (
     <>
       {mayUpdate && <Change database={database} />}
+      {mayUpdate && !database.database.is_file && <Version database={database} place={place} />}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
     </>

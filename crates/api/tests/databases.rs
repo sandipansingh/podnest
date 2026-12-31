@@ -10,7 +10,7 @@ use common::Web;
 use futures_util::{SinkExt, StreamExt};
 use podnest_actions::{
     Outcome,
-    areas::databases::{CreateDatabase, NewDatabase},
+    areas::databases::{CreateDatabase, NewDatabase, Upgrade},
     run,
     testing::Team,
 };
@@ -562,6 +562,59 @@ async fn a_database_is_opened_to_the_internet() {
 
         let member = web.session(&team.member).await;
         web.call(&member, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+/// The rules are tested with the actions, and the copying with `engine`.
+#[tokio::test]
+async fn a_database_shows_newer_versions_and_the_way_back() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("GET /databases/{id}/versions");
+        let read = async || web.call(&owner, &line, Value::Null).await.is(200);
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]), (&json!("17"), &Value::Null));
+        assert_eq!(now["newer"].as_array().unwrap().last(), Some(&json!("18")));
+
+        let store = json!({
+            "team_id": team.id, "kind": "local", "name": "Here", "settings": { "folder": "/backups" }
+        });
+        let store = web.call(&owner, "POST /backup-stores", store).await.is(200)["id"].clone();
+        let update = format!("POST /databases/{id}/version");
+        let body = |version: &str| json!({ "version": version, "store_id": store });
+        web.call(&owner, &update, body("16")).await.fails(400, "invalid");
+        web.call(&owner, &update, body("18")).await.is(200);
+        let shown = web.call(&owner, &format!("GET /services/{id}"), Value::Null).await.is(200);
+        assert_eq!(shown["database"]["state"], "updating");
+
+        // What `engine` does.
+        let cx = &web.cx;
+        let tx = cx.db.begin_write().await.unwrap();
+        let all = jobs::Entity::find().all(&*tx).await.unwrap();
+        let job = all.into_iter().find(|job| job.payload.0["version"] == "18").unwrap();
+        let upgrade: Upgrade = serde_json::from_value(job.payload.0).unwrap();
+        upgrade.save_volume(cx, &tx).await.unwrap();
+        upgrade.finish(cx, &tx).await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("18"), &json!("17")));
+        // It comes back here, not from the bin.
+        assert_eq!(web.call(&owner, "GET /bin", Value::Null).await.is(200)["items"], json!([]));
+        let back = json!({ "volume_id": now["way_back"]["volume_id"] });
+        let line = format!("POST /databases/{id}/go-back");
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, back.clone()).await.fails(403, "forbidden");
+        web.call(&owner, &line, back).await.is(200);
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("17"), &json!("18")));
+
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let line = format!("GET /databases/{id}/versions");
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
     })
     .await;
 }

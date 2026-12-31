@@ -100,6 +100,8 @@ pub enum State {
     Starting,
     /// Its image is not on the server yet.
     Downloading,
+    /// Its data goes into another version. It runs for most of that time.
+    Updating,
     Running,
     Stopped,
     Failed,
@@ -152,10 +154,19 @@ pub async fn overviews(
         let stopped = Settings::read(services[row.service_id.as_str()])?.stopped;
         let job = jobs.remove(&row.service_id);
         let (state, problem) = match job.map(|job| (job.state, job.error, job.payload.0)) {
+            // Then the version from before goes on.
+            Some((JobState::Failed, error, payload)) if payload["handler"] == UPGRADE => {
+                (if stopped { State::Stopped } else { State::Running }, error)
+            }
             Some((JobState::Failed, error, _)) => (State::Failed, error),
             _ if stopped => (State::Stopped, None),
             Some((JobState::Running, _, payload)) if payload[DOWNLOADING] == true => {
                 (State::Downloading, None)
+            }
+            Some((JobState::Waiting | JobState::Running, _, payload))
+                if payload["handler"] == UPGRADE =>
+            {
+                (State::Updating, None)
             }
             Some((JobState::Waiting | JobState::Running, ..)) => (State::Starting, None),
             _ => (State::Running, None),

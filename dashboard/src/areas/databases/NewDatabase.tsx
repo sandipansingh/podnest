@@ -142,7 +142,12 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
             error={create.error}
           />
           {/* The versions belong to the kind, so another kind starts with its own default. */}
-          <Select key={engineId} label="Version" name="version" hint="It cannot be changed later.">
+          <Select
+            key={engineId}
+            label="Version"
+            name="version"
+            hint={file ? undefined : 'Later you can only change it to a newer one.'}
+          >
             {engine?.versions.map((version) => (
               <option key={version}>{version}</option>
             ))}

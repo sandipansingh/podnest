@@ -1,4 +1,4 @@
-import type { EditService, NewService, PublicAccess } from '../../api/schema'
+import type { EditService, NewDatabaseVersion, NewService, PublicAccess } from '../../api/schema'
 
 /** What a person can change about a running database. */
 export type Limits = {
@@ -114,4 +114,12 @@ export function editFrom(
 export function openFrom(form: FormData): PublicAccess {
   const port = number(form, 'port')
   return { enabled: true, ...(port !== undefined && { port }), tls: form.get('tls') !== null }
+}
+
+export function versionFrom(form: FormData, store_id: string): NewDatabaseVersion {
+  return {
+    version: text(form, 'version') ?? '',
+    store_id,
+    ...filled({ image: text(form, 'image') }),
+  }
 }

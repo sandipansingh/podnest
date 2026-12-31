@@ -12,8 +12,8 @@ use podnest_actions::{
     Access, ActorKind, LOCAL_SERVER, Ref,
     areas::{
         databases::{
-            self, ChangeDatabase, ConnectApp, CreateDatabase, Limits, NewDatabase, OpenTunnel,
-            SetPassword, SetPublicAccess,
+            self, ChangeDatabase, ConnectApp, CreateDatabase, GoBackToVersion, Limits, NewDatabase,
+            OpenTunnel, SetPassword, SetPublicAccess, UpgradeDatabase,
         },
         services::Found,
     },
@@ -43,6 +43,9 @@ pub fn routes() -> Routes {
         .change::<SetPassword>(routes!(set_password))
         .change::<SetPublicAccess>(routes!(set_public_access))
         .change::<ConnectApp>(routes!(connect_app))
+        .read(routes!(versions))
+        .change::<UpgradeDatabase>(routes!(update_version))
+        .change::<GoBackToVersion>(routes!(go_back))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -139,6 +142,8 @@ pub enum DatabaseState {
     Starting,
     /// Its image is not on the server yet, so it takes longer
     Downloading,
+    /// Its data goes into another version. It runs for most of that time
+    Updating,
     Running,
     Stopped,
     Failed,
@@ -152,7 +157,7 @@ pub struct DatabaseOverview {
     pub engine_name: String,
     pub version: String,
     pub state: DatabaseState,
-    /// Why the last change failed
+    /// Why the last change failed. After an update that failed, the version from before goes on
     pub problem: Option<String>,
 }
 
@@ -161,6 +166,7 @@ impl From<databases::Overview> for DatabaseOverview {
         let state = match found.state {
             databases::State::Starting => DatabaseState::Starting,
             databases::State::Downloading => DatabaseState::Downloading,
+            databases::State::Updating => DatabaseState::Updating,
             databases::State::Running => DatabaseState::Running,
             databases::State::Stopped => DatabaseState::Stopped,
             databases::State::Failed => DatabaseState::Failed,
@@ -351,12 +357,108 @@ async fn connect_app(
     caller.change(&state, plan, ConnectApp::new(id, new.service_id, new.mount_path)).await
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseVersions {
+    pub version: String,
+    /// The newer ones that you can update to, the newest first
+    pub newer: Vec<String>,
+    /// What the database was before its last change of the version. Empty after 7 days
+    pub way_back: Option<DatabaseWayBack>,
+}
+
+/// The version and the data from right before an update
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseWayBack {
+    pub volume_id: String,
+    pub version: String,
+    /// Its own image, if it had one
+    pub image: Option<String>,
+    /// When the version was changed. What was saved later is not in it
+    pub since: i64,
+    /// When it is gone
+    pub until: i64,
+}
+
+/// The versions that a database can change to
+#[utoipa::path(get, path = "/databases/{id}/versions", operation_id = "read_database_versions",
+    params(("id" = String, Path)), responses((status = 200, body = DatabaseVersions)))]
+async fn versions(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<DatabaseVersions> {
+    let db = state.cx.db.read();
+    let found = databases::versions(db, &id).await?;
+    caller.require("databases.read", &found.target)?;
+    Ok(Json(DatabaseVersions {
+        version: found.version,
+        newer: found.newer.into_iter().map(Into::into).collect(),
+        way_back: found.way_back.map(|back| DatabaseWayBack {
+            volume_id: back.volume_id,
+            version: back.version,
+            image: back.image,
+            since: back.since,
+            until: back.until,
+        }),
+    }))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewDatabaseVersion {
+    pub version: String,
+    /// Your own image in place of the official one. It must be made for the new version
+    pub image: Option<String>,
+    /// The backup place that keeps a copy of the data from before
+    pub store_id: String,
+}
+
+/// Update a database to a newer version
+///
+/// Podnest makes a backup and tries it with the new version first, while the database runs. Then the
+/// database is offline until its data is copied. If anything fails, the old version goes on. For 7
+/// days you can go back.
+#[utoipa::path(post, path = "/databases/{id}/version", operation_id = "update_database_version",
+    params(("id" = String, Path)), request_body = NewDatabaseVersion,
+    responses((status = 200, body = Changed<Id>)))]
+async fn update_version(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewDatabaseVersion>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = UpgradeDatabase::new(id, new.version, new.image, new.store_id);
+    caller.change(&state, plan, action).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseGoBack {
+    /// The one in `way_back`
+    pub volume_id: String,
+}
+
+/// Go back to the version and the data from before an update
+///
+/// What was saved since then is not in it. Podnest keeps that for 7 days, so you can change your mind.
+#[utoipa::path(post, path = "/databases/{id}/go-back", operation_id = "go_back_to_database_version",
+    params(("id" = String, Path)), request_body = DatabaseGoBack,
+    responses((status = 200, body = Changed<Id>)))]
+async fn go_back(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(DatabaseGoBack { volume_id }): Body<DatabaseGoBack>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, GoBackToVersion { id, volume_id }).await
+}
+
 /// What to run, for a new service of the kind `database`
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseChoice {
     /// Such as `postgres`
     pub engine: String,
-    /// The newest one that is supported by default. It cannot be changed later
+    /// The newest one that is supported by default. Later you can only change it to a newer one
     pub version: Option<String>,
     /// `app` by default
     pub username: Option<String>,

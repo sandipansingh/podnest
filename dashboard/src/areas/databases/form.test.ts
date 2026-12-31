@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { editFrom, isStopped, limitsOf, newFrom, openFrom, optionsText } from './form'
+import { editFrom, isStopped, limitsOf, newFrom, openFrom, optionsText, versionFrom } from './form'
 
 const form = (values: Record<string, string>) => {
   const data = new FormData()
@@ -103,4 +103,11 @@ test('an edit sends only what is different', () => {
 test('opening asks for TLS as chosen, and for a free port when none is given', () => {
   expect(openFrom(form({ port: '', tls: 'on' }))).toEqual({ enabled: true, tls: true })
   expect(openFrom(form({ port: '15432' }))).toEqual({ enabled: true, port: 15432, tls: false })
+})
+
+test('an update takes the official image if none is filled in', () => {
+  const filled = { version: '18', image: ' ' }
+  expect(versionFrom(form(filled), 'sto_1')).toEqual({ version: '18', store_id: 'sto_1' })
+  const own = { version: '18', image: 'pgvector/pgvector:pg18' }
+  expect(versionFrom(form(own), 'sto_1')).toEqual({ ...own, store_id: 'sto_1' })
 })

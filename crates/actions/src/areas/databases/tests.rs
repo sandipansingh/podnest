@@ -866,6 +866,16 @@ impl Shop {
         volumes::Entity::find().all(self.cx.db.read()).await.unwrap()
     }
 
+    async fn fail(&self, why: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let jobs = jobs::Entity::find().all(&*tx).await.unwrap();
+        let mut job = jobs.into_iter().next_back().unwrap().into_active_model();
+        job.state = Set(podnest_db::kinds::JobState::Failed);
+        job.error = Set(Some(why.into()));
+        job.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// What `engine` does at the end of the job.
     async fn finish(&self) {
         let jobs = jobs::Entity::find().all(self.cx.db.read()).await.unwrap();
@@ -921,6 +931,17 @@ async fn a_newer_version_leaves_a_way_back() {
         let backups = backups::Entity::find().all(shop.cx.db.read()).await.unwrap();
         assert_eq!(backups.len(), 1);
         assert!(backups[0].expires_at.is_some());
+
+        // It still runs, and if the update fails, it goes on.
+        let shown = async || {
+            let service = services::Entity::find_by_id(&*id).one(shop.cx.db.read()).await.unwrap();
+            let mut all = overviews(shop.cx.db.read(), &[&service.unwrap()]).await.unwrap();
+            let one = all.remove(&id).unwrap();
+            (one.state, one.problem)
+        };
+        assert_eq!(shown().await, (State::Updating, None));
+        shop.fail("It did not work.").await;
+        assert_eq!(shown().await, (State::Running, Some("It did not work.".into())));
 
         shop.finish().await;
         let second = used().await;

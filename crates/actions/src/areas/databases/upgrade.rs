@@ -84,6 +84,22 @@ pub struct WayBack {
     pub until: i64,
 }
 
+/// What a person can do about the version of a database.
+#[derive(Clone, Debug)]
+pub struct Versions {
+    pub target: Target,
+    pub version: String,
+    pub newer: Vec<&'static str>,
+    pub way_back: Option<WayBack>,
+}
+
+pub async fn versions(db: &impl ConnectionTrait, service_id: &str) -> Result<Versions> {
+    let found = find_active(db, service_id).await?;
+    let newer = newer(&found.database.engine, &found.database.version)?;
+    let way_back = way_back(db, &found.service).await?;
+    Ok(Versions { target: found.target(), version: found.database.version, newer, way_back })
+}
+
 async fn before(db: &impl ConnectionTrait, volume_id: &str) -> Result<Option<Before>> {
     let row = settings::Entity::find()
         .filter(settings::Column::Key.eq(format!("{KEY}{volume_id}")))
@@ -446,7 +462,7 @@ impl Action for GoBackToVersion {
             }),
             warnings: vec![
                 "All data goes back to how it was before that change of the version. What was saved \
-                 later is not in it, but stays in the bin for 7 days."
+                 later is not in it, but Podnest keeps it for 7 days."
                     .to_owned(),
                 "The database restarts, so apps lose it for a moment.".to_owned(),
             ],
