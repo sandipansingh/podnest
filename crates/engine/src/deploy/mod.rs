@@ -325,6 +325,7 @@ async fn build(
             .filter(|(_, value)| value.build_time)
             .map(|(name, value)| (name.clone(), value.value.clone()))
             .collect(),
+        login: None,
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
