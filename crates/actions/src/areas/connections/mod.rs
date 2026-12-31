@@ -26,8 +26,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo, areas::servers::cloud::rented_through, instance_team,
-    mark, register_action,
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::{compose::projects_with_registry, servers::cloud::rented_through},
+    instance_team, mark, register_action,
 };
 
 /// Nobody has tried it yet. Whoever uses a connection may write something better.
@@ -335,7 +336,8 @@ impl Action for DeleteConnection {
         let used = sources::Entity::find()
             .filter(sources::Column::ConnectionId.eq(&self.id))
             .count(&**tx)
-            .await?;
+            .await?
+            + projects_with_registry(tx, &self.id).await?;
         let services = match used {
             0 => return Ok(Change { before, ..Default::default() }),
             1 => "1 service still gets".to_owned(),

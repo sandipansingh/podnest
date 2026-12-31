@@ -3,7 +3,8 @@
 //! A version is a deploy. Its container names stay the same from version to version, so an update
 //! works like `docker compose up`: only what changed is made again. Everything is built and
 //! downloaded before the running version is touched, and it comes back if the new one does not
-//! work.
+//! work. A page that keeps no data starts next to the one that runs, and visitors move over when
+//! everything works, so they notice nothing.
 
 mod files;
 mod plan;
@@ -51,9 +52,10 @@ use crate::{
     },
     host::Host,
 };
-use run::Mode;
+use run::{Beside, Mode};
 use version::Version;
 
+pub(crate) use plan::is_beside;
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
@@ -124,7 +126,7 @@ async fn go_live(
 ) -> Result<()> {
     let change = || row.clone().into_active_model();
     advance(engine, &row.id, DeployState::Starting, change()).await?;
-    let version = Version::open(engine, found, row)?;
+    let mut version = Version::open(engine, found, row)?;
     let _lock = until(stop, lock_soon(&row.service_id)).await?;
     let now = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     if now.service.server_id != found.service.server_id {
@@ -143,23 +145,27 @@ async fn go_live(
     let was_stopped = is_stopped(engine, &row.service_id).await?;
     let end = version.end();
     let result = async {
-        until(stop, run::apply(engine, found, &version, Mode::Deploy, end, Some(log))).await?;
+        let update = run::apply(engine, found, &version, Mode::Update, end, Some(log));
+        let beside = until(stop, update).await?;
         advance(engine, &row.id, DeployState::Checking, change()).await?;
         log.say("Waiting until everything works").await;
-        until(stop, run::check(engine, found, &version, end)).await?;
-        switch::finish(engine, row).await
+        until(stop, run::check(engine, found, &version, &beside, end)).await?;
+        save_doors(engine, found, &mut version, &beside).await?;
+        Ok::<_, Error>((switch::finish(engine, row).await?, beside))
     }
     .await;
-    if !matches!(result, Ok(true)) {
+    if !matches!(result, Ok((true, _))) {
         log.say("Going back to the version that was live").await;
         bring_back(engine, &row.service_id).await;
     }
-    if result? {
+    let (live, beside) = result?;
+    if live {
         now_live(engine, &row.service_id).await;
         if was_stopped {
             started(engine, &row.service_id).await?;
         }
         log.say("This version is live").await;
+        take_over(engine, found, &beside).await;
         if let Err(error) = remove_old(engine, found).await {
             tracing::warn!("old images of {} stay for now: {error}", row.service_id);
         }
@@ -167,6 +173,31 @@ async fn go_live(
         log.say("This version works, but is not live: automatic deploys were paused").await;
     }
     Ok(())
+}
+
+/// Saves how visitors reach the new containers, before they are led to them.
+async fn save_doors(
+    engine: &Engine,
+    found: &Found,
+    version: &mut Version,
+    beside: &Beside,
+) -> Result<()> {
+    let host = engine.host(&found.service.server_id).await?;
+    let doors = run::doors(&*host, found, version, beside).await?;
+    if doors == version.settings.doors {
+        return Ok(());
+    }
+    version.settings.doors = doors;
+    let mut change = find(engine, &version.id).await?.into_active_model();
+    change.settings = Set(Json(version.settings.to_json()));
+    save(engine, change).await
+}
+
+/// The version is live already, so repair finishes this if it fails.
+async fn take_over(engine: &Engine, found: &Found, beside: &Beside) {
+    if let Err(error) = run::take_over(engine, found, beside).await {
+        tracing::error!("the old containers of {} stay for now: {error}", found.service.id);
+    }
 }
 
 async fn may_go_live(engine: &Engine, row: &deploys::Model) -> Result<bool> {
@@ -211,7 +242,8 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
         let version = Version::open(engine, &found, &find(engine, &live).await?)?;
-        run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await
+        run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
+        Ok(())
     };
     if let Err(error) = result.await {
         // Repair tries again within a minute.
@@ -237,7 +269,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let version = Version::open(engine, &found, row)?;
+        let mut version = Version::open(engine, &found, row)?;
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(
@@ -247,11 +279,13 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         }
         count(engine, &row.service_id, &version.settings).await?;
         let end = version.end();
-        run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
-        run::check(engine, &found, &version, end).await?;
+        let beside = run::apply(engine, &found, &version, Mode::Update, end, Some(&log)).await?;
+        run::check(engine, &found, &version, &beside, end).await?;
+        save_doors(engine, &found, &mut version, &beside).await?;
         let live = switch::change(engine, row, who).await?;
         if live {
             now_live(engine, &row.service_id).await;
+            take_over(engine, &found, &beside).await;
         }
         if live && now.stopped {
             started(engine, &row.service_id).await?;
@@ -294,8 +328,8 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
         };
         let version = Version::open(engine, &found, &row)?;
         let end = version.end();
-        run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
-        run::check(engine, &found, &version, end).await
+        let beside = run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
+        run::check(engine, &found, &version, &beside, end).await
     }
     .await;
     let result = match result {

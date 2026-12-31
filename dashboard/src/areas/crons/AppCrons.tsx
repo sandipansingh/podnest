@@ -3,7 +3,7 @@ import { useCan } from '../../api/access'
 import type { Project, Service } from '../../api/schema'
 import { Crons } from './Crons'
 
-/** The scheduled jobs of one app, inside the app's page. */
+/** The scheduled jobs of an app or a Compose project, inside its page. */
 export default function AppCrons({ app, project }: { app: Service; project: Project }) {
   const can = useCan()
   const place = {
@@ -15,7 +15,7 @@ export default function AppCrons({ app, project }: { app: Service; project: Proj
   return (
     <div className="flex flex-col gap-8">
       <Crons
-        at={{ crons: '/services/{id}/crons', id: app.id }}
+        at={{ crons: '/services/{id}/crons', id: app.id, kind: app.kind }}
         mayChange={can('services.update', place)}
         maySeeRuns={can('logs.read', place)}
       />

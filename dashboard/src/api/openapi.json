@@ -2799,6 +2799,16 @@
               "null"
             ]
           },
+          "registries": {
+            "description": "Replaces all of them",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "server_folders": {
             "description": "Replaces all of them. A folder that is new in the file must be added here",
             "items": {
@@ -5526,6 +5536,13 @@
               "string",
               "null"
             ]
+          },
+          "registries": {
+            "description": "The connections to registries that its private images come from. Each image uses the one for\nits own registry",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "server_folders": {
             "description": "The folders of the server that the file may use, such as `/mnt/films`, or `/mnt/films:ro` to\nonly read it. Only the owner of the install may allow them",

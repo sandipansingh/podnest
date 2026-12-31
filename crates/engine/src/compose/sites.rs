@@ -21,7 +21,7 @@ fn pages(deploy: &deploys::Model) -> Vec<Web> {
     StackSettings::read(&deploy.settings.0).map(|settings| settings.web).unwrap_or_default()
 }
 
-fn target(service: &services::Model, web: &Web) -> SiteTarget {
+fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTarget {
     if StackSettings::read(&service.settings.0).is_ok_and(|settings| settings.stopped) {
         return SiteTarget::Page(StaticPage {
             status: 503,
@@ -30,9 +30,11 @@ fn target(service: &services::Model, web: &Web) -> SiteTarget {
             refresh_seconds: None,
         });
     }
+    let doors = StackSettings::read(&live.settings.0).map(|settings| settings.doors);
+    let door = doors.ok().and_then(|mut doors| doors.remove(&web.service));
     SiteTarget::App {
         environment_id: service.environment_id.clone(),
-        container: container_name(&service.id, &web.service),
+        container: door.unwrap_or_else(|| container_name(&service.id, &web.service)),
         port: web.port,
     }
 }
@@ -97,7 +99,7 @@ pub(crate) async fn own_domains(
         let to = match domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to),
             None => match choose(&pages(deploy), &domain.host, domain.port) {
-                Some(web) => target(service, web),
+                Some(web) => target(service, deploy, web),
                 None => continue,
             },
         };
@@ -120,7 +122,7 @@ pub(crate) async fn addresses(
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                let to = target(&service, &web);
+                let to = target(&service, &deploy, &web);
                 sites.push(guards.site(&service.id, host, to, BTreeMap::new()));
             }
         }

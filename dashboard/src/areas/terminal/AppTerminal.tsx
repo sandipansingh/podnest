@@ -7,6 +7,7 @@ import { Button, Empty, Load } from '../../ui'
 import { Select } from '../../ui/fields'
 import { Frame, Middle } from './Frame'
 import { Shell } from './Shell'
+import { nounOf } from '../projects/noun'
 
 /** A terminal in a container of one app, inside the app's page. */
 export default function AppTerminal({ app, project }: { app: Service; project: Project }) {
@@ -28,6 +29,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
         <Choice
           serviceId={app.id}
           appName={app.name}
+          noun={nounOf(app)}
           containers={items
             .filter(({ running }) => running)
             // The newest first, which is the live one after a deploy.
@@ -42,11 +44,12 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
 type ChoiceProps = {
   serviceId: string
   appName: string
+  noun: string
   containers: Container[]
   refresh: () => void
 }
 
-function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
+function Choice({ serviceId, appName, noun, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
   const [open, setOpen] = useState<string>()
   const [error, setError] = useState<Error>()
@@ -64,9 +67,9 @@ function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
   if (!container) {
     return (
       <Frame title={appName}>
-        <Middle title="This app is not running" error={error}>
+        <Middle title={`This ${noun} is not running`} error={error}>
           <p className="text-muted">
-            There is nothing to open a terminal in. Deploy or start the app first.
+            There is nothing to open a terminal in. Deploy or start the {noun} first.
           </p>
           <Button look="plain" onClick={refresh}>
             <RefreshCw size={16} />

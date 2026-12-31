@@ -67,6 +67,10 @@ pub trait Host: Send + Sync {
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
+    /// Gives a container another name. It keeps running, and its aliases stay.
+    async fn rename(&self, _id: &str, _name: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// Kills and removes a container, but keeps its named volumes. Removing a missing one is fine.
     async fn remove(&self, id: &str) -> Result<()>;
     /// `None` when there is no such container.
