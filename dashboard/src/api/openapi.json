@@ -6047,6 +6047,110 @@
         ],
         "type": "object"
       },
+      "ImageUpdateMode": {
+        "enum": [
+          "off",
+          "tell",
+          "auto"
+        ],
+        "type": "string"
+      },
+      "ImageUpdateState": {
+        "description": "How what runs compares with what the registry has.",
+        "enum": [
+          "unknown",
+          "nothing_newer",
+          "newest",
+          "newer"
+        ],
+        "type": "string"
+      },
+      "ImageUpdates": {
+        "properties": {
+          "failed": {
+            "description": "Podnest tried the newest version, and it did not stay live. It does not try it again.",
+            "type": "boolean"
+          },
+          "held_back": {
+            "description": "Why it does not update by itself right now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "description": "From 0 to 23, read in `time_zone`. Only for `auto`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "The name of the image, or of the one-click service, that `state` is about.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "impossible": {
+            "description": "Why Podnest cannot look for newer versions of this service.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When the registry last answered, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ImageUpdateMode"
+          },
+          "newest": {
+            "description": "The newest version of a one-click service.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last look found nothing out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImageUpdateState"
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update_at": {
+            "description": "When it updates by itself, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "state",
+          "failed"
+        ],
+        "type": "object"
+      },
       "Import": {
         "properties": {
           "from": {
@@ -16753,6 +16857,34 @@
         },
         "required": [
           "count"
+        ],
+        "type": "object"
+      },
+      "WantedImageUpdates": {
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "description": "From 0 to 23. Needed for `auto`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ImageUpdateMode"
+          },
+          "time_zone": {
+            "description": "Such as `Asia/Kolkata`. Needed for `auto`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode"
         ],
         "type": "object"
       },
