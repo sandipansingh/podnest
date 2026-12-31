@@ -127,5 +127,7 @@ elif mode == "engine":
     server = UnixServer(SOCKET, Engine)
     os.chmod(SOCKET, 0o660)  # as the real engine does
     server.serve_forever()
+elif mode == "admin":
+    print("admin", json.dumps(sys.argv[2:]), "stdin:", sys.stdin.read())
 else:
     sys.exit("unknown mode " + mode)
