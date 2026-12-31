@@ -8,6 +8,7 @@ feature is free. The server is Rust, the dashboard is React.
 1. [docs/areas.md](docs/areas.md): which folders your thread owns.
 2. [docs/design.md](docs/design.md): how it works, and the rules behind it.
 3. [docs/roadmap.md](docs/roadmap.md): what is in the beta, and the dates.
+4. [docs/status.md](docs/status.md): what is done, in review and left, and what to do next.
 
 They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 [docs/api.md](docs/api.md) are the shared base.

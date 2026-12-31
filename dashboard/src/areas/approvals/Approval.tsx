@@ -1,15 +1,19 @@
 import { useParams } from '@tanstack/react-router'
+import { TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Plan } from '../../api/schema'
-import { Button, Load, Problem, Screen } from '../../ui'
+import { Button, Load, Panel, Problem, Screen } from '../../ui'
+import { Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
+import { BarActions } from '../../ui/Trail'
 import { offerUndo } from '../../ui/changes'
 import { Changes, Exact } from '../history/Changes'
 import { actionInWords } from '../history/words'
 import { useRefresh } from '../projects/data'
 import { Trail } from '../projects/tabs'
-import { Section, time } from '../teams/parts'
+import { Section, time, When } from '../teams/parts'
 import { asker, bringsBackAValue, previewOf, STATES } from './plan'
 
 export default function Approval() {
@@ -45,9 +49,9 @@ function Named({ name, id }: { name?: string | null; id?: string | null }) {
 
 function Fact({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="md:contents">
+    <div className="min-w-0">
       <dt className="text-muted">{title}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+      <dd className="wrap-anywhere">{children}</dd>
     </div>
   )
 }
@@ -55,61 +59,85 @@ function Fact({ title, children }: { title: string; children: ReactNode }) {
 function Details({ plan }: { plan: Plan }) {
   const { before, after, warnings } = previewOf(plan)
   const teams = api.useQuery('get', '/me').data?.teams
-  const { title, color } = STATES[plan.state]
+  const { title, look } = STATES[plan.state]
   return (
-    <Screen title={actionInWords(plan.action)}>
-      <dl className="grid gap-x-6 gap-y-2 md:grid-cols-[max-content_1fr]">
-        <Fact title="State">
-          <span className={color}>{title}</span>
-        </Fact>
-        <Fact title="Item">
-          <Named name={plan.target_name} id={plan.target_id} />
-        </Fact>
-        <Fact title="Kind">{plan.target_type}</Fact>
-        {plan.scope_name && (
-          <Fact title="Belongs to">
-            <Exact text={plan.scope_name} />
+    <Screen
+      title={actionInWords(plan.action)}
+      status={<Status look={look}>{title}</Status>}
+      about={
+        plan.state === 'waiting' ? (
+          <>
+            {asker(plan)} wants to do this. The question ends <When at={plan.expires_at} />.
+            Approving carries it out at once, and needs the permission for the change itself, too.
+          </>
+        ) : (
+          `${asker(plan)} wanted to do this.${plan.state === 'failed' ? ' Something was in the way.' : ''}`
+        )
+      }
+    >
+      <Decide plan={plan} />
+      <Panel>
+        <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
+          <Fact title="Item">
+            <Named name={plan.target_name} id={plan.target_id} />
           </Fact>
-        )}
-        {plan.project_id && (
-          <Fact title="Project">
-            <Named name={plan.project_name} id={plan.project_id} />
+          <Fact title="Kind">{plan.target_type}</Fact>
+          {plan.scope_name && (
+            <Fact title="Belongs to">
+              <Exact text={plan.scope_name} />
+            </Fact>
+          )}
+          {plan.project_id && (
+            <Fact title="Project">
+              <Named name={plan.project_name} id={plan.project_id} />
+            </Fact>
+          )}
+          {plan.environment_id && (
+            <Fact title="Environment">
+              <Named name={plan.environment_name} id={plan.environment_id} />
+            </Fact>
+          )}
+          <Fact title="Team">
+            <Named name={teams?.find((team) => team.id === plan.team_id)?.name} id={plan.team_id} />
           </Fact>
-        )}
-        {plan.environment_id && (
-          <Fact title="Environment">
-            <Named name={plan.environment_name} id={plan.environment_id} />
+          <Fact title="Asked by">
+            <Asker plan={plan} />
           </Fact>
-        )}
-        <Fact title="Team">
-          <Named name={teams?.find((team) => team.id === plan.team_id)?.name} id={plan.team_id} />
-        </Fact>
-        <Fact title="Asked by">
-          <Asker plan={plan} />
-        </Fact>
-        <Fact title="Action">
-          <span className="font-mono">{plan.action}</span>
-        </Fact>
-        {plan.state === 'waiting' && <Fact title="Waits until">{time(plan.expires_at)}</Fact>}
-        {plan.decided_at && <Fact title="Decided">{time(plan.decided_at)}</Fact>}
-      </dl>
+          <Fact title="Action">
+            <span className="font-mono">{plan.action}</span>
+          </Fact>
+          {plan.state === 'waiting' && <Fact title="Waits until">{time(plan.expires_at)}</Fact>}
+          {plan.decided_at && <Fact title="Decided">{time(plan.decided_at)}</Fact>}
+        </dl>
+      </Panel>
       {warnings.length > 0 && (
         <Section title="Look out">
-          <ul className="list-disc pl-5">
+          <List>
             {warnings.map((warning) => (
-              <li key={warning}>
-                <Exact text={warning} />
-              </li>
+              <Row
+                key={warning}
+                title={
+                  <span className="flex items-start gap-3 font-normal">
+                    <TriangleAlert size={16} className="mt-0.5 shrink-0 text-building" />
+                    <span>
+                      <Exact text={warning} />
+                    </span>
+                  </span>
+                }
+              />
             ))}
-          </ul>
+          </List>
         </Section>
       )}
       <Section title="What changes">
         <Changes before={before} after={after} />
-        {bringsBackAValue(plan) && <p>This brings back an older value, which is not shown.</p>}
+        {bringsBackAValue(plan) && (
+          <Panel>
+            <p>This brings back an older value, which is not shown.</p>
+          </Panel>
+        )}
         {plan.hidden_value && plan.state === 'waiting' && <Hidden plan={plan} />}
       </Section>
-      <Decide plan={plan} />
     </Screen>
   )
 }
@@ -137,12 +165,16 @@ function Hidden({ plan }: { plan: Plan }) {
   // `gcTime` forgets the value when this page is closed.
   const reveal = api.useMutation('post', '/plans/{id}/reveal', { gcTime: 0 })
   if (!can('plans.approve', plan)) {
-    return <p>There is a new value, which only someone who may approve this can see.</p>
+    return (
+      <Panel>
+        <p>There is a new value, which only someone who may approve this can see.</p>
+      </Panel>
+    )
   }
   if (reveal.data) {
     return (
       <div className="flex flex-col items-start gap-3">
-        <dl className="w-full rounded-md border border-line bg-panel">
+        <dl className="w-full divide-y divide-line rounded-lg border border-line-strong bg-raised">
           {Object.entries(reveal.data.values).map(([name, value]) => (
             <div key={name} className="px-4 py-3">
               <dt className="text-muted">New {name}</dt>
@@ -159,18 +191,23 @@ function Hidden({ plan }: { plan: Plan }) {
     )
   }
   return (
-    <div className="flex flex-col items-start gap-3">
-      <p>There is a new value. Look at it before you approve: it may be a secret.</p>
+    <>
+      <List>
+        <Row
+          title="There is a new value. Look at it before you approve: it may be a secret."
+          about="The history says who looked, but not the value."
+        >
+          <Button
+            look="plain"
+            disabled={reveal.isPending}
+            onClick={() => reveal.mutate({ params: { path: { id: plan.id } } })}
+          >
+            Show new value
+          </Button>
+        </Row>
+      </List>
       <Problem error={reveal.error} />
-      <Button
-        look="plain"
-        disabled={reveal.isPending}
-        onClick={() => reveal.mutate({ params: { path: { id: plan.id } } })}
-      >
-        Show new value
-      </Button>
-      <p className="text-muted">The history says who looked, but not the value.</p>
-    </div>
+    </>
   )
 }
 
@@ -192,17 +229,16 @@ function Decide({ plan }: { plan: Plan }) {
   }
   const busy = approve.isPending || reject.isPending
   return (
-    <Section title="Your decision">
-      <p>Approving carries it out at once. You need the permission for the change itself, too.</p>
-      <Problem error={error} />
-      <div className="flex gap-2">
-        <Button disabled={busy} onClick={() => approve.mutate({ params })}>
-          Approve
-        </Button>
+    <>
+      <BarActions>
         <Button look="plain" disabled={busy} onClick={() => reject.mutate({ params })}>
           Turn down
         </Button>
-      </div>
-    </Section>
+        <Button disabled={busy} onClick={() => approve.mutate({ params })}>
+          Approve
+        </Button>
+      </BarActions>
+      <Problem error={error} />
+    </>
   )
 }

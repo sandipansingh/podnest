@@ -9,8 +9,11 @@ import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
 
 type Props = {
-  /** Whose log: an app's, or the build log of a deploy. */
-  of: { service: string } | { deploy: string }
+  /**
+   * Whose log: an app's, the build log of a deploy, or with `part` the one of a service in a
+   * Compose file.
+   */
+  of: { service: string; part?: string } | { deploy: string }
   /** For the file name of a download, such as `my-shop`. */
   name: string
 }
@@ -50,7 +53,7 @@ const opener =
       'service' in of
         ? await client.GET('/services/{id}/logs', {
             ...options,
-            params: { path: { id: of.service } },
+            params: { path: { id: of.service }, query: { service: of.part } },
           })
         : await client.GET('/deploys/{id}/logs', {
             ...options,

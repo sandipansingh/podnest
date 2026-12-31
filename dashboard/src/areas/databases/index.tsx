@@ -2,6 +2,8 @@ import { Database } from 'lucide-react'
 import { lazy } from 'react'
 import type { Area } from '..'
 
+const Page = lazy(() => import('./Database'))
+
 export const area: Area = {
   path: '/databases',
   title: 'Databases',
@@ -11,6 +13,7 @@ export const area: Area = {
   Component: lazy(() => import('./Databases')),
   pages: [
     { path: '/databases/new', Component: lazy(() => import('./NewDatabase')) },
-    { path: '/databases/$serviceId', Component: lazy(() => import('./Database')) },
+    { path: '/databases/$serviceId', Component: Page },
+    { path: '/databases/$serviceId/$tab', Component: Page },
   ],
 }

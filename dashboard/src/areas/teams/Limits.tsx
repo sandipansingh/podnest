@@ -1,14 +1,17 @@
+import { Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Limit, NewLimit, Team } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem } from '../../ui'
+import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { Select } from '../../ui/fields'
+import { focus, Select } from '../../ui/fields'
+import { Table } from '../../ui/Table'
+import { BarActions } from '../../ui/Trail'
 import { useProjects, useRefresh } from '../projects/data'
 import { type Amounts, amountsInWords, changedAmounts, readAmounts } from './amounts'
 import { useAllEnvironments, useAllServices, useLimits } from './data'
-import { List, Section } from './parts'
+import { FormWindow, IconButton, Named, Section } from './parts'
 
 /** Something that can have a limit. */
 type Scope = {
@@ -52,6 +55,15 @@ function useScopes(team: Team) {
   }
 }
 
+const KINDS: Record<Scope['type'], string> = {
+  team: 'Team',
+  project: 'Project',
+  environment: 'Environment',
+  service: 'App or service',
+}
+
+const FIELDS = ['scope_id', 'cpu_milli', 'memory_mb', 'services_max']
+
 export default function Limits({ team }: { team: Team }) {
   const limits = useLimits()
   const { scopes, error, ready } = useScopes(team)
@@ -71,30 +83,27 @@ export default function Limits({ team }: { team: Team }) {
   return (
     <Section
       title="Limits"
-      actions={
-        ready &&
-        free.length > 0 &&
-        !adding && (
-          <Button look="plain" onClick={() => setAdding(true)}>
-            Set a limit
-          </Button>
-        )
-      }
+      about="The most that something may use together. What runs already goes on, and a lower limit counts for the next change. Limits for disk space are planned."
     >
-      <p className="text-muted">
-        The most that something may use together. What runs already goes on, and a lower limit
-        counts for the next change. Limits for disk space are planned.
-      </p>
+      {ready && free.length > 0 && (
+        <BarActions>
+          <Button onClick={() => setAdding(true)}>Set a limit</Button>
+        </BarActions>
+      )}
       <Problem error={error} />
       {adding && (
-        <AmountsForm
+        <FormWindow
+          title="Set a limit"
           action="Set limit"
           pending={create.isPending}
           error={create.error}
-          send={(amounts, form) => {
+          fields={FIELDS}
+          send={(form) => {
             const scope = free.find((one) => one.id === form.get('scope_id'))
             if (!scope) return
-            create.mutate({ body: { scope_type: scope.type, scope_id: scope.id, ...amounts } })
+            create.mutate({
+              body: { scope_type: scope.type, scope_id: scope.id, ...readAmounts(form) },
+            })
           }}
           close={() => {
             create.reset()
@@ -102,6 +111,7 @@ export default function Limits({ team }: { team: Team }) {
           }}
         >
           <Select
+            ref={focus}
             label="For"
             name="scope_id"
             hint="Only the owner of this install sets the limit of a whole team."
@@ -113,7 +123,8 @@ export default function Limits({ team }: { team: Team }) {
               </option>
             ))}
           </Select>
-        </AmountsForm>
+          <AmountFields error={create.error} />
+        </FormWindow>
       )}
       <Load query={limits}>
         {(items) => {
@@ -122,15 +133,47 @@ export default function Limits({ team }: { team: Team }) {
             return scope ? [{ limit, scope }] : []
           })
           if (!ready && !error) return <p className="text-muted">Loading…</p>
-          if (here.length === 0) return <Empty>There are no limits.</Empty>
           return (
-            <List>
-              {here.map(({ limit, scope }) => (
-                <li key={limit.id} className="px-4 py-3">
-                  <Row limit={limit} scope={scope} />
-                </li>
-              ))}
-            </List>
+            <Table
+              label="Limits"
+              rows={here}
+              id={({ limit }) => limit.id}
+              empty="There are no limits. Everything may use what its server has."
+              columns={[
+                {
+                  title: 'For',
+                  cell: ({ limit, scope }) => (
+                    <Named about={<span className="md:hidden">{inOneLine(limit)}</span>}>
+                      {scope.name}
+                    </Named>
+                  ),
+                },
+                {
+                  title: 'Kind',
+                  wideOnly: true,
+                  cell: ({ scope }) => <span className="text-muted">{KINDS[scope.type]}</span>,
+                },
+                {
+                  title: 'Processor',
+                  wideOnly: true,
+                  right: true,
+                  cell: ({ limit }) => <Amount text={amountsInWords(limit).cpu} />,
+                },
+                {
+                  title: 'Memory',
+                  wideOnly: true,
+                  right: true,
+                  cell: ({ limit }) => <Amount text={amountsInWords(limit).memory} />,
+                },
+                {
+                  title: 'Apps and services',
+                  right: true,
+                  wideOnly: true,
+                  cell: ({ limit }) => <Amount text={amountsInWords(limit).services} />,
+                },
+              ]}
+              actions={(row) => <Actions {...row} />}
+            />
           )
         }}
       </Load>
@@ -138,28 +181,23 @@ export default function Limits({ team }: { team: Team }) {
   )
 }
 
-type AmountsFormProps = {
-  amounts?: Amounts
-  action: string
-  pending: boolean
-  error: unknown
-  send: (amounts: Amounts, form: FormData) => void
-  close: () => void
-  children?: React.ReactNode
+/** For a phone, which has no room for the columns. */
+function inOneLine(limit: Limit) {
+  const { cpu, memory, services } = amountsInWords(limit)
+  return [cpu, memory, services && `${services} apps and services`].filter(Boolean).join(', ')
 }
 
-function AmountsForm({ amounts, error, ...props }: AmountsFormProps) {
+const Amount = ({ text }: { text?: string }) =>
+  text ? (
+    <span className="whitespace-nowrap">{text}</span>
+  ) : (
+    <span className="text-muted">No limit</span>
+  )
+
+function AmountFields({ amounts, error }: { amounts?: Amounts; error: unknown }) {
   const cores = typeof amounts?.cpu_milli === 'number' ? amounts.cpu_milli / 1000 : undefined
   return (
-    <form
-      className="flex max-w-sm flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        props.send(readAmounts(form), form)
-      }}
-    >
-      {props.children}
+    <>
       <p className="text-muted">Leave a field empty for no limit.</p>
       <Field
         label="Processor cores"
@@ -188,20 +226,11 @@ function AmountsForm({ amounts, error, ...props }: AmountsFormProps) {
         defaultValue={amounts?.services_max ?? undefined}
         error={error}
       />
-      <Problem error={error} fields={['scope_id', 'cpu_milli', 'memory_mb', 'services_max']} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={props.pending}>
-          {props.action}
-        </Button>
-        <Button look="plain" onClick={props.close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </>
   )
 }
 
-function Row({ limit, scope }: { limit: Limit; scope: Scope }) {
+function Actions({ limit, scope }: { limit: Limit; scope: Scope }) {
   const [open, setOpen] = useState<'change' | 'delete'>()
   const refresh = useRefresh()
   const can = useCan()
@@ -222,43 +251,34 @@ function Row({ limit, scope }: { limit: Limit; scope: Scope }) {
     remove.reset()
     setOpen(undefined)
   }
-  if (open === 'change') {
-    return (
-      <AmountsForm
-        amounts={limit}
-        action="Save limit"
-        pending={change.isPending}
-        error={change.error}
-        send={(next) => change.mutate({ params, body: changedAmounts(limit, next) })}
-        close={close}
-      >
-        <h3 className="font-medium break-words">{scope.name}</h3>
-      </AmountsForm>
-    )
-  }
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="mr-auto min-w-0">
-        <h3 className="font-medium break-words">{scope.name}</h3>
-        <p className="text-muted">At most {amountsInWords(limit).join(', ')}.</p>
-      </div>
+    <>
       {can('limits.update', scope.place) && (
-        <Button
-          look="plain"
-          aria-label={`Change the limit of ${scope.name}`}
+        <IconButton
+          icon={Pencil}
+          label={`Change the limit of ${scope.name}`}
           onClick={() => setOpen('change')}
-        >
-          Change
-        </Button>
+        />
       )}
       {can('limits.delete', scope.place) && (
-        <Button
-          look="plain"
-          aria-label={`Remove the limit of ${scope.name}`}
+        <IconButton
+          icon={Trash2}
+          label={`Remove the limit of ${scope.name}`}
           onClick={() => setOpen('delete')}
+        />
+      )}
+      {open === 'change' && (
+        <FormWindow
+          title={`Change the limit of ${scope.name}`}
+          action="Save limit"
+          pending={change.isPending}
+          error={change.error}
+          fields={FIELDS}
+          send={(form) => change.mutate({ params, body: changedAmounts(limit, readAmounts(form)) })}
+          close={close}
         >
-          Remove
-        </Button>
+          <AmountFields amounts={limit} error={change.error} />
+        </FormWindow>
       )}
       {open === 'delete' && (
         <Confirm
@@ -272,6 +292,6 @@ function Row({ limit, scope }: { limit: Limit; scope: Scope }) {
           <p>It may then use as much as the limits around it and the server allow.</p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
