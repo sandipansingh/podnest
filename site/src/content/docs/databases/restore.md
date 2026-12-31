@@ -33,6 +33,9 @@ enough free space.
 You can only restore into the database the backup was made from. If that database was deleted for
 good, its backups cannot be restored from the dashboard.
 
+Restores wait for each other. All teams on one server share one place for them, so a long restore of one
+team makes the restore of another team wait. A fair queue is planned for version 1.
+
 ## Go back with the database
 
 When you go back to an earlier version of an app, the data stays as it is. Podnest never moves a

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
+use super::services::usage_history::{self, Of, Since, UsageHistory};
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     later::Id,
@@ -38,6 +39,7 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(read))
         .read(routes!(usage))
+        .read(routes!(usage_history))
         .change::<AddServer>(routes!(create))
         .change::<UpdateServer>(routes!(change))
         .change::<DeleteServer>(routes!(delete))
@@ -399,4 +401,21 @@ async fn usage(
         |row| Some(row.into()),
     );
     Ok(Json(page.await?))
+}
+
+/// Memory, CPU and disk for a chart, up to 30 days
+#[utoipa::path(get, path = "/servers/{id}/usage/history",
+    operation_id = "read_server_usage_history",
+    params(("id" = String, Path), Since), responses((status = 200, body = UsageHistory)))]
+async fn usage_history(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(since): Query<Since>,
+) -> Answer<UsageHistory> {
+    let db = state.cx.db.read();
+    let row = servers::Entity::find_by_id(&id).one(db).await?;
+    let row = row.ok_or_else(|| Error::not_found("server"))?;
+    caller.require("usage.read", &target(&row, &instance_team(db).await?))?;
+    Ok(Json(usage_history::read(&state, Of::Server, &id, &since).await?))
 }

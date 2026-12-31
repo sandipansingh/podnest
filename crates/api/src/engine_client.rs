@@ -109,6 +109,16 @@ impl EngineClient {
         }
     }
 
+    /// What the containers of a project do on each of its servers in a Docker Swarm.
+    pub async fn swarm(&self, servers: &[String], service_id: &str) -> Result<Vec<OnServer>> {
+        let path = format!("/swarm/{}/{service_id}", servers.join(","));
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
+        match answer.status().as_u16() {
+            200 => read(answer).await,
+            status => Err(anyhow::anyhow!("engine answered {status} for a Docker Swarm").into()),
+        }
+    }
+
     /// Whether new names for Podnest itself lead here. The dashboard's comes first.
     pub async fn own_names(&self, names: &OwnDomains) -> Result<Vec<OwnName>> {
         // Checked when they were read: letters, digits, dots and dashes only.
@@ -119,16 +129,6 @@ impl EngineClient {
             200 => read(answer).await,
             409 => Err(refusal(answer).await?),
             status => Err(anyhow::anyhow!("engine answered {status} for its own names").into()),
-        }
-    }
-
-    /// What the containers of a project do on each of its servers in a Docker Swarm.
-    pub async fn swarm(&self, servers: &[String], service_id: &str) -> Result<Vec<OnServer>> {
-        let path = format!("/swarm/{}/{service_id}", servers.join(","));
-        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
-        match answer.status().as_u16() {
-            200 => read(answer).await,
-            status => Err(anyhow::anyhow!("engine answered {status} for a Docker Swarm").into()),
         }
     }
 

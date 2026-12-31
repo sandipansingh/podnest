@@ -171,6 +171,9 @@ test('an app can come from a Docker image', async ({ page, podnest }) => {
   await expect(page.getByText('Not deployed', { exact: true })).toBeVisible()
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Port', { exact: true })).toHaveValue('80')
+  await expect(
+    page.getByText('Empty means the one of the image.', { exact: true }).first(),
+  ).toBeVisible()
 })
 
 test('the settings of an app are checked, saved and put back', async ({ page, podnest }) => {
