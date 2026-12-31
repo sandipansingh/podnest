@@ -7,6 +7,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { useRefresh } from '../projects/data'
 import { CronForm } from './CronForm'
 import { type Cron, type CronRun, isOpen, REASONS, stateOf, time, took } from './cron'
+import { nounOf } from '../projects/noun'
 
 /** The scheduled jobs of an app or a Compose project, inside its page. */
 export default function AppCrons({ app, project }: { app: Service; project: Project }) {
@@ -39,11 +40,7 @@ export default function AppCrons({ app, project }: { app: Service; project: Proj
         <Load query={crons}>
           {({ items }) =>
             items.length === 0 ? (
-              !adding && (
-                <Empty>
-                  {app.kind === 'compose' ? 'This project' : 'This app'} has no scheduled jobs yet.
-                </Empty>
-              )
+              !adding && <Empty>This {nounOf(app)} has no scheduled jobs yet.</Empty>
             ) : (
               <ul className="divide-y divide-line rounded-md border border-line bg-panel">
                 {items.map((cron) => (

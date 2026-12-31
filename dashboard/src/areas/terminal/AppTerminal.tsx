@@ -5,6 +5,7 @@ import type { Container, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Select } from '../../ui/fields'
 import { Shell } from './Shell'
+import { nounOf } from '../projects/noun'
 
 /** A terminal in a container of one app, inside the app's page. */
 export default function AppTerminal({ app, project }: { app: Service; project: Project }) {
@@ -25,6 +26,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
       {({ items }) => (
         <Choice
           serviceId={app.id}
+          noun={nounOf(app)}
           containers={items
             .filter(({ running }) => running)
             // The newest first, which is the live one after a deploy.
@@ -36,9 +38,9 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
   )
 }
 
-type ChoiceProps = { serviceId: string; containers: Container[]; refresh: () => void }
+type ChoiceProps = { serviceId: string; noun: string; containers: Container[]; refresh: () => void }
 
-function Choice({ serviceId, containers, refresh }: ChoiceProps) {
+function Choice({ serviceId, noun, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
   const [open, setOpen] = useState<string>()
   const [error, setError] = useState<Error>()
@@ -55,7 +57,7 @@ function Choice({ serviceId, containers, refresh }: ChoiceProps) {
   if (!container) {
     return (
       <div className="flex flex-col items-start gap-3">
-        <Empty>This app is not running, so there is nothing to open a terminal in.</Empty>
+        <Empty>This {noun} is not running, so there is nothing to open a terminal in.</Empty>
         <Problem error={error} />
         <Button look="plain" onClick={refresh}>
           Look again

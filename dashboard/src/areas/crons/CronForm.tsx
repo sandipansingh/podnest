@@ -6,6 +6,7 @@ import { offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
 import { changesOf, type Cron, readForm } from './cron'
+import { nounOf } from '../projects/noun'
 
 const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
 
@@ -65,7 +66,7 @@ export function CronForm({ app, cron, close }: Props) {
         rows={2}
         defaultValue={old?.command}
         placeholder="npm run mails"
-        hint={`Runs in the ${isProject ? 'service' : 'app'}, in /bin/sh. Everyone who may see the ${isProject ? 'project' : 'app'} can read it, so use an env var for a secret.`}
+        hint={`Runs in the ${isProject ? 'service' : 'app'}, in /bin/sh. Everyone who may see the ${nounOf(app)} can read it, so use an env var for a secret.`}
         error={error}
       />
       <Field

@@ -396,9 +396,7 @@ async function theWholeStory() {
   // The gate closes every address, at once.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: true })
   const start = Date.now()
-  await expect
-    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
-    .toBe(302)
+  await expect.poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 }).toBe(302)
   console.log(`closed after ${Date.now() - start} ms`)
   // The two new domains get their certificates in the background.
   for (const host of [OWN_DOMAIN, REDIRECT]) {
@@ -488,9 +486,7 @@ async function theWholeStory() {
 
   // Off again: everybody sees it, at every address.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: false })
-  await expect
-    .poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 })
-    .toBe(200)
+  await expect.poll(() => statusNow(APP), { intervals: [50], timeout: 5_000 }).toBe(200)
   await visitor.goto(`${REDIRECT}/help`)
   await expect(visitor).toHaveURL(`${OWN_DOMAIN}/help`)
   await expect(visitor.getByRole('heading', { name: 'two' })).toBeVisible()

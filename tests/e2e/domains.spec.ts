@@ -86,7 +86,7 @@ test('a domain is added, changed, removed and brought back through the real rout
   await window.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('button', { name: 'Change shop.example' }).click()
-  await page.getByLabel('Port of the app').fill('8080')
+  await page.getByLabel('Port inside').fill('8080')
   await page.getByLabel('Headers').fill('Set-Cookie: a=1')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByLabel('Headers')).toHaveAttribute('aria-invalid', 'true')
@@ -96,7 +96,7 @@ test('a domain is added, changed, removed and brought back through the real rout
   expect(await saved()).toMatchObject([{ port: 8080, headers: { 'X-Frame-Options': 'DENY' } }])
 
   await page.getByRole('button', { name: 'Change shop.example' }).click()
-  await page.getByLabel('Port of the app').fill('')
+  await page.getByLabel('Port inside').fill('')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Port 8080')).toHaveCount(0)
   expect((await saved())[0].port ?? null).toBeNull()
@@ -181,7 +181,7 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
   await page.goto(podnest.url + app.path)
   await expect(page.getByText('leads to 198.51.100.7')).toBeVisible()
   await page.getByRole('button', { name: 'Change blog.shop.example' }).click()
-  await page.getByLabel('see this app').check()
+  await page.getByLabel('see this site').check()
   await page.getByLabel('Headers').fill('X-Frame-Options')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Line 1 must look like this')).toBeVisible()

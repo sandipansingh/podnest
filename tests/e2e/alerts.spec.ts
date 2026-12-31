@@ -62,7 +62,9 @@ test('alerts are shown with the name of what is wrong', async ({ page, podnest }
   })
   await page.goto(`${podnest.url}/servers/alerts`)
   await expect(
-    page.getByRole('region', { name: 'Now' }).getByText(`The disk of ${server.name} is almost full`),
+    page
+      .getByRole('region', { name: 'Now' })
+      .getByText(`The disk of ${server.name} is almost full`),
   ).toBeVisible()
   const earlier = page.getByRole('region', { name: 'Earlier' })
   await expect(earlier.getByText(`${server.name} did not answer`)).toBeVisible()

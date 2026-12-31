@@ -551,3 +551,42 @@ async fn private_images_need_the_right_to_use_their_connection() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_project_moves_from_a_pasted_file_to_git_and_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, admin) = (&shop.cx, &shop.team.admin);
+        let id = shop.made().await;
+        let from = async || {
+            let tx = cx.db.begin_write().await.unwrap();
+            let source = SourceSpec::find(&*tx, &id).await.unwrap().unwrap();
+            (source.kind, source.repo)
+        };
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/shop".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        let event = done(run(cx, admin, change).await).1;
+        assert_eq!(from().await, (SourceKind::Github, Some("acme/shop".into())));
+        undo(cx, admin, &event).await.unwrap();
+        assert_eq!(from().await, (SourceKind::Inline, None));
+        assert_eq!(shop.stack(&id).await.compose.expose(), FILE);
+
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/shop".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        done(run(cx, admin, change).await);
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some("services: { web: { image: 'shop:2' } }".into());
+        change.files = Some(Default::default());
+        let event = done(run(cx, admin, change).await).1;
+        assert_eq!(from().await, (SourceKind::Inline, None));
+        assert!(shop.stack(&id).await.compose.expose().contains("shop:2"));
+        assert!(shop.stack(&id).await.files.is_empty());
+        undo(cx, admin, &event).await.unwrap();
+        assert_eq!(from().await.0, SourceKind::Github);
+    })
+    .await;
+}
