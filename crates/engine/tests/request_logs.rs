@@ -121,14 +121,14 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         assert_eq!(open(&world, shop, &format!("/down{private}")).await, 502);
         assert_eq!(saved(&world, 5).await[4].status, 502);
         assert_eq!(counted(&world, "errors").await, [(String::new(), 1)]);
-        let written = written(&world);
-        assert!(written.contains("http.log.error"), "{written}");
+        let all = written(&world);
+        assert!(all.contains("http.log.error"), "{all}");
         for private in ["private-", TOKEN, "203.0.113.77", "V1StGXR8", "mail.test"] {
-            assert!(!written.contains(private), "{private} is in {written}");
+            assert!(!all.contains(private), "{private} is in {all}");
         }
 
         for name in ["remote_ip", "client_ip", "client", "neighbor"] {
-            for rest in written.split(&format!("\"{name}\":\"172.")).skip(1) {
+            for rest in all.split(&format!("\"{name}\":\"172.")).skip(1) {
                 assert!(rest.split('"').next().unwrap().ends_with(".0"), "{name}: {rest}");
             }
         }
