@@ -118,8 +118,8 @@ Compose projects, after 232).
   Dragonfly, libSQL and Railpack tests are ignored by default. Run all of them before the beta.
 - Visitors over IPv6 are refused by an app with IP rules.
 - Changing a site can still lose a rare request on a busy server.
-- GitHub's full run now works and takes about 23 minutes. It was green for the last Core batch. Put the label
-  `full check` on a pull request to run it there.
+- GitHub's full run works now. It takes about 23 minutes. It was green for the last Core batch. The label
+  `full check` on a pull request runs it there.
 - The release workflow has never run. Publishing needs the owner's yes.
 - Reviews with open safety findings are in the private pack. Never describe an open hole on GitHub.
 
