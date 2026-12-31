@@ -199,8 +199,13 @@ async fn runs(project: &'static str, engines: &[&str]) {
             podnest_integrations::open::<dyn DatabaseEngine>(&row.engine, Default::default());
         let spec = database_area::spec(&service, &row, "", Secret::from(PASSWORD), None).unwrap();
         // It signs in as the person's user and reads the person's database.
-        let mut args = vec!["exec".to_owned(), "-T".to_owned(), service.slug];
-        args.extend(engine.unwrap().check(&spec));
+        let check = engine.unwrap().check(&spec);
+        let mut args = vec!["exec".to_owned(), "-T".to_owned()];
+        for (name, value) in &check.env {
+            args.extend(["-e".to_owned(), format!("{name}={}", value.expose())]);
+        }
+        args.push(service.slug);
+        args.extend(check.args);
         checks.push(args);
     }
     assert_eq!(checks.len(), engines.len());

@@ -1,0 +1,214 @@
+import type { Page } from '@playwright/test'
+import { expect, type Podnest, setUp, test } from './podnest.ts'
+
+// Only `web` runs here. The state, the logs and the deploys are the part of `engine`, so the last
+// test plays it. `crates/engine/tests/compose.rs` has the real one.
+
+const FILE = `services:
+  web:
+    image: nginx:1.29
+    ports: ["80"]
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: \${DB_PASSWORD}
+`
+
+async function newProject(page: Page, podnest: Podnest) {
+  await setUp(page, podnest)
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('My Shop')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('link', { name: 'New Compose project' }).click()
+  await expect(page.getByRole('heading', { name: 'New Compose project' })).toBeVisible()
+}
+
+async function paste(page: Page, name = 'Stack') {
+  await page.getByLabel('Name', { exact: true }).fill(name)
+  await page.getByLabel('Compose file', { exact: true }).fill(FILE)
+  await page.getByRole('button', { name: 'Add file' }).click()
+  const file = page.getByRole('group', { name: 'File 1' })
+  await file.getByLabel('Path').fill('nginx.conf')
+  await file.getByLabel('Content').fill('events {}')
+  await page.getByLabel('Values').fill('DB_PASSWORD=swordfish')
+}
+
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })
+
+const services = (page: Page) => page.getByRole('region', { name: 'Services' })
+
+test('a pasted project is created, deployed, deleted and brought back', async ({
+  page,
+  podnest,
+}) => {
+  await newProject(page, podnest)
+  await paste(page)
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
+  await expect(page.getByText('Pasted in')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Number 1' })).toBeVisible()
+  await expect(services(page).getByRole('listitem')).toHaveText([/^db/, /^web/])
+
+  await tab(page, 'Env vars').click()
+  await expect(page.getByText('DB_PASSWORD')).toBeVisible()
+  await expect(page.getByText('swordfish')).toHaveCount(0)
+
+  await tab(page, 'Deploys').click()
+  await page.getByRole('link', { name: /Deploy 1/ }).click()
+  // The way back from a deploy leads to this page too.
+  await page.getByRole('link', { name: 'Stack', exact: true }).click()
+  await expect(tab(page, 'Deploys')).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(/\/compose\/svc_\w+\/deploys$/)
+
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Delete Compose project' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete the Compose project Stack?' })
+  await question.getByRole('button', { name: 'Delete Compose project' }).click()
+  await expect(page.getByText('Nothing runs here yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('row').getByRole('link', { name: 'Stack', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
+})
+
+test('the file, its files and the pages are changed, and taken back', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await paste(page)
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByText('Not deployed yet')).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  await expect(page.getByLabel('Compose file', { exact: true })).toHaveCount(0)
+  const open = page.getByRole('button', { name: 'Open the Compose file' })
+  await open.click()
+  const text = page.getByLabel('Compose file', { exact: true })
+  await expect(text).toHaveValue(FILE)
+  await expect(page.getByLabel('Content')).toHaveValue('events {}')
+
+  await text.fill(FILE.replace('nginx:1.29', 'nginx:1.30'))
+  await page.getByRole('button', { name: 'Add page' }).click()
+  const first = page.getByRole('group', { name: 'Page 1' })
+  await first.getByLabel('Service').fill('website')
+  await first.getByLabel('Port').fill('80')
+  const save = page.getByRole('button', { name: 'Save settings' })
+  await save.click()
+  await expect(page.getByRole('alert')).toHaveText('The file has no service website.')
+  await first.getByLabel('Service').fill('web')
+  await save.click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+
+  await open.click()
+  await expect(text).toHaveValue(/nginx:1\.30/)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(first).toBeHidden()
+  await open.click()
+  await expect(text).toHaveValue(FILE)
+})
+
+test('what is wrong with a file is said, and nothing is lost', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await paste(page)
+  const text = page.getByLabel('Compose file', { exact: true })
+  await text.fill('services: { web: { image: x, privileged: true } }')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(text).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByText(/privileged/).last()).toBeVisible()
+  await expect(page.getByLabel('Values')).toHaveValue('DB_PASSWORD=swordfish')
+  // A folder of the server needs the owner's yes, which has a field.
+  await text.fill('services: { web: { image: x, volumes: ["/mnt/films:/films"] } }')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  const folders = page.getByLabel('Folders of the server it may use')
+  await expect(folders).toBeVisible()
+  await expect(folders).toHaveAttribute('aria-invalid', 'true')
+  await folders.fill('/mnt/films')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
+})
+
+test('a project from Git is created and its branch is changed', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await page.getByLabel('Name', { exact: true }).fill('Stack')
+  await page.getByLabel('Git repository').check()
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByText('acme/shop')).toBeVisible()
+  await expect(page.getByText('They are known after the first deploy.')).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  await expect(page.getByRole('button', { name: 'Open the Compose file' })).toHaveCount(0)
+  await page.getByLabel('Branch').fill('next')
+  await page.getByLabel('Path of the Compose file').fill('deploy/compose.yml')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await tab(page, 'Overview').click()
+  await expect(page.getByText('next', { exact: true })).toBeVisible()
+})
+
+test('each service has a state and a log, and the project is stopped and started', async ({
+  page,
+  podnest,
+}) => {
+  await newProject(page, podnest)
+  await paste(page)
+  // The project is live as soon as it exists.
+  await page.route(/\/api\/v1\/services\/svc_\w+$/, async (route) => {
+    const response = await route.fetch()
+    return route.fulfill({
+      response,
+      json: { ...(await response.json()), live_deploy_id: 'dep_1' },
+    })
+  })
+  await page.route(/\/api\/v1\/compose\/\w+\/services$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { name: 'db', state: 'running', restarts: 0 },
+          { name: 'setup', state: 'failed', exit_code: 3, restarts: 0 },
+          { name: 'web', state: 'running', restarts: 2, url: 'https://stack.apps.test' },
+        ],
+        next: null,
+      },
+    }),
+  )
+  const asked: string[] = []
+  await page.route(/\/api\/v1\/services\/\w+\/logs\?/, (route) => {
+    const name = new URL(route.request().url()).searchParams.get('service') ?? ''
+    asked.push(name)
+    const line = { at_ms: Date.now(), source: name, stream: 'out', text: `hello from ${name}` }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: `id: 1\ndata: ${JSON.stringify(line)}\n\nevent: end\ndata: {}\n\n`,
+    })
+  })
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+
+  const items = services(page).getByRole('listitem')
+  await expect(items.nth(0)).toContainText('Running')
+  await expect(items.nth(1)).toContainText('Ended with exit code 3')
+  await expect(items.nth(2)).toContainText('crashed 2 times before')
+  await expect(page.getByRole('link', { name: 'Visit' })).toHaveAttribute(
+    'href',
+    'https://stack.apps.test',
+  )
+
+  await page.getByRole('link', { name: 'Log of db' }).click()
+  await expect(page.getByText('hello from db')).toBeVisible()
+  await page.getByLabel('Service', { exact: true }).selectOption('web')
+  await expect(page.getByText('hello from web')).toBeVisible()
+  await expect(page.getByText('hello from db')).toHaveCount(0)
+  expect(asked).toContain('web')
+  // The website comes first when nobody chose.
+  await tab(page, 'Overview').click()
+  await tab(page, 'Logs').click()
+  await expect(page.getByLabel('Service', { exact: true })).toHaveValue('web')
+
+  await tab(page, 'Overview').click()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const question = page.getByRole('dialog', { name: 'Stop Stack?' })
+  await question.getByRole('button', { name: 'Stop project' }).click()
+  await expect(page.getByText('It is stopped. Its data is still there.')).toBeVisible()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+})

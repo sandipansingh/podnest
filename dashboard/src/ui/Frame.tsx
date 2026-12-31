@@ -1,54 +1,165 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { ArrowLeft, LogOut, type LucideIcon, Menu, Search, Settings, X } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
-import { areas } from '../areas'
-import { Button, Load, Problem } from '.'
+import { type Area, areas } from '../areas'
+import { Load, Problem } from '.'
 import { Logo } from './branding'
 import { UndoNotice } from './changes'
+import { Bar } from './Trail'
 import { closeUndo } from './undo'
+
+const Jump = lazy(() => import('./Jump').then((all) => ({ default: all.Jump })))
+
+const linked = (nav: Area['nav']) => areas.filter((area) => area.nav === nav)
+const settings = linked('settings')
+const isIn = (area: Area, path: string) => path === area.path || path.startsWith(`${area.path}/`)
 
 /** The navigation around every screen, for people who are signed in. */
 export function Frame({ children }: { children: ReactNode }) {
   const me = api.useQuery('get', '/me')
+  const path = useLocation({ select: (location) => location.pathname })
+  const inSettings = settings.some((area) => isIn(area, path))
+  // Only a phone hides the menu.
+  const [openOn, setOpenOn] = useState<string>()
+  const open = openOn === path
+  const [trail, setTrail] = useState<HTMLElement | null>(null)
+  const [title, setTitle] = useState<HTMLElement | null>(null)
+  const [actions, setActions] = useState<HTMLElement | null>(null)
+  const bar = useMemo(() => ({ trail, title, actions }), [trail, title, actions])
+  const [searching, setSearching] = useState(false)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setSearching(true)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
-      <aside className="flex shrink-0 flex-col gap-6 border-line p-4 max-md:border-b md:w-56 md:border-r">
-        <Link to="/projects" className="self-start">
-          <Logo className="h-7" />
-        </Link>
-        <Links nav="main" label="Main" />
-        <Links nav="settings" label="Settings" />
-        {me.data && <Account name={me.data.name} />}
+      <aside
+        className={`flex shrink-0 flex-col border-line bg-panel max-md:border-b md:sticky md:top-0 md:h-dvh md:w-60 md:border-r ${open ? 'max-md:min-h-dvh' : ''}`}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between px-5">
+          <Link to="/projects">
+            <Logo className="h-6" />
+          </Link>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="Menu"
+            className="-mr-2 cursor-pointer p-2 md:hidden"
+            onClick={() => setOpenOn(open ? undefined : path)}
+          >
+            {open ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
+        <div
+          className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 ${open ? '' : 'max-md:hidden'}`}
+        >
+          <button
+            type="button"
+            className="flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-md border border-line-strong/60 bg-page px-3 text-muted transition-colors hover:border-line-strong hover:text-text"
+            onClick={() => setSearching(true)}
+          >
+            <Search size={16} />
+            Search
+            <kbd
+              aria-hidden="true"
+              className="ml-auto rounded-sm border border-line-strong/60 bg-raised px-1.5 font-sans text-[11px]"
+            >
+              {/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}
+            </kbd>
+          </button>
+          {inSettings ? <SettingsMenu /> : <MainMenu />}
+          {me.data && <Account name={me.data.name} link={!inSettings} />}
+        </div>
       </aside>
-      <main className="mx-auto w-full max-w-5xl p-6">
-        <Load query={me}>{() => children}</Load>
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="z-10 flex h-14 shrink-0 items-center border-b border-line bg-page/85 px-6 whitespace-nowrap backdrop-blur-md max-md:px-4 md:sticky md:top-0">
+          <div ref={setTrail} className="contents" />
+          <div ref={setTitle} className="truncate font-medium" />
+          <div ref={setActions} className="ml-auto flex shrink-0 items-center gap-2 pl-4" />
+        </div>
+        <main className="mx-auto w-full max-w-[100rem] p-6 max-md:p-4">
+          <Bar value={bar}>
+            <Load query={me}>{() => children}</Load>
+          </Bar>
+        </main>
+      </div>
       {me.data && <UndoNotice />}
+      {searching && me.data && (
+        <Suspense>
+          <Jump close={() => setSearching(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }
 
-function Links({ nav, label }: { nav: 'main' | 'settings'; label: string }) {
+function MainMenu() {
   return (
-    <nav aria-label={label} className="flex gap-1 max-md:flex-wrap md:flex-col">
-      {areas
-        .filter((area) => area.nav === nav)
-        .map((area) => (
-          <Link
-            key={area.path}
-            to={area.path}
-            className="rounded-sm px-3 py-1.5 text-muted hover:text-text"
-            activeProps={{ className: 'bg-selected text-text' }}
-          >
-            {area.title}
-          </Link>
-        ))}
+    <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5">
+      {linked('main').map((area) => (
+        <Item key={area.path} to={area.path} icon={area.icon}>
+          {area.title}
+        </Item>
+      ))}
+      <div className="mt-4 border-t border-line pt-4">
+        <Item to="/settings" icon={Settings}>
+          Settings
+        </Item>
+      </div>
     </nav>
   )
 }
 
-function Account({ name }: { name: string }) {
+/** Stands in the place of the main menu, so that both stay short. */
+function SettingsMenu() {
+  const groups = [...new Set(settings.map((area) => area.group))]
+  return (
+    <>
+      <Item to="/projects" icon={ArrowLeft}>
+        Back to dashboard
+      </Item>
+      <nav aria-label="Settings" className="flex flex-1 flex-col gap-4">
+        {groups.map((group) => (
+          <div key={group} className="flex flex-col gap-0.5">
+            <p className="px-3 py-1.5 text-[13px] text-asleep/70">{group}</p>
+            {settings
+              .filter((area) => area.group === group)
+              .map((area) => (
+                <Item key={area.path} to={area.path} icon={area.icon}>
+                  {area.title}
+                </Item>
+              ))}
+          </div>
+        ))}
+      </nav>
+    </>
+  )
+}
+
+function Item(props: { to: string; icon?: LucideIcon | undefined; children: string }) {
+  const Icon = props.icon
+  return (
+    <Link
+      to={props.to}
+      className="flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
+      activeProps={{ className: 'bg-selected text-text' }}
+      inactiveProps={{ className: 'text-muted hover:bg-raised hover:text-text' }}
+    >
+      {Icon && <Icon size={17} className="shrink-0" />}
+      {props.children}
+    </Link>
+  )
+}
+
+function Account({ name, link }: { name: string; link: boolean }) {
   const navigate = useNavigate()
   const queries = useQueryClient()
   const signOut = api.useMutation('post', '/sign-out', {
@@ -60,11 +171,33 @@ function Account({ name }: { name: string }) {
     },
   })
   return (
-    <div className="flex flex-col items-start gap-2 md:mt-auto">
-      <p className="max-w-full truncate text-muted">{name}</p>
-      <Button look="plain" disabled={signOut.isPending} onClick={() => signOut.mutate({})}>
-        Sign out
-      </Button>
+    <div className="flex flex-col gap-2 border-t border-line pt-3">
+      <div className="flex items-center gap-3 px-1">
+        <span
+          aria-hidden="true"
+          className="grid size-8 shrink-0 place-items-center rounded-full border border-line-strong bg-selected font-semibold"
+        >
+          {name.slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="truncate font-medium">{name}</p>
+          {link && (
+            <Link to="/account" className="text-[13px] text-muted hover:text-text">
+              Your account
+            </Link>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-label="Sign out"
+          title="Sign out"
+          className="shrink-0 cursor-pointer rounded-md p-2 text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-50"
+          disabled={signOut.isPending}
+          onClick={() => signOut.mutate({})}
+        >
+          <LogOut size={16} />
+        </button>
+      </div>
       <Problem error={signOut.error} />
     </div>
   )

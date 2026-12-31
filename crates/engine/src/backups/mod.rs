@@ -4,8 +4,11 @@
 //! handlers here do the work. The data goes straight from the database's own program, through
 //! encryption, into the store: it is never written to this server's disk on the way.
 
+mod alert;
 mod keep;
 mod make;
+mod own;
+mod recover;
 mod restore;
 mod schedule;
 mod seal;
@@ -31,6 +34,7 @@ use crate::{
     host::Host,
     work::{Every, Handler},
 };
+pub use recover::{recovery_file, restore_server};
 
 inventory::submit! {
     Handler {
@@ -59,7 +63,23 @@ inventory::submit! {
         run: |engine, job, stop| Box::pin(async move {
             let before = job.payload["before_id"].as_str();
             let again = job.tries > 1;
-            Backups::new(&engine).restore(backup_id(&job)?, before, again, &stop).await
+            let backups = Backups::new(&engine);
+            if job.payload[recover::AFTER_LOSS] == true {
+                backups.make_empty(backup_id(&job)?).await?;
+            }
+            backups.restore(backup_id(&job)?, before, again, &stop).await
+        }),
+    }
+}
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Restore,
+        name: recover::DEPLOY_AGAIN,
+        run: |engine, job, _| Box::pin(async move {
+            let go_live = job.payload["go_live"].as_array().into_iter().flatten();
+            let go_live: Vec<_> = go_live.filter_map(|id| id.as_str().map(str::to_owned)).collect();
+            Backups::new(&engine).deploy_again(&go_live).await
         }),
     }
 }
@@ -109,6 +129,13 @@ impl<'a> Backups<'a> {
         seal::open(&self.engine.cx.secrets, backup_id, file).await
     }
 
+    /// The empty database that a backup is loaded into, on a server that has nothing yet.
+    async fn make_empty(&self, backup_id: &str) -> Result<()> {
+        let row = self.find(backup_id).await?;
+        let id = row.service_id.ok_or_else(|| Error::not_found("database"))?;
+        self.databases(&id).await?.0.apply(&id).await
+    }
+
     async fn find(&self, id: &str) -> Result<backups::Model> {
         let row = backups::Entity::find_by_id(id).one(self.engine.cx.db.read()).await?;
         row.ok_or_else(|| Error::not_found("backup"))
@@ -121,13 +148,17 @@ impl<'a> Backups<'a> {
         area::open(cx.db.read(), &cx.secrets, &row).await
     }
 
-    /// The database of a service. Fails if it does not run.
-    pub async fn source(&self, service_id: &str) -> Result<Source> {
+    async fn databases(&self, service_id: &str) -> Result<(Databases, Arc<dyn Host>)> {
         let cx = &self.engine.cx;
         let service = services::Entity::find_by_id(service_id).one(cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
         let host = self.engine.host(&service.server_id).await?;
-        let databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
+        Ok((Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone()), host))
+    }
+
+    /// The database of a service. Fails if it does not run.
+    pub async fn source(&self, service_id: &str) -> Result<Source> {
+        let (databases, host) = self.databases(service_id).await?;
         let database = databases.open(service_id).await?;
         let state = host.state(&database.spec.name).await?;
         if state.is_none_or(|state| !state.running) {
