@@ -118,21 +118,27 @@ function Parts({ now, progress, to, moved, started }: PartsProps) {
           <span className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-5 py-4 shadow-card">
             {moved ? (
               <>
-                <StateLine look="live" word="This address has stopped.">
-                  Podnest should be at the new one now. Sign in there with your password. If it does
-                  not open, keep this page: Podnest comes back here within a few minutes.
-                </StateLine>
+                <span className="flex flex-col gap-1">
+                  <StateLine look="live" word="This address has stopped." />
+                  <span className="text-muted">
+                    Podnest should be at the new one now. Sign in there with your password. If it
+                    does not open, keep this page: Podnest comes back here within a few minutes.
+                  </span>
+                </span>
                 <a href={`https://${to}`} className={buttonLook()}>
                   <ExternalLink size={16} />
                   Open {to}
                 </a>
               </>
             ) : (
-              <StateLine look="building" word="Moving.">
-                {(change?.state === 'running' && change.message) ||
-                  'Podnest checks the domains and gets their certificates.'}{' '}
-                Keep this page open, it shows what to do next.
-              </StateLine>
+              <span className="flex flex-col gap-1">
+                <StateLine look="building" word="Moving." />
+                <span className="text-muted">
+                  {(change?.state === 'running' && change.message) ||
+                    'Podnest checks the domains and gets their certificates.'}{' '}
+                  Keep this page open, it shows what to do next.
+                </span>
+              </span>
             )}
           </span>
         )}
@@ -298,11 +304,13 @@ function Move(props: { now: PodnestDomains; busy: boolean; started: (names: Name
                     />
                   </div>
                   <Problem error={error} fields={['dashboard_domain', 'apps_domain']} />
-                  <div className="flex">
-                    <Submit pending={(names !== undefined && check.isLoading) || busy}>
-                      Check domains
-                    </Submit>
-                  </div>
+                  {!busy && (
+                    <div className="flex">
+                      <Submit pending={names !== undefined && check.isLoading}>
+                        Check domains
+                      </Submit>
+                    </div>
+                  )}
                 </form>
               ),
             },
