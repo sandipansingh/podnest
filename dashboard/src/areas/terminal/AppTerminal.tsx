@@ -7,7 +7,7 @@ import { Button, Empty, Load } from '../../ui'
 import { Select } from '../../ui/fields'
 import { Frame, Middle } from './Frame'
 import { Shell } from './Shell'
-import { nounOf } from '../projects/noun'
+import { nextOf, nounOf } from '../projects/noun'
 
 /** A terminal in a container of one app, inside the app's page. */
 export default function AppTerminal({ app, project }: { app: Service; project: Project }) {
@@ -30,6 +30,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
           serviceId={app.id}
           appName={app.name}
           noun={nounOf(app)}
+          next={nextOf(app)}
           containers={items
             .filter(({ running }) => running)
             // The newest first, which is the live one after a deploy.
@@ -45,11 +46,12 @@ type ChoiceProps = {
   serviceId: string
   appName: string
   noun: string
+  next: string
   containers: Container[]
   refresh: () => void
 }
 
-function Choice({ serviceId, appName, noun, containers, refresh }: ChoiceProps) {
+function Choice({ serviceId, appName, noun, next, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
   const [open, setOpen] = useState<string>()
   const [error, setError] = useState<Error>()
@@ -81,9 +83,9 @@ function Choice({ serviceId, appName, noun, containers, refresh }: ChoiceProps) 
   }
   return (
     <Frame title={container.compose_name ?? container.name}>
-      <Middle title="Run commands in the live app" error={error}>
+      <Middle title={`Run commands in the live ${noun}`} error={error}>
         <p className="text-muted">
-          Changes to files outside its volumes are lost with the next deploy. The history shows that
+          Changes to files outside its volumes are lost with the next {next}. The history shows that
           you opened a terminal, but not what you do in it.
         </p>
         {containers.length > 1 && (
