@@ -166,6 +166,11 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         {
             continue;
         }
+        // It moved with its data since the list was made, and must never run on both.
+        let stays = |(id, _): &(String, String)| *id == service.id;
+        if moved && !server_moves::still_on(engine, server_id).await?.iter().any(stays) {
+            continue;
+        }
         // Its database is being restored, and nothing may write to it meanwhile.
         if is_going_back(db, &service.id).await? {
             continue;

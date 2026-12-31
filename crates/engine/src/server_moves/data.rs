@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SPARE, at_most};
 use crate::{
-    Engine, compose, databases, deploy,
+    Engine, backups, compose, databases, deploy,
     deploy::SERVICE,
     host::{HELPER_IMAGE, Host},
     network,
@@ -130,6 +130,7 @@ pub(super) async fn run(
         }
         let moved = async {
             this.check_no_deploy(engine.cx.db.read()).await?;
+            this.check_not_restoring().await?;
             this.check_not_shared().await?;
             this.take_down().await?;
             this.copy_all().await?;
@@ -202,6 +203,7 @@ impl Move<'_> {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         self.check_no_deploy(engine.cx.db.read()).await?;
+        self.check_not_restoring().await?;
         refuse_shared(engine.cx.db.read(), self.id()).await?;
         // Normally that is an old copy. But if the database is one, the newest data may be there.
         let there = engine.host(self.to).await?.volumes(&service.environment_id).await?;
@@ -224,6 +226,16 @@ impl Move<'_> {
             return Err(Error::conflict(
                 "Wait until the running deploy is over. Then move it again.",
             ));
+        }
+        Ok(())
+    }
+
+    /// The files may be half restored, also while nobody holds the lock: between the two parts of a
+    /// restore, and after a crash in it. A database has a lock of its own, for the whole restore.
+    async fn check_not_restoring(&self) -> Result<()> {
+        let is_database = self.found.service.kind == ServiceKind::Database;
+        if !is_database && backups::is_restoring(self.engine.cx.db.read(), self.id()).await? {
+            return Err(Error::conflict("Its files are being restored. Move it after that."));
         }
         Ok(())
     }
