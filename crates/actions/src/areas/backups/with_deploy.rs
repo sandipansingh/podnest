@@ -12,7 +12,7 @@ use podnest_db::{
     kinds::{BackupReason, BackupState, DeployState, JobState},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
@@ -106,18 +106,12 @@ pub async fn save_before_deploy(
     enqueue(cx, tx, new).await.map(Some)
 }
 
-/// The start of a job's error after `queue::recover` gave it up, because nobody ended it.
-const GIVEN_UP: &str = "It was interrupted";
-
-/// The jobs that take an app back and are not over. That includes one that the queue gave up, until
-/// `engine` has decided what happens to the app and has written `ended` into its payload.
+/// The jobs that take an app back and are not over. A failed one is over when `engine` has decided
+/// what happens to the app, told the team, and written `ended` into its payload.
 pub async fn ways_back(db: &impl ConnectionTrait) -> Result<Vec<jobs::Model>> {
-    let open = jobs::Column::State.is_in([JobState::Waiting, JobState::Running]);
-    let given_up =
-        jobs::Column::State.eq(JobState::Failed).and(jobs::Column::Error.starts_with(GIVEN_UP));
     let mut jobs = jobs::Entity::find()
         .filter(jobs::Column::Kind.eq(JobKind::Restore))
-        .filter(open.or(given_up))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running, JobState::Failed]))
         .all(db)
         .await?;
     jobs.retain(|job| {
@@ -369,7 +363,9 @@ async fn copy_for(
         let marks = [Mark::before(&one.deploy), Mark::after(&one.deploy)];
         marks.into_iter().flatten().any(|other| other.differs(mark))
     };
-    let next = later.iter().find(changes).or(later.first());
+    // One that never went live only counts if it changed something: most of them failed to build.
+    let was_live = |one: &&Later| one.deploy.live_at.is_some();
+    let next = later.iter().find(changes).or_else(|| later.iter().find(was_live));
 
     let own = next.filter(|next| {
         // If the structure was already another one, something else changed it before this copy. The

@@ -300,6 +300,8 @@ struct Way<'a> {
     before_id: &'a str,
     /// Of an earlier try.
     failed: Option<Failure>,
+    /// Everything is done and said, only the job itself is not over.
+    ended: bool,
 }
 
 impl<'a> Way<'a> {
@@ -315,6 +317,7 @@ impl<'a> Way<'a> {
             deploy_id: get("deploy_id")?,
             backup_id: get("backup_id")?,
             before_id: get("before_id")?,
+            ended: payload["ended"] == true,
             failed: serde_json::from_value(payload["failed"].clone()).internal()?,
         })
     }
@@ -328,6 +331,7 @@ impl<'a> Way<'a> {
             return Ok(());
         }
         let failure = match &self.failed {
+            Some(failure) if self.ended => return Err(Error::conflict(&*failure.reason)),
             Some(failure) => failure.clone(),
             None => {
                 let host = self.engine.host(&found.service.server_id).await?;
@@ -351,10 +355,13 @@ impl<'a> Way<'a> {
         let cx = &self.engine.cx;
         let told = async {
             let tx = cx.db.begin_write().await?;
+            let Some(job) = self.own_job().one(&*tx).await? else { return Ok(()) };
+            mark_ended(&tx, job).await?;
             self.tell(&tx, &found, &failure).await?;
             tx.commit().await
         };
         if let Err(error) = told.await {
+            // Repair does it, because the job has not `ended`.
             tracing::error!("the team was not told about {}: {error}", self.service_id);
         }
         Err(Error::conflict(failure.reason))
@@ -539,8 +546,9 @@ impl<'a> Way<'a> {
         notifications::send(tx, &*cx.clock, &found.place.project.team_id, &notice).await
     }
 
-    /// The queue gave this job up after two crashes, so nobody works on it.
-    async fn end(&self) -> Result<()> {
+    /// The job failed before it could say what happens to the app: after two crashes, or with an
+    /// error that nobody expected. Now nobody works on it.
+    async fn end(&self, error: &str) -> Result<()> {
         let db = self.engine.cx.db.read();
         let found = match Found::find_active(db, self.service_id).await {
             Err(Error::NotFound { .. }) => None,
@@ -557,18 +565,14 @@ impl<'a> Way<'a> {
                     backup_state(self.engine, self.before_id).await? != Some(BackupState::Done);
                 let end =
                     if kept { "Nothing was changed.".to_owned() } else { self.what_now().await? };
-                let reason = format!("Podnest was interrupted twice while it did this. {end}");
+                let reason = format!("Podnest could not finish this. {error} {end}");
                 Some(Failure { reason, kept })
             }
         };
         let tx = self.engine.cx.db.begin_write().await?;
         let job = jobs::Entity::find_by_id(self.job_id).one(&*tx).await?;
         let Some(job) = job.filter(|job| job.payload.0["ended"] != true) else { return Ok(()) };
-        let mut payload = job.payload.clone();
-        payload.0["ended"] = json!(true);
-        let mut job = job.into_active_model();
-        job.payload = Set(payload);
-        job.update(&*tx).await?;
+        mark_ended(&tx, job).await?;
         if let (Some(found), Some(failure)) = (&found, &failure) {
             if !failure.kept {
                 set_stopped(&tx, self.service_id, true).await?;
@@ -583,11 +587,21 @@ impl<'a> Way<'a> {
     }
 }
 
-/// Decides about the apps whose way back the queue gave up. Until then nobody starts them.
+async fn mark_ended(tx: &WriteTx, job: jobs::Model) -> Result<()> {
+    let mut payload = job.payload.clone();
+    payload.0["ended"] = json!(true);
+    let mut job = job.into_active_model();
+    job.payload = Set(payload);
+    job.update(&**tx).await?;
+    Ok(())
+}
+
+/// Decides about the apps whose way back just stopped somewhere. Until then nobody starts them.
 pub async fn end_given_up(engine: &Engine) -> Result<()> {
     for job in ways_back(engine.cx.db.read()).await? {
         if job.state == JobState::Failed {
-            Way::read(engine, &job.id, &job.payload.0, job.tries)?.end().await?;
+            let error = job.error.as_deref().unwrap_or_default();
+            Way::read(engine, &job.id, &job.payload.0, job.tries)?.end(error).await?;
         }
     }
     Ok(())

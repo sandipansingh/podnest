@@ -302,3 +302,30 @@ async fn it_names_other_apps_that_use_the_database() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_failed_build_does_not_count_as_the_next_version() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        site.copy().await;
+        let broken = shop.run(CreateDeploy::new(&site.id, None)).await.0.id;
+        shop.finish_jobs().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        deploys::ActiveModel {
+            id: Set(broken),
+            state: Set(DeployState::Failed),
+            started_at: Set(created_at_ms(&new_id("now"))),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let weeks_later = site.copy().await;
+        site.version("a", "a", Some(&weeks_later)).await;
+        assert_eq!(site.chosen(&one).await.unwrap(), weeks_later);
+    })
+    .await;
+}

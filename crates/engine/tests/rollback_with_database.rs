@@ -469,7 +469,18 @@ fn an_app_stays_off_if_nobody_knows_what_its_database_holds() {
         change.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         docker(&["stop", "-t", "0", &two.id]);
-        shop.crashed(2).await;
+        // Podnest's own database gave an error, so the job ended without a decision.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::ActiveModel {
+            id: Set(shop.way_back().await.id),
+            state: Set(JobState::Failed),
+            error: Set(Some("Something went wrong.".into())),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         repair::repair(&world.engine).await.unwrap();
         repair::repair(&world.engine).await.unwrap();
         world.finish().await;
