@@ -146,12 +146,16 @@ pub async fn sign_in_again(host: &SshHost, config: &Config) -> Result<Shell> {
 /// Makes a report and saves it.
 async fn look(engine: &Engine, safety: &Safety, server_id: &str) -> Result<()> {
     let cx = &engine.cx;
-    let report = safety.report(cx.clock.now_ms()).await?;
+    let now = cx.clock.now_ms();
+    let report = safety.report(now).await?;
     let tx = cx.db.begin_write().await?;
     area::save(&tx, server_id, &report).await?;
-    if let Some(pending) = &report.pending {
-        // By then it was kept, or it took itself back.
-        let at = pending.until + 10_000;
+    // By then it was kept, or it took itself back. If that time is over and it still waits, the server
+    // cannot do it, and each look would order the next one at once.
+    if let Some(pending) = &report.pending
+        && let at = pending.until + 10_000
+        && at > now
+    {
         let waiting = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.eq(area::group(server_id)))
             .filter(jobs::Column::State.eq(JobState::Waiting))

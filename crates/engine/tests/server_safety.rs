@@ -439,6 +439,38 @@ async fn looks_and_changes_go_through_the_queue() {
     .await;
 }
 
+/// On Podnest's own server each look starts a container with full rights.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_cannot_take_itself_back_does_not_order_looks_without_end() {
+    let server = Server::only_ssh().await;
+    both(async |db| {
+        let (cx, team) = Team::new(db).await;
+        let Login { host, private_key, host_key, .. } =
+            server.host("/podnest").await.login().clone();
+        let add = AddServer::new(None, "Second", host, 22, "root", Some(private_key)).unwrap();
+        let id = add.id().to_owned();
+        run(&cx, &team.owner, add).await.unwrap();
+        run(&cx, &team.owner, SaveHostKey { id: id.clone(), host_key }).await.unwrap();
+        let work = work(&cx);
+        let now = cx.clock.now_ms() / 1000;
+        for (until, later) in [(now - 60, 0), (now + 600, 1)] {
+            let wait = format!(
+                "mkdir -p /var/lib/podnest-safety; \
+                 echo firewall 100 {until} >/var/lib/podnest-safety/pending"
+            );
+            docker(&["exec", &server.0, "sh", "-c", &wait]);
+            let look = LookAtServer { server_id: id.clone(), refresh: false };
+            run(&cx, &team.owner, look).await.unwrap();
+            assert_eq!(finish(&cx, &work).await, None);
+            let found = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+            assert_eq!(found.pending.expect("it still waits").until, until * 1000);
+            let waiting = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
+            assert_eq!(waiting.all(cx.db.read()).await.unwrap().len(), later);
+        }
+    })
+    .await;
+}
+
 /// While apt works or hangs, the change could not take itself back.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_long_starts_while_a_change_waits_to_be_kept() {
