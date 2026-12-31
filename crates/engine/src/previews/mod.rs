@@ -2,6 +2,7 @@
 //! requests need nothing else here: a preview is a service, deployed like every other one.
 
 mod branches;
+pub(crate) mod comment;
 pub mod data;
 pub mod mask;
 
@@ -54,6 +55,7 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
     if row.closed_at.is_none() || !in_bin(engine, &row).await? {
         return Ok(());
     }
+    comment::tell(engine, &details.copy_id).await;
     engine.apply_routes(&job.server_id).await?;
     let host = engine.host(&job.server_id).await?;
     for container in host.list().await? {

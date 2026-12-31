@@ -127,6 +127,11 @@ test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })
 
+test('a build server can build it', () => {
+  const edit = editOf(app, { ...form, build_on: 'build_server' })
+  expect(edit).toEqual({ settings: { build_on: 'build_server' } })
+})
+
 test('a patch keeps its spaces and lines, because they have a meaning', () => {
   const patchOf = (text: string) => {
     const data = new FormData()

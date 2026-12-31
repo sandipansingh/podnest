@@ -134,6 +134,9 @@ pub enum BuildPlace {
     /// The server Podnest runs on.
     #[default]
     Server,
+    /// A server with the role `build`, so that the server of the app has no work with it. Podnest
+    /// picks one that this team may use and that has the same kind of processor.
+    BuildServer,
     /// GitHub's machines. The repository needs the file that `GET /services/{id}/github-workflow`
     /// gives.
     Github,
@@ -384,6 +387,14 @@ fn wrong(name: &str, why: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_server_builds_in_every_way() {
+        for method in ["auto", "railpack", "nixpacks", "heroku", "paketo"] {
+            let all = json!({ "build": { "method": method }, "build_on": "build_server" });
+            assert_eq!(AppSettings::read(&all).unwrap().build_on, BuildPlace::BuildServer);
+        }
+    }
 
     #[test]
     fn nixpacks_and_buildpacks_build_only_on_the_server() {

@@ -566,7 +566,7 @@ async fn every_copy_on_another_server_counts_in_the_limits() {
             id: Set("srv_2".into()),
             name: Set("second".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -606,7 +606,7 @@ async fn no_way_reaches_another_team() {
             team_id: Set(Some(other.id.clone())),
             name: Set("theirs".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()

@@ -32,6 +32,7 @@ use crate::{
         gate, ports,
         previews::open_copies,
         projects::move_services,
+        servers::check_place,
         spread::{copies_of, refuse_several},
         teams::limits,
         volumes::beside_folders,
@@ -145,9 +146,7 @@ impl Action for CreateService {
         }
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        server
-            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        check_place(server, &team_id)?;
         let source = self.source();
         if let Some(source) = &source {
             source.check(tx, &team_id).await?;

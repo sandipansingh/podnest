@@ -32,7 +32,7 @@ use podnest_actions::{
     areas::{
         databases,
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
-        previews::is_fork,
+        previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
         volumes,
     },
@@ -56,6 +56,7 @@ use crate::{
     Engine,
     backups::with_deploy,
     build::{BuildRequest, Commit, Method},
+    build_servers::{self, Turn},
     compose,
     engine::BUILDS,
     git,
@@ -89,7 +90,8 @@ inventory::submit! {
         kind: JobKind::Deploy,
         name: "deploy",
         run: |engine, job, stop| Box::pin(async move {
-            deploy(&engine, deploy_id(&job)?, stop).await.map(drop)
+            let on = job.payload[build_servers::ON].as_str();
+            deploy_on(&engine, deploy_id(&job)?, on, stop).await.map(drop)
         }),
     }
 }
@@ -99,10 +101,21 @@ fn deploy_id(job: &Job) -> Result<&str> {
 }
 
 /// Builds a deploy, checks it, and makes it live unless a newer one is, or automatic deploys are
-/// paused. The state says how it ended, or that it waits for GitHub. An error means that this could not even be saved.
+/// paused. The state says how it ended, or that it waits for GitHub or
+/// for a build server. An error means that this could not even be saved.
 pub async fn deploy(
     engine: &Engine,
     deploy_id: &str,
+    stop: CancellationToken,
+) -> Result<DeployState> {
+    deploy_on(engine, deploy_id, None, stop).await
+}
+
+/// `on` is the build server that has a place for it.
+async fn deploy_on(
+    engine: &Engine,
+    deploy_id: &str,
+    on: Option<&str>,
     stop: CancellationToken,
 ) -> Result<DeployState> {
     let mut row = find(engine, deploy_id).await?;
@@ -123,7 +136,7 @@ pub async fn deploy(
     let result = async {
         // Again after an interruption: what the last try left behind is in the way.
         remove_container(engine, &row).await?;
-        steps(engine, &found?, row.clone(), &env?, &log, &stop).await
+        steps(engine, &found?, row.clone(), &env?, on, &log, &stop).await
     }
     .await;
     let ended = match result {
@@ -145,6 +158,7 @@ async fn steps(
     found: &Found,
     row: deploys::Model,
     env: &DeployEnv,
+    on: Option<&str>,
     log: &log::Writer,
     stop: &CancellationToken,
 ) -> Result<DeployState> {
@@ -157,8 +171,7 @@ async fn steps(
     }
     advance(engine, id, DeployState::Building, change).await?;
     if found.service.kind != ServiceKind::App {
-        crate::compose::steps(engine, found, row, env, log, stop).await?;
-        return Ok(DeployState::Ready);
+        return crate::compose::steps(engine, found, row, env, on, log, stop).await;
     }
 
     let image = image_name(&row);
@@ -166,7 +179,7 @@ async fn steps(
     let mut settings = AppSettings::read(&row.settings.0)?;
     let port = match asked {
         Progress::New => {
-            match make(engine, &*host, found, &row, &mut settings, env, log, stop).await? {
+            match make(engine, &*host, found, &row, &mut settings, env, on, log, stop).await? {
                 Built::Image { port } => port,
                 Built::Later => return Ok(DeployState::Building),
             }
@@ -258,7 +271,8 @@ async fn steps(
 enum Built {
     /// The image is on the server. `port` is the one it says it listens on.
     Image { port: Option<u16> },
-    /// GitHub builds it, and the deploy goes on when the image is here.
+    /// GitHub builds it, and the deploy goes on when the image is here. Or it waits for its turn on
+    /// a build server.
     Later,
 }
 
@@ -271,13 +285,14 @@ async fn make(
     row: &deploys::Model,
     settings: &mut AppSettings,
     env: &DeployEnv,
+    on: Option<&str>,
     log: &log::Writer,
     stop: &CancellationToken,
 ) -> Result<Built> {
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     if source.kind != SourceKind::Image {
-        return build(engine, host, found, row, source, settings, env, log, stop).await;
+        return build(engine, host, found, row, source, settings, env, on, log, stop).await;
     }
     log.say("Downloading the image").await;
     let commit = row.commit_sha.as_deref();
@@ -297,9 +312,19 @@ async fn build(
     source: SourceSpec,
     settings: &mut AppSettings,
     env: &DeployEnv,
+    on: Option<&str>,
     log: &log::Writer,
     stop: &CancellationToken,
 ) -> Result<Built> {
+    let elsewhere = settings.build_on == BuildPlace::BuildServer;
+    let mut place = None;
+    if elsewhere {
+        // Before the code is fetched, which would be for nothing.
+        place = build_servers::place(engine, found, row, true, host, Turn::Job(on), log).await?;
+        if place.is_none() {
+            return Ok(Built::Later);
+        }
+    }
     // Kept next to the database, because `/tmp` is small in engine's container.
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
@@ -383,6 +408,10 @@ async fn build(
         github_builds::wait(engine, found, &row).await?;
         return Ok(Built::Later);
     }
+    if place.is_none() {
+        place = build_servers::place(engine, found, row, false, host, Turn::Job(on), log).await?;
+    }
+    let Some(place) = place else { return Ok(Built::Later) };
     let bases = match in_dockerfile {
         true => until(stop, source::bases(engine, found, &settings.base_images)).await?,
         false => vec![],
@@ -394,7 +423,13 @@ async fn build(
         source: code.path().to_owned(),
         root_dir: source.root_dir,
         method: if is_pasted { pasted::method(settings) } else { method(&settings.build) },
-        args: BTreeMap::new(),
+        // Not a secret, so a Dockerfile can ask for it with a plain `ARG`.
+        args: env
+            .get_key_value(NUMBER)
+            .filter(|(_, value)| value.build_time && !value.secret)
+            .map(|(name, value)| (name.clone(), value.value.expose().to_owned()))
+            .into_iter()
+            .collect(),
         env: env
             .iter()
             .filter(|(_, value)| value.build_time)
@@ -408,7 +443,7 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+    let built = place.build(engine, host, request, log, stop).await;
     let built = if is_pasted { built.map_err(pasted::explain) } else { built }?;
     Ok(Built::Image { port: built.port })
 }
@@ -708,12 +743,17 @@ fn method(method: &BuildMethod) -> Method {
     }
 }
 
-/// Half of the server's memory, so that live sites keep the other half.
+/// For builds on Podnest's own server.
 pub(crate) fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info
         .lines()
         .find_map(|line| line.strip_prefix("MemTotal:"))
         .and_then(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok());
-    total.map_or(2048, |kb| kb / 1024 / 2).clamp(1024, 8192)
+    half_of_memory(total.map_or(4096, |kb| kb / 1024))
+}
+
+/// Live sites keep the other half.
+pub(crate) fn half_of_memory(total_mb: u64) -> u64 {
+    (total_mb / 2).clamp(1024, 8192)
 }

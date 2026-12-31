@@ -1109,6 +1109,7 @@
         "description": "Whose machines do the work of a build.",
         "enum": [
           "server",
+          "build_server",
           "github"
         ],
         "type": "string"
@@ -1189,6 +1190,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "comments": {
+            "type": [
+              "boolean",
+              "null"
             ]
           },
           "on": {
@@ -1777,6 +1784,10 @@
               "branches": {
                 "$ref": "#/components/schemas/BranchPreviews"
               },
+              "comments": {
+                "description": "Whether a comment on each pull request says where its preview is",
+                "type": "boolean"
+              },
               "data": {
                 "oneOf": [
                   {
@@ -1795,7 +1806,8 @@
             },
             "required": [
               "on",
-              "branches"
+              "branches",
+              "comments"
             ],
             "type": "object"
           },
@@ -11547,6 +11559,10 @@
           "branches": {
             "$ref": "#/components/schemas/BranchPreviews"
           },
+          "comments": {
+            "description": "Whether a comment on each pull request says where its preview is",
+            "type": "boolean"
+          },
           "data": {
             "oneOf": [
               {
@@ -11565,7 +11581,8 @@
         },
         "required": [
           "on",
-          "branches"
+          "branches",
+          "comments"
         ],
         "type": "object"
       },

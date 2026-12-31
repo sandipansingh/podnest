@@ -34,6 +34,12 @@ pub trait GitHost: Send + Sync {
     /// Shows a deploy's state next to its commit. Does nothing if the host cannot show it.
     async fn report(&self, status: &CommitStatus) -> Result<()>;
 
+    /// Writes a comment on a pull request, or changes the one that it names, and returns its ID.
+    /// `None` if the host cannot do this. A comment that a person deleted is `Error::NotFound`.
+    async fn comment(&self, _comment: &Comment) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Starts a workflow of the repository on the host's own machines, and returns where people can
     /// watch it. Only GitHub can.
     async fn start_workflow(&self, _start: &StartWorkflow) -> Result<String> {
@@ -211,6 +217,22 @@ pub struct CommitStatus {
     pub url: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub repo: String,
+    pub pull_request: u64,
+    /// The one to change. Empty for a new one.
+    pub id: Option<String>,
+    /// Markdown.
+    pub text: String,
+}
+
+/// What a host answers after it wrote a comment.
+#[derive(Deserialize)]
+struct Written {
+    id: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitState {
     Pending,
@@ -220,7 +242,37 @@ pub enum CommitState {
 
 #[cfg(test)]
 mod tests {
-    use super::moment;
+    use serde_json::{Value, json};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
+
+    use super::*;
+
+    /// Writes a comment on pull request 7 of this host, and changes it. Both places are a method and
+    /// a path, and both bodies are what must arrive there.
+    pub async fn comments(
+        git: &dyn GitHost,
+        server: &MockServer,
+        repo: &str,
+        [new, change]: [((&str, String), Value); 2],
+    ) {
+        for ((how, place), body) in [new, change.clone()] {
+            let mock = Mock::given(method(how)).and(path(place)).and(body_json(body));
+            let answer = ResponseTemplate::new(200).set_body_json(json!({ "id": 11 }));
+            mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
+        }
+        let comment =
+            Comment { repo: repo.into(), pull_request: 7, id: None, text: "Ready".into() };
+        let id = git.comment(&comment).await.unwrap();
+        assert_eq!(id.as_deref(), Some("11"));
+        let comment = Comment { id, text: "Removed".into(), ..comment };
+        assert_eq!(git.comment(&comment).await.unwrap().as_deref(), Some("11"));
+
+        // A person deleted it.
+        let ((how, place), _) = change;
+        let gone = Mock::given(method(how)).and(path(place));
+        gone.respond_with(ResponseTemplate::new(404)).mount(server).await;
+        assert!(matches!(git.comment(&comment).await, Err(Error::NotFound { .. })));
+    }
 
     #[test]
     fn every_way_to_write_a_time_is_read() {

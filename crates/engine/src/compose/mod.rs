@@ -45,6 +45,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
+    build_servers::Turn,
     deploy::{
         advance, alert, find, log, stopped,
         switch::{self, Who},
@@ -109,15 +110,18 @@ pub(crate) async fn steps(
     found: &Found,
     row: deploys::Model,
     env: &DeployEnv,
+    on: Option<&str>,
     log: &log::Writer,
     stop: &CancellationToken,
-) -> Result<()> {
-    let row = prepare::prepare(engine, found, row, env, log, stop).await?;
+) -> Result<DeployState> {
+    let prepared = prepare::prepare(engine, found, row, env, Turn::Job(on), log, stop).await?;
+    // It waits for its turn on a build server.
+    let Some(row) = prepared else { return Ok(DeployState::Building) };
     let result = go_live(engine, found, &row, log, stop).await;
     if result.is_err() {
         remove_images(engine, found, &row).await;
     }
-    result
+    result.map(|()| DeployState::Ready)
 }
 
 async fn go_live(
@@ -341,7 +345,12 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             row.clone()
         } else {
             let never = CancellationToken::new();
-            prepare::prepare(engine, &found, row.clone(), &env, &log, &never).await?
+            {
+                let row = row.clone();
+                let turn = Turn::Now;
+                let row = prepare::prepare(engine, &found, row, &env, turn, &log, &never).await?;
+                row.ok_or_else(|| Error::not_found("deploy"))?
+            }
         };
         let version = Version::open(engine, &found, &row)?;
         let end = version.end();

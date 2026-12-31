@@ -13,6 +13,7 @@ import { DropFiles, type Ready } from '../deploys/DropFiles'
 import type { Picked } from '../deploys/pack'
 import { sendFiles } from '../deploys/send'
 import { type Created, createApp, type Plan, type Steps } from './create'
+import { LOCAL_SERVER } from '../domains/tunnel'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
 import { newText } from './dockerfile'
@@ -316,7 +317,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                   error={create.error}
                 />
                 {connection && <Repos query={repos} written={repo} choose={setRepo} />}
-                {connection?.provider === 'github' && <BuildPlace error={create.error} />}
+                <BuildPlace
+                  key={connection?.provider}
+                  github={connection?.provider === 'github'}
+                  teamId={project.team_id}
+                  runsOn={LOCAL_SERVER}
+                  error={create.error}
+                />
               </div>
             )}
           </Panel>
