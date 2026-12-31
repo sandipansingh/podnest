@@ -156,5 +156,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/documenso"
-  }
+  },
+  "fixed": true
 }

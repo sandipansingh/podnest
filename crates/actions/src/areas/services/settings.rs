@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     pub build: BuildMethod,
+    pub build_on: BuildPlace,
     /// The text of a `git diff`, which changes the code before each build. It is not secret.
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
@@ -23,6 +24,21 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// Saves a copy of the app's database before each new version starts. If that fails, the new
+    /// version does not start.
+    pub save_database: bool,
+}
+
+/// Whose machines do the work of a build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildPlace {
+    /// The server Podnest runs on.
+    #[default]
+    Server,
+    /// GitHub's machines. The repository needs the file that `GET /services/{id}/github-workflow`
+    /// gives.
+    Github,
 }
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
@@ -49,6 +65,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             build: BuildMethod::Auto,
+            build_on: BuildPlace::Server,
             patch: None,
             start_command: None,
             before_live_command: None,
@@ -57,6 +74,7 @@ impl Default for AppSettings {
             health_timeout_seconds: 60,
             memory_mb: 512,
             cpu_milli: None,
+            save_database: false,
         }
     }
 }

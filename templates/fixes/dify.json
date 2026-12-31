@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "KEY",
+      "value": "${SERVICE_PASSWORD_SANDBOX}"
+    }
+  ]
+}

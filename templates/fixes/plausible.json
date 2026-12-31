@@ -1,0 +1,11 @@
+{
+  "compose": {
+    "services": {
+      "plausible": {
+        "environment": {
+          "DATABASE_URL": "postgres://postgres:${POSTGRES_PASSWORD}@plausible_db:5432/plausible_db"
+        }
+      }
+    }
+  }
+}

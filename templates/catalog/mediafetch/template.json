@@ -40,7 +40,7 @@
     },
     {
       "name": "BASIC_AUTH_PASS",
-      "value": "changeme"
+      "value": "${BASIC_AUTH_PASS_2}"
     },
     {
       "name": "MAX_CONCURRENT_JOBS",
@@ -53,6 +53,11 @@
     {
       "name": "VERSION_CHECK_TTL_MS",
       "value": "21600000"
+    },
+    {
+      "name": "BASIC_AUTH_PASS_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

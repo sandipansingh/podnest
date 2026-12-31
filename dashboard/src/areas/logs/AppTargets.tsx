@@ -4,7 +4,11 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { LogTarget, Project, Service } from '../../api/schema'
-import { Button, Load, Problem } from '../../ui'
+import { Button, Empty, Load, Problem } from '../../ui'
+import { Section } from '../../ui/Card'
+import { type Look, Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
+import { Window } from '../../ui/Window'
 import { offerUndo } from '../../ui/changes'
 import { Check } from '../../ui/fields'
 import { useConnections } from '../connections/data'
@@ -30,50 +34,55 @@ export function AppTargets({ app, project }: Props) {
   }
   const mayChange = can('services.update', place) && can('logs.read', place)
   return (
-    <section aria-labelledby="log-targets" className="flex flex-col items-start gap-3">
-      <h2 id="log-targets" className="font-medium">
-        Copied to
-      </h2>
+    <Section
+      title="Copied to"
+      actions={
+        mayChange &&
+        chosen.data && (
+          <Button look="plain" onClick={() => setChanging(true)}>
+            Choose log services
+          </Button>
+        )
+      }
+    >
       <Load query={chosen}>
-        {({ items }) =>
-          changing ? (
-            <Choose
-              app={app}
-              teamId={project.team_id}
-              chosen={items}
-              close={() => setChanging(false)}
-            />
-          ) : (
-            <>
-              {items.length === 0 ? (
-                <p className="text-muted">Nowhere. The log stays on your server.</p>
-              ) : (
-                <ul>
-                  {items.map((target) => (
-                    <li key={target.connection_id} className="flex flex-wrap gap-x-3">
-                      <span className="break-words">{target.name}</span>
-                      <Status status={target.status} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {mayChange && (
-                <Button look="plain" onClick={() => setChanging(true)}>
-                  Choose log services
-                </Button>
-              )}
-            </>
-          )
-        }
+        {({ items }) => (
+          <>
+            {items.length === 0 ? (
+              <Empty>Nowhere. The log stays on your server.</Empty>
+            ) : (
+              <List>
+                {items.map((target) => {
+                  const { text } = statusOf(target.status)
+                  return (
+                    <Row key={target.connection_id} title={target.name}>
+                      <Status look={LOOKS[target.status] ?? 'failed'}>{text}</Status>
+                    </Row>
+                  )
+                })}
+              </List>
+            )}
+            {changing && (
+              <Window
+                title={`Where the log of ${app.name} is copied to`}
+                close={() => setChanging(false)}
+              >
+                <Choose
+                  app={app}
+                  teamId={project.team_id}
+                  chosen={items}
+                  close={() => setChanging(false)}
+                />
+              </Window>
+            )}
+          </>
+        )}
       </Load>
-    </section>
+    </Section>
   )
 }
 
-function Status({ status }: { status: string }) {
-  const { text, look } = statusOf(status)
-  return <span className={look}>{text}</span>
-}
+const LOOKS: Record<string, Look> = { ok: 'live', unchecked: 'asleep' }
 
 /** The server allows no more, because each one gets all lines. */
 const MOST = 5
@@ -137,12 +146,12 @@ function Choose({ app, teamId, chosen, close }: ChooseProps) {
             ))}
             {ids.length >= MOST && <p className="text-muted">{MOST} places at most.</p>}
             <Problem error={save.error} />
-            <div className="flex gap-2">
-              <Button type="submit" disabled={save.isPending}>
-                Save
-              </Button>
+            <div className="flex justify-end gap-2">
               <Button look="plain" onClick={close}>
                 Cancel
+              </Button>
+              <Button type="submit" disabled={save.isPending}>
+                Save
               </Button>
             </div>
           </form>

@@ -33,7 +33,7 @@
     },
     {
       "name": "METADATA_POSTGRES_DSN_LIST",
-      "make": "input"
+      "value": "postgres://us:${POSTGRES_PASSWORD_2}@pg-us:5432/us-db-ci_purgeable"
     },
     {
       "name": "METADATA_SKIP_INSTALL_DB_EXTENSIONS",
@@ -50,6 +50,26 @@
     {
       "name": "YANDEX_MAP_TOKEN",
       "make": "input"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "US_MASTER_TOKEN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DATA_KEY",
+      "make": "string",
+      "length": 43
     }
   ],
   "web": [
@@ -60,5 +80,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

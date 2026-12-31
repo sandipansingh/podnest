@@ -46,6 +46,11 @@
     {
       "name": "KARAKEEP_VERSION",
       "make": "input"
+    },
+    {
+      "name": "NEXTAUTH_SECRET",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
