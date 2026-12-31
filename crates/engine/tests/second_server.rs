@@ -753,6 +753,15 @@ fn an_app_moves_with_its_volumes_and_back() {
         assert_eq!(here("b"), "a\nb");
         assert!(volumes_there(&world.environment).is_empty());
 
+        // As an app that had the folder of a database and was not started again since.
+        let volume = format!("{}:/data", volumes_here(&world.environment)[0]);
+        let other = format!("other-{two}");
+        docker(&["run", "-d", "--name", &other, "-v", &volume, "busybox:1.37", "sleep", "600"]);
+        let error = moved(&world, &app.id, &second.id).await.unwrap_err();
+        assert!(error.contains("still has its data open"), "{error}");
+        assert_eq!(app.visit("/").await.1, "version two");
+        docker(&["rm", "-f", &other]);
+
         moved(&world, &app.id, &second.id).await.unwrap();
         assert_eq!(second.visit("shop.example.com"), "version two");
         assert_eq!(over("c").trim(), "a\nb\nc");

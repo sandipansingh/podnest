@@ -125,6 +125,7 @@ pub(super) async fn run(
         }
         let moved = async {
             this.check_no_deploy(engine.cx.db.read()).await?;
+            this.check_not_shared().await?;
             this.take_down().await?;
             this.copy_all().await?;
             this.check_nothing_started().await?;
@@ -318,6 +319,22 @@ impl Move<'_> {
         let all = host.list().await?;
         if all.iter().any(|state| state.labels.get(SERVICE).is_some_and(|id| id == self.id())) {
             return Err(Error::conflict("It was started again meanwhile. Move it again."));
+        }
+        self.check_not_shared().await
+    }
+
+    /// An app that got the folder of a database keeps it until it is deployed or started again,
+    /// whatever the database of Podnest says. It would go on writing into the old copy.
+    async fn check_not_shared(&self) -> Result<()> {
+        let host = self.engine.host(&self.found.service.server_id).await?;
+        for volume in &self.volumes {
+            let users = host.users_of(volume).await?;
+            if users.iter().any(|(_, service)| service.as_deref() != Some(self.id())) {
+                return Err(Error::conflict(
+                    "Another app still has its data open. Take the folder away from that app, and \
+                     restart it.",
+                ));
+            }
         }
         Ok(())
     }
