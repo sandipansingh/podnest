@@ -317,6 +317,15 @@ prometheus:
 EOF
 }
 
+# One by one, because after a failed installation only one of them may be there. This removes its
+# firewall tables, so whoever was blocked gets in again.
+crowdsec_stop() {
+  for service in crowdsec-firewall-bouncer crowdsec; do
+    systemctl -q disable --now "$service" 2>/dev/null || stopped=no
+  done
+  [ -z "${stopped-}" ]
+}
+
 # After a failed installation. What is left would look like ours when the owner installs one later.
 crowdsec_forget() {
   has cscli || has crowdsec-firewall-bouncer || {
@@ -374,24 +383,27 @@ whitelist:
 EOF
   (umask 077 && crowdsec_firewall none)
   has cscli && has crowdsec-firewall-bouncer || install_package crowdsec crowdsec-firewall-bouncer nftables || {
+    crowdsec_stop || true
     crowdsec_forget
     fail "CrowdSec could not be installed, so it blocks nothing."
   }
 
   cscli bouncers delete podnest >/dev/null 2>&1 || true
-  key=$(cscli -o raw bouncers add podnest 2>/dev/null) || fail "CrowdSec did not take the settings. See: /var/log/crowdsec.log"
+  key=$(cscli -o raw bouncers add podnest 2>/dev/null) || {
+    crowdsec_stop || true
+    fail "CrowdSec did not take the settings. See: /var/log/crowdsec.log"
+  }
   crowdsec_firewall "$key"
   systemctl -q enable crowdsec crowdsec-firewall-bouncer
   systemctl restart crowdsec && systemctl restart crowdsec-firewall-bouncer || {
-    systemctl -q disable --now crowdsec-firewall-bouncer crowdsec
+    crowdsec_stop || true
     fail "CrowdSec does not start on this server. See: journalctl -u crowdsec -u crowdsec-firewall-bouncer"
   }
 }
 
 crowdsec_off() {
   own_crowdsec || fail "Podnest did not switch CrowdSec on on this server."
-  # This removes its firewall tables, so whoever was blocked gets in again.
-  systemctl -q disable --now crowdsec-firewall-bouncer crowdsec
+  crowdsec_stop || fail "CrowdSec could not be stopped. See: journalctl -u crowdsec -u crowdsec-firewall-bouncer"
 }
 
 unban() {

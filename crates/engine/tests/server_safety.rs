@@ -492,6 +492,21 @@ async fn crowdsec_of_somebody_else_is_left_alone() {
     assert!(why.contains("could not be installed"), "{why}");
     assert!(!server.has("/etc/crowdsec") && !report(&safety).await.crowdsec.other);
 
+    // Half of one that was installed does not keep running, and stays ours.
+    let script = r#"cd /usr/local/sbin
+        sed -i '2i echo "$*" >>/tmp/services' systemctl
+        printf '#!/bin/sh\ncase "$*" in *install*) ln -s /bin/true /usr/bin/cscli; exit 100 ;; esac\n' >apt-get"#;
+    docker(&["exec", &server.0, "sh", "-c", script]);
+    let why = reason(change(&safety, Step::CrowdSec { on: true }).await);
+    assert!(why.contains("could not be installed"), "{why}");
+    let services = docker(&["exec", &server.0, "cat", "/tmp/services"]);
+    for name in ["crowdsec-firewall-bouncer", "crowdsec"] {
+        let stop = format!("-q disable --now {name}");
+        assert!(services.lines().any(|line| line == stop), "{services}");
+    }
+    assert!(!report(&safety).await.crowdsec.other);
+    docker(&["exec", &server.0, "rm", "-r", "/usr/bin/cscli", "/etc/crowdsec"]);
+
     // The program, only the part that blocks, and only the settings of a removed one.
     let empty = "printf '#!/bin/sh\\n' >$0 && chmod +x $0";
     let account = "mkdir /etc/crowdsec && echo login >$0";
