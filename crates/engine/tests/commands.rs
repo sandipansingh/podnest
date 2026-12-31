@@ -2,7 +2,14 @@
 
 mod world;
 
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
+    time::Duration,
+};
 
 use podnest_actions::areas::{
     backups::{CreateBackup, CreateStore, Fields},
@@ -14,16 +21,27 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{command_runs, jobs},
-    kinds::{CommandState, JobState, StoreKind},
+    entities::{backups, command_runs, jobs},
+    kinds::{BackupState, CommandState, JobState, StoreKind},
     queue,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait},
     testing::both,
 };
-use podnest_engine::repair::repair;
+use podnest_engine::{
+    Engine,
+    build::{Builder, IDLE},
+    host::LocalHost,
+    repair::repair,
+    routes::Caddy,
+    work::Work,
+};
 use serde_json::json;
-use tokio::time::sleep;
-use world::{App, World, docker, run, runs};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    time::sleep,
+};
+use world::{App, SITE, World, docker, run, runs};
 
 impl World {
     async fn command(&self, app: &str, command: &str) -> String {
@@ -172,6 +190,71 @@ fn it_ends_when_its_time_is_over_or_its_app_is_deleted() {
     });
 }
 
+/// Passes everything on to Docker, but answers with an error when a container is stopped for the first
+/// time.
+fn docker_that_fails_once(socket: PathBuf) -> Arc<AtomicUsize> {
+    let stops = Arc::new(AtomicUsize::new(0));
+    let (listener, counted) = (UnixListener::bind(socket).unwrap(), stops.clone());
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let docker = UnixStream::connect("/var/run/docker.sock").await.unwrap();
+            tokio::spawn(pass_on(client, docker, counted.clone()));
+        }
+    });
+    stops
+}
+
+async fn pass_on(mut client: UnixStream, mut docker: UnixStream, stops: Arc<AtomicUsize>) {
+    let (mut asked, mut answer) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let sent = tokio::select! {
+            Ok(read @ 1..) = client.read(&mut asked) => {
+                let text = String::from_utf8_lossy(&asked[..read]);
+                let line = text.lines().next().unwrap_or_default();
+                let is_stop = line.starts_with("POST") && line.contains("/stop");
+                if is_stop && stops.fetch_add(1, SeqCst) == 0 {
+                    let no = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+                    client.write_all(no.as_bytes()).await
+                } else {
+                    docker.write_all(&asked[..read]).await
+                }
+            }
+            Ok(read @ 1..) = docker.read(&mut answer) => client.write_all(&answer[..read]).await,
+            else => return,
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_stop_that_fails_is_tried_again() {
+    run(async {
+        let mut world = World::new().await;
+        let app = {
+            let app = world.app("shop").await;
+            deploy(&app, "one").await;
+            app.id.clone()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("docker.sock");
+        let stops = docker_that_fails_once(socket.clone());
+        let host = Arc::new(LocalHost::new(socket, &world.config));
+        let caddy = Caddy::new(world.config.caddy_socket.clone());
+        let builder = Arc::new(Builder::new(&new_id("podnest-test-none"), IDLE).unwrap());
+        let (cx, config) = (world.cx.clone(), world.config.clone());
+        world.engine = Arc::new(Engine::new(cx, config, host, caddy, builder));
+        world.work = Work::new(world.engine.clone());
+        let id = world.begun(&app, "echo begun; sleep 300", "begun").await;
+        world.act(StopCommand { id: id.clone() }).await;
+        world.finish().await;
+        assert_eq!(world.command_run(&id).await.state, CommandState::Stopped);
+        assert_eq!(runs(&id), None);
+        assert!(stops.load(SeqCst) > 1);
+    });
+}
+
 #[test]
 fn much_output_does_not_fill_the_database() {
     run(async {
@@ -278,7 +361,14 @@ fn a_backup_ends_it() {
         let store = world.act(store).await.id;
         let app = world.app("photos").await;
         world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
-        let live = deploy(&app, "one").await;
+        // An image can have the labels of Podnest too, but they count for nothing.
+        app.push(&[
+            ("Dockerfile", &format!("{SITE}LABEL dev.podnest.command=cmd_1\n")),
+            ("www/a", ""),
+        ]);
+        let live = app.deploy().await;
+        assert_eq!(live.reason, None);
+        let live = live.id;
 
         // It writes the real files of the app.
         let row = world.result(&app.id, "echo cat > /srv/uploads/picture").await;
@@ -292,6 +382,8 @@ fn a_backup_ends_it() {
         assert_eq!(row.state, CommandState::Failed);
         assert!(row.message.unwrap().contains("such as to copy its files for a backup"));
         assert_eq!((runs(&id), runs(&live)), (None, Some(true)));
+        let backup = backups::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(backup.state, BackupState::Done, "{backup:?}");
     });
 }
 

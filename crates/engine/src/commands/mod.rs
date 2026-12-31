@@ -32,14 +32,14 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine, backups, compose,
     deploy::{self, SERVICE},
-    host::{ContainerState, Host},
+    host::{ContainerState, ENVIRONMENT, Host},
     network,
     work::{Every, Handler},
 };
 use output::Output;
 
 /// The label with the ID of the run on its container.
-pub(crate) const COMMAND: &str = "dev.podnest.command";
+const COMMAND: &str = "dev.podnest.command";
 /// Nobody expects a command that starts much later, such as when a server is back after a day.
 const LATE_MS: i64 = 15 * 60 * 1000;
 /// How long a command may take to end by itself when it is asked to.
@@ -237,10 +237,8 @@ async fn hidden(engine: &Engine, live: &deploys::Model) -> Result<Hidden> {
 /// What has to happen to a command that runs.
 enum Now {
     GoOn,
-    /// Somebody asked for the end, or its time is over.
-    End,
-    /// Its row is gone, with its app.
-    Gone,
+    /// Somebody asked for the end, its time is over, or its app is gone.
+    End(Ended),
 }
 
 struct Follow<'a> {
@@ -340,16 +338,17 @@ impl Follow<'_> {
                         self.save().await?;
                         saved = Instant::now();
                     }
-                    if self.ended.is_none() {
-                        match self.now().await? {
-                            Now::GoOn => {}
-                            Now::End => stop(self.host, &self.row.id).await?,
-                            Now::Gone => {
-                                // Nobody can read how it ended.
-                                self.ended = Some(Ended::failed("Its app is gone."));
-                                stop(self.host, &self.row.id).await?;
-                            }
-                        }
+                    if self.ended.is_none()
+                        && let Now::End(ended) = self.now().await?
+                    {
+                        self.ended = Some(ended);
+                    }
+                    // At each look, until it worked. Docker may not answer once.
+                    if self.ended.is_some()
+                        && let Err(error) = stop(self.host, &self.row.id).await
+                    {
+                        let id = &self.row.id;
+                        tracing::warn!("the command {id} does not stop, trying again: {error}");
                     }
                 }
                 line = lines.try_next() => match line? {
@@ -364,29 +363,29 @@ impl Follow<'_> {
         }
     }
 
-    async fn now(&mut self) -> Result<Now> {
-        let Some(row) = find(self.engine, &self.row.id).await? else { return Ok(Now::Gone) };
+    async fn now(&self) -> Result<Now> {
+        let Some(row) = find(self.engine, &self.row.id).await? else {
+            // Nobody can read how it ended.
+            return Ok(Now::End(Ended::failed("Its app is gone.")));
+        };
         if row.state == CommandState::Stopping {
-            self.ended = Some(match row.message {
+            return Ok(Now::End(match row.message {
                 Some(message) => Ended::failed(message),
                 None => Ended { state: CommandState::Stopped, exit_code: None, message: None },
-            });
-            return Ok(Now::End);
+            }));
         }
         let started = self.row.started_at.unwrap_or(self.row.created_at);
         if self.engine.cx.clock.now_ms() - started >= self.row.limit_minutes * 60_000 {
             let unit = if self.row.limit_minutes == 1 { "minute" } else { "minutes" };
-            self.ended = Some(Ended::failed(format!(
+            return Ok(Now::End(Ended::failed(format!(
                 "It was stopped, because it took longer than {} {unit}.",
                 self.row.limit_minutes
-            )));
-            return Ok(Now::End);
+            ))));
         }
         match Found::find_active(self.engine.cx.db.read(), &self.row.service_id).await {
             Ok(_) => Ok(Now::GoOn),
             Err(Error::NotFound { .. }) => {
-                self.ended = Some(Ended::failed("It was stopped, because its app was deleted."));
-                Ok(Now::End)
+                Ok(Now::End(Ended::failed("It was stopped, because its app was deleted.")))
             }
             Err(error) => Err(error),
         }
@@ -489,7 +488,7 @@ pub(crate) async fn end_forgotten(
     containers: &[ContainerState],
 ) -> Result<()> {
     for state in containers {
-        let Some(id) = state.labels.get(COMMAND) else { continue };
+        let Some(id) = run_of(state) else { continue };
         match find(engine, id).await? {
             Some(row) if !OPEN.contains(&row.state) => {
                 // It must not keep `repair` from the apps. The next round tries again.
@@ -504,6 +503,11 @@ pub(crate) async fn end_forgotten(
     Ok(())
 }
 
+/// The run that a container was made for. An image can have the label too, but `Host` empties it.
+pub(crate) fn run_of(state: &ContainerState) -> Option<&str> {
+    state.labels.get(COMMAND).map(String::as_str).filter(|id| !id.is_empty())
+}
+
 /// Stops the commands of an app before something needs its files to stand still, as the app itself is
 /// stopped too. The caller keeps new ones away.
 pub(crate) async fn make_way(
@@ -512,16 +516,44 @@ pub(crate) async fn make_way(
     service_id: &str,
     containers: &[ContainerState],
 ) -> Result<()> {
+    let why = "It was stopped, because Podnest had to stop the app for a moment, such as to copy its \
+               files for a backup.";
+    stop_all(engine, host, service_id, containers.iter(), why).await
+}
+
+/// Stops the commands of an app that are still in the environment it was in before.
+pub(crate) async fn leave(engine: &Engine, host: &dyn Host, found: &Found) -> Result<()> {
+    let id = &found.service.id;
+    let open = command_runs::Entity::find()
+        .filter(command_runs::Column::ServiceId.eq(id))
+        .filter(command_runs::Column::State.is_in(OPEN));
+    if open.one(engine.cx.db.read()).await?.is_none() {
+        return Ok(());
+    }
+    // One that starts at this moment is in the list afterwards. The next ones see the new place.
+    let _held = compose::lock_soon(id).await?;
+    let containers = host.list().await?;
+    let here = &found.service.environment_id;
+    let elsewhere = containers.iter().filter(|state| state.labels.get(ENVIRONMENT) != Some(here));
+    let why = "It was stopped, because the app moved to another environment.";
+    stop_all(engine, host, id, elsewhere, why).await
+}
+
+async fn stop_all(
+    engine: &Engine,
+    host: &dyn Host,
+    service_id: &str,
+    containers: impl Iterator<Item = &ContainerState>,
+    why: &str,
+) -> Result<()> {
     for state in containers {
         let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id);
-        let Some(id) = state.labels.get(COMMAND).filter(|_| own && state.running) else { continue };
-        let message = "It was stopped, because Podnest had to stop the app for a moment, such as to \
-                       copy its files for a backup.";
+        let Some(id) = run_of(state).filter(|_| own && state.running) else { continue };
         let tx = engine.cx.db.begin_write().await?;
         open(id)
             .filter(command_runs::Column::State.eq(CommandState::Running))
             .col_expr(command_runs::Column::State, Expr::value(CommandState::Stopping))
-            .col_expr(command_runs::Column::Message, Expr::value(message))
+            .col_expr(command_runs::Column::Message, Expr::value(why))
             .exec(&*tx)
             .await?;
         tx.commit().await?;

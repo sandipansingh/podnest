@@ -95,7 +95,7 @@ function Ask({ app, close, started }: AskProps) {
         required
         rows={2}
         placeholder="npm run migrate"
-        hint="Runs in /bin/sh, with the env vars and volumes of the app. It stays in the history, so use an env var for a secret."
+        hint="Runs in /bin/sh, with the env vars and volumes of the app. It stays in the history, so use an env var for a secret. A planned backup of the volumes stops it."
         error={start.error}
       />
       <Field
