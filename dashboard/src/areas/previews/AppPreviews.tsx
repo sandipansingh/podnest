@@ -5,7 +5,7 @@ import { api } from '../../api/client'
 import type { Preview, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { Select, TextArea } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
@@ -63,7 +63,9 @@ function Switch({ app, project }: { app: Service; project: Project }) {
   const change = api.useMutation('patch', '/services/{id}/previews/settings', {
     onSuccess: async (answer, { body }) => {
       setAsking(false)
-      offerUndo(`Previews of ${app.name} were switched ${body.on ? 'on' : 'off'}.`, answer)
+      const what = body.comments === undefined ? 'Previews' : 'Comments about previews'
+      const on = body.comments ?? body.on
+      offerUndo(`${what} of ${app.name} were switched ${on ? 'on' : 'off'}.`, answer)
       await refresh()
     },
   })
@@ -71,6 +73,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
     setAsking(false)
     change.reset()
   }
+  const failed: unknown = change.error
   const hears = canHear(app.source)
 
   return (
@@ -79,7 +82,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on, data }) => (
+        {({ on, comments, data }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
@@ -105,6 +108,16 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   .
                 </p>
               )}
+              {on && hears && (
+                <Check
+                  label="Write the address as a comment on the pull request"
+                  hint="Podnest writes one comment and keeps it up to date. Everyone who can see the pull request can read it. The Git connection must be allowed to write comments."
+                  checked={comments}
+                  disabled={change.isPending || !may('services.update')}
+                  onChange={() => change.mutate({ ...here, body: { comments: !comments } })}
+                />
+              )}
+              {Boolean(failed) && !asking && <Problem error={failed} />}
               {may('services.update') && (on || hears) && (
                 <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                   {on ? 'Switch previews off' : 'Switch previews on'}

@@ -64,6 +64,8 @@ pub struct Deploy {
 pub struct NewDeploy {
     /// Empty means the newest one of the branch
     pub commit_sha: Option<String>,
+    /// Build everything again, instead of using what earlier builds left
+    pub no_cache: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -184,6 +186,7 @@ async fn create(
     Body(new): Body<NewDeploy>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateDeploy::new(id, new.commit_sha);
+    action.no_cache = new.no_cache.unwrap_or_default();
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;

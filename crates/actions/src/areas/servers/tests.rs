@@ -4,7 +4,7 @@ use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
         AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, RestoreServer,
-        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, fingerprint,
+        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, check_place, fingerprint,
     },
     preview, run,
     testing::Team,
@@ -235,6 +235,23 @@ async fn the_local_server_stays() {
         let fine = UpdateServer { roles: Some(vec!["run".into()]), ..edit(LOCAL_SERVER) };
         done(run(&cx, &team.owner, fine).await);
         assert_eq!(row(&cx, LOCAL_SERVER).await.roles.0, serde_json::json!(["run"]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_build_server_gets_no_new_services() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, Some(&team.id), "a.com").await;
+        let place = async |team: &str| check_place(Some(row(&cx, &id).await), team).map(|it| it.id);
+        assert_eq!(place(&team.id).await.unwrap(), id);
+        assert_eq!(place("team_other").await.unwrap_err().code(), "not_found");
+        let builds = UpdateServer { roles: Some(vec!["build".into()]), ..edit(&id) };
+        done(run(&cx, &team.owner, builds).await);
+        let error = place(&team.id).await.unwrap_err().to_string();
+        assert!(error.contains("only builds apps"), "{error}");
+        assert_eq!(check_place(None, &team.id).unwrap_err().code(), "not_found");
     })
     .await;
 }

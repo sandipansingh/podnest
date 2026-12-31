@@ -42,8 +42,28 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
   const builds = Number(form.builds_at_once)
   if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
+  // A box without a tick is not in the form. So a form that has the boxes says so.
+  if (form.has_roles) {
+    const roles = ['run', 'build'].filter((role) => form[`role_${role}`])
+    if (roles.join() !== rolesOf(server).join()) edit.roles = roles
+  }
   return Object.keys(edit).length > 0 ? edit : undefined
 }
+
+const rolesOf = (server: Server) => ['run', 'build'].filter((role) => server.roles.includes(role))
+
+/** What a server is for, in words. */
+export function workOf(server: Server): string {
+  const words = rolesOf(server).map((role) => (role === 'run' ? 'Runs apps' : 'Builds apps'))
+  return words.length === 2 ? 'Runs and builds apps' : (words[0] ?? '')
+}
+
+/** Whether apps of this team that run on the server `runs_on` can be built on this one. */
+export const canBuildFor = (server: Server, team_id: string, runs_on: string): boolean =>
+  server.kind !== 'local' &&
+  server.id !== runs_on &&
+  server.roles.includes('build') &&
+  (!server.team_id || server.team_id === team_id)
 
 /** The command that lets Podnest sign in. Run it on the server, as the user Podnest signs in as. */
 export function commandFor(publicKey: string): string {
