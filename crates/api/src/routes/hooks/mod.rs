@@ -3,13 +3,14 @@
 //! Anyone on the internet can send one, so a message is only read as far as needed to refuse it.
 
 mod build;
+mod deploy;
 mod reading;
 
 use axum::{
     Json,
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderMap, Method},
+    http::HeaderMap,
 };
 use podnest_actions::{
     Actor,
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Routes, guard::address, later};
+use crate::{Answer, AppState, Routes, guard::address};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Received {
@@ -40,11 +41,7 @@ pub struct Received {
 
 pub fn routes() -> Routes {
     let routes = Routes::new().read(routes!(from_github)).read(routes!(from_git_host));
-    build::routes(routes).planned([later::act::<Received>(
-        Method::POST,
-        "/hooks/deploy/{token}",
-        "Start a deploy",
-    )])
+    deploy::routes(build::routes(routes))
 }
 
 /// A message from GitHub, sent by the app that was made for this install
@@ -158,8 +155,8 @@ fn pull_of(pull: PullRequest) -> Pull {
         into: pull.into,
         from_fork: pull.from_fork,
         open: pull.open,
-        author: None,
-        from_repo: None,
-        changed_at: None,
+        author: pull.author,
+        from_repo: pull.from_repo,
+        changed_at: pull.changed_at,
     }
 }

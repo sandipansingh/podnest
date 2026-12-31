@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select } from '../../ui/fields'
+import { Select, TextArea } from '../../ui/fields'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'patch',
   'start_command',
   'before_live_command',
   'port',
@@ -28,6 +29,15 @@ export function AppFields({ settings = {}, error, builds }: Props) {
           <option value="server">On this server</option>
           <option value="github">On GitHub, which needs a GitHub connection</option>
         </Select>
+      )}
+      {builds && (
+        <TextArea
+          label="Patch"
+          name="patch"
+          defaultValue={settings.patch ?? ''}
+          hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+          error={error}
+        />
       )}
       <Field
         label="Start command"
@@ -135,17 +145,27 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
   )
 }
 
-export function GitFields({ source, error }: { source?: SourceSpec; error: unknown }) {
+type GitProps = { source?: SourceSpec; error: unknown; branches?: string[] }
+
+export function GitFields({ source, error, branches = [] }: GitProps) {
   return (
     <>
       <Field
         label="Branch"
         name="branch"
+        list="branches"
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
+      <datalist id="branches">
+        {branches.map((branch) => (
+          <option key={branch} value={branch}>
+            {branch}
+          </option>
+        ))}
+      </datalist>
       <Field
         label="Folder of the app"
         name="root_dir"

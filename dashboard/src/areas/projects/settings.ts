@@ -4,11 +4,16 @@ import { gitSource } from './source'
 /** What the person wrote, by the name of the field. */
 export type Form = Record<string, string | undefined>
 
-export const formOf = (element: HTMLFormElement): Form =>
+export const formOf = (element: HTMLFormElement): Form => textsOf(new FormData(element))
+
+export const textsOf = (data: FormData): Form =>
   Object.fromEntries(
-    [...new FormData(element)].flatMap(([name, value]) =>
-      typeof value === 'string' ? [[name, value.trim()]] : [],
-    ),
+    [...data].flatMap(([name, value]) => {
+      if (typeof value !== 'string') return []
+      const text = value.trim()
+      // Spaces at the start and end of a patch have a meaning.
+      return [[name, name === 'patch' && text ? value : text]]
+    }),
   )
 
 /** The request for what changed in the settings of an app, or nothing. */
@@ -32,6 +37,7 @@ export function settingsOf(form: Form) {
   return {
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
     build_on: form.build_on === 'github' ? 'github' : 'server',
+    patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
     port: number(form.port),

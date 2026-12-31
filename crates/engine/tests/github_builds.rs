@@ -391,6 +391,29 @@ fn github_builds_a_folder_of_files() {
     run(builds(&[("public/index.html", "only files")], build, "only files"));
 }
 
+#[test]
+fn github_builds_with_a_patch_and_the_settings_in_the_repository() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        let patch = "--- a/web/public/index.html\n+++ b/web/public/index.html\n@@ -1 +1 @@\n-one\n+it's patched\n";
+        shop.app.set("patch", json!(patch)).await;
+        let settings =
+            "health_path = \"/ok\"\nbuild = { method = \"static\", dir = \"web/public\" }\n";
+        let files =
+            [("web/public/index.html", "one\n"), ("web/public/ok", ""), ("podnest.toml", settings)];
+        let deploy = pushed(&shop, &shop.app.push(&files)).await;
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+        world.finish().await;
+        let deploy = world.deploy(&deploy.id).await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{output}", deploy.reason);
+        assert_eq!(deploy.settings.0["health_path"], "/ok");
+        shop.shows("/", "it's patched\n").await;
+    });
+}
+
 /// Needs ghcr.io and mise.run, which not every test machine can reach.
 #[test]
 #[ignore = "downloads a lot"]

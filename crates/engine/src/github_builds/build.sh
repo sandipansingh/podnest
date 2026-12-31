@@ -52,6 +52,9 @@ with_files() {
 if [ -e .gitmodules ]; then
   git submodule update -q --init --recursive --depth=1
 fi
+if [ -n "$patch" ]; then
+  printf '%s\n' "$patch" | git apply --whitespace=nowarn -
+fi
 cd "./$root"
 docker buildx create --name "$builder" --driver docker-container \
   --driver-opt "image=$buildkit" >/dev/null

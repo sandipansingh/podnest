@@ -206,6 +206,7 @@ fn script(source: &SourceSpec, settings: &AppSettings, image: &str, railpack: &s
         ("method", method),
         ("path", path),
         ("root", &source.root_dir),
+        ("patch", settings.patch.as_deref().unwrap_or_default()),
         ("railpack", railpack),
         ("buildkit", BUILDKIT_IMAGE),
         ("static_dockerfile", STATIC_DOCKERFILE),

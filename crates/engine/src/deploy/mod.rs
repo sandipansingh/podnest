@@ -10,12 +10,16 @@ mod rollback;
 mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
+mod upload;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, open_env},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::{DeployEnv, RUNNING, open_env},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+    },
 };
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
@@ -32,11 +36,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Method},
+    build::{BuildRequest, Commit, Method},
     engine::BUILDS,
     github_builds::{self, Progress},
     host::Host,
-    network,
+    network, patches, repo_settings,
     work::Handler,
 };
 
@@ -46,6 +50,7 @@ pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
 pub use switch::switch_to;
+pub use upload::remove_old as remove_old_uploads;
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -126,11 +131,14 @@ async fn steps(
 
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
+    let mut settings = AppSettings::read(&row.settings.0)?;
     let port = match asked {
-        Progress::New => match make(engine, &*host, found, &row, env, log, stop).await? {
-            Built::Image { port } => port,
-            Built::Later => return Ok(DeployState::Building),
-        },
+        Progress::New => {
+            match make(engine, &*host, found, &row, &mut settings, env, log, stop).await? {
+                Built::Image { port } => port,
+                Built::Later => return Ok(DeployState::Building),
+            }
+        }
         Progress::Waits { until } if until > engine.cx.clock.now_ms() => {
             github_builds::wait(engine, found, &row).await?;
             return Ok(DeployState::Building);
@@ -148,7 +156,6 @@ async fn steps(
         }
     };
 
-    let mut settings = AppSettings::read(&row.settings.0)?;
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
     settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
@@ -184,11 +191,13 @@ enum Built {
 }
 
 /// Downloads the image of a deploy or makes it from its source code, here or at GitHub.
+#[allow(clippy::too_many_arguments)]
 async fn make(
     engine: &Engine,
     host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
+    settings: &mut AppSettings,
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -196,7 +205,7 @@ async fn make(
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     if source.kind != SourceKind::Image {
-        return build(engine, host, found, row, source, env, log, stop).await;
+        return build(engine, host, found, row, source, settings, env, log, stop).await;
     }
     log.say("Downloading the image").await;
     let commit = row.commit_sha.as_deref();
@@ -205,6 +214,7 @@ async fn make(
 }
 
 /// Gets the source code of a deploy and makes its image, or lets GitHub make it.
+/// `settings` become those of the file in the repository, if there is one.
 #[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
@@ -212,6 +222,7 @@ async fn build(
     found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
+    settings: &mut AppSettings,
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -220,10 +231,22 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, row).await?;
-    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
-    let commit = until(stop, get).await?;
+    // A person may have changed the source since then, but these files were sent for this deploy.
+    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+        if row.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        log.say("Unpacking the files").await;
+        // They are unpacked on Podnest's own server, wherever the app runs.
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        Commit { message: upload::get(engine, row, code.path()).await?, ..Default::default() }
+    } else {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, row).await?;
+        let commit = row.commit_sha.as_deref();
+        let get = source::get(engine, found, &source, commit, known, code.path());
+        until(stop, get).await?
+    };
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
@@ -231,14 +254,29 @@ async fn build(
     if !commit.branch.is_empty() {
         change.branch = Set(Some(commit.branch));
     }
-    change.commit_sha = Set(Some(commit.id));
+    let has_commit = !commit.id.is_empty();
+    if has_commit {
+        change.commit_sha = Set(Some(commit.id));
+    }
     advance(engine, &row.id, DeployState::Building, change).await?;
 
-    let settings = AppSettings::read(&row.settings.0)?;
-    if github_builds::is_wanted(&settings, &source) {
+    if let Some(patch) = &settings.patch {
+        patches::apply(code.path(), patch).await?;
+        log.say("The patch is applied").await;
+    }
+    let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
+    if !names.is_empty() {
+        log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
+    // Uploaded files have no commit, so GitHub does not have them.
+    if has_commit && github_builds::is_wanted(settings, &source) {
         drop(code);
+        // The deploy goes on without the code, so it must remember what the file there says.
+        let mut change = find(engine, &row.id).await?.into_active_model();
+        change.settings = Set(Json(json!(settings)));
+        advance(engine, &row.id, DeployState::Building, change).await?;
         let row = find(engine, &row.id).await?;
-        let ask = github_builds::ask(engine, found, &row, &source, &settings, env, host);
+        let ask = github_builds::ask(engine, found, &row, &source, settings, env, host);
         let url = until(stop, ask).await?;
         log.say(&format!("GitHub builds this version: {url}")).await;
         github_builds::wait(engine, found, &row).await?;

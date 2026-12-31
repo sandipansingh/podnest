@@ -9,11 +9,11 @@ use podnest_db::{
     kinds::JobState,
     sea_orm::{ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::{net::lookup_host, time::timeout};
 use utoipa::ToSchema;
 
-use super::UpdateStatus;
+use super::{UpdateStatus, fix};
 use crate::{AppState, engine_client::EngineHealth};
 
 /// Builds can take long, and the next one waits for them.
@@ -21,7 +21,7 @@ const LONG_WAIT: Duration = Duration::from_secs(30 * 60);
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One thing that was checked.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Finding {
     /// Always the same word for the same check, such as `disk_space`.
     pub name: String,
@@ -32,10 +32,20 @@ pub struct Finding {
     pub fix: Option<String>,
     /// Whether Podnest can do that by itself, with `POST /system/doctor/{name}/fix`.
     pub can_fix: bool,
+    /// Whether it is doing that now.
+    #[serde(default)]
+    pub fixing: bool,
 }
 
 fn good(name: &str, message: impl Into<String>) -> Finding {
-    Finding { name: name.to_owned(), ok: true, message: message.into(), fix: None, can_fix: false }
+    Finding {
+        name: name.to_owned(),
+        ok: true,
+        message: message.into(),
+        fix: None,
+        can_fix: false,
+        fixing: false,
+    }
 }
 
 fn bad(name: &str, message: impl Into<String>, fix: impl Into<String>) -> Finding {
@@ -61,6 +71,8 @@ pub async fn look(state: &AppState, team_id: &str) -> Result<Vec<Finding>> {
     found.push(update(config.engine_socket.parent().and_then(UpdateStatus::read)));
     found.push(waiting_jobs(state).await?);
     found.push(servers(state, team_id).await?);
+    found.extend(fix::findings(state));
+    fix::describe(state, &mut found).await?;
     Ok(found)
 }
 
