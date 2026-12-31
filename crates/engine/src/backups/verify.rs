@@ -45,7 +45,7 @@ use tokio_util::{
 
 use super::{Backups, BoxRead, Source, backup_id, seal};
 use crate::{
-    databases::{Databases, OpenDatabase},
+    databases::{Databases, OpenDatabase, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
     work::{Every, Handler},
 };
