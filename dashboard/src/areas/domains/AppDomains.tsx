@@ -8,7 +8,7 @@ import { Button, buttonLook, Load, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { type Column, List, Row, Table } from '../../ui/Table'
 import { DOMAINS, domainsOf, placeOf } from './data'
-import { certificateOf, detailsOf, type Domain, problemOf } from './domain'
+import { addressOf, certificateOf, detailsOf, type Domain, problemOf } from './domain'
 import { AddDomain } from './DomainForms'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { otherWww } from './host'
@@ -136,11 +136,7 @@ function partsOf({ noun, tunnel, mayChange, mayRemove, setOpened }: PartsProps) 
     {
       title: 'Domain',
       cell: (domain) => (
-        <Address
-          href={`https://${domain.host}${domain.path}`}
-          name={domain.host}
-          problem={problemOf(domain)}
-        >
+        <Address href={addressOf(domain)} name={domain.host} problem={problemOf(domain)}>
           {state(domain)}
         </Address>
       ),
