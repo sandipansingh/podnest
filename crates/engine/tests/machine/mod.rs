@@ -30,6 +30,31 @@ pub fn docker(args: &[&str]) -> String {
     try_run(Command::new("docker").args(args)).unwrap_or_else(|e| panic!("docker {args:?}: {e}"))
 }
 
+/// Another server's Docker, for tests that need more than two. This computer reaches its ports at
+/// `address`.
+#[derive(Clone)]
+pub struct Elsewhere {
+    pub socket: String,
+    pub address: String,
+}
+
+/// From `PODNEST_TEST_MORE_DOCKERS`, such as `/tmp/a.sock=10.98.2.2,/tmp/b.sock=10.98.3.2`.
+pub fn more_dockers() -> Vec<Elsewhere> {
+    let all = std::env::var("PODNEST_TEST_MORE_DOCKERS").unwrap_or_default();
+    let read = |one: &str| {
+        let (socket, address) = one.split_once('=')?;
+        Some(Elsewhere { socket: socket.into(), address: address.into() })
+    };
+    all.split(',').filter_map(read).collect()
+}
+
+impl Elsewhere {
+    pub fn docker(&self, args: &[&str]) -> Result<String, String> {
+        let host = format!("unix://{}", self.socket);
+        try_run(Command::new("docker").args(["-H", &host]).args(args))
+    }
+}
+
 /// The Docker of the stand-in machine.
 pub fn there(args: &[&str]) -> Result<String, String> {
     try_run(Command::new("docker").arg("-H").arg(format!("unix://{}", second_docker())).args(args))
@@ -42,6 +67,8 @@ pub fn config() -> Config {
 /// A machine with SSH, removed at the end.
 pub struct Machine {
     pub name: String,
+    /// Where its SSH server listens.
+    pub host: String,
     pub port: u16,
 }
 
@@ -53,6 +80,11 @@ impl Machine {
 
     /// `volumes` are for its container, such as `/here:/there`.
     pub async fn start_with(options: &[&str], volumes: &[String]) -> Self {
+        Self::start_at("127.0.0.1", &second_docker(), options, volumes).await
+    }
+
+    /// `host` is an address of this computer, and `socket` the Docker of the machine.
+    pub async fn start_at(host: &str, socket: &str, options: &[&str], volumes: &[String]) -> Self {
         static BUILT: OnceLock<()> = OnceLock::new();
         BUILT.get_or_init(|| {
             let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/machine");
@@ -65,10 +97,11 @@ impl Machine {
             }
         });
         // Not a port that Docker picks, because that one changes when the machine restarts.
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let machine = Self { name: format!("podnest-test-{}", new_id("machine")), port };
+        let port = TcpListener::bind((host, 0)).unwrap().local_addr().unwrap().port();
+        let name = format!("podnest-test-{}", new_id("machine"));
+        let machine = Self { name, host: host.into(), port };
         let (publish, socket) =
-            (format!("127.0.0.1:{port}:22"), format!("{}:/var/run/docker.sock", second_docker()));
+            (format!("{host}:{port}:22"), format!("{socket}:/var/run/docker.sock"));
         let mut args = vec!["run", "-d", "--name", &machine.name, "-p", &publish, "-v", &socket];
         args.extend(volumes.iter().flat_map(|volume| ["-v", volume]));
         args.push(MACHINE);
@@ -108,7 +141,7 @@ impl Machine {
 
     pub async fn wait(&self) {
         for _ in 0..100 {
-            if first_contact("127.0.0.1", self.port).await.is_ok() {
+            if first_contact(&self.host, self.port).await.is_ok() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -127,11 +160,11 @@ impl Machine {
 
     pub async fn login(&self, user: &str) -> Login {
         Login {
-            host: "127.0.0.1".into(),
+            host: self.host.clone(),
             port: self.port,
             user: user.into(),
             private_key: Secret::from(docker(&["exec", &self.name, "cat", "/client"]) + "\n"),
-            host_key: first_contact("127.0.0.1", self.port).await.unwrap(),
+            host_key: first_contact(&self.host, self.port).await.unwrap(),
         }
     }
 

@@ -6,3 +6,5 @@ the date. Nothing here is started before the beta is out. The bigger ideas alrea
 
 | Idea | From | Date |
 |---|---|---|
+| An app with copies stays open when its own server is lost: each server with a copy also receives visitors | spread (job 37) | 2026-12-31 |
+| Send a visitor to the same copy each time, for apps that keep sign-ins in memory | spread (job 37) | 2026-12-31 |
