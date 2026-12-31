@@ -18,7 +18,7 @@ use podnest_actions::areas::{
     deploys::{hidden_of_deploy, is_stopped, switch_group},
     moves,
     servers::{OFFLINE, WAITING},
-    services::{self as area, AppSettings, Found},
+    services::{self as area, AppSettings, Found, Reach},
     spread::{
         CopyState, HANDLER, LEAVE, State, all, ask, copies_of, forget_keys, has_volumes, keys,
         leave_after, save_states, states,
@@ -83,7 +83,9 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         by_service.entry(service).or_default().insert(server);
     }
     live.retain(|(service, row)| {
-        area::most_copies(&row.settings.0) > 1 || by_service.contains_key(&*service.id)
+        let several = area::most_copies(&row.settings.0) > 1;
+        // Without visitors, there is nobody to share.
+        (several || by_service.contains_key(&*service.id)) && Reach::lets_visitors_in(service, row)
     });
     if copies.is_empty() && live.is_empty() {
         return Ok(Shares::default());

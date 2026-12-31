@@ -457,6 +457,9 @@ impl<'a> Way<'a> {
     }
 
     async fn stop_app(&self, host: &dyn Host) -> Result<()> {
+        // Whoever starts containers of the app now ends first, and whoever comes later sees that the
+        // app goes back.
+        let _held = compose::lock_soon(self.service_id).await?;
         for state in host.list().await? {
             let own = state.labels.get(deploy::SERVICE).is_some_and(|id| id == self.service_id);
             if own && (state.running || state.restarting) {
@@ -568,6 +571,7 @@ impl<'a> Way<'a> {
         let wanted = deploy::copies::wanted(self.engine, &row).await?;
         let missing = deploy::copies::missing(&*host, &wanted).await?;
         if !missing.is_empty() {
+            let row = deploy::renew_for(self.engine, found, &row, &missing).await?;
             deploy::start_these(self.engine, found, &row, &missing, &held).await?;
         }
         Ok(())

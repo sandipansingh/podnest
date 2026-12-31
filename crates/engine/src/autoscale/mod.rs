@@ -11,6 +11,7 @@ mod decide;
 
 use std::{
     collections::{BTreeMap, HashMap},
+    sync::Arc,
     time::Duration,
 };
 
@@ -22,7 +23,7 @@ use podnest_actions::areas::{
     services::{self as area, AppSettings, Found, most_copies},
     spread::{copies_of, is_single},
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, OrInternal as _, Result};
 use podnest_db::{
     entities::{deploys, services},
     kinds::ServiceKind,
@@ -33,7 +34,7 @@ use podnest_db::{
 };
 use tokio::time::{Instant, timeout};
 
-use self::decide::{App, Next};
+use self::decide::{App, Next, fit};
 use crate::{
     Engine, backups, compose,
     deploy::{self, GRACE_MS, copies},
@@ -43,8 +44,8 @@ use crate::{
 };
 
 const ANSWER: Duration = Duration::from_secs(20);
-/// What a server keeps free for everything else.
-const SPARE_BYTES: u64 = 256 * 1024 * 1024;
+/// So that a slow server does not hold up the others for long.
+const LONGEST: Duration = Duration::from_secs(2 * 60);
 
 inventory::submit! {
     Every { name: "autoscale", seconds: 15, run: |engine| Box::pin(async move { look(&engine).await }) }
@@ -54,7 +55,7 @@ inventory::submit! {
 pub(crate) type Memory = tokio::sync::Mutex<HashMap<String, App>>;
 
 /// Looks once at every app whose number of copies may change.
-pub async fn look(engine: &Engine) -> Result<()> {
+pub async fn look(engine: &Arc<Engine>) -> Result<()> {
     // Held to the end, so that two looks never do the same twice.
     let mut memory = engine.memory.autoscale.lock().await;
     let rows = asking(engine).await?;
@@ -83,11 +84,18 @@ pub async fn look(engine: &Engine) -> Result<()> {
             }
         };
         let at = Instant::now();
-        for (found, row) in apps {
-            let app = memory.entry(row.service_id.clone()).or_default();
-            if let Err(error) = follow(engine, &found, &row, &usage, at, app).await {
-                tracing::warn!("the number of copies of {} stays: {error}", row.service_id);
+        let mut promised = 0;
+        let all = async {
+            for (found, row) in apps {
+                let app = memory.entry(row.service_id.clone()).or_default();
+                let done = follow(engine, &found, &row, &usage, at, app, &mut promised).await;
+                if let Err(error) = done {
+                    tracing::warn!("the number of copies of {} stays: {error}", row.service_id);
+                }
             }
+        };
+        if timeout(LONGEST, all).await.is_err() {
+            tracing::warn!("{server_id} is slow, so the next look goes on with its copies");
         }
     }
     Ok(())
@@ -111,29 +119,33 @@ async fn asking(engine: &Engine) -> Result<Vec<deploys::Model>> {
     Ok(rows)
 }
 
-/// Whether somebody else changes the containers of this app now, or nothing may run.
-async fn is_taken(engine: &Engine, id: &str) -> Result<bool> {
+/// Whether nothing of this app may start now.
+async fn is_resting(engine: &Engine, id: &str) -> Result<bool> {
     let db = engine.cx.db.read();
     Ok(is_stopped(db, id).await?
         || is_going_back(db, id).await?
         || backups::is_restoring(db, id).await?
-        || is_moving(db, id).await?
-        // Their settings are newer than this version, and both work only with a fixed number.
-        || is_single(db, id).await?
-        || !copies_of(db, id).await?.is_empty()
-        || deploy::is_busy(engine, id).await?)
+        || is_moving(db, id).await?)
+}
+
+/// Whether the app has a fixed number of copies, although its live version says otherwise: its
+/// settings are newer.
+async fn is_fixed(engine: &Engine, id: &str) -> Result<bool> {
+    let db = engine.cx.db.read();
+    Ok(is_single(db, id).await? || !copies_of(db, id).await?.is_empty())
 }
 
 async fn follow(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     found: &Found,
     row: &deploys::Model,
     usage: &[ContainerUsage],
     at: Instant,
     app: &mut App,
+    promised: &mut u64,
 ) -> Result<()> {
     let id = &row.service_id;
-    if is_taken(engine, id).await? {
+    if is_resting(engine, id).await? || deploy::is_busy(engine, id).await? {
         app.forget();
         return Ok(());
     }
@@ -147,6 +159,10 @@ async fn follow(
     let running: Vec<_> = usage.iter().filter(of_app).collect();
     let host = engine.host(&found.service.server_id).await?;
     end_surplus(engine, &*host, found, row, &wanted, &running, app).await?;
+    if is_fixed(engine, id).await? {
+        app.forget();
+        return Ok(());
+    }
 
     let working: Vec<_> = running.into_iter().filter(|one| wanted.contains(&one.name)).collect();
     let cpu = working.iter().map(|one| (one.id.clone(), one.cpu_total_ns)).collect();
@@ -165,50 +181,64 @@ async fn follow(
             let used = working.iter().map(|one| one.memory_bytes).max().unwrap_or_default();
             let server = host.server_usage().await?;
             let free = server.memory_total_bytes.saturating_sub(server.memory_used_bytes);
-            let room = free.saturating_sub(SPARE_BYTES) / Ord::max(used, 1);
-            let fit = Ord::min(count.saturating_add(room.try_into().unwrap_or(u16::MAX)), more);
+            let fit = fit(count, more, used, free, *promised);
             if fit == count {
                 let problem = "It is busy, but the server has too little free memory for more.";
                 return save(engine, id, count, Some(problem.to_owned())).await;
             }
             tracing::info!("{id} is busy, so it goes from {count} to {fit} copies");
-            grow(engine, &*host, found, row, count, fit).await
+            *promised += u64::from(fit - count) * used;
+            // It ends what it began, also when this look is over.
+            let work =
+                grow(engine.clone(), found.service.server_id.clone(), row.clone(), count, fit);
+            tokio::spawn(work).await.internal()?
         }
     }
 }
 
 /// Starts more copies. They get visitors when they answer, so nobody waits for them here.
 async fn grow(
-    engine: &Engine,
-    host: &dyn Host,
-    found: &Found,
-    row: &deploys::Model,
+    engine: Arc<Engine>,
+    server_id: String,
+    row: deploys::Model,
     from: u16,
     to: u16,
 ) -> Result<()> {
-    let id = &row.service_id;
+    let (engine, id) = (&*engine, &row.service_id);
     let Some(held) = compose::try_lock(id) else { return Ok(()) };
-    // Whoever had it may have changed everything.
-    let now = Found::find_active(engine.cx.db.read(), id).await?.service;
-    if now.live_deploy_id.as_ref() != Some(&row.id)
-        || now.server_id != found.service.server_id
-        || is_taken(engine, id).await?
+    // Whoever had it may have changed everything, also the environment.
+    let found = Found::find_active(engine.cx.db.read(), id).await?;
+    if found.service.live_deploy_id.as_ref() != Some(&row.id)
+        || found.service.server_id != server_id
+        || is_resting(engine, id).await?
+        || is_fixed(engine, id).await?
+        || deploy::is_busy(engine, id).await?
     {
         return Ok(());
     }
+    let host = engine.host(&server_id).await?;
     save(engine, id, to, None).await?;
-    let wanted = copies::wanted(engine, row).await?;
     let started = async {
-        let missing = copies::missing(host, &wanted).await?;
-        mark(engine, found, "rm -f", &missing).await?;
-        deploy::start_these(engine, found, row, &missing, &held).await
+        let wanted = copies::wanted(engine, &row).await?;
+        let missing = copies::missing(&*host, &wanted).await?;
+        mark(engine, &found, "rm -f", &missing).await?;
+        deploy::start_these(engine, &found, &row, &missing, &held).await?;
+        // Who stops the app does not wait for this, and did not see those that came after that.
+        is_resting(engine, id).await
     };
-    let Err(error) = started.await else { return Ok(()) };
+    let (problem, result) = match started.await {
+        Ok(false) => return Ok(()),
+        Ok(true) => (None, Ok(())),
+        Err(error) => {
+            let why = error.public_message();
+            (Some(format!("It is busy, but no more could start: {why}")), Err(error))
+        }
+    };
+    // Also those that may run although the answer about them was lost.
     let more: Vec<_> = (from + 1..=to).map(|copy| copies::name(&row.id, copy)).collect();
-    copies::remove(host, &more).await.ok();
-    let why = format!("It is busy, but no more could start: {}", error.public_message());
-    save(engine, id, from, Some(why)).await?;
-    Err(error)
+    let removed = copies::remove(&*host, &more).await;
+    save(engine, id, from, problem).await?;
+    result.and(removed)
 }
 
 /// Takes the visitors away from copies that are too many, and removes them a little later.
@@ -225,14 +255,18 @@ async fn end_surplus(
     let back: Vec<_> = app.closing.keys().filter(|name| wanted.contains(name)).cloned().collect();
     mark(engine, found, "rm -f", &back).await?;
     app.closing.retain(|name, _| !wanted.contains(name));
-    let surplus = running.iter().map(|one| &one.name).filter(|name| !wanted.contains(name));
-    let (ends, new): (Vec<_>, Vec<_>) =
-        surplus.cloned().partition(|name| app.closing.contains_key(name));
+    let surplus = running.iter().map(|one| &one.name);
+    let new: Vec<_> = surplus
+        .filter(|name| !wanted.contains(name) && !app.closing.contains_key(*name))
+        .cloned()
+        .collect();
     mark(engine, found, "touch", &new).await?;
     app.closing.extend(new.into_iter().map(|name| (name, now)));
 
-    let ends: Vec<_> =
-        ends.into_iter().filter(|name| now - app.closing[name] >= GRACE_MS).collect();
+    // Also one that stopped, but could not be removed.
+    let ends =
+        app.closing.iter().filter(|(_, since)| now - *since >= GRACE_MS).map(|(name, _)| name);
+    let ends: Vec<String> = ends.cloned().collect();
     if ends.is_empty() {
         return Ok(());
     }

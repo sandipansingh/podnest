@@ -370,6 +370,18 @@ impl StackSettings {
         };
     }
 
+    /// Whether it may use more than the other. Without a limit for the processor, there is nothing
+    /// larger. If a sum is not known, it counts as more.
+    pub fn is_more_than(&self, other: &Self) -> bool {
+        let (Some(own), Some(memory)) = (self.total_memory_mb, other.total_memory_mb) else {
+            return true;
+        };
+        let more_cpu = other
+            .total_cpu_milli
+            .is_some_and(|other| self.total_cpu_milli.is_none_or(|own| own > other));
+        own > memory || more_cpu
+    }
+
     /// The same before a deploy, when some values may still be missing. The deploy counts again.
     pub fn count_text(&mut self, text: &str, env: &dyn Fn(&str) -> Option<String>) {
         let env = |name: &str| env(name).or_else(|| Some("1".to_owned()));

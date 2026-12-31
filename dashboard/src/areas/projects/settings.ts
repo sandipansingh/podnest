@@ -45,8 +45,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
 
 /**
  * Empty fields are `null`, which means the default. Without their fields, private base images are
- * left out, because naming them would delete the saved ones. The Docker options have a form of their
- * own.
+ * left out, because naming them would delete the saved ones. So is who can open the app, which would
+ * open a private one to everyone. The Docker options have a form of their own.
  */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
@@ -54,6 +54,7 @@ export function settingsOf(form: Form) {
   const base_images = baseImagesOf(form)
   return {
     ...(base_images && { base_images }),
+    ...(form.reach && { reach: form.reach }),
     ...(form.copies && { copies: Number(form.copies) }),
     ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
@@ -71,7 +72,10 @@ export function settingsOf(form: Form) {
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies {
     [
-      name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'most_copies' | 'docker'>
+      name in Exclude<
+        keyof AppSettings,
+        'base_images' | 'copies' | 'most_copies' | 'reach' | 'docker'
+      >
     ]: unknown
   }
 }

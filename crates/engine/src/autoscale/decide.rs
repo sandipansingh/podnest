@@ -17,6 +17,8 @@ const BUSY_LOOKS: u8 = 2;
 const REST_MS: i64 = 60 * 1000;
 /// For each copy that goes.
 const QUIET_MS: i64 = 5 * 60 * 1000;
+/// What a server keeps free for everything else.
+const SPARE_BYTES: u64 = 256 * 1024 * 1024;
 /// Less says nothing.
 const SHORTEST: Duration = Duration::from_secs(2);
 
@@ -96,9 +98,26 @@ impl App {
     }
 }
 
+/// How many copies the server has room for, if there are `now` and there should be `more`. Each needs
+/// `used` bytes. `promised` is for others that started a moment ago and use little yet.
+pub(crate) fn fit(now: u16, more: u16, used: u64, free: u64, promised: u64) -> u16 {
+    let room = free.saturating_sub(SPARE_BYTES).saturating_sub(promised) / used.max(1);
+    now.saturating_add(room.try_into().unwrap_or(u16::MAX)).min(more)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_of_all_apps_share_the_free_memory() {
+        const MB: u64 = 1024 * 1024;
+        assert_eq!(fit(2, 4, 100 * MB, 10_000 * MB, 0), 4);
+        assert_eq!(fit(2, 4, 100 * MB, 400 * MB, 0), 3);
+        assert_eq!(fit(2, 4, 100 * MB, 400 * MB, 100 * MB), 2);
+        assert_eq!(fit(2, 4, 100 * MB, 100 * MB, 0), 2);
+        assert_eq!(fit(2, 4, 0, 400 * MB, 0), 4);
+    }
 
     #[test]
     fn only_a_longer_load_brings_more_copies() {
