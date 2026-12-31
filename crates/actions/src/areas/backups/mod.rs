@@ -30,7 +30,9 @@ pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
-pub use stores::{ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, provider, settings};
+pub use stores::{
+    ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, open, provider, settings,
+};
 pub use verify::{VERIFY, VerifyBackup, is_checked, verify_group, verify_later};
 
 /// The handlers of the jobs in `engine`. Each payload holds the `backup_id`.

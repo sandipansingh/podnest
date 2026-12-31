@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "17",
+  "checked_at": "2026-12-31T00:20:06.338Z",
+  "seconds": 1,
+  "reason": "not tested: the image registry refused or failed the download (an image could not be pulled: Error response from daemon: unknown: failed to resolve reference \"codeberg.org/forgejo/forgejo:17\": unexpected status from HEAD request to https://codeberg.org/v2/forgejo/forgejo/manifests/17: 429 Too Many Requests)"
+}

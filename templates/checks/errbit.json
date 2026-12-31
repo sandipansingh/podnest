@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.11.7",
+  "checked_at": "2026-12-31T00:00:26.139Z",
+  "seconds": 20,
+  "reason": "not tested: the image registry refused or failed the download (an image could not be pulled: unknown: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://registry-1.docker.io/v2/library/mongo/blobs/sha256:c9d5474fbbdf42c1b4618ae53b4ed8653f0d60cf1e3bc0f062290a0c717df00a: 502 Bad Gateway)"
+}

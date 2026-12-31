@@ -46,7 +46,7 @@ fn docker(args: &[&str]) -> std::result::Result<String, String> {
 }
 
 /// How to write and read one value with the engine's own client, inside the container. In a script,
-/// `$1` is the user, `$2` the password, `$3` the database and `$4` the value.
+/// `$1` is the user, `$2` the password, `$3` the database, `$4` the value and `$5` the URL.
 struct Sample {
     engine: &'static str,
     write: &'static str,
@@ -86,6 +86,43 @@ const CLICKHOUSE: Sample = Sample {
         CREATE OR REPLACE TABLE t (v String) ORDER BY v; INSERT INTO t VALUES ('$4')""#,
     read: r#"CLICKHOUSE_PASSWORD="$2" clickhouse-client --user "$1" --database "$3" \
         -q "SELECT v FROM t""#,
+};
+
+const MONGODB: Sample = Sample {
+    engine: "mongodb",
+    write: r#"HOME=/root V="$4" mongosh --quiet --norc -u "$1" -p "$2" \
+        --authenticationDatabase admin "$3" \
+        --eval 'db.t.drop(); db.t.insertOne({ v: process.env.V })'"#,
+    read: r#"HOME=/root mongosh --quiet --norc -u "$1" -p "$2" --authenticationDatabase admin "$3" \
+        --eval 'db.t.find().toArray().map((row) => row.v).join()'"#,
+};
+
+/// Its image has no client, but Perl.
+const LIBSQL: Sample = Sample {
+    engine: "libsql",
+    write: r#"
+        sql() { printf '{"type":"execute","stmt":{"sql":"%s"}}' "$1"; }
+        body="{\"requests\":[$(sql 'DROP TABLE IF EXISTS t'),$(sql 'CREATE TABLE t (v text)')"
+        body="$body,$(sql "INSERT INTO t VALUES ('$4')")]}"
+        perl -MIO::Socket::INET -e '
+            my ($token, $body) = @ARGV;
+            my $to = IO::Socket::INET->new(PeerAddr => "127.0.0.1:8080") or die "no answer";
+            print $to "POST /v2/pipeline HTTP/1.0\r\nHost: db\r\nAuthorization: Bearer $token\r\n",
+                "Content-Length: ", length($body), "\r\n\r\n", $body;
+            my $answer = join "", <$to>;
+            die $answer if $answer !~ /^HTTP\S+ 200 / || $answer =~ /"type":"error"/;
+        ' "${5#*authToken=}" "$body""#,
+    read: r#"
+        perl -MIO::Socket::INET -e '
+            my ($token) = @ARGV;
+            my $body = q({"requests":[{"type":"execute","stmt":{"sql":"SELECT v FROM t"}}]});
+            my $to = IO::Socket::INET->new(PeerAddr => "127.0.0.1:8080") or die "no answer";
+            print $to "POST /v2/pipeline HTTP/1.0\r\nHost: db\r\nAuthorization: Bearer $token\r\n",
+                "Content-Length: ", length($body), "\r\n\r\n", $body;
+            my $answer = join "", <$to>;
+            $answer =~ /"value":"([^"]*)"/ or die $answer;
+            print $1;
+        ' "${5#*authToken=}""#,
 };
 
 /// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`. If
@@ -164,6 +201,7 @@ struct Shop {
     name: String,
     /// The user and the name of the database.
     login: [String; 2],
+    url: String,
     folder: tempfile::TempDir,
     sample: &'static Sample,
 }
@@ -192,6 +230,7 @@ impl Shop {
             store: String::new(),
             name: String::new(),
             login: Default::default(),
+            url: String::new(),
             folder,
             sample,
         };
@@ -213,6 +252,7 @@ impl Shop {
         let mut databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host);
         databases.patience = Duration::from_secs(120);
         let open = databases.open(&shop.service).await.unwrap();
+        shop.url = open.engine.url(&open.spec).expose().to_owned();
         let image = open.engine.container(&open.spec).unwrap().image;
         if docker(&["image", "inspect", &image]).is_err() {
             docker(&["pull", "-q", &image]).unwrap();
@@ -257,7 +297,8 @@ impl Shop {
 
     fn client(&self, script: &str, value: &str) -> std::result::Result<String, String> {
         let [user, database] = &self.login;
-        docker(&["exec", &self.name, "sh", "-c", script, "client", user, PASSWORD, database, value])
+        let command = ["exec", &self.name, "sh", "-c", script, "client"];
+        docker(&[&command[..], &[user, PASSWORD, database, value, &self.url]].concat())
     }
 
     #[track_caller]
@@ -372,6 +413,9 @@ engines! {
     redis_gets_its_data_back: REDIS,
     valkey_gets_its_data_back: Sample { engine: "valkey", ..REDIS },
     keydb_gets_its_data_back: Sample { engine: "keydb", ..REDIS },
+    mongodb_gets_its_data_back: MONGODB,
+    #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
+    libsql_gets_its_data_back: LIBSQL,
     #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     dragonfly_gets_its_data_back: Sample { engine: "dragonfly", ..REDIS },
 }

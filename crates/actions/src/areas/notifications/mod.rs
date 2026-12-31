@@ -12,7 +12,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, ModelTrait},
     values::{Json, Sealed},
 };
-use podnest_integrations::{notifications::Notifier, open, providers};
+use podnest_integrations::{notifications::Notifier, open_with, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -331,14 +331,16 @@ fn shown(provider: &str, settings: &Fields) -> Value {
     open.map(|(field, value)| (field.clone(), json!(value.as_ref().map(Secret::expose)))).collect()
 }
 
-/// Opens the provider of a target.
-pub fn notifier(provider: &str, settings: Fields) -> Result<Box<dyn Notifier>> {
+/// Opens the provider of a target. Only for the first team, the one that owns the install, does it
+/// connect to private networks.
+pub fn notifier(provider: &str, settings: Fields, first_team: bool) -> Result<Box<dyn Notifier>> {
     let settings = settings.into_iter().filter_map(|(field, value)| Some((field, value?)));
-    open::<dyn Notifier>(provider, settings.collect())
+    open_with::<dyn Notifier>(provider, settings.collect(), first_team)
 }
 
 fn check_provider(provider: &str, settings: &Fields) -> Result<()> {
-    match notifier(provider, settings.clone()) {
+    // It only reads them, and connects nowhere.
+    match notifier(provider, settings.clone(), false) {
         Ok(_) => Ok(()),
         Err(Error::NotFound { .. }) => {
             Err(Error::invalid("provider", format!("There is no provider {provider}.")))

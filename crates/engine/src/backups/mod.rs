@@ -22,7 +22,7 @@ use podnest_db::{
     queue::{Job, JobKind},
     sea_orm::EntityTrait,
 };
-use podnest_integrations::{backup_stores::BackupStore, open as open_provider};
+use podnest_integrations::backup_stores::BackupStore;
 
 pub use crate::host::BoxRead;
 use crate::{
@@ -118,8 +118,7 @@ impl<'a> Backups<'a> {
         let cx = &self.engine.cx;
         let row = backup_stores::Entity::find_by_id(id).one(cx.db.read()).await?;
         let row = row.context("a backup without its store")?;
-        let settings = area::settings(&cx.secrets, &row)?.into_iter().collect();
-        open_provider::<dyn BackupStore>(area::provider(row.kind)?.id, settings)
+        area::open(cx.db.read(), &cx.secrets, &row).await
     }
 
     /// The database of a service. Fails if it does not run.

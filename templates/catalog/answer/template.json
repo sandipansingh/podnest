@@ -38,10 +38,11 @@
   "web": [
     {
       "service": "answer",
-      "port": 9080,
+      "port": 80,
       "domain": "main_domain",
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }
