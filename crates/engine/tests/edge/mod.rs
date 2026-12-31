@@ -32,8 +32,8 @@ const KIND: &str = "cf-cloudflared-proxy-connection-upgrade";
 const NAME: &str = "h2.cftunnel.com";
 
 /// What Cloudflare answers during sign-in, in its own format, Cap'n Proto. Recorded from
-/// `tunnelrpc.NewRegistrationServer` in github.com/cloudflare/cloudflared, version 2026.12.2. The
-/// numbers of the questions are the same on every new connection, so the answers fit each time.
+/// `tunnelrpc.NewRegistrationServer` in github.com/cloudflare/cloudflared, version 2026.12.2.
+/// Each answer names the number of its question, see `answer_to`.
 /// First: "here is the interface for signing in".
 const INTERFACE: &str = "000000000b00000000000000010001000300000000000000000000000200010000000000010000000000000000000000000000000000020003000000000000000100000017000000040000000100010001000000000000000000000000000000";
 /// Second: "welcome, you are connected at the place `test`".
@@ -130,8 +130,12 @@ impl Edge {
 
     pub fn signed_in_with(&self, secret: &[u8]) -> bool {
         let messages = self.state.signed_in_with.lock().unwrap();
-        messages.iter().any(|message| message.windows(secret.len()).any(|part| part == secret))
+        messages.iter().any(|message| holds(message, secret))
     }
+}
+
+fn holds(message: &[u8], secret: &[u8]) -> bool {
+    message.windows(secret.len()).any(|part| part == secret)
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -149,7 +153,7 @@ async fn serve(
     let (answer, mut send) = ask(program.clone(), Method::GET, NAME, "/", &control, false).await?;
     let mut receive = answer.await?.into_body();
     let mut waiting = Vec::new();
-    let (mut sign_in, mut welcomed) = (None, false);
+    let (mut sign_in, mut has_interface, mut welcomed) = (None, false, false);
     while let Some(part) = receive.data().await {
         let part = part?;
         receive.flow_control().release_capacity(part.len())?;
@@ -159,23 +163,25 @@ async fn serve(
                 ASKS_FOR_INTERFACE => send.send_data(hex(INTERFACE), false)?,
                 CALLS if sign_in.is_none() => sign_in = Some(message),
                 CALLS => {
-                    send.send_data(hex(GOODBYE), false)?;
+                    send.send_data(answer_to(&message, GOODBYE), false)?;
                     // Lets the answer arrive before the connection ends.
                     sleep(Duration::from_millis(100)).await;
                     connection.abort();
                     return Ok(());
                 }
-                // It has taken in the interface. It may sign in before that, but it can miss a
-                // welcome that arrives too early.
-                FINISHES if !welcomed => {
-                    welcomed = true;
-                    state.signed_in_with.lock().unwrap().extend(sign_in.clone());
-                    send.send_data(hex(WELCOME), false)?;
-                    send_settings(&program, settings).await?;
-                    *state.program.lock().unwrap() = Some(program.clone());
-                }
+                FINISHES => has_interface = true,
                 _ => {}
             }
+            // It may sign in before or after it has taken in the interface. It can miss a welcome
+            // that arrives before both.
+            let Some(message) = sign_in.as_ref().filter(|_| has_interface && !welcomed) else {
+                continue;
+            };
+            welcomed = true;
+            state.signed_in_with.lock().unwrap().push(message.clone());
+            send.send_data(answer_to(message, WELCOME), false)?;
+            send_settings(&program, settings).await?;
+            *state.program.lock().unwrap() = Some(program.clone());
         }
     }
     Ok(())
@@ -228,6 +234,14 @@ fn take_message(waiting: &mut Vec<u8>) -> Option<Vec<u8>> {
     let words = u32::from_le_bytes(waiting.get(4..8)?.try_into().unwrap()) as usize;
     let size = 8 + words * 8;
     (waiting.len() >= size).then(|| waiting.drain(..size).collect())
+}
+
+/// Puts the number of the question into a recorded answer. The program uses a number again once its
+/// question is done, so signing in is question 1, or 0 if it was slower than the first answer.
+fn answer_to(question: &[u8], answer: &str) -> Bytes {
+    let mut answer = hex(answer).to_vec();
+    answer[32..36].copy_from_slice(&question[32..36]);
+    answer.into()
 }
 
 fn hex(text: &str) -> Bytes {
