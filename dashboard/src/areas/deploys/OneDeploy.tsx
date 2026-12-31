@@ -47,8 +47,7 @@ function Page({ id }: { id: string }) {
   const inside = project.data
   const up = app && `/projects/${app.project_id}`
   return (
-    // As high as the window, so that the log gets what is left.
-    <div className="flex min-h-[calc(100dvh-6.5rem)] flex-col *:grow max-md:min-h-[calc(100dvh-5.5rem)]">
+    <div>
       {app && inside && (
         <Trail
           steps={[
@@ -88,10 +87,8 @@ function Page({ id }: { id: string }) {
               )}
               <Strip deploy={deploy} liveId={app?.live_deploy_id} team={inside?.team_id} />
               {goingBack ? <GoingBack key={askedBack} /> : <Progress deploy={deploy} />}
-              <section aria-label="Build log" className="relative min-h-96 flex-1">
-                <div className="absolute inset-0">
-                  <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
-                </div>
+              <section aria-label="Build log" className="contain-inline-size">
+                <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
               </section>
             </>
           )}
