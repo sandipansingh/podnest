@@ -35,7 +35,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use super::{
-    BuildRequest, Built, Recipe, failed,
+    BuildRequest, Built, Recipe, access, failed,
     output::{BuildLog, Lines, Progress, port_of_image},
     private, source,
 };
@@ -57,6 +57,9 @@ const LAST_LINES: usize = 200;
 const READER: &str = "docker.io/docker/dockerfile";
 /// Says what a build with a login may fetch.
 const POLICY: &str = "policy.json";
+/// Holds one file for each build with a login until its image is deleted, with the image's name. It
+/// is beside the cache, because it must live as long.
+const PRIVATE: &str = "/var/lib/buildkit/podnest-private";
 /// Which settings the container was made with.
 const SETTINGS: &str = "dev.podnest.settings";
 /// Prints a secret that lives as long as the cache, and makes it first if there is none.
@@ -210,6 +213,8 @@ impl Work {
             env.push(access.login_file());
             let policy = format!("work/{}/{POLICY}", self.id);
             inner.put(&inner.name, &policy, &access.policy()).await?;
+            let note = format!("{}/{}", PRIVATE.trim_start_matches('/'), self.id);
+            inner.put(&inner.name, &note, access.name().as_bytes()).await?;
             command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
@@ -387,6 +392,12 @@ impl Inner {
         if alone {
             // Left behind by a crash.
             self.run(&["rm", "-rf", "/work"]).await?;
+            let notes = "cd \"$0\" 2>/dev/null || exit 0
+                for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
+            let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
+            for (id, name) in notes.lines().filter_map(|line| line.split_once(' ')) {
+                self.forget(id, name).await?;
+            }
         }
         Ok(())
     }
@@ -625,9 +636,17 @@ impl Inner {
                 for _ in $(seq 30); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
                 kill -9 $pid 2>/dev/null
             fi
-            rm -rf /work/$0";
-        if let Err(error) = self.run(&["sh", "-c", clean, id]).await {
-            // The container may have died with the build.
+            rm -rf /work/$0
+            cat $1/$0 2>/dev/null";
+        let cleaned = async {
+            // New builds wait for this one, so they do not find its image.
+            match self.run(&["sh", "-c", clean, id, PRIVATE]).await?.1.as_str() {
+                "" => Ok(()),
+                name => self.forget(id, name).await,
+            }
+        };
+        if let Err(error) = cleaned.await {
+            // The container may have died with the build. The next one that wakes it does the rest.
             tracing::debug!(%error, "could not clean up after a build");
         }
         if state.builds.is_empty() {
@@ -644,6 +663,31 @@ impl Inner {
                 }
             });
         }
+    }
+
+    /// Deletes what the builder kept of a private image. All teams share the builder, and it gives
+    /// out what it has without asking the registry who may read it.
+    async fn forget(&self, id: &str, name: &str) -> Result<()> {
+        // A build that was just stopped holds on to it for a moment.
+        for _ in 0..20 {
+            let (code, list) = self.run(&["buildctl", "du", "--format", "{{json .}}"]).await?;
+            let kept = match code {
+                Some(0) => access::kept_of(&list, name).internal()?,
+                _ => return Err(anyhow!("the list of the build cache: {list}").into()),
+            };
+            if kept.is_empty() {
+                self.run(&["rm", "-f", &format!("{PRIVATE}/{id}")]).await?;
+                return Ok(());
+            }
+            let filters: Vec<_> = kept.iter().map(|id| format!("--filter=id=={id}")).collect();
+            let mut command = vec!["buildctl", "prune", "--all"];
+            command.extend(filters.iter().map(String::as_str));
+            self.run(&command).await?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Another build uses it right now. The next one that wakes the builder tries again.
+        tracing::warn!("a private image stays in the build cache for now");
+        Ok(())
     }
 
     /// Stopping a missing or stopped container is fine.

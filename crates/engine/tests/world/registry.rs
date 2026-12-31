@@ -49,6 +49,24 @@ impl Registry {
         Self { name, address, login: None }
     }
 
+    /// The digest of an image in a private registry.
+    pub async fn digest(&self, image: &str) -> String {
+        let (name, tag) = image.split_once(':').unwrap();
+        let kinds = "application/vnd.oci.image.index.v1+json, \
+                     application/vnd.oci.image.manifest.v1+json, \
+                     application/vnd.docker.distribution.manifest.list.v2+json, \
+                     application/vnd.docker.distribution.manifest.v2+json";
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let answer = client
+            .head(format!("http://{}/v2/{name}/manifests/{tag}", self.address))
+            .basic_auth(USERNAME, Some(PASSWORD))
+            .header("Accept", kinds)
+            .send()
+            .await
+            .unwrap();
+        answer.headers()["docker-content-digest"].to_str().unwrap().to_owned()
+    }
+
     /// Runs `docker` with the login, if there is one.
     pub fn docker(&self, args: &[&str]) -> String {
         let folder = self.login.as_ref().map(|folder| folder.path().display().to_string());

@@ -840,6 +840,8 @@ fn the_builder_downloads_a_private_image_with_a_login() {
             let taken = take_with_builder(builder, &*host, &image, Some(&login), &name).await;
             assert!(taken.is_ok(), "{image}: {taken:?}");
         }
+        let kept = || docker(&["exec", world.buildkit(), "buildctl", "du", "--verbose"]);
+        assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
 
         // Its publisher knows the name of the private one, and has no login.
         let of = |name: &str| format!("{}/{name}", registry.address);
@@ -861,6 +863,27 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         // Lines that need nothing else still run.
         outside.publish_with("fine/app:1", "fine", "ONBUILD RUN touch /ran");
         assert_eq!(take("fine/app:1").await.unwrap(), Some(3000));
+
+        // The builder is for all teams, and gives out by digest what it has without asking the
+        // registry. So nothing private may stay in it, also not below what ONBUILD lines made.
+        for name in ["acme/shop:1", "fine/app:1"] {
+            take(name).await.unwrap();
+            let digest = outside.digest(name).await;
+            let image = of(&format!("{}@{digest}", name.split_once(':').unwrap().0));
+            let taken = take_with_builder(builder, &*host, &image, None, &app).await;
+            assert!(taken.is_err(), "{name}");
+        }
+        assert!(!kept().contains(&format!("pulled from {}", registry.address)), "{}", kept());
+
+        // Podnest was cut off after a download with a login. The next build makes up for it.
+        take_with_builder(builder, &*host, hub, None, &app).await.unwrap();
+        assert!(kept().contains("pulled from docker.io/library/busybox"));
+        let note = "echo docker.io/library/busybox > /var/lib/buildkit/podnest-private/build_cut";
+        docker(&["exec", world.buildkit(), "sh", "-c", note]);
+        take_with_builder(builder, &*host, &image, None, &app).await.unwrap_err();
+        assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
+        let notes = ["exec", world.buildkit(), "ls", "/var/lib/buildkit/podnest-private"];
+        assert_eq!(docker(&notes), "");
     });
 }
 
