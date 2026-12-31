@@ -183,7 +183,7 @@ impl Install {
         self.forgot(email).await.is(202);
         let mail = self.mail.get(number).await;
         assert_eq!(mail.to, email);
-        let link = after(&mail.text, "https://deploy.example.com/new-password#");
+        let link = after(&mail.text, "https://deploy.example.com/sign-in/new-password#");
         // As a browser reads it, where a + is a space.
         let (name, ticket) = form_urlencoded::parse(link.as_bytes()).next().unwrap();
         assert_eq!(name, "ticket");

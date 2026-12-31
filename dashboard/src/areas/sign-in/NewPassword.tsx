@@ -31,7 +31,7 @@ export default function NewPassword() {
       {ended ? (
         <>
           <p role="alert">This link is too old, was used already, or is not complete.</p>
-          <a href="/forgot-password" className={`${buttonLook('main')} h-10`}>
+          <a href="/sign-in/forgot-password" className={`${buttonLook('main')} h-10`}>
             Ask for a new link
           </a>
         </>

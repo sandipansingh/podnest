@@ -95,7 +95,7 @@ back together with its database, and after that until automatic deploys are resu
   `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
 - **Forgotten password:** `GET /sign-in/forgot-password` says whether Podnest can send a link.
   `POST /sign-in/forgot-password` with an `email` always answers 202, whether or not there is an
-  account. The link leads to `/new-password#ticket=…`, and the ticket goes with the new `password` to
+  account. The link leads to `/sign-in/new-password#ticket=…`, and the ticket goes with the new `password` to
   `POST /sign-in/new-password`. It works once, for 30 minutes, ends all sessions and signs nobody in.
   So a two-factor code is still asked for. Accounts that a company manages get no link.
 - **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new

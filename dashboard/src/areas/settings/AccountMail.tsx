@@ -115,9 +115,9 @@ function Setting({ saved }: { saved: AccountMailSettings }) {
             defaultValue={chosen && name ? chosen : undefined}
             error={save.error}
           >
-            {choices.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
+            {choices.map((one) => (
+              <option key={one.id} value={one.id}>
+                {one.name}
               </option>
             ))}
           </Select>

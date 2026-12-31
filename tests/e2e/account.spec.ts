@@ -34,7 +34,7 @@ test('without an email connection the page says who can help', async ({ page, po
   await page.goto(`${podnest.url}/sign-in`)
   await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Forgot password?' })).toHaveCount(0)
-  await page.goto(`${podnest.url}/forgot-password`)
+  await page.goto(`${podnest.url}/sign-in/forgot-password`)
   await expect(page.getByText('podnest-admin')).toBeVisible()
 })
 
@@ -114,8 +114,8 @@ test('a forgotten password is replaced with the link', async ({ page, podnest })
     tickets.push((route.request().postDataJSON() as { ticket: string }).ticket)
     return route.fulfill({ status: 204 })
   })
-  await page.goto(`${podnest.url}/new-password#ticket=v1%3Aa%2Bb%2Fc%3D`)
-  await expect(page).toHaveURL(`${podnest.url}/new-password`)
+  await page.goto(`${podnest.url}/sign-in/new-password#ticket=v1%3Aa%2Bb%2Fc%3D`)
+  await expect(page).toHaveURL(`${podnest.url}/sign-in/new-password`)
   await page.getByLabel('New password').fill('a brand new password')
   await page.getByRole('button', { name: 'Save new password' }).click()
   await expect(page.getByRole('heading', { name: 'Your password was changed' })).toBeVisible()
@@ -128,7 +128,7 @@ test('a forgotten password is replaced with the link', async ({ page, podnest })
 test('a link that the server does not know leads to a new one', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.context().clearCookies()
-  await page.goto(`${podnest.url}/new-password#ticket=made-up`)
+  await page.goto(`${podnest.url}/sign-in/new-password#ticket=made-up`)
   await page.getByLabel('New password').fill('a brand new password')
   await page.getByRole('button', { name: 'Save new password' }).click()
   await expect(page.getByRole('alert')).toContainText('This link is too old')
@@ -142,7 +142,7 @@ test('the pages for a forgotten password work on a phone', async ({ page, podnes
   await page.route('**/api/v1/sign-in/forgot-password', (route) =>
     route.fulfill({ json: { available: true } }),
   )
-  for (const path of ['/forgot-password', '/new-password#ticket=x', '/account']) {
+  for (const path of ['/sign-in/forgot-password', '/sign-in/new-password#ticket=x', '/account']) {
     await page.goto(podnest.url + path)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     const wide = await page.evaluate(() => document.documentElement.scrollWidth)

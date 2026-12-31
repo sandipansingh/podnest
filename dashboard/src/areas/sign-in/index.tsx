@@ -8,7 +8,7 @@ export const area: Area = {
   signedOut: true,
   Component: lazy(() => import('./SignIn')),
   pages: [
-    { path: '/forgot-password', Component: lazy(() => import('./ForgotPassword')) },
-    { path: '/new-password', Component: lazy(() => import('./NewPassword')) },
+    { path: '/sign-in/forgot-password', Component: lazy(() => import('./ForgotPassword')) },
+    { path: '/sign-in/new-password', Component: lazy(() => import('./NewPassword')) },
   ],
 }

@@ -121,7 +121,10 @@ function Forgot() {
   const choice = api.useQuery('get', '/sign-in/forgot-password')
   if (!choice.data?.available) return null
   return (
-    <a href="/forgot-password" className="-mt-1 self-start text-muted underline hover:text-text">
+    <a
+      href="/sign-in/forgot-password"
+      className="-mt-1 self-start text-muted underline hover:text-text"
+    >
       Forgot password?
     </a>
   )

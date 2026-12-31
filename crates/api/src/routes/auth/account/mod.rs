@@ -72,7 +72,7 @@ const LINK: &str = "forgotten_password";
 /// of their own. Empty if there is no domain, and then nobody can reset.
 fn link_page(state: &AppState) -> Option<String> {
     let domain = state.config.dashboard_domain.as_ref()?;
-    Some(format!("https://{domain}/new-password"))
+    Some(format!("https://{domain}/sign-in/new-password"))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -265,7 +265,7 @@ async fn ask_new_email(
     };
     let ticket = ticket::seal(&state.cx, NEW_EMAIL, ticket, CODE_LASTS_MS)?;
     if !plan.plan {
-        mail::count(&state, &email, &[user_id.clone()])?;
+        mail::count(&state, &email, std::slice::from_ref(&user_id))?;
     }
     let answer = caller.change(&state, plan, AskForNewEmail::new(user_id, email.clone(), ticket));
     let answer = answer.await?;
