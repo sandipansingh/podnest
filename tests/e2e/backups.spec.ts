@@ -421,16 +421,16 @@ test('the real server saves, changes, deletes and brings back a place', async ({
   await expect(row).toContainText('/mnt/other')
 })
 
-test('the page of a database has its backups and its schedule', async ({ page, podnest }) => {
+test('the page of a database has its backups and its plan', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const changes = await standIn(page, { plans: [] })
   await page.goto(`${podnest.url}/databases/svc_1/backups`)
   await expect(page.getByText('Nothing is backed up by itself')).toBeVisible()
   await expect(page.getByRole('list', { name: 'Backups' })).toContainText('kept in Box')
-  await page.getByRole('button', { name: 'Make a schedule' }).click()
+  await page.getByRole('button', { name: 'Make a plan' }).click()
   await page.getByLabel('Time zone').fill('UTC')
   await page.getByRole('button', { name: 'Create plan' }).click()
-  await expect(page.getByRole('button', { name: 'Edit schedule' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit plan' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Back up now' }).click()
   await page.getByRole('button', { name: 'Start backup' }).click()

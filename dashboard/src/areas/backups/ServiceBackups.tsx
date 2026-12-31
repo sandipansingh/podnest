@@ -51,7 +51,7 @@ function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | 
         <NextBar plans={own}>
           {ready && mayPlan(can, plan ? 'update' : 'create', source) && (
             <Button look="plain" onClick={() => setOpen('plan')}>
-              {plan ? 'Edit schedule' : 'Make a schedule'}
+              {plan ? 'Edit plan' : 'Make a plan'}
             </Button>
           )}
           {ready && !nothing && mayPlan(can, 'create', source) && (

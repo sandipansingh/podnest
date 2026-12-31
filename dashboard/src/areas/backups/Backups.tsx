@@ -31,7 +31,7 @@ export default function Backups() {
         <NextBar plans={plans.data} sources={sources.data}>
           {can('backups.update') && (
             <Link to="/backups/plans" className={buttonLook('plain')}>
-              {plans.data.length > 0 ? 'Edit schedules' : 'Make a plan'}
+              {plans.data.length > 0 ? 'Edit plans' : 'Make a plan'}
             </Link>
           )}
         </NextBar>
