@@ -40,6 +40,9 @@ const MOST_PER_DATABASE: usize = 30;
 ///
 /// Images made from Alpine have nc, and those made from Debian have bash. nc goes first, because
 /// Alpine's cat keeps back what it reads from a connection.
+///
+/// The last `wait` matters: PostgreSQL is process 1 of its container, so it gets every process that
+/// bash leaves behind. It takes a killed one for a crash of its own and ends all connections.
 const CONNECT: &str = r#"
 command -v nc >/dev/null 2>&1 && exec nc "$1" "$2"
 exec bash -c '
@@ -47,6 +50,7 @@ exec bash -c '
   cat <&3 & cat <&4 >&3 &
   wait -n
   kill $(jobs -p) 2>/dev/null
+  wait
   exit 0' /dev/tcp "$1" "$2""#;
 /// Not every nc knows -z, so here bash goes first.
 const TRY: &str = r#"

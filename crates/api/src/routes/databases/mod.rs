@@ -106,6 +106,8 @@ async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
 pub enum DatabaseState {
     /// Podnest is still making a change to it
     Starting,
+    /// Its image is not on the server yet, so it takes longer
+    Downloading,
     Running,
     Stopped,
     Failed,
@@ -125,6 +127,7 @@ impl From<databases::Overview> for DatabaseOverview {
     fn from(found: databases::Overview) -> Self {
         let state = match found.state {
             databases::State::Starting => DatabaseState::Starting,
+            databases::State::Downloading => DatabaseState::Downloading,
             databases::State::Running => DatabaseState::Running,
             databases::State::Stopped => DatabaseState::Stopped,
             databases::State::Failed => DatabaseState::Failed,
