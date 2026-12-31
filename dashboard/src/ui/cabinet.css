@@ -211,6 +211,13 @@
     padding: 2px 4px 0;
   }
 }
+/* Very narrow phones, or a page that someone made bigger. */
+@media (max-width: 359px) {
+  .cabinet-tag {
+    gap: 4px;
+    padding: 2px 0 0 2px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .cabinet-bay {
     animation: cabinet-on 0.7s both;
