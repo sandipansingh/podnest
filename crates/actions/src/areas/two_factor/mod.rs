@@ -3,12 +3,16 @@
 //! `users.totp_sealed` is filled only while they are on. It holds the secret, the last code that was
 //! used and the hashes of the recovery codes.
 
+pub mod team;
+
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::users,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel},
+    entities::{teams, users},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -223,8 +227,16 @@ impl Action for DisableTwoFactor {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         must_be_on(tx, &self.user_id).await?;
-        let warning = "Only the password is needed to sign in then.".to_owned();
-        Ok(Change { warnings: vec![warning], ..switched(true, false) })
+        let mut warnings = vec!["Only the password is needed to sign in then.".to_owned()];
+        let strict = team::required_of(&**tx, &self.user_id).await?;
+        let strict = teams::Entity::find().filter(teams::Column::Id.is_in(strict));
+        for team in strict.all(&**tx).await? {
+            warnings.push(format!(
+                "The team {} requires codes. You cannot reach it until you set them up again.",
+                team.name
+            ));
+        }
+        Ok(Change { warnings, ..switched(true, false) })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {

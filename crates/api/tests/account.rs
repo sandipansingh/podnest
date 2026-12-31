@@ -340,6 +340,40 @@ async fn two_factor_codes_can_be_switched_off() {
     .await;
 }
 
+/// A new phone needs new codes. In between, the last Owner of a team that requires them is not
+/// locked out: they still sign in, and set them up again.
+#[tokio::test]
+async fn the_last_owner_of_a_team_that_requires_codes_can_set_them_up_again() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let here = ada.sign_in().await;
+        let me = ada.web.call(&here, "GET /me", Value::Null).await.is(200);
+        let team = me["teams"][0]["id"].as_str().unwrap().to_owned();
+        let rule = format!("PUT /teams/{team}/two-factor");
+        let on = json!({ "required": true });
+        ada.web.call(&here, &rule, on.clone()).await.fails(409, "conflict");
+        ada.two_factor(&here).await;
+        ada.web.call(&here, &rule, on).await.is(200);
+        let read = format!("GET /teams/{team}");
+        ada.web.call(&here, &read, Value::Null).await.is(200);
+
+        let plan = ada.web.call(&here, "DELETE /me/two-factor?plan=true", Value::Null).await;
+        let plan = plan.is(200)["change"]["warnings"].to_string();
+        assert!(plan.contains("Ada"), "it names the team: {plan}");
+        ada.web.call(&here, "DELETE /me/two-factor", Value::Null).await.is(200);
+        ada.web.call(&here, &read, Value::Null).await.fails(404, "not_found");
+        let off = json!({ "required": false });
+        ada.web.call(&here, &rule, off).await.fails(404, "not_found");
+
+        let again = ada.sign_in().await;
+        ada.web.call(&again, &read, Value::Null).await.fails(404, "not_found");
+        let (secret, _) = ada.two_factor(&again).await;
+        ada.web.call(&again, &read, Value::Null).await.is(200);
+        ada.try_code(&ada.code(&secret)).await.is(200);
+    })
+    .await;
+}
+
 #[test]
 fn the_cookie_is_only_for_this_address() {
     assert!(guard::SESSION_COOKIE.starts_with("__Host-"));
