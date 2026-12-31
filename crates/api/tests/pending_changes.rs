@@ -36,7 +36,8 @@ async fn new_app(web: &Web, team: &Team, owner: &str) -> String {
     row.update(&*tx).await.unwrap();
     tx.commit().await.unwrap();
 
-    team.clock.advance(std::time::Duration::from_secs(60));
+    // Less than a session in these tests lasts.
+    team.clock.advance(std::time::Duration::from_secs(10));
     let change = json!({ "settings": { "memory_mb": 1024 } });
     web.call(owner, &format!("PATCH {app}"), change).await.is(200);
     for (name, value, secret) in [("KEY", "hunter2", true), ("PLAIN", "one", false)] {
@@ -74,9 +75,7 @@ async fn the_changes_that_wait_are_read_without_a_secret() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
-        // An hour, because the clock moves.
         let app = new_app(&web, &team, &owner).await;
-        let owner = web.session(&team.owner).await;
         let answer = web.call(&owner, &format!("GET {app}/pending-changes"), Value::Null).await;
         assert!(!answer.text.contains("hunter2"), "{}", answer.text);
         let all = answer.is(200);

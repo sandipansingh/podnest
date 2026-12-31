@@ -37,17 +37,16 @@ export function PendingChanges({ app, project, base }: Props) {
 
   const mayDeploy =
     line.deploy && app.source && can('deploys.create', { ...app, team_id: project.team_id })
-  const deploy = (look: 'go' | 'go-soft') =>
-    mayDeploy && (
-      <Button
-        look={look}
-        disabled={start.isPending}
-        onClick={() => start.mutate({ params: { path: { id: app.id } }, body: {} })}
-      >
-        <Rocket size={16} />
-        Deploy now
-      </Button>
-    )
+  const deploy = mayDeploy && (
+    <Button
+      look="go-soft"
+      disabled={start.isPending}
+      onClick={() => start.mutate({ params: { path: { id: app.id } }, body: {} })}
+    >
+      <Rocket size={16} />
+      Deploy now
+    </Button>
+  )
   return (
     <section
       aria-label="Changes that are not live"
@@ -70,19 +69,27 @@ export function PendingChanges({ app, project, base }: Props) {
               Open deploys
             </Link>
           )}
-          {deploy('go-soft')}
+          {deploy}
         </div>
       </div>
       {!open && <Problem error={start.error} />}
       {open && (
         <Window title={line.text} close={() => setOpen(false)} wide>
-          <Changes all={all} />
+          <section
+            aria-label="What changed"
+            // First to be focused, so that a long list opens at its top and scrolls by keyboard.
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+            className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto rounded-md"
+          >
+            <Changes all={all} />
+          </section>
           <Problem error={start.error} />
           <div className="flex justify-end gap-2">
             <Button look="plain" onClick={() => setOpen(false)}>
               Close
             </Button>
-            {deploy('go')}
+            {deploy}
           </div>
         </Window>
       )}
