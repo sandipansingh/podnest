@@ -96,7 +96,8 @@ impl Engine {
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let caddy = self.caddy(server_id).await?;
-        let certificates = domains::certificate(self).await?.filter(|_| self.uses_wildcard(&sites));
+        let certificates = domains::certificate(self, server_id).await?;
+        let certificates = certificates.filter(|_| self.uses_wildcard(&sites));
         caddy
             .with_cloudflare(domains::cloudflare(), behind)
             .with_certificates(certificates.into_iter().collect())
@@ -113,8 +114,8 @@ impl Engine {
 
     /// Whether new names below the apps domain work with HTTPS at once, without a certificate for
     /// each. The address of a single deploy is only given out then.
-    pub async fn has_wildcard(&self, _server_id: &str) -> Result<bool> {
-        Ok(self.config.tls_internal || domains::certificate(self).await?.is_some())
+    pub async fn has_wildcard(&self, server_id: &str) -> Result<bool> {
+        Ok(self.config.tls_internal || domains::certificate(self, server_id).await?.is_some())
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

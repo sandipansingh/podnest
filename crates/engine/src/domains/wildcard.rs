@@ -43,6 +43,11 @@ use crate::{Engine, routes::Certificate, work::Every};
 /// For each answer of Let's Encrypt that takes time.
 const PATIENCE: RetryPolicy = RetryPolicy::new().timeout(Duration::from_secs(120));
 
+const BEFORE_IT_ENDS: i64 = 3 * HOUR;
+/// An old DNS record does no harm, so at some point it may stay.
+const MOST_REMOVALS: u32 = 10;
+const MOST_RECORDS: usize = 10;
+
 inventory::submit! {
     Every {
         name: "wildcard",
@@ -78,9 +83,9 @@ struct Kept {
     account: Option<Value>,
     directory: String,
     certificate: Option<Made>,
-    /// A DNS record that must be removed. Saved before it is written, so that it does not stay if
+    /// DNS records that must be removed. Saved before they are written, so that none stays if
     /// `engine` is stopped.
-    challenge: Option<Challenge>,
+    challenges: Vec<Challenge>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -93,13 +98,20 @@ struct Made {
     expires_at: i64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Challenge {
     connection_id: String,
     zone_id: String,
     zone: String,
     name: String,
     value: String,
+}
+
+impl Made {
+    /// Caddy needs some time to get single certificates before this one ends.
+    fn is_good(&self, domain: &str, now: i64) -> bool {
+        self.apps_domain == domain && self.expires_at - BEFORE_IT_ENDS > now
+    }
 }
 
 /// The apps domain, if it needs a public certificate. Also while this server has a tunnel: other
@@ -119,10 +131,21 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     if accounts.is_empty() && before.is_none() {
         return Ok(());
     }
-    let mut state = before.clone().unwrap_or_default();
+    let mut state = before.unwrap_or_default();
     let mut kept = load(cx).await?;
-    let made = kept.certificate.as_ref().filter(|made| made.apps_domain == *domain);
-    if made.is_some_and(|made| now < made.renew_at) && kept.challenge.is_none() {
+    let made = kept.certificate.clone().filter(|made| made.is_good(domain, now));
+    if made.is_none() && state.expires_at.take().is_some() {
+        if state.failed == 0 {
+            // It is gone although nothing went wrong, such as for a new apps domain.
+            state.next_try_at = now;
+        }
+        save(cx, &state, &kept).await?;
+        apply_everywhere(engine).await?;
+    }
+    if let Some(made) = made.as_ref().filter(|made| now < made.renew_at) {
+        if !kept.challenges.is_empty() && now >= state.next_try_at {
+            remove_the_rest(cx, &accounts, made, &mut state, &mut kept).await?;
+        }
         return Ok(());
     }
     let tried = fingerprint(&accounts, domain);
@@ -134,14 +157,15 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     state.failed = if state.tried == tried { state.failed + 1 } else { 1 };
     state.next_try_at = now + pause(state.failed);
     state.tried = tried;
-    state.expires_at = made.map(|made| made.expires_at).filter(|at| *at > now);
+    state.expires_at = made.map(|made| made.expires_at);
     save(cx, &state, &kept).await?;
 
     match renew(engine, domain, &accounts, &state, &mut kept).await {
         Ok(made) => {
+            let all_removed = kept.challenges.is_empty();
             state = Wildcard {
                 expires_at: Some(made.expires_at),
-                next_try_at: made.renew_at,
+                next_try_at: if all_removed { made.renew_at } else { now + pause(1) },
                 tried: state.tried,
                 ..Default::default()
             };
@@ -156,7 +180,11 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     }
     save(cx, &state, &kept).await?;
     // Also after a failure, because the old certificate may have ended.
-    for server in servers::Entity::find().all(cx.db.read()).await? {
+    apply_everywhere(engine).await
+}
+
+async fn apply_everywhere(engine: &Engine) -> Result<()> {
+    for server in servers::Entity::find().all(engine.cx.db.read()).await? {
         // The check of the server sends it again when it answers.
         if let Err(error) = engine.apply_routes(&server.id).await {
             tracing::warn!("{} did not take the new certificate: {error}", server.name);
@@ -165,15 +193,44 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     Ok(())
 }
 
-/// The certificate for `*.<apps domain>`, if there is one that is still good.
-pub(crate) async fn certificate(engine: &Engine) -> Result<Option<Certificate>> {
+/// The certificate is fine, but DNS records are left from getting it.
+async fn remove_the_rest(
+    cx: &Cx,
+    accounts: &[rows::Model],
+    made: &Made,
+    state: &mut Wildcard,
+    kept: &mut Kept,
+) -> Result<()> {
+    state.failed += 1;
+    state.next_try_at = cx.clock.now_ms() + pause(state.failed);
+    save(cx, state, kept).await?;
+    clean_up(cx, accounts, state, kept).await?;
+    if state.failed >= MOST_REMOVALS {
+        kept.challenges.clear();
+    }
+    if kept.challenges.is_empty() {
+        (state.failed, state.next_try_at) = (0, made.renew_at);
+        save(cx, state, kept).await?;
+    }
+    Ok(())
+}
+
+/// The certificate for `*.<apps domain>`, if there is one that is still good and this server may
+/// have it. Whoever owns a server can read the private key there, and with it pose as every app.
+pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Option<Certificate>> {
+    let (db, now) = (engine.cx.db.read(), engine.cx.clock.now_ms());
     let Some(domain) = needs_one(engine) else {
         return Ok(None);
     };
-    let made = load(&engine.cx).await?.certificate;
-    let good =
-        |made: &Made| made.apps_domain == *domain && made.expires_at > engine.cx.clock.now_ms();
-    let made = made.filter(good);
+    let Some(server) = servers::Entity::find_by_id(server_id).one(db).await? else {
+        return Ok(None);
+    };
+    if let Some(team) = server.team_id
+        && team != instance_team(db).await?
+    {
+        return Ok(None);
+    }
+    let made = load(&engine.cx).await?.certificate.filter(|made| made.is_good(domain, now));
     Ok(made.map(|made| Certificate { chain: made.chain, key: made.key }))
 }
 
@@ -265,7 +322,10 @@ async fn prove(
             name: format!("_acme-challenge.{domain}"),
             value: challenge.key_authorization().dns_value(),
         };
-        kept.challenge = Some(record.clone());
+        if kept.challenges.len() == MOST_RECORDS {
+            kept.challenges.remove(0);
+        }
+        kept.challenges.push(record.clone());
         save(&engine.cx, state, kept).await?;
         provider.put(zone, &record.record()).await?;
         wait_for(&engine.outside.dns, &record, engine.outside.acme.wait).await;
@@ -328,8 +388,9 @@ async fn account(cx: &Cx, acme: &Acme, state: &Wildcard, kept: &mut Kept) -> Res
         client = client.tls_certs_only([root]);
     }
     let builder = Account::builder_with_http(Box::new(Client(client.build().internal()?)));
-    if let Some(account) = kept.account.clone().filter(|_| kept.directory == acme.directory) {
-        let credentials: AccountCredentials = serde_json::from_value(account).internal()?;
+    let known = kept.account.clone().filter(|_| kept.directory == acme.directory);
+    // One that cannot be read is replaced.
+    if let Some(Ok(credentials)) = known.map(serde_json::from_value::<AccountCredentials>) {
         return builder.from_credentials(credentials).await.map_err(refused);
     }
     let new =
@@ -446,22 +507,32 @@ impl Challenge {
     }
 }
 
-/// Removes the DNS record of the last try.
+/// Removes the DNS records of earlier tries. One that cannot be removed now stays in the list: an
+/// account that no longer works must not stop another one from getting the certificate.
 async fn clean_up(
     cx: &Cx,
     accounts: &[rows::Model],
     state: &Wildcard,
     kept: &mut Kept,
 ) -> Result<()> {
-    let Some(old) = &kept.challenge else { return Ok(()) };
-    // Without the account nobody can remove it. It does no harm.
-    if let Some(row) = accounts.iter().find(|row| row.id == old.connection_id) {
-        let provider = connections::open::<dyn DnsProvider>(cx, row).await?;
-        let zone = Zone { id: old.zone_id.clone(), name: old.zone.clone() };
-        provider.remove(&zone, &old.record()).await?;
+    for old in kept.challenges.clone() {
+        // Without the account nobody can remove it. It does no harm.
+        if let Some(row) = accounts.iter().find(|row| row.id == old.connection_id)
+            && let Err(error) = remove(cx, row, &old).await
+        {
+            tracing::warn!("a DNS record {} is still there: {error}", old.name);
+            continue;
+        }
+        kept.challenges.retain(|other| *other != old);
+        save(cx, state, kept).await?;
     }
-    kept.challenge = None;
-    save(cx, state, kept).await
+    Ok(())
+}
+
+async fn remove(cx: &Cx, row: &rows::Model, old: &Challenge) -> Result<()> {
+    let provider = connections::open::<dyn DnsProvider>(cx, row).await?;
+    let zone = Zone { id: old.zone_id.clone(), name: old.zone.clone() };
+    provider.remove(&zone, &old.record()).await
 }
 
 fn place() -> String {
@@ -474,7 +545,13 @@ async fn load(cx: &Cx) -> Result<Kept> {
         .one(cx.db.read())
         .await?;
     let Some(sealed) = row.and_then(|row| row.value_sealed) else { return Ok(Kept::default()) };
-    serde_json::from_slice(&cx.secrets.open(sealed.as_str(), &place())?).internal()
+    let opened = cx.secrets.open(sealed.as_str(), &place()).ok();
+    let kept = opened.and_then(|text| serde_json::from_slice(&text).ok());
+    // The sites must go on without it. The reason could quote the private key.
+    Ok(kept.unwrap_or_else(|| {
+        tracing::error!("the saved certificate of the apps domain cannot be read");
+        Kept::default()
+    }))
 }
 
 async fn save(cx: &Cx, state: &Wildcard, kept: &Kept) -> Result<()> {

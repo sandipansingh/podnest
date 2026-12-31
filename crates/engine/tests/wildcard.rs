@@ -14,12 +14,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use podnest_actions::areas::{
-    connections::{CreateConnection, DeleteConnection},
-    domains::{Wildcard, wildcard},
+use podnest_actions::{
+    areas::{
+        connections::{CreateConnection, DeleteConnection},
+        domains::{WILDCARD, Wildcard, wildcard},
+    },
+    testing::Team,
 };
 use podnest_core::{Error, Result, Secret, new_id};
-use podnest_db::kinds::ConnectionKind;
+use podnest_db::{
+    entities::{servers, settings},
+    kinds::ConnectionKind,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+};
 use podnest_engine::domains::{Acme, Dns, Outside, look_after_wildcard};
 use podnest_integrations::{
     Field, Label, Provider,
@@ -37,6 +44,8 @@ struct Account {
     zone: &'static str,
     /// Says yes, but writes nothing.
     lazy: bool,
+    /// Removes nothing, and says so.
+    stuck: bool,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -70,6 +79,9 @@ impl DnsProvider for Account {
     }
 
     async fn remove(&self, _: &Zone, record: &Record) -> Result<()> {
+        if self.stuck {
+            return Err(Error::conflict("Not now."));
+        }
         self.names.remove_text(&record.name, &record.value);
         Ok(())
     }
@@ -91,7 +103,7 @@ impl Authority {
         let config = format!(
             "{{\n admin off\n skip_install_trust\n http_port {plain}\n https_port {port}\n}}\n\
              https://localhost:{port} {{\n bind 127.0.0.1\n tls internal\n acme_server {{\n \
-             resolvers {dns}\n challenges dns-01\n allow_wildcard_names\n }}\n}}\n"
+             resolvers {dns}\n challenges dns-01\n lifetime 24h\n allow_wildcard_names\n }}\n}}\n"
         );
         std::fs::write(dir.path().join("Caddyfile"), config).unwrap();
         let file = format!("{}:/etc/caddy/Caddyfile:ro", dir.path().join("Caddyfile").display());
@@ -160,13 +172,25 @@ impl Install {
 
     async fn connect(&self, zone: &'static str, lazy: bool) -> String {
         let token = new_id("token");
-        let account = Account { names: self.names.clone(), zone, lazy, asked: self.asked.clone() };
+        let account = Account {
+            names: self.names.clone(),
+            zone,
+            lazy,
+            stuck: false,
+            asked: self.asked.clone(),
+        };
         ACCOUNTS.lock().unwrap().insert(token.clone(), account);
         let settings = BTreeMap::from([("token".to_owned(), Some(Secret::from(token)))]);
         let (team, provider) = (self.world.team.id.clone(), "stand-in".to_owned());
         let name = "Our DNS".to_owned();
         let new = CreateConnection::new(team, ConnectionKind::Dns, provider, name, settings);
         self.world.act(new).await.id
+    }
+
+    /// Changes the accounts of this install only, because the tests run side by side.
+    fn change_accounts(&self, change: impl Fn(&mut Account)) {
+        let mut all = ACCOUNTS.lock().unwrap();
+        all.values_mut().filter(|one| Arc::ptr_eq(&one.asked, &self.asked)).for_each(change);
     }
 
     async fn look(&self) -> Option<Wildcard> {
@@ -211,14 +235,14 @@ fn a_dns_account_gives_all_addresses_of_the_apps_domain_one_certificate() {
 
         // Nothing to do until it gets old.
         assert_eq!(install.look().await.unwrap(), first);
-        install.world.team.clock.advance(Duration::from_secs(9 * 60 * 60));
+        install.world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
         let second = install.look().await.unwrap();
         assert!(second.expires_at > first.expires_at, "{second:?}");
         assert_eq!(install.visit("shop.apps.test").await.unwrap(), "hello");
 
         // Without the account it stays until its end. Then Caddy asks for single ones again.
         install.world.act(DeleteConnection { id: connection }).await;
-        install.world.team.clock.advance(Duration::from_secs(9 * 60 * 60));
+        install.world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
         let third = install.look().await.unwrap();
         assert!(third.problem.unwrap().contains("DNS account"));
         assert!(!install.world.engine.has_wildcard("srv_local").await.unwrap());
@@ -242,9 +266,7 @@ fn a_refusal_is_explained_and_not_repeated_at_once() {
         assert!(!install.world.engine.has_wildcard("srv_local").await.unwrap());
 
         // The provider works again.
-        for account in ACCOUNTS.lock().unwrap().values_mut() {
-            account.lazy = false;
-        }
+        install.change_accounts(|account| account.lazy = false);
         assert_eq!(install.look().await.unwrap(), wrong, "it is too early");
         install.world.team.clock.advance(Duration::from_secs(60 * 60));
         assert_eq!(install.look().await.unwrap().problem, None);
@@ -273,5 +295,102 @@ fn a_record_of_a_run_that_was_cut_off_is_removed() {
         install.world.team.clock.advance(Duration::from_secs(60 * 60));
         install.look().await;
         assert_eq!(install.names.texts(CHALLENGE), 0);
+    });
+}
+
+/// The server of the tests belongs to this team from now on.
+async fn give_server_to(world: &World, team_id: &str) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let change = servers::ActiveModel {
+        id: Set("srv_local".to_owned()),
+        team_id: Set(Some(team_id.to_owned())),
+        ..Default::default()
+    };
+    change.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[test]
+fn a_server_of_another_team_never_gets_the_key() {
+    run(async {
+        let install = Install::new().await;
+        let (world, engine) = (&install.world, &install.world.engine);
+        install.connect("test", false).await;
+        assert_eq!(install.look().await.unwrap().problem, None);
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        assert!(world.caddy_config().contains("load_pem"));
+
+        let other = Team::add(&world.cx, "other").await;
+        give_server_to(world, &other.id).await;
+        engine.apply_routes("srv_local").await.unwrap();
+        let config = world.caddy_config();
+        assert!(config.contains("shop.apps.test") && !config.contains("load_pem"));
+        assert!(!config.contains("PRIVATE KEY"));
+        assert!(!engine.has_wildcard("srv_local").await.unwrap());
+
+        give_server_to(world, &world.team.id).await;
+        engine.apply_routes("srv_local").await.unwrap();
+        assert!(world.caddy_config().contains("load_pem"));
+        assert!(engine.has_wildcard("srv_local").await.unwrap());
+    });
+}
+
+#[test]
+fn a_record_that_cannot_be_removed_is_no_obstacle() {
+    run(async {
+        let install = Install::new().await;
+        install.connect("test", false).await;
+        let asked = || install.asked.lock().unwrap().len();
+        install.change_accounts(|account| account.stuck = true);
+        let first = install.look().await.unwrap();
+        let left = || (install.names.texts(CHALLENGE), asked());
+        assert_eq!((&first.problem, left()), (&None, (1, 1)));
+
+        // It is tried again later, without asking for another certificate.
+        install.change_accounts(|account| account.stuck = false);
+        assert_eq!(install.look().await.unwrap(), first, "it is too early");
+        let hours =
+            |hours: u64| install.world.team.clock.advance(Duration::from_secs(hours * 3600));
+        hours(1);
+        let same = install.look().await.unwrap();
+        assert_eq!((same.expires_at, same.failed, left()), (first.expires_at, 0, (0, 1)));
+
+        // The clock is ahead of the authority from here on, so every new one is old at once.
+        install.change_accounts(|account| account.stuck = true);
+        hours(17);
+        for tries in 1..3 {
+            let new = install.look().await.unwrap();
+            assert_eq!((new.problem, left()), (None, (tries, tries + 1)));
+            hours(1);
+        }
+    });
+}
+
+#[test]
+fn a_certificate_that_cannot_be_read_stops_no_site() {
+    run(async {
+        let install = Install::new().await;
+        let world = &install.world;
+        install.connect("test", false).await;
+        install.look().await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let broken = settings::ActiveModel {
+            value_sealed: Set(Some("broken".to_owned().into())),
+            ..Default::default()
+        };
+        settings::Entity::update_many()
+            .set(broken)
+            .filter(settings::Column::Key.eq(WILDCARD))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert!(!world.engine.has_wildcard("srv_local").await.unwrap());
+        assert_eq!(install.look().await.unwrap().problem, None);
+        assert!(world.engine.has_wildcard("srv_local").await.unwrap(), "it got a new one");
     });
 }
