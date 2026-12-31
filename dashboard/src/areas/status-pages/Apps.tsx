@@ -50,14 +50,23 @@ export function Apps({ page, mayChange }: { page: StatusPage; mayChange: boolean
       about="Visitors see only these, under the names you give them."
       actions={
         mayChange && (
-          <Button
-            look="plain"
-            disabled={!services.data || !projects.data || left.length === 0}
-            onClick={() => setOpen('new')}
-          >
-            <Plus size={16} />
-            Add an app
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {services.data && projects.data && left.length === 0 && (
+              <p className="text-[13px] text-muted">
+                {page.apps.length > 0
+                  ? 'All your apps are on the page.'
+                  : 'Your team has no app yet.'}
+              </p>
+            )}
+            <Button
+              look="plain"
+              disabled={!services.data || !projects.data || left.length === 0}
+              onClick={() => setOpen('new')}
+            >
+              <Plus size={16} />
+              Add an app
+            </Button>
+          </div>
         )
       }
     >

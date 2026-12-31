@@ -4,13 +4,13 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { StatusPage as Page } from '../../api/schema'
-import { Button, buttonLook, Field, Load, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Field, Load, Panel, Problem, Screen, Submit } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Copy } from '../../ui/Copy'
 import { TextArea } from '../../ui/fields'
 import { Trail } from '../../ui/Trail'
 import { useRefresh } from '../projects/data'
-import { Copy } from '../teams/parts'
 import { Apps } from './Apps'
 import { Notes } from './Notes'
 import { addressOf, EDIT, OnOff } from './parts'
@@ -52,25 +52,25 @@ function Opened({ page }: { page: Page }) {
           )}
         </p>
       )}
-      <Section
-        title="Address"
-        actions={
-          page.on && (
-            <a
-              href={addressOf(page)}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonLook('plain')}
-            >
-              Open the page
-              <ExternalLink size={16} />
-            </a>
-          )
-        }
-      >
-        <div className="max-w-2xl">
-          <Copy label="Address for visitors" text={addressOf(page)} />
-        </div>
+      <Section title="Address">
+        <Panel>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 basis-72">
+              <Copy label="Address" text={addressOf(page)} />
+            </div>
+            {page.on && (
+              <a
+                href={addressOf(page)}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonLook('plain')}
+              >
+                Open the page
+                <ExternalLink size={16} />
+              </a>
+            )}
+          </div>
+        </Panel>
       </Section>
       <Apps page={page} mayChange={mayChange} />
       <Notes page={page} mayChange={mayChange} />
@@ -98,7 +98,7 @@ function Switch({ page }: { page: Page }) {
   const open = page.notes.filter((note) => note.kind !== 'info' && !note.over_at).length
   return (
     <>
-      <Button look={page.on ? 'warn' : 'go'} onClick={() => ask(true)}>
+      <Button look={page.on ? 'warn-soft' : 'go'} onClick={() => ask(true)}>
         {page.on ? 'Switch off' : 'Make it public'}
       </Button>
       {asking && (
@@ -138,48 +138,55 @@ function Switch({ page }: { page: Page }) {
 }
 
 function Texts({ page }: { page: Page }) {
+  const [saved, setSaved] = useState(false)
   const refresh = useRefresh()
   const change = api.useMutation('patch', '/status-pages/{id}', {
     onSuccess: async (answer) => {
       offerUndo('The texts were changed.', answer)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 1500)
       await refresh()
     },
   })
   return (
     <Section title="Name and text">
-      <form
-        className="flex max-w-lg flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          const body = { name: String(form.get('name')), about: String(form.get('about')) }
-          change.mutate({ params: { path: { id: page.id } }, body })
-        }}
-      >
-        <Field
-          label="Name"
-          name="name"
-          required
-          maxLength={200}
-          defaultValue={page.name}
-          error={change.error}
-        />
-        <TextArea
-          label="Text below the name"
-          name="about"
-          rows={2}
-          maxLength={500}
-          spellCheck
-          autoCapitalize="sentences"
-          className="w-full rounded-md border border-line-strong/80 bg-page px-3 py-2"
-          defaultValue={page.about}
-          error={change.error}
-        />
-        <Problem error={change.error} fields={['name', 'about']} />
-        <Button type="submit" look="plain" disabled={change.isPending} className="self-start">
-          Save texts
-        </Button>
-      </form>
+      <Panel>
+        <form
+          className="flex max-w-lg flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            const body = { name: String(form.get('name')), about: String(form.get('about')) }
+            change.mutate({ params: { path: { id: page.id } }, body })
+          }}
+        >
+          <Field
+            label="Name"
+            name="name"
+            required
+            maxLength={200}
+            defaultValue={page.name}
+            error={change.error}
+          />
+          <TextArea
+            label="Text below the name"
+            name="about"
+            rows={2}
+            maxLength={500}
+            spellCheck
+            autoCapitalize="sentences"
+            className="w-full rounded-md border border-line-strong/80 bg-page px-3 py-2"
+            defaultValue={page.about}
+            error={change.error}
+          />
+          <Problem error={change.error} fields={['name', 'about']} />
+          <div>
+            <Submit pending={change.isPending} done={saved}>
+              Save texts
+            </Submit>
+          </div>
+        </form>
+      </Panel>
     </Section>
   )
 }
@@ -197,10 +204,18 @@ function Remove({ page }: { page: Page }) {
     },
   })
   return (
-    <Section title="Delete this page" about="Its notes go too. Your apps stay as they are.">
-      <Button look="danger" className="self-start" onClick={() => ask(true)}>
-        Delete status page
-      </Button>
+    <Section title="Delete this page">
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p>Its notes go too. Your apps stay as they are.</p>
+            <p className="text-muted">You can undo it in the history.</p>
+          </div>
+          <Button look="danger" onClick={() => ask(true)}>
+            Delete status page
+          </Button>
+        </div>
+      </Panel>
       {asking && (
         <Confirm
           look="danger"

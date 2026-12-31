@@ -32,7 +32,7 @@ test('a team makes a status page, and visitors see only what it chose', async ({
   await page.getByRole('button', { name: 'Create status page' }).click()
   await expect(page.getByRole('heading', { name: 'My Shop' })).toBeVisible()
   await expect(page.getByText('Podnest does not check your apps right now')).toBeVisible()
-  const address = await page.getByRole('textbox', { name: 'Address for visitors' }).inputValue()
+  const address = await page.getByText(/\/status\/my-shop-/).innerText()
   expect(address).toMatch(/\/status\/my-shop-[a-z0-9]{8}$/)
 
   // Somebody without an account, before and after the page is public.
@@ -119,11 +119,11 @@ test('visitors read the days of each app, on a phone too', async ({ page, podnes
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto(`${podnest.url}/status/shop`)
-    await expect(page.getByRole('status')).toHaveText(`${long} is down`)
+    await expect(page.getByRole('status')).toHaveText(`Down: ${long}`)
     const tile = page.getByRole('listitem').filter({ hasText: long })
     await expect(tile.getByText('Down for about 2 hours')).toHaveCount(1)
     await expect(tile.getByText('Not measured')).toHaveCount(1)
-    await expect(page.getByText('No trouble on any day.')).toHaveCount(1)
+    await expect(page.getByText('No problems on any day.')).toHaveCount(1)
     const wide = await page.evaluate(() => document.documentElement.scrollWidth)
     expect(wide).toBeLessThanOrEqual(width)
   }
@@ -131,5 +131,14 @@ test('visitors read the days of each app, on a phone too', async ({ page, podnes
   const bars = page.getByRole('listitem').filter({ hasText: long }).locator('.touch-pan-y')
   const box = (await bars.boundingBox())!
   await page.mouse.move(box.x + (box.width * 28.5) / 30, box.y + 10)
-  await expect(page.getByText('Down for about 2 hours').first()).toBeVisible()
+  const line = page.getByRole('listitem').filter({ hasText: long }).locator('p').first()
+  await expect(line).toContainText('Down for about 2 hours')
+  await page.mouse.move(0, 0)
+  await expect(line).toContainText('30 days ago')
+  // So do the arrow keys. Today is red, because it is down now.
+  const slider = page.getByRole('slider', { name: long })
+  await slider.focus()
+  await expect(line).toContainText('Down now')
+  await slider.press('ArrowLeft')
+  await expect(line).toContainText('Down for about 2 hours')
 })

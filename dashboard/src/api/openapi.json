@@ -11706,7 +11706,7 @@
             "type": "string"
           },
           "notes": {
-            "description": "Those that go on, and those of the last 30 days. The newest first",
+            "description": "Those that go on, and those of the last 30 days: at most 30. Those that go on first, then the newest",
             "items": {
               "$ref": "#/components/schemas/PublicNote"
             },

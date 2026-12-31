@@ -9,8 +9,10 @@ use std::{
 };
 
 use axum::{
-    Json,
+    body::Bytes,
     extract::{Path, State},
+    http::header,
+    response::{IntoResponse, Response},
 };
 use podnest_actions::{
     Cx,
@@ -19,17 +21,17 @@ use podnest_actions::{
         status_pages::{self, NoteKind},
     },
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::{teams, uptime_checks},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr},
 };
 use serde::Serialize;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use utoipa::ToSchema;
 
 use super::StatusNoteKind;
-use crate::{Answer, AppState};
+use crate::{ApiError, AppState};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Checks are kept for as long.
@@ -41,6 +43,8 @@ const NEWEST_MS: i64 = 3 * 60 * 1000;
 const SAME_MS: i64 = 30 * 1000;
 /// Numbers of a page that nobody opened for this long are dropped when another one is opened.
 const KEEP_MS: i64 = 10 * 60 * 1000;
+/// Those that go on come first. Nobody reads more, and each one makes the answer longer.
+const MOST_NOTES: usize = 30;
 
 /// What visitors of a status page see
 #[derive(Debug, Serialize, ToSchema)]
@@ -49,7 +53,7 @@ pub struct PublicStatus {
     pub about: String,
     pub state: PageState,
     pub apps: Vec<PublicApp>,
-    /// Those that go on, and those of the last 30 days. The newest first
+    /// Those that go on, and those of the last 30 days: at most 30. Those that go on first, then the newest
     pub notes: Vec<PublicNote>,
     /// When these numbers were read
     pub at: i64,
@@ -115,46 +119,89 @@ pub struct PublicNote {
 /// This needs no session. A page that is off gets the same answer as one that does not exist.
 #[utoipa::path(get, path = "/status/{id}", operation_id = "read_public_status",
     params(("id" = String, Path)), responses((status = 200, body = PublicStatus)))]
-pub async fn read(State(state): State<AppState>, Path(id): Path<String>) -> Answer<PublicStatus> {
-    let db = state.cx.db.read();
+pub async fn read(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let body = answer(&state.cx, &id).await?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+/// The finished answer. All visitors get the same bytes, so slow ones cost no memory.
+async fn answer(cx: &Cx, id: &str) -> Result<Bytes> {
+    let db = cx.db.read();
     // This is read every time, so that switching a page off counts at once.
-    let page = status_pages::read(db, &id).await?.filter(|page| page.on);
+    let page = status_pages::read(db, id).await?.filter(|page| page.on);
     let page = page.ok_or_else(|| Error::not_found("status page"))?;
     if teams::Entity::find_by_id(&page.team_id).one(db).await?.is_none() {
-        return Err(Error::not_found("status page").into());
+        return Err(Error::not_found("status page"));
     }
+    let mut kept = slot(id, cx.clock.now_ms()).lock_owned().await;
+    // The clock may have moved on while this waited, or may have been put back.
+    let age = cx.clock.now_ms() - kept.at;
+    let fresh = (0..SAME_MS).contains(&age);
+    if let Some((of, body)) = &kept.answer
+        && fresh
+        && *of == page
+    {
+        return Ok(body.clone());
+    }
+    let cx = cx.clone();
+    // On its own, so that it ends and is kept although the visitor may leave. Otherwise somebody
+    // who always leaves early would make it start again and again.
+    let work = tokio::spawn(async move {
+        let chosen = page.apps.iter().map(|app| &app.service_id);
+        if !(fresh && kept.chosen.iter().eq(chosen)) {
+            let _place = COUNTS.acquire().await.internal()?;
+            refresh(&cx, &page, &mut kept).await?;
+        }
+        let shown = shown(&page, &kept.apps, kept.at, cx.clock.now_ms());
+        let body = Bytes::from(serde_json::to_vec(&shown).internal()?);
+        kept.answer = Some((page, body.clone()));
+        Ok(body)
+    });
+    work.await.internal()?
+}
 
-    let (at, measured) = measured(&state.cx, &id, &page).await?;
+/// What visitors may see of a page and its numbers.
+fn shown(
+    page: &status_pages::StatusPage,
+    numbers: &HashMap<String, Numbers>,
+    at: i64,
+    now: i64,
+) -> PublicStatus {
     let apps: Vec<PublicApp> = page
         .apps
-        .into_iter()
+        .iter()
         .filter_map(|app| {
-            let numbers = measured.get(&app.service_id)?;
+            let numbers = numbers.get(&app.service_id)?;
             Some(PublicApp {
-                name: app.name,
+                name: app.name.clone(),
                 state: numbers.state,
                 uptime: uptime(&numbers.days),
                 days: numbers.days.clone(),
             })
         })
         .collect();
-    let since = state.cx.clock.now_ms() - DAYS * DAY_MS;
     let goes_on = |note: &status_pages::Note| note.kind != NoteKind::Info && note.over_at.is_none();
-    let open = |kind| page.notes.iter().any(|note| note.kind == kind && note.over_at.is_none());
+    let open = |kind| page.notes.iter().any(|note| note.kind == kind && goes_on(note));
     let state = page_state(&apps, open(NoteKind::Problem), open(NoteKind::Work));
-    let notes = page
-        .notes
+    let since = now - DAYS * DAY_MS;
+    let recent = |note: &&status_pages::Note| note.over_at.unwrap_or(note.at) >= since;
+    let (going_on, over): (Vec<_>, Vec<_>) = page.notes.iter().partition(|note| goes_on(note));
+    let notes = going_on
         .into_iter()
-        .filter(|note| goes_on(note) || note.over_at.unwrap_or(note.at) >= since)
+        .chain(over.into_iter().filter(recent))
+        .take(MOST_NOTES)
         .map(|note| PublicNote {
             kind: note.kind.into(),
-            title: note.title,
-            text: note.text,
+            title: note.title.clone(),
+            text: note.text.clone(),
             at: note.at,
             over_at: note.over_at,
         })
         .collect();
-    Ok(Json(PublicStatus { name: page.name, about: page.about, state, apps, notes, at }))
+    PublicStatus { name: page.name.clone(), about: page.about.clone(), state, apps, notes, at }
 }
 
 fn page_state(apps: &[PublicApp], problem: bool, work: bool) -> PageState {
@@ -187,15 +234,14 @@ struct Numbers {
     days: Vec<PublicDay>,
 }
 
-type OfApps = Arc<HashMap<String, Numbers>>;
-
-/// The numbers of one page.
+/// The numbers of one page, and the answer made of them.
 #[derive(Default)]
 struct Kept {
     /// The apps that were chosen when the numbers were read.
     chosen: Vec<String>,
     at: i64,
-    apps: OfApps,
+    apps: HashMap<String, Numbers>,
+    answer: Option<(status_pages::StatusPage, Bytes)>,
     /// Days that are over do not change any more, so only today is counted again.
     past: HashMap<String, BTreeMap<i64, PublicDay>>,
     past_until: i64,
@@ -209,30 +255,20 @@ struct Slot {
 /// Holds only pages that are on and that somebody opened.
 static PAGES: LazyLock<std::sync::Mutex<HashMap<String, Slot>>> = LazyLock::new(Default::default);
 
-/// The numbers of the apps that still belong to the team, and when they were read. While one
-/// visitor's request reads them, the others wait for its answer.
-async fn measured(cx: &Cx, id: &str, page: &status_pages::StatusPage) -> Result<(i64, OfApps)> {
-    let now = cx.clock.now_ms();
-    let kept = {
-        let mut pages = PAGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        pages.retain(|_, slot| (now - slot.used_at).abs() < KEEP_MS);
-        let slot = pages
-            .entry(id.to_owned())
-            .or_insert_with(|| Slot { used_at: now, kept: Arc::default() });
-        slot.used_at = now;
-        slot.kept.clone()
-    };
-    let mut kept = kept.lock().await;
-    let chosen = || page.apps.iter().map(|app| &app.service_id);
-    // The clock may have moved on while this waited, or may have been put back.
-    let age = cx.clock.now_ms() - kept.at;
-    let same = (0..SAME_MS).contains(&age) && kept.chosen.iter().eq(chosen());
-    if !same {
-        refresh(cx, page, &mut kept).await?;
-    }
-    Ok((kept.at, kept.apps.clone()))
+/// Counting for many pages at the same time must leave the database free for everything else.
+static COUNTS: Semaphore = Semaphore::const_new(2);
+
+/// While the numbers of a page are read, its other visitors wait here for the same answer.
+fn slot(id: &str, now: i64) -> Arc<Mutex<Kept>> {
+    let mut pages = PAGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    pages.retain(|_, slot| (now - slot.used_at).abs() < KEEP_MS);
+    let slot =
+        pages.entry(id.to_owned()).or_insert_with(|| Slot { used_at: now, kept: Arc::default() });
+    slot.used_at = now;
+    slot.kept.clone()
 }
 
+/// Reads the numbers of the apps that still belong to the team.
 async fn refresh(cx: &Cx, page: &status_pages::StatusPage, kept: &mut Kept) -> Result<()> {
     let now = cx.clock.now_ms();
     let today = now / DAY_MS;
@@ -279,7 +315,7 @@ async fn refresh(cx: &Cx, page: &status_pages::StatusPage, kept: &mut Kept) -> R
         apps.insert(id, Numbers { state, days });
     }
     kept.chosen = page.apps.iter().map(|app| app.service_id.clone()).collect();
-    kept.apps = Arc::new(apps);
+    kept.apps = apps;
     kept.at = now;
     Ok(())
 }
@@ -314,4 +350,59 @@ async fn count(
         days.insert(day, PublicDay { at: day * DAY_MS, checks, failed });
     }
     Ok(apps)
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_actions::{
+        Outcome,
+        areas::status_pages::{ChangeStatusPage, CreateStatusPage},
+        run,
+        testing::Team,
+    };
+    use podnest_db::testing::both;
+
+    use super::*;
+
+    /// A page that is on.
+    async fn page(cx: &Cx, team: &Team) -> String {
+        let new = CreateStatusPage::new(&team.id, "My Shop").unwrap();
+        let Outcome::Done { value, .. } = run(cx, &team.owner, new).await.unwrap() else {
+            panic!("it waits for approval");
+        };
+        let id = value.id;
+        let on = ChangeStatusPage { id: id.clone(), on: Some(true), ..Default::default() };
+        run(cx, &team.owner, on).await.unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn counting_goes_on_when_the_visitor_leaves_and_all_get_the_same_answer() {
+        both(|db| async move {
+            let (cx, team) = Team::new(db).await;
+            let id = page(&cx, &team).await;
+            // Nothing can be counted yet, so the visitor leaves in the middle.
+            let busy = COUNTS.acquire_many(2).await.unwrap();
+            let kept = slot(&id, cx.clock.now_ms());
+            let visit = tokio::spawn({
+                let (cx, id) = (cx.clone(), id.clone());
+                async move { answer(&cx, &id).await }
+            });
+            while kept.try_lock().is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            visit.abort();
+            assert!(visit.await.unwrap_err().is_cancelled());
+            drop(busy);
+
+            let kept = kept.lock().await;
+            let first = kept.answer.as_ref().expect("the answer was kept").1.clone();
+            drop(kept);
+            let second = answer(&cx, &id).await.unwrap();
+            let third = answer(&cx, &id).await.unwrap();
+            assert_eq!(first.as_ptr(), second.as_ptr());
+            assert_eq!(second.as_ptr(), third.as_ptr());
+        })
+        .await;
+    }
 }

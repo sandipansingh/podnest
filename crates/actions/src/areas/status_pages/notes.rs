@@ -12,6 +12,8 @@ use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 const MOST_NOTES: usize = 200;
 const LONGEST_TITLE: usize = 200;
 const LONGEST_TEXT: usize = 2000;
+/// Bytes of all notes together, because every visit reads the page from the database.
+const MOST_BYTES: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,29 +83,39 @@ impl WriteStatusNote {
     /// The note as visitors see it. The times are set by `apply`, because the same plan must give
     /// the same answer later.
     fn checked(&self, page: &StatusPage) -> Result<Note> {
-        if let Some(old) = &self.old {
-            return Ok(old.clone());
-        }
         let before = found(page, &self.note_id);
         if self.change && before.is_none() {
             return Err(Error::not_found("note"));
         }
+        let new = match &self.old {
+            Some(old) => old.clone(),
+            None => {
+                let title = clean_text("title", &self.title, LONGEST_TITLE)?;
+                if title.is_empty() || title.contains('\n') {
+                    return Err(Error::invalid("title", "Write a title of one line."));
+                }
+                Note {
+                    id: self.note_id.clone(),
+                    kind: self.kind,
+                    title,
+                    text: clean_text("text", &self.text, LONGEST_TEXT)?,
+                    at: before.map_or(0, |note| note.at),
+                    over_at: before.and_then(|note| note.over_at).filter(|_| self.over),
+                }
+            }
+        };
+        // Also for undo, or deleting and undoing in turns would fill a page without end.
         if before.is_none() && page.notes.len() >= MOST_NOTES {
             let message = format!("A page holds {MOST_NOTES} notes. Delete an old one first.");
             return Err(Error::conflict(message));
         }
-        let title = clean_text("title", &self.title, LONGEST_TITLE)?;
-        if title.is_empty() || title.contains('\n') {
-            return Err(Error::invalid("title", "Write a title of one line."));
+        let bytes = |note: &Note| note.title.len() + note.text.len();
+        let others = page.notes.iter().filter(|note| note.id != self.note_id);
+        if others.map(bytes).sum::<usize>() + bytes(&new) > MOST_BYTES {
+            let message = "The notes of this page are too long together. Delete an old one first.";
+            return Err(Error::conflict(message));
         }
-        Ok(Note {
-            id: self.note_id.clone(),
-            kind: self.kind,
-            title,
-            text: clean_text("text", &self.text, LONGEST_TEXT)?,
-            at: before.map_or(0, |note| note.at),
-            over_at: before.and_then(|note| note.over_at).filter(|_| self.over),
-        })
+        Ok(new)
     }
 }
 

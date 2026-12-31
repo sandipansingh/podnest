@@ -12,9 +12,9 @@ const says = (state: PageState, ...apps: PublicApp[]) => headline({ state, apps 
 test('the sentence on top says no more than what was measured', () => {
   const [shop, admin] = [app('Shop', 'up'), app('Admin', 'down')]
   expect(says('up', shop)).toBe('Everything works')
-  expect(says('partly_down', shop, admin)).toBe('Admin is down')
+  expect(says('partly_down', shop, admin)).toBe('Down: Admin')
   expect(says('partly_down', shop, admin, app('Blog', 'down'))).toBe('2 parts are down')
-  expect(says('down', admin)).toBe('Admin is down')
+  expect(says('down', admin)).toBe('Down: Admin')
   expect(says('down', admin, app('Blog', 'down'))).toBe('Everything is down')
   expect(says('not_measured')).toBe('Not measured right now')
   expect(says('not_measured', shop, app('Blog', 'not_measured'))).toBe(
@@ -32,7 +32,7 @@ test('a day without checks is a gap and never good', () => {
 
 test('a day that was measured only in part says so', () => {
   const bar = barOf({ at: start, checks: 360, failed: 0 }, later)
-  expect(bar).toEqual({ look: 'live', measured: 0.25, text: 'No trouble, measured for 6 hours' })
+  expect(bar).toEqual({ look: 'live', measured: 0.25, text: 'No problems, measured for 6 hours' })
 })
 
 test('today counts only until now', () => {
@@ -42,9 +42,19 @@ test('today counts only until now', () => {
 
 test('a few failed checks are yellow, many are red', () => {
   const day = (failed: number) => barOf({ at: start, checks: 1440, failed }, later)
-  expect(day(0)).toEqual({ look: 'live', measured: 1, text: 'No trouble' })
+  expect(day(0)).toEqual({ look: 'live', measured: 1, text: 'No problems' })
   expect(day(1)).toEqual({ look: 'building', measured: 1, text: 'Down for about 1 minute' })
   expect(day(120)).toEqual({ look: 'failed', measured: 1, text: 'Down for about 2 hours' })
+})
+
+test('today is red while the app is down', () => {
+  const day = { at: start, checks: 1440, failed: 14 }
+  expect(barOf(day, later, true)).toEqual({
+    look: 'failed',
+    measured: 1,
+    text: 'Down now, about 14 minutes today',
+  })
+  expect(barOf({ at: start, checks: 0, failed: 0 }, later, true).text).toBe('Down now')
 })
 
 test('no numbers are not 0 percent', () => {

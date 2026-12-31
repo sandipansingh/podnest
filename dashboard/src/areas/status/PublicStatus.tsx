@@ -55,14 +55,17 @@ export default function PublicStatus() {
           </Load>
         )}
       </main>
-      {brand === 'Podnest' && (
-        <footer className="mx-auto w-full max-w-5xl px-4 pb-8 text-[13px] text-muted sm:px-6">
-          Made with{' '}
-          <a href="https://podnest.dev" className="transition-colors hover:text-text">
-            Podnest
-          </a>
-        </footer>
-      )}
+      <footer className="mx-auto flex w-full max-w-5xl flex-wrap justify-between gap-x-6 gap-y-1 px-4 pb-8 text-[13px] text-muted sm:px-6">
+        {!gone && <p>Written by the team that runs these apps</p>}
+        {brand === 'Podnest' && (
+          <p>
+            Made with{' '}
+            <a href="https://podnest.dev" className="transition-colors hover:text-text">
+              Podnest
+            </a>
+          </p>
+        )}
+      </footer>
     </div>
   )
 }
@@ -106,7 +109,7 @@ function Page({ status, lost }: { status: Shown; lost: boolean }) {
             <h2 id="parts" className="text-base font-semibold">
               The last 30 days
             </h2>
-            <p className="text-[13px] text-muted">Days go by UTC</p>
+            <p className="text-[13px] text-muted">Days are in UTC</p>
           </div>
           <ul className="grid gap-4 md:grid-cols-2">
             {status.apps.map((app, at) => (
@@ -140,6 +143,8 @@ function Now({ status, lost }: { status: Shown; lost: boolean }) {
   const { look, text } = lost
     ? { look: 'asleep' as const, text: 'No new numbers' }
     : headline(status)
+  // Without any check, "Checked" would not be true.
+  const checked = status.apps.some((app) => app.state !== 'not_measured')
   const Icon = icons[look]
   return (
     <section
@@ -154,7 +159,9 @@ function Now({ status, lost }: { status: Shown; lost: boolean }) {
               {text}
             </output>
             <p className="mt-1 text-muted">
-              {lost ? 'This page cannot be reached. Last numbers from ' : 'Looked at '}
+              {lost
+                ? 'This page cannot be reached. Last numbers from '
+                : `${checked ? 'Checked' : 'Updated'} `}
               <time dateTime={new Date(status.at).toISOString()}>{when(status.at, now)}</time>
             </p>
           </div>
@@ -172,7 +179,7 @@ function Now({ status, lost }: { status: Shown; lost: boolean }) {
               className="status-pod grid size-9 place-items-center rounded-sm border border-line-strong/60 bg-raised shadow-card"
             >
               <span
-                className={`h-1 w-4 rounded-full ${lost ? 'bg-asleep/40' : grounds[nowWords[app.state].look]}`}
+                className={`h-1 w-4 rounded-full ${lost ? 'bg-asleep/40' : grounds[nowWords[app.state].look]} ${!lost && app.state === 'down' ? 'status-down' : ''}`}
               />
             </span>
           ))}
@@ -186,8 +193,13 @@ function Tile({ app }: { app: PublicApp }) {
   const now = useNow(60_000)
   const [chosen, choose] = useState<number>()
   const { look, word } = nowWords[app.state]
-  const bars = app.days.map((day) => ({ ...barOf(day, now), day: dayName(day.at) }))
+  const last = app.days.length - 1
+  const bars = app.days.map((day, at) => ({
+    ...barOf(day, now, at === last && app.state === 'down'),
+    day: dayName(day.at),
+  }))
   const bar = chosen === undefined ? undefined : bars[chosen]
+  const read = bar ?? bars[last]
   // A finger that slides over the bars reads one after the other, like a mouse.
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const { left, width } = event.currentTarget.getBoundingClientRect()
@@ -202,16 +214,29 @@ function Tile({ app }: { app: PublicApp }) {
         <Status look={look}>{word}</Status>
       </div>
       <div
-        aria-hidden="true"
-        className="flex h-10 touch-pan-y gap-[3px]"
+        className="relative flex h-10 touch-pan-y gap-[3px] rounded-[3px] outline-offset-4 has-focus-visible:outline-2 has-focus-visible:outline-text"
         onPointerDown={point}
         onPointerMove={point}
-        onPointerLeave={() => choose(undefined)}
+        // After a tap the day stays, or nobody could read it.
+        onPointerLeave={(event) => event.pointerType === 'mouse' && choose(undefined)}
       >
+        {/* For the keyboard and screen readers. Nobody sees it. */}
+        <input
+          type="range"
+          aria-label={`Days of ${app.name}`}
+          aria-valuetext={read && `${read.day}: ${read.text}`}
+          min={0}
+          max={last}
+          value={chosen ?? last}
+          onChange={(event) => choose(event.currentTarget.valueAsNumber)}
+          onFocus={() => choose((at) => at ?? last)}
+          onBlur={() => choose(undefined)}
+          className="pointer-events-none absolute inset-0 opacity-0"
+        />
         {bars.map((one, at) => (
           <span
             key={app.days[at]!.at}
-            className={`flex min-w-0 flex-1 flex-col justify-end overflow-hidden rounded-[3px] bg-line transition-opacity ${chosen === undefined || chosen === at ? '' : 'opacity-40'}`}
+            className={`flex min-w-0 flex-1 flex-col justify-end overflow-hidden rounded-[3px] transition-colors ${chosen === at ? 'bg-line-strong' : 'bg-line'}`}
           >
             <span
               style={
@@ -220,7 +245,7 @@ function Tile({ app }: { app: PublicApp }) {
                   '--at': at,
                 } as CSSProperties
               }
-              className={`status-bar origin-bottom ${grounds[one.look]}`}
+              className={`status-bar origin-bottom transition-colors ${chosen !== at && one.look === 'live' ? 'bg-live/50' : grounds[one.look]} ${chosen === at ? 'brightness-125' : ''}`}
             />
           </span>
         ))}
@@ -252,7 +277,7 @@ function Tile({ app }: { app: PublicApp }) {
             ))}
           </ul>
         ) : (
-          <p>No trouble on any day.</p>
+          <p>No problems on any day.</p>
         )}
       </div>
     </li>

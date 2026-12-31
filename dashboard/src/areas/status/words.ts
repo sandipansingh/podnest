@@ -20,9 +20,10 @@ export function headline(status: Pick<PublicStatus, 'state' | 'apps'>): {
   text: string
 } {
   const count = (state: AppNow) => status.apps.filter((app) => app.state === state).length
+  // A name can be one or many, such as "Checkout and payments", so no "is" stands after it.
   const some = (number: number) => {
     const names = status.apps.filter((app) => app.state === 'down').map((app) => app.name)
-    return number === 1 ? `${names[0]} is down` : `${number} parts are down`
+    return number === 1 ? `Down: ${names[0]}` : `${number} parts are down`
   }
   const say: Record<PageState, () => { look: Look; text: string }> = {
     up: () => ({ look: 'live', text: 'Everything works' }),
@@ -48,15 +49,20 @@ export type Bar = {
   text: string
 }
 
-/** One day as a bar. `now` tells how much of today is over. */
-export function barOf(day: PublicDay, now: number): Bar {
+/** One day as a bar. `now` tells how much of today is over, and `down` that it goes on. */
+export function barOf(day: PublicDay, now: number, down = false): Bar {
+  if (down) {
+    const { measured } = barOf(day, now)
+    const so = day.failed > 0 ? `, about ${long(day.failed)} today` : ''
+    return { look: 'failed', measured: Math.max(0.15, measured), text: `Down now${so}` }
+  }
   if (day.checks === 0) return { look: 'asleep', measured: 0, text: 'Not measured' }
   // Sites are checked once a minute.
   const possible = Math.max(1, Math.min(DAY, now - day.at) / MINUTE)
   const part = Math.min(1, day.checks / possible)
   const measured = part >= WHOLE ? 1 : part
   const gap = measured < 1 ? `, measured for ${long(day.checks)}` : ''
-  if (day.failed === 0) return { look: 'live', measured, text: `No trouble${gap}` }
+  if (day.failed === 0) return { look: 'live', measured, text: `No problems${gap}` }
   const look = day.failed / day.checks >= BAD ? 'failed' : 'building'
   return { look, measured, text: `Down for about ${long(day.failed)}${gap}` }
 }

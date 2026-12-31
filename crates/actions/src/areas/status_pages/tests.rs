@@ -223,3 +223,29 @@ async fn a_team_has_a_limit_of_pages() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn all_notes_together_have_a_limit_also_for_undo() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = page(&cx, &team).await;
+        let long = || {
+            let text = "ä".repeat(2000);
+            WriteStatusNote::new(id.clone(), NoteKind::Info, "News".into(), text)
+        };
+        let first = done(run(&cx, &team.owner, long()).await).0.id;
+        for _ in 1..24 {
+            done(run(&cx, &team.owner, long()).await);
+        }
+        let full = run(&cx, &team.owner, long()).await;
+        assert!(matches!(full, Err(Error::Conflict { .. })));
+
+        // Without this, deleting, writing and undoing in turns would fill it without end.
+        let delete = DeleteStatusNote { page_id: id.clone(), note_id: first };
+        let deleted = done(run(&cx, &team.owner, delete).await).1;
+        done(run(&cx, &team.owner, long()).await);
+        assert!(undo(&cx, &team.owner, &deleted).await.is_err());
+        assert_eq!(saved(&cx, &id).await.notes.len(), 24);
+    })
+    .await;
+}

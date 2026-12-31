@@ -236,6 +236,24 @@ async fn notes_are_plain_text_and_count_until_they_are_over() {
 }
 
 #[tokio::test]
+async fn visitors_get_a_few_notes_and_what_goes_on_comes_first() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let line = format!("POST /status-pages/{}/notes", shop.page);
+        for (at, kind) in ["problem"].into_iter().chain(["info"; 35]).enumerate() {
+            shop.team.clock.advance(Duration::from_secs(1));
+            let note = json!({ "kind": kind, "title": format!("Note {at}"), "text": "" });
+            shop.web.call(&shop.owner, &line, note).await.is(200);
+        }
+        let page = shop.visit().await.is(200);
+        let notes = page["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 30);
+        assert_eq!((&notes[0]["title"], &notes[1]["title"]), (&json!("Note 0"), &json!("Note 35")));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_app_in_the_bin_is_not_shown_any_more() {
     both(|db| async move {
         let shop = Shop::new(db).await;
