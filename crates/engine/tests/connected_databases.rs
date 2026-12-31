@@ -16,8 +16,10 @@ use podnest_db::{
     kinds::{DeployState, ScopeType},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
+use podnest_engine::repair::repair;
+use serde_json::json;
 use tokio::time::sleep;
-use world::{World, run};
+use world::{World, docker, run};
 
 /// Only starts if it gets in. Then it shows who it is in the database, and its version.
 fn app(version: &str) -> String {
@@ -256,5 +258,47 @@ fn a_new_password_cannot_raise_what_a_project_may_use() {
         world.finish().await;
         shows(&world, "stack.apps.test", "ok").await;
         assert_eq!(saved().await["PASSWORD"].value.expose(), "00000032m");
+    });
+}
+
+#[test]
+fn all_copies_of_a_version_have_the_same_password() {
+    run(async {
+        let world = World::new().await;
+        let (database, _) = database(&world).await;
+        let site = world.app("site").await;
+        site.set("copies", json!(2)).await;
+        let url = [("DATABASE_URL", DatabasePart::Url)];
+        world.act(ConnectDatabase::new(&site.id, &database, url)).await;
+        site.push_text("one");
+        let first = site.deploy().await;
+        assert_eq!((first.state, first.reason.as_deref()), (DeployState::Ready, None));
+        let both_have = |part: &str| {
+            for name in [first.id.clone(), format!("{}-2", first.id)] {
+                let has = docker(&["exec", &name, "printenv", "DATABASE_URL"]);
+                assert!(has.contains(part), "{name} has {has}, not {part}");
+            }
+        };
+        both_have("first%2D");
+
+        // The other one still runs, so the one that repair makes again is like it.
+        new_password(&world, &database, "second-password-2").await;
+        docker(&["rm", "-f", &format!("{}-2", first.id)]);
+        repair(&world.engine).await.unwrap();
+        both_have("first%2D");
+        assert!(url_of(&world, &world.deploy(&first.id).await).contains("first%2D"));
+
+        // Both are awake when somebody goes back, and both start again.
+        site.push_text("two");
+        assert_eq!(site.deploy().await.state, DeployState::Ready);
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        both_have("second%2D");
+
+        // Nobody has to deploy after all of them are gone.
+        new_password(&world, &database, "third-password-3").await;
+        docker(&["rm", "-f", &first.id, &format!("{}-2", first.id)]);
+        repair(&world.engine).await.unwrap();
+        both_have("third%2D");
     });
 }

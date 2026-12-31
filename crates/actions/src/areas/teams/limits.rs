@@ -26,7 +26,7 @@ use crate::{
         deploys::{RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
-        services::AppSettings,
+        services::{self as area, AppSettings},
     },
     instance_team, register_action,
 };
@@ -287,14 +287,17 @@ async fn of_scope(
 }
 
 /// The memory in MB that a service may use, from its settings, and its processor limit if it has
-/// one. A Compose project saves the sum of its whole file as `total_memory_mb` and
+/// one. All copies on a server together count. A Compose project saves the sum of its whole file as `total_memory_mb` and
 /// `total_cpu_milli`, because its `memory_mb` is what each of its services gets.
 fn amounts(settings: &Value) -> (i64, Option<i64>) {
     if let Some(total) = settings["total_memory_mb"].as_i64() {
         return (total, settings["total_cpu_milli"].as_i64());
     }
     let default = AppSettings::default().memory_mb as i64;
-    (settings["memory_mb"].as_i64().unwrap_or(default), settings["cpu_milli"].as_i64())
+    let copies = i64::from(area::copies(settings));
+    let memory = settings["memory_mb"].as_i64().unwrap_or(default);
+    let cpu = settings["cpu_milli"].as_i64();
+    (memory.saturating_mul(copies), cpu.map(|cpu| cpu.saturating_mul(copies)))
 }
 
 /// Whether new settings let a service use more. Without its own processor limit it may take
@@ -417,7 +420,7 @@ async fn hold_all(
             let runs = versions.get(&service.id).into_iter().flatten();
             let runs = runs.chain(version.map(|version| &version.settings.0));
             let (memory, cpu) = runs.map(amounts).fold(amounts(&service.settings.0), larger);
-            // Each copy may use as much as the first one.
+            // Each server may use as much as the first one.
             let times = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
             (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
         });

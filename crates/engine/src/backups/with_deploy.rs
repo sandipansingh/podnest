@@ -43,7 +43,6 @@ use crate::{
 };
 
 const ASK_EVERY: Duration = Duration::from_millis(500);
-const STOP: Duration = Duration::from_secs(10);
 
 inventory::submit! {
     Handler {
@@ -448,8 +447,12 @@ impl<'a> Way<'a> {
         }
         let started = deploy::rollback(self.engine, self.service_id, self.deploy_id).await;
         let Err(error) = started else { return Ok(()) };
-        host.stop(self.deploy_id, STOP).await.ok();
         let reason = format!("The earlier version does not start: {}", sentence(&error));
+        if let Err(error) = self.stop_app(host).await {
+            // It could write while the data is put back.
+            let reason = format!("{reason} It could not be stopped either: {}", sentence(&error));
+            return Err(Failure { reason, kept: false });
+        }
         Err(self.put_back(reason, stop).await)
     }
 
@@ -560,13 +563,15 @@ impl<'a> Way<'a> {
         }
         let held = compose::lock(self.service_id).await;
         let host = self.engine.host(&found.service.server_id).await?;
-        if host.state(live).await?.is_some_and(|state| state.running) {
-            // Started by an earlier try.
-            return Ok(());
-        }
         let row = deploy::find(self.engine, live).await?;
-        let row = deploy::renew(self.engine, found, &row).await?;
-        deploy::start(self.engine, found, &row, &held).await
+        // An earlier try may have started some.
+        let wanted = deploy::copies::wanted(self.engine, &row).await?;
+        let missing = deploy::copies::missing(&*host, &wanted).await?;
+        if !missing.is_empty() {
+            let row = deploy::renew_for(self.engine, found, &row, &missing).await?;
+            deploy::start_these(self.engine, found, &row, &missing, &held).await?;
+        }
+        Ok(())
     }
 
     /// The page of the deploy sends people to its log for the reason.

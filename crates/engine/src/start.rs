@@ -35,7 +35,10 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts, swarm};
+use crate::{
+    backups::download, compose, databases::tunnel, deploy::SERVICE, host::Host, inspect,
+    monitoring::Hosts, swarm,
+};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -77,6 +80,7 @@ pub async fn run(
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
     let swarm = swarm::routes(servers.clone(), stop.clone());
+    let downloads = download::routes(servers.clone(), stop.clone());
     let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
     let inspect =
         inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
@@ -91,7 +95,8 @@ pub async fn run(
         .merge(tunnels)
         .merge(compose)
         .merge(swarm)
-        .merge(inspect);
+        .merge(inspect)
+        .merge(downloads);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {
@@ -224,6 +229,9 @@ struct LogQuery {
     follow: bool,
     /// Only this many of the newest lines. The other two then do not count.
     last: Option<u32>,
+    /// Only if the container belongs to this service. For a name that a person chose, because another
+    /// container can have it already.
+    service_id: Option<String>,
 }
 
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
@@ -234,6 +242,15 @@ async fn logs(
 ) -> Response {
     let lines = async {
         let host = engine.servers.host(&server).await?;
+        let id = match &query.service_id {
+            None => id,
+            Some(service_id) => host
+                .state(&id)
+                .await?
+                .filter(|state| state.labels.get(SERVICE) == Some(service_id))
+                .map(|state| state.id)
+                .ok_or_else(|| Error::not_found("container"))?,
+        };
         match query.last {
             Some(last) => host.last_logs(&id, last).await,
             None => host.logs(&id, query.since_ms, query.follow).await,

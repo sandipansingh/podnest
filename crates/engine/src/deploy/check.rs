@@ -2,13 +2,17 @@
 
 use std::time::Duration;
 
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, future::join_all};
 use podnest_actions::areas::services::AppSettings;
 use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::host::{ContainerState, Host, KILLED};
+use super::copies;
+use crate::{
+    Engine,
+    host::{ContainerState, Host, KILLED},
+};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
@@ -33,15 +37,45 @@ echo "status $status"
 cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 "#;
 
-/// Fails with the reason a person should read.
+/// Looks at the first copy. Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
+    check_one(host, row, &row.id).await
+}
+
+/// Looks at all copies that have to run.
+pub(crate) async fn check_wanted(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+) -> Result<()> {
+    check_all(host, row, &copies::wanted(engine, row).await?).await
+}
+
+/// Looks at several copies at the same time.
+pub(crate) async fn check_all(
+    host: &dyn Host,
+    row: &deploys::Model,
+    names: &[String],
+) -> Result<()> {
+    let checks = names.iter().map(async |name| {
+        let result = check_one(host, row, name).await;
+        let Some(copy) = name.strip_prefix(&format!("{}-", row.id)) else { return result };
+        result.map_err(|error| match error {
+            Error::Internal(_) => error,
+            error => Error::conflict(format!("Copy {copy}: {}", error.public_message())),
+        })
+    });
+    join_all(checks).await.into_iter().collect()
+}
+
+async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<()> {
     let settings = AppSettings::read(&row.settings.0)?;
     let port = super::port(row);
     let end = Instant::now() + Duration::from_secs(settings.health_timeout_seconds.into());
     let mut problem = None;
     loop {
         let gone = || Error::conflict("The container of the new version is gone.");
-        let state = host.state(&row.id).await?.ok_or_else(gone)?;
+        let state = host.state(name).await?.ok_or_else(gone)?;
         let over = Instant::now() >= end;
         if state.out_of_memory || state.restarts >= CRASHES_ALLOWED || (over && crashed(&state)) {
             return Err(explain_crash(host, &state, settings.memory_mb).await);
@@ -63,14 +97,14 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
         let crashes = async {
             loop {
                 sleep(LOOK_EVERY).await;
-                match host.state(&row.id).await {
+                match host.state(name).await {
                     Ok(Some(now)) if now.running && now.restarts == state.restarts => {}
                     _ => return,
                 }
             }
         };
         let asked = tokio::select! {
-            asked = host.run_beside(&row.id, &command) => asked,
+            asked = host.run_beside(name, &command) => asked,
             () = crashes => continue,
         };
         match asked {

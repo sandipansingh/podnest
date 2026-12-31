@@ -158,7 +158,7 @@ pub(super) async fn follow(
     }
     let row = &renew(engine, found, row).await?;
     start(engine, found, row, held).await?;
-    check::check(host, row).await?;
+    check::check_wanted(engine, host, row).await?;
     ports::problem(engine.cx.db.read(), &found.service.id).await
 }
 

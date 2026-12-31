@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use podnest_actions::areas::{
     deploys::{RUNNING, is_stopped, switch_group},
     services::{AppSettings, Found},
@@ -19,7 +20,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{deploy_id, find, renew, start};
+use super::{copies, deploy_id, find, renew, start};
 use crate::{
     Engine, compose,
     host::{ContainerState, Host},
@@ -36,9 +37,22 @@ const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
 
-/// Stops the container of a version. One that is gone is fine too.
-pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Result<()> {
-    match host.stop(&row.id, stop_time(row)).await {
+/// Stops all copies of a version at once. One that is gone is fine too. Returns whether one was
+/// running.
+pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Result<bool> {
+    let names = copies::names(row);
+    let stops = names.iter().map(async |name| {
+        if !host.state(name).await?.is_some_and(|state| state.running || state.restarting) {
+            return Ok(false);
+        }
+        stop_one(host, name, stop_time(row)).await.map(|()| true)
+    });
+    let stopped: Result<Vec<bool>> = join_all(stops).await.into_iter().collect();
+    Ok(stopped?.contains(&true))
+}
+
+async fn stop_one(host: &dyn Host, name: &str, time: Duration) -> Result<()> {
+    match host.stop(name, time).await {
         Err(Error::NotFound { .. }) => Ok(()),
         stopped => stopped,
     }
@@ -55,10 +69,7 @@ pub(crate) async fn stop_container(
         None => None,
     };
     // Its deploy can be gone already.
-    match host.stop(&state.id, row.as_ref().map_or(STOP, stop_time)).await {
-        Err(Error::NotFound { .. }) => Ok(()),
-        stopped => stopped,
-    }
+    stop_one(host, &state.id, row.as_ref().map_or(STOP, stop_time)).await
 }
 
 fn stop_time(row: &deploys::Model) -> Duration {
@@ -104,8 +115,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
-    if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        stop_version(&*host, &row).await?;
+    if stop_version(&*host, &row).await? {
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;
@@ -144,7 +154,7 @@ async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
     let host = engine.host(&service.server_id).await?;
     spread::remove(engine, &service.id, &old).await?;
     for row in old {
-        host.remove(&row.id).await?;
+        copies::remove(&*host, &copies::names(&row)).await?;
         host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
         let tx = engine.cx.db.begin_write().await?;
         let mut row = row.into_active_model();

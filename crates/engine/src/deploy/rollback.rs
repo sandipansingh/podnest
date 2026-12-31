@@ -13,7 +13,7 @@ use podnest_db::{
 };
 
 use super::{
-    STORAGE, check, deploy_id, find, log, spec, start, stores,
+    STORAGE, check, copies, deploy_id, find, log, spec, start_these, stores,
     switch::{Who, switch_to},
     values,
 };
@@ -61,29 +61,39 @@ async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
         return Ok(());
     }
     if stores::is_outdated(engine, &found, &old).await? {
-        engine.host(&found.service.server_id).await?.remove(deploy_id).await?;
+        let host = engine.host(&found.service.server_id).await?;
+        copies::remove(&*host, &copies::names(&old)).await?;
         spread::sleep(engine, &old).await?;
     }
     Ok(())
 }
 
-/// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added
-/// to its log. `goal` completes "It could not …".
+/// Makes sure that a ready deploy runs and answers on the app's own server, with all of its copies.
+/// Why it does not is added to its log. `goal` completes "It could not …".
 ///
 /// Refuses one that is older than a folder of the server that the app has now. It would get that
 /// folder, and nobody with `servers.mount` agreed to its code.
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
-    wake_if(engine, deploy_id, goal, false).await
+    wake_if(engine, deploy_id, goal, false, usize::MAX).await
 }
 
-/// The same for a version that a person makes live. The action asked for what that needs.
+/// The same with one copy only, for a visit to a version that is not live.
+pub(super) async fn wake_one(
+    engine: &Engine,
+    deploy_id: &str,
+    goal: &str,
+) -> Result<deploys::Model> {
+    wake_if(engine, deploy_id, goal, false, 1).await
+}
+
+/// The same as `wake` for a version that a person makes live. The action asked for what that needs.
 pub(super) async fn wake_to_go_live(
     engine: &Engine,
     deploy_id: &str,
     goal: &str,
 ) -> Result<deploys::Model> {
     sleep_if_outdated(engine, deploy_id).await?;
-    wake_if(engine, deploy_id, goal, true).await
+    wake_if(engine, deploy_id, goal, true, usize::MAX).await
 }
 
 async fn wake_if(
@@ -91,6 +101,7 @@ async fn wake_if(
     deploy_id: &str,
     goal: &str,
     goes_live: bool,
+    most: usize,
 ) -> Result<deploys::Model> {
     let service_id = find(engine, deploy_id).await?.service_id;
     // Before the look: a backup stops the app while its files are copied, and a move takes it to
@@ -110,18 +121,29 @@ async fn wake_if(
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
     let host = engine.host(&found.service.server_id).await?;
-    let state = host.state(&row.id).await?.filter(|state| state.running);
-    // One that did not sleep yet has the volumes and folders that the app had when it started.
-    let awake = match state.as_ref().and_then(|state| state.labels.get(STORAGE)) {
-        Some(has) => spec(engine, &found, &row).await?.labels.get(STORAGE) == Some(has),
-        None => state.is_some(),
-    };
-    let result = async {
+    let mut names = copies::wanted(engine, &row).await?;
+    names.truncate(most);
+    let mut missing = Vec::new();
+    for name in &names {
+        let state = host.state(name).await?.filter(|state| state.running);
+        // One that did not sleep yet has the volumes and folders that the app had when it started.
+        let awake = match state.as_ref().and_then(|state| state.labels.get(STORAGE)) {
+            Some(has) => spec(engine, &found, &row).await?.labels.get(STORAGE) == Some(has),
+            None => state.is_some(),
+        };
         if !awake {
-            row = stores::renew(engine, &found, &row).await?;
-            start(engine, &found, &row, &held).await?;
+            missing.push(name.clone());
         }
-        check::check(&*host, &row).await
+    }
+    let result = async {
+        if !missing.is_empty() {
+            row = stores::renew_for(engine, &found, &row, &missing).await?;
+            start_these(engine, &found, &row, &missing, &held).await?;
+            // It may have got a volume since the look.
+            let wanted = copies::wanted(engine, &row).await?;
+            names.retain(|name| wanted.contains(name));
+        }
+        check::check_all(&*host, &row, &names).await
     }
     .await;
     let Err(error) = result else { return Ok(row) };
@@ -131,8 +153,6 @@ async fn wake_if(
     let reason = log.hide(&error.public_message());
     log.say(&format!("It could not {goal}: {reason}")).await;
     log.finish().await;
-    if !awake {
-        host.remove(&row.id).await.ok();
-    }
+    copies::remove(&*host, &missing).await.ok();
     Err(if matches!(error, Error::Internal(_)) { error } else { Error::conflict(reason) })
 }

@@ -257,6 +257,13 @@
             "$ref": "#/components/schemas/BuildPlace",
             "default": "server"
           },
+          "copies": {
+            "default": 1,
+            "description": "How many copies of the app run on each of its servers, 1 to 10. Visitors are shared between\nthem, and each may use the whole `memory_mb` and `cpu_milli`. Not for an app with volumes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "cpu_milli": {
             "default": null,
             "description": "1000 is one processor core. Empty means no limit.",
@@ -665,12 +672,14 @@
         "type": "object"
       },
       "BackupReason": {
+        "description": "`Upload` is a file from elsewhere that somebody sent. Its data may never have been in the service.",
         "enum": [
           "schedule",
           "manual",
           "before_deploy",
           "before_update",
-          "before_restore"
+          "before_restore",
+          "upload"
         ],
         "type": "string"
       },
@@ -3978,6 +3987,15 @@
               "object",
               "null"
             ]
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -4552,6 +4570,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -5293,6 +5317,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -6885,7 +6915,7 @@
       "NewNotificationTarget": {
         "properties": {
           "events": {
-            "description": "Such as `site.down`, `site.*` for all about sites, or `*` for everything. An empty list\npauses it.",
+            "description": "Such as `site.down`, `site.*` for all about sites, or `*` for everything. Only\n`deploy.live`, for a deploy that worked, must be named itself. An empty list\npauses it.",
             "items": {
               "type": "string"
             },
@@ -13374,6 +13404,28 @@
         ],
         "type": "object"
       },
+      "SiteRedirect": {
+        "description": "What visitors wrote after `?` goes along, unless `to` has its own",
+        "properties": {
+          "from": {
+            "description": "Such as `/old`, or `/old/*` with everything below it",
+            "type": "string"
+          },
+          "permanent": {
+            "description": "Browsers remember it (308), so it cannot be taken back for people who saw it. Otherwise 307",
+            "type": "boolean"
+          },
+          "to": {
+            "description": "Such as `/new` or `https://example.com/new`. With `/*` at the end of both, the rest of the\npath goes along",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "SiteRules": {
         "properties": {
           "allow_ips": {
@@ -13424,6 +13476,13 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "description": "Lead the visitors of a path to another place. The first that fits wins",
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -13431,7 +13490,8 @@
           "pages",
           "allow_ips",
           "block_ips",
-          "headers"
+          "headers",
+          "redirects"
         ],
         "type": "object"
       },
@@ -16631,6 +16691,51 @@
         "summary": "One backup"
       }
     },
+    "/backups/{id}/download": {
+      "get": {
+        "description": "The data as it was in the database, in the form of the database's own tools, or a tar archive with\na folder for each volume. **It is not encrypted any more.** So this needs the permission to restore\nbackups and to change the database, or the files of volumes, and it is in the history. An AI cannot\nuse it. If the connection breaks off, the file is not complete.",
+        "operationId": "download_backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only say whether it could be downloaded. The answer is empty, and nothing is in the history",
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "It could be downloaded"
+          }
+        },
+        "summary": "Download a backup"
+      }
+    },
     "/backups/{id}/restore": {
       "post": {
         "description": "The data that is there now is saved first, as a backup with the reason `before_restore`.",
@@ -18545,6 +18650,108 @@
         "summary": "Take a database away from an app",
         "x-podnest-action": "env_vars.disconnect_database",
         "x-podnest-permission": "env_vars.delete"
+      }
+    },
+    "/databases/{id}/backup-from-file": {
+      "post": {
+        "description": "The body is a file of at most 5 GB that the database's own tools made, such as `pg_dump`,\n`mysqldump` or `mongodump --archive`. It may be gzipped. **The database does not change.** The file\nis read in a separate container, and becomes a backup with the reason `upload`. Its `state` says how\nfar that is, and its `error` what was wrong with the file. Restore that backup to put the data into\nthe database. An AI cannot use this.",
+        "operationId": "create_backup_from_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The place that keeps the backup",
+            "in": "query",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a backup from a file",
+        "x-podnest-action": "backups.from_file",
+        "x-podnest-permission": "backups.create"
       }
     },
     "/databases/{id}/connection": {
@@ -31043,7 +31250,7 @@
     },
     "/services/{id}/logs": {
       "get": {
-        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.",
+        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.\n\nA database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
         "operationId": "get_services_id_logs",
         "parameters": [
           {
@@ -31062,6 +31269,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only for an app with several copies: the number of one, from 1 on. Without it, the first",
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -31075,7 +31293,7 @@
             }
           }
         },
-        "summary": "The log of an app as it is written"
+        "summary": "The log of an app or a database as it is written"
       }
     },
     "/services/{id}/move": {

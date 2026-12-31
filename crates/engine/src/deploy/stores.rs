@@ -28,7 +28,7 @@ use podnest_integrations::secret_stores::SecretStore;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::{find, until};
+use super::{copies, find, until};
 use crate::Engine;
 
 const AT_ONCE: usize = 8;
@@ -89,6 +89,21 @@ pub(crate) async fn renew(
         Some(env) => save_newer(engine, row, &env).await,
         None => Ok(row.clone()),
     }
+}
+
+/// The same before only `starting` of its containers start. While another one of them runs, nothing
+/// changes: all copies of a version have the same values, and the logs of each are cleaned by them.
+pub(crate) async fn renew_for(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    starting: &[String],
+) -> Result<deploys::Model> {
+    let host = engine.host(&found.service.server_id).await?;
+    let mut others = copies::names(row);
+    others.retain(|name| !starting.contains(name));
+    let still = others.len() - copies::missing(&*host, &others).await?.len();
+    if still > 0 { Ok(row.clone()) } else { renew(engine, found, row).await }
 }
 
 /// Saves what `newer_env` gave.
