@@ -6,6 +6,7 @@ import type { Invite, Member, Role, Team } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus } from '../../ui/fields'
+import { closeUndo } from '../../ui/undo'
 import { useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
 import { GrantFields, readGrant } from './Grant'
@@ -149,6 +150,7 @@ function RoleRow({ member, last }: { member: Member; last: boolean }) {
     onSuccess: async (answer) => {
       if (myself && last) {
         // Nobody can undo leaving by themselves, and this page is gone for them.
+        closeUndo()
         await navigate({ to: '/teams' })
       } else {
         offerUndo(last ? `${name} left the team.` : `${name} lost a role.`, answer)
@@ -378,7 +380,12 @@ function InviteRow({ invite, text }: { invite: Invite; text: string }) {
   const refresh = useRefresh()
   const can = useCan()
   // It cannot be undone, so there is no offer to.
-  const remove = api.useMutation('delete', '/invites/{id}', { onSuccess: refresh })
+  const remove = api.useMutation('delete', '/invites/{id}', {
+    onSuccess: async () => {
+      closeUndo()
+      await refresh()
+    },
+  })
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <div className="mr-auto min-w-0">

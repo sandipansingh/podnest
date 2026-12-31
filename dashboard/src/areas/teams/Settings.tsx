@@ -5,6 +5,7 @@ import { ApiError, api } from '../../api/client'
 import type { Team } from '../../api/schema'
 import { Button, Empty, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
 import { Section } from './parts'
 
@@ -121,6 +122,7 @@ function Delete({ team }: { team: Team }) {
   const refresh = useRefresh()
   const remove = api.useMutation('delete', '/teams/{id}', {
     onSuccess: async () => {
+      closeUndo()
       // First away from here, because this page is gone when it is read again.
       await navigate({ to: '/teams' })
       await refresh()
