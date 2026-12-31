@@ -15,10 +15,10 @@ use podnest_actions::{
 };
 use podnest_core::{OrInternal, Result, Secret};
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
+use self::bundle::Bundle;
 use super::team_target;
 use crate::{ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, later::Id};
 
@@ -31,7 +31,8 @@ pub struct DokployExport {
     /// Where the services will run. Empty means the server Podnest is on.
     pub server_id: Option<String>,
     /// What is in the `.dokploy` file, as text or as JSON
-    pub export: Value,
+    #[schema(value_type = serde_json::Value)]
+    pub export: Bundle,
     /// The one that was chosen when the file was made
     #[schema(value_type = String)]
     pub passphrase: Secret,
@@ -56,7 +57,7 @@ pub async fn from_dokploy(
     let found = tokio::task::spawn_blocking(move || {
         // Held by the work itself, which goes on if the caller hangs up.
         let _turn = turn;
-        bundle::open(new.export, &new.passphrase).map(|export| describe::describe(&export))
+        bundle::open(new.export, &new.passphrase).and_then(|export| describe::describe(&export))
     })
     .await
     .internal()??;
