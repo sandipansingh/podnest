@@ -29,7 +29,9 @@ pub use volumes::list_volumes;
 pub const MOST_PLACES: usize = 200;
 pub const MOST_VARS: usize = 3_000;
 /// All Compose files together, because reading them is slow.
-const MOST_COMPOSE: usize = 2 * 1024 * 1024;
+const MOST_COMPOSE: usize = 1024 * 1024;
+/// The files next to them.
+const MOST_FILES: usize = 8 * 1024 * 1024;
 
 /// Creates everything that was found. It deploys no app; databases start empty.
 #[derive(Serialize, Deserialize)]
@@ -86,11 +88,15 @@ impl RunImport {
         if projects.is_empty() {
             return Err(Error::invalid("", "Nothing was found that could be brought over."));
         }
-        let compose = services().map(|service| match &service.what {
-            What::Compose { stack, .. } => stack.compose.expose().len(),
-            _ => 0,
-        });
-        if places > MOST_PLACES || vars > MOST_VARS || compose.sum::<usize>() > MOST_COMPOSE {
+        let (mut compose, mut files) = (0, 0);
+        for service in services() {
+            if let What::Compose { stack, .. } = &service.what {
+                compose += stack.compose.expose().len();
+                files += stack.files.values().map(|text| text.expose().len()).sum::<usize>();
+            }
+        }
+        let much_text = compose > MOST_COMPOSE || files > MOST_FILES;
+        if places > MOST_PLACES || vars > MOST_VARS || much_text {
             let message = "This is too much for one import. Bring it over in several parts.";
             return Err(Error::invalid("", message));
         }

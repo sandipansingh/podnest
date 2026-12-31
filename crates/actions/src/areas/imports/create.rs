@@ -36,8 +36,7 @@ const LONGEST_NAME: usize = 200;
 const LONGEST_NOTE: usize = 500;
 const MOST_NOTES: usize = 50;
 const MOST_PAGES: usize = 100;
-/// Shorter values, such as `1` or `yes`, are usual words in a note.
-const SHORTEST_SECRET: usize = 4;
+const QUOTES: &str = "An env var puts something into the file that Podnest does not take as it is.";
 const ELSEWHERE: &str =
     "which is in another environment. Environments cannot reach each other here";
 
@@ -326,28 +325,62 @@ impl Walk<'_> {
 
         let mut bare = StackSettings { memory_mb: stack.memory_mb, ..Default::default() };
         bare.count(project.as_ref());
-        let mut create = CreateCompose::new(&place.id, tidy(&found.name), stack.clone());
-        create.server_id = self.run.server_id.clone();
-        create.source = item.source.clone();
-        let made = self
-            .make_service(place, &create.name.clone(), ServiceKind::Compose, create, Some(bare))
-            .await?;
-        let saved = match made {
-            Ok(saved) => saved,
-            Err(reason) => return Ok(Err(hide(&reason, &stack.env))),
+        let create = |env: BTreeMap<String, Secret>| {
+            let stack = Stack { env, ..stack.clone() };
+            let mut create = CreateCompose::new(&place.id, tidy(&found.name), stack);
+            create.server_id = self.run.server_id.clone();
+            create.source = item.source.clone();
+            create
         };
+        // Reasons, warnings and images can quote a part of a value, and the audit log keeps them
+        // forever. So only what is also said without the values is repeated.
+        let real = create(stack.env.clone());
+        let name = real.name.clone();
+        let made = self.make_service(place, &name, ServiceKind::Compose, real, Some(bare)).await?;
+        let mut texts = match &made {
+            Ok(saved) => saved.warnings.clone(),
+            Err(reason) => vec![reason.clone()],
+        };
+        let mut images = Value::Null;
+        let mut safe = BTreeSet::new();
+        for number in [false, true] {
+            // Reading a file is slow, so the second time is only for what the first cannot tell.
+            if number && texts.iter().all(|text| safe.contains(text)) {
+                break;
+            }
+            match create(without_values(&stack.env, number)).preview(self.tx).await {
+                Ok(change) => {
+                    safe.extend(change.warnings);
+                    if !number {
+                        images = change.after["images"].clone();
+                    }
+                }
+                Err(error) => {
+                    safe.insert(refusal(error)?);
+                }
+            }
+        }
+        for text in &mut texts {
+            *text = if safe.contains(text) { without_hint(text) } else { QUOTES.to_owned() };
+        }
+        let mut saved = match made {
+            Ok(saved) => saved,
+            Err(_) => return Ok(Err(texts.concat())),
+        };
+        saved.shown["images"] = images;
         item.env_vars = vars.iter().map(|var| var.name.clone()).collect();
         for name in ["images", "files", "web"] {
             let shown = &saved.shown[name];
-            if !shown.as_array().is_some_and(Vec::is_empty) {
-                item.settings.insert(name.to_owned(), hide_in(shown, &stack.env));
+            if !shown.is_null() && !shown.as_array().is_some_and(Vec::is_empty) {
+                item.settings.insert(name.to_owned(), shown.clone());
             }
         }
-        item.notes.extend(saved.warnings.iter().map(|text| hide(text, &stack.env)));
+        item.notes.extend(BTreeSet::from_iter(texts));
         note_hosts(&vars, known.elsewhere, ELSEWHERE, &mut item.notes);
         note_hosts(&vars, known.later, "which has a new address here", &mut item.notes);
         if let Some(project) = project {
-            item.notes.extend(around_stack(&project, &saved.address));
+            stack.env = without_values(&stack.env, false);
+            item.notes.extend(around_stack(&project, &stack, &saved.address));
         }
         Ok(Ok(saved))
     }
@@ -644,33 +677,24 @@ fn old_hosts(found: &FoundService) -> OldHosts {
         .collect()
 }
 
-/// Reasons and warnings can quote a text of the file, where an env var is already filled in.
-fn hide(text: &str, env: &BTreeMap<String, Secret>) -> String {
-    let mut values: Vec<_> = env
-        .iter()
-        .map(|(name, value)| (name, value.expose()))
-        .filter(|(_, value)| value.len() >= SHORTEST_SECRET && text.contains(value))
-        .collect();
-    values.sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
-    let start = text.to_owned();
-    values
-        .into_iter()
-        .fold(start, |text, (name, value)| text.replace(value, &format!("${{{name}}}")))
+/// The same env vars without their values: each one stands for itself, or is a number, because the
+/// file can want one there.
+fn without_values(env: &BTreeMap<String, Secret>, number: bool) -> BTreeMap<String, Secret> {
+    let new = |name: &String| if number { "1".to_owned() } else { format!("${{{name}}}") };
+    env.keys().map(|name| (name.clone(), new(name).into())).collect()
 }
 
-fn hide_in(shown: &Value, env: &BTreeMap<String, Secret>) -> Value {
-    match shown {
-        Value::String(text) => hide(text, env).into(),
-        Value::Array(all) => all.iter().map(|one| hide_in(one, env)).collect(),
-        Value::Object(all) => {
-            all.iter().map(|(name, one)| (name.clone(), hide_in(one, env))).collect()
-        }
-        other => other.clone(),
-    }
+/// The file itself says what stands after `${NAME:?`, which could be anything.
+fn without_hint(text: &str) -> String {
+    let hint = |text: &str| {
+        let (start, _) = text.strip_prefix("The variable ")?.split_once(" needs a value (")?;
+        Some(format!("The variable {start} needs a value. Add it to the env vars."))
+    };
+    hint(text).unwrap_or_else(|| text.to_owned())
 }
 
 /// What is different here for a stack that came over.
-fn around_stack(project: &Project, address: &str) -> Vec<String> {
+fn around_stack(project: &Project, without_values: &Stack, address: &str) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(part) = project.services.keys().next() {
         notes.push(format!(
@@ -678,17 +702,18 @@ fn around_stack(project: &Project, address: &str) -> Vec<String> {
              {address}--{part}."
         ));
     }
-    let ports: BTreeSet<_> = project
-        .services
-        .values()
-        .flat_map(|service| &service.ports)
-        .filter_map(|port| port.server)
-        .map(|port| port.to_string())
-        .collect();
-    if !ports.is_empty() {
-        let ports = Vec::from_iter(ports).join(", ");
+    let ports = |project: &Project| -> BTreeSet<u16> {
+        let ports = project.services.values().flat_map(|service| &service.ports);
+        ports.filter_map(|port| port.server).collect()
+    };
+    if !ports(project).is_empty() {
+        // A number can come from an env var. Then it is not repeated.
+        let known = read_file(without_values).as_ref().map(ports).unwrap_or_default();
+        let known: Vec<_> = known.iter().map(u16::to_string).collect();
+        let known =
+            if known.is_empty() { String::new() } else { format!(": {}", known.join(", ")) };
         notes.push(format!(
-            "Its file opens ports of the server: {ports}. They stay closed here until you allow \
+            "Its file opens ports of the server{known}. They stay closed here until you allow \
              them in its settings. A website does not need them."
         ));
     }

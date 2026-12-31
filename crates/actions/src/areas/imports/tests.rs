@@ -364,7 +364,11 @@ async fn an_import_that_is_too_large_or_empty_is_refused() {
             format!("services: {{ web: {{ image: x }} }}\n#{}", "x".repeat(MOST_COMPOSE / 3));
         let mut files = one(app("Web"));
         files.projects[0].environments[0].services = vec![stack("Tools", "tools", &text); 3];
-        for found in [large, files, Found::default()] {
+        let mut texts = stack("Tools", "tools", "services: { web: { image: x } }");
+        stack_of(&mut texts).files.insert("a".into(), "x".repeat(MOST_FILES / 3).into());
+        let mut beside = one(app("Web"));
+        beside.projects[0].environments[0].services = vec![texts; 4];
+        for found in [large, files, beside, Found::default()] {
             let refused = preview(&cx, &team.owner, RunImport::new(&team.id, found)).await;
             assert!(matches!(refused, Err(Error::Invalid { .. })), "{refused:?}");
         }
@@ -487,7 +491,7 @@ async fn a_compose_stack_comes_over_with_its_files_and_env_vars() {
         let item = item(&shown, "Tools", "production");
         assert_eq!((&item["kind"], &item["state"]), (&json!("compose"), &json!("new")));
         assert_eq!(item["env_vars"], json!(["TAG", "KEY", "DATABASE_URL", "NEXT"]));
-        assert_eq!(item["settings"]["images"]["web"], "shop:7.1");
+        assert_eq!(item["settings"]["images"]["web"], "shop:${TAG}");
         assert_eq!(item["settings"]["files"], json!(["files/app.conf"]));
         for note in ["bad-name", "twice", "8080", "NEXT names Next", "login gate", "tools--web"] {
             assert!(notes(item).contains(note), "{note}: {item}");
@@ -526,7 +530,8 @@ async fn a_stack_that_podnest_refuses_is_left_out_with_the_reason() {
             (with("volumes: ['/etc:/etc']"), "folders of the server"),
             (with("volumes: ['/var/run/docker.sock:/x']"), "Docker socket"),
             (with("network_mode: host"), "network_mode"),
-            (with("volumes: ['${KEY}:/x']"), "${KEY}"),
+            (with("volumes: ['${KEY}:/x']"), "An env var"),
+            (with("privileged: true, volumes: ['${KEY}:/x']"), "privileged"),
         ] {
             let mut stack = stack("Tools", "tools-1", &text);
             // An importer cannot allow them, whatever it says.
@@ -672,6 +677,50 @@ async fn domains_come_over_and_wait_until_the_name_points_here() {
         let pages = StackSettings::read(&row.settings.0).unwrap().web;
         let named: Vec<_> = pages.iter().map(|page| page.host.as_deref()).collect();
         assert_eq!(named, [None, Some("api.example.com"), None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_part_of_an_env_var_reaches_the_history() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut kept = 0;
+        for (what, value) in [
+            ("cap_add: ['${KEY}']", "hunter2-secret"),
+            ("volumes: ['${KEY}']", "hunter2-secret:/x"),
+            ("volumes: ['${KEY}']", "/hunter2/secret:/x"),
+            ("sysctls: ['${KEY}']", "hunter2=secret"),
+            ("links: ['${KEY}']", "hunter2:secret"),
+            ("ports: ['${KEY}:80']", "hunter2"),
+            ("ports: ['${KEY}:80']", "54321"),
+            ("depends_on: ['${KEY}']", "hunter2"),
+            ("mem_limit: '${KEY}'", "hunter2"),
+            ("environment: { A: '${B:?${KEY}}' }", "hunter2"),
+            ("environment: { A: '${B:?hunter2}' }", "1"),
+            ("image: 'x:${KEY}'", "h2"),
+            ("image: 'x:${KEY}'", "hunter2 secret"),
+            ("build: { context: '${KEY}' }", "hunter2/../.."),
+            ("network_mode: '${KEY}'", "hunter2"),
+            ("user: '${KEY}'", "hunter2 secret"),
+        ] {
+            let image = if what.starts_with("image") { "" } else { "image: 'postgres:17', " };
+            let text = format!("services: {{ web: {{ {image}{what} }} }}");
+            let mut stack = stack("Tools", "tools-1", &text);
+            stack.env = vec![var("KEY", value), var("NAME", "postgres")];
+            let (_, event) = done(&cx, &team.owner, one(stack), &team).await;
+            let event = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap();
+            let after = event.unwrap().after.unwrap().0;
+            let item = after["items"][2].clone();
+            let shown = item.to_string().to_lowercase();
+            for part in ["hunter2", "secret", "54321", ":h2"] {
+                assert!(!shown.contains(part), "{what} {value}: {item}");
+            }
+            // A value that is also a usual word changes nothing.
+            assert!(!shown.contains("${name}"), "{item}");
+            kept += usize::from(item["state"] == "new");
+        }
+        assert!(kept > 0);
     })
     .await;
 }
