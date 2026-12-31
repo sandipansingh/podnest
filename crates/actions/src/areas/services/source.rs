@@ -97,8 +97,13 @@ impl SourceSpec {
             SourceKind::Git => {
                 text("repo", repo)?;
                 let web = repo.strip_prefix("https://").or_else(|| repo.strip_prefix("http://"));
-                if web.is_some_and(|rest| rest.split('/').next().unwrap_or_default().contains('@'))
-                {
+                let whose = |rest: &str| {
+                    let place = rest.split('/').next().unwrap_or_default();
+                    place.rsplit_once('@').map(|(user, _)| user.to_owned())
+                };
+                // SSH needs a user, but never a password.
+                let of_ssh = repo.strip_prefix("ssh://").and_then(whose);
+                if web.and_then(whose).is_some() || of_ssh.is_some_and(|user| user.contains(':')) {
                     let message = "Do not put a password or token in the address, because everyone \
                                    in the team can read it. Use a connection.";
                     return Err(Error::invalid("repo", message));

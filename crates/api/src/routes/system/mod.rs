@@ -1,9 +1,14 @@
 //! Podnest itself: is it well, which version is it, and updates.
 
+mod doctor;
+
 use std::path::Path;
 
-use axum::{Json, extract::State};
-use podnest_actions::{Ref, areas::system::UpdatePodnest};
+use axum::{Json, extract::State, http::Method};
+use podnest_actions::{
+    Ref,
+    areas::system::{self, UpdatePodnest},
+};
 use podnest_db::sea_orm::ConnectionTrait;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -16,14 +21,18 @@ use crate::{
     later::{self, Id},
 };
 
+pub use doctor::Finding;
+
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(health))
         .read(routes!(version))
         .change::<UpdatePodnest>(routes!(update))
-        .planned([later::read::<Vec<Finding>>(
-            "/system/doctor",
-            "Look for problems, with a fix for each",
+        .read(routes!(doctor))
+        .planned([later::act::<Id>(
+            Method::POST,
+            "/system/doctor/{name}/fix",
+            "Let Podnest fix a problem by itself",
         )])
 }
 
@@ -77,14 +86,6 @@ impl UpdateStatus {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Finding {
-    pub name: String,
-    pub ok: bool,
-    pub message: String,
-    pub fix: Option<String>,
-}
-
 /// Whether `web` and its database work. Needs no sign-in, because the installer asks for it
 #[utoipa::path(get, path = "/system/health", operation_id = "read_health",
     responses((status = 200, body = Health)))]
@@ -114,4 +115,13 @@ async fn update(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, UpdatePodnest {}).await
+}
+
+/// Look for problems, with a fix for each
+#[utoipa::path(get, path = "/system/doctor", operation_id = "read_doctor",
+    responses((status = 200, body = Vec<Finding>)))]
+async fn doctor(State(state): State<AppState>, caller: Caller) -> Answer<Vec<Finding>> {
+    let target = system::target(state.cx.db.read()).await?;
+    caller.require("system.read", &target)?;
+    Ok(Json(doctor::look(&state, &target.team_id).await?))
 }
