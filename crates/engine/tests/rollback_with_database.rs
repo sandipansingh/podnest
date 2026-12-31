@@ -228,8 +228,10 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         assert_eq!(runs(&one.id), None);
         shop.shows("old,new").await;
         let all = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
-        let told =
-            all.iter().filter(|job| job.payload.0["notice"]["event"] == "deploy.rollback_failed");
+        // The address is made up, so sending is tried again. That is still one message.
+        let told = all.iter().map(|job| &job.payload.0).filter(|job| {
+            job["notice"]["event"] == "deploy.rollback_failed" && job["failed_tries"] == 0
+        });
         assert_eq!(told.count(), 1);
 
         // The copy itself is damaged.

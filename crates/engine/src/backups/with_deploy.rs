@@ -31,7 +31,7 @@ use super::{Backups, Source};
 use crate::{
     Engine,
     databases::{self, Databases},
-    deploy,
+    deploy::{self, BeforeCommand},
     host::Host,
     work::Handler,
 };
