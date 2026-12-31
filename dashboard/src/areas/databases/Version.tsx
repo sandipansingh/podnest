@@ -149,7 +149,10 @@ function Update(props: {
         />
       )}
       {stores.data && (
-        <StoreSelect stores={ofTeam} value={store?.id} error={update.error} choose={setChosen} />
+        <>
+          <p>The backup from before the update stays for 7 days.</p>
+          <StoreSelect stores={ofTeam} value={store?.id} error={update.error} choose={setChosen} />
+        </>
       )}
     </Ask>
   )

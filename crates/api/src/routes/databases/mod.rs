@@ -360,7 +360,7 @@ async fn connect_app(
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseVersions {
     pub version: String,
-    /// The newer ones that you can update to, the newest first
+    /// The newer ones that you can update to, the recommended one first
     pub newer: Vec<String>,
     /// What the database was before its last change of the version. Empty after 7 days
     pub way_back: Option<DatabaseWayBack>,

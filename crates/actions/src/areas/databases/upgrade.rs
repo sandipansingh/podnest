@@ -57,20 +57,18 @@ fn is_not_older(from: &str, to: &str) -> bool {
     }
 }
 
-/// The versions that a person can choose for this database, the newest first.
+/// The versions that a person can choose for this database, the recommended one first.
 pub fn newer(engine: &str, version: &str) -> Result<Vec<&'static str>> {
     let engine = input::engine(engine)?;
     if engine.is_file() {
         return Ok(Vec::new());
     }
-    let mut all: Vec<_> = engine
+    Ok(engine
         .versions()
         .iter()
         .copied()
         .filter(|to| is_not_older(version, to) && !is_not_older(to, version))
-        .collect();
-    all.sort_by_key(|version| std::cmp::Reverse(numbers(version)));
-    Ok(all)
+        .collect())
 }
 
 /// How a database can go back to what it was before its last update.
@@ -494,8 +492,8 @@ mod tests {
         for (from, to) in [("18", "17"), ("8.4", "8.0"), ("latest", "9"), ("9", "latest")] {
             assert!(!is_not_older(from, to), "{from} {to}");
         }
-        assert_eq!(newer("postgres", "17-alpine").unwrap(), ["19", "18"]);
-        assert_eq!(newer("mysql", "8.4").unwrap(), ["26.10", "9.7"]);
+        assert_eq!(newer("postgres", "17-alpine").unwrap(), ["18", "19"]);
+        assert_eq!(newer("mysql", "8.4").unwrap(), ["9.7", "26.10"]);
         assert!(newer("sqlite", "3").unwrap().is_empty());
         assert!(newer("keydb", "latest").unwrap().is_empty());
     }

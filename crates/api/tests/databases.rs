@@ -576,7 +576,7 @@ async fn a_database_shows_newer_versions_and_the_way_back() {
         let read = async || web.call(&owner, &line, Value::Null).await.is(200);
         let now = read().await;
         assert_eq!((&now["version"], &now["way_back"]), (&json!("17"), &Value::Null));
-        assert_eq!(now["newer"].as_array().unwrap().last(), Some(&json!("18")));
+        assert_eq!(now["newer"][0], "18");
 
         let store = json!({
             "team_id": team.id, "kind": "local", "name": "Here", "settings": { "folder": "/backups" }

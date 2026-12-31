@@ -853,7 +853,6 @@ impl Shop {
             name: Set("This server".into()),
             kind: Set(podnest_db::kinds::StoreKind::Local),
             settings_sealed: Set("sealed".to_owned().into()),
-            ..Default::default()
         })
         .exec_without_returning(&*tx)
         .await

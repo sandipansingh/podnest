@@ -391,11 +391,12 @@ impl Backups<'_> {
         source.database.spec.memory_mb = memory(&**host, wanted).await?;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
-        if self.refusal(&source, service, image.clone(), row, id, wanted, stop).await?.is_none() {
+        let image = OwnImage { service_id: &service.id, name: image };
+        if self.refusal(&source, &image, row, id, wanted, stop).await?.is_none() {
             return Ok(Verdict::Good);
         }
         remove(&**host, id).await?;
-        let refusal = self.refusal(&source, service, image, row, id, wanted, stop).await?;
+        let refusal = self.refusal(&source, &image, row, id, wanted, stop).await?;
         Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
     }
 
@@ -440,15 +441,14 @@ impl Backups<'_> {
     async fn refusal(
         &self,
         source: &Source,
-        service: &services::Model,
-        image: Option<String>,
+        image: &OwnImage<'_>,
         row: &backups::Model,
         id: &str,
         wanted_mb: u64,
         stop: &CancellationToken,
     ) -> Result<Option<String>> {
         let (host, spec) = (&*source.host, &source.database.spec);
-        source.start_empty(&service.id, id, image, stop).await?;
+        source.start_empty(image.service_id, id, image.name.clone(), stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
@@ -518,6 +518,12 @@ impl Backups<'_> {
             opened => opened.map(Ok),
         }
     }
+}
+
+/// The image that a person chose for a database, if there is one.
+struct OwnImage<'a> {
+    service_id: &'a str,
+    name: Option<String>,
 }
 
 impl Source {
