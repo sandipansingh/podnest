@@ -27,6 +27,9 @@ Usage: podnest-admin <command>
   use-postgres                 Move Podnest's own data from SQLite to PostgreSQL
   restore-database [--from COPY]
                                Put back a good copy of Podnest's own database after damage
+  recovery-file [FILE]         Print what brings Podnest back on another server, or save it in FILE.
+                               It opens all your backups: keep it secret, and away from this server
+  restore-server FILE          Fill this new, empty Podnest from its backups
   uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data] [--remove-backups]
 
   reset-password [EMAIL]       Give someone a new password
@@ -70,7 +73,7 @@ check_settings() { # command
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall | use-postgres | restore-database)
+    update | back | uninstall | use-postgres | restore-database | restore-server)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -399,6 +402,36 @@ pass_on() {
   fi
 }
 
+recovery_file() { # [file]
+  if [ $# = 0 ]; then pass_on recovery-file; return; fi
+  [ ! -e "$1" ] || fail "$1 already exists. Nothing was changed."
+  # Without a terminal, which would change the ends of the lines.
+  if ! pass_on recovery-file </dev/null >"$1"; then
+    rm -f "$1"
+    fail "No recovery file was made."
+  fi
+  say "Saved in $1. Whoever has it can open all your backups, so move it to a safe place away from this server."
+}
+
+# The program checks everything first and changes nothing if it says no. engine then brings back the
+# databases and the apps by itself.
+restore_server() { # file
+  [ $# = 1 ] && [ -s "$1" ] && [ -r "$1" ] || fail "Use: podnest-admin restore-server FILE. The file is the one that recovery-file made."
+  ! uses_postgres || fail "This works only with SQLite. Install Podnest without PostgreSQL, restore, then run: podnest-admin use-postgres"
+  recover quiet
+  say "This fills this new Podnest with the projects, settings and people from the backup."
+  confirm "Continue?"
+  trap '' HUP INT TERM
+  compose stop -t 30 web engine >/dev/null 2>&1
+  # It has no Docker. It sees local backups too, for a disk that moved here from the old server.
+  if ! compose --progress quiet run --rm --no-deps -T -v "$data/backups:$data/backups:ro" web admin restore-server <"$1"; then
+    "$app/podnest-admin" start || true
+    fail "Nothing was restored."
+  fi
+  "$app/podnest-admin" start || fail "The backup is in place, but Podnest did not start. See: docker logs podnest-web"
+  say "Podnest is back. It now restores the databases and starts the apps, which can take a while. The dashboard shows how far it is."
+}
+
 back() {
   local dir name now old undone
   recover quiet
@@ -715,7 +748,8 @@ main() {
       only_one "$command"
       "$command" "$@"
       ;;
-    use-postgres | restore-database)
+    recovery-file) recovery_file "$@" ;;
+    use-postgres | restore-database | restore-server)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "${command//-/_}" "$@"
