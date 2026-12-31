@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **31 December 2026, 19:30 IST (14:00 UTC)**, at `main` cfbc5ba8.
+Last refreshed: **31 December 2026, 20:41 IST (15:11 UTC)**, at `main` d95251d4.
 It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -44,7 +44,7 @@ goes into v1, and is shown as planned until then.
 | Look | The approved look on all pages, and a sign-in page of our own |
 | Website | [podnest.dev](https://podnest.dev) is live in its own layout, with docs. Every merge that changes `site/` goes live by itself. The line `curl -fsSL https://podnest.dev/install.sh \| sh` installs the preview |
 
-It runs on a real ARM64 server with two apps, now as 0.1.4, with real domains and Let's Encrypt
+It runs on a real ARM64 server with three apps, now as 0.1.5-preview.2, with real domains and Let's Encrypt
 certificates, directly and behind Cloudflare. A push to a real GitHub repository was live
 there 8 seconds later. **Everything else that talks to an outside service is experimental:** it was
 tested against stand-ins, not with real accounts.
@@ -56,32 +56,39 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-16` (PR 308, "batch 14") | 268, 281, 295, 298, 299, 303, Swarm (an older state of 300) and the server part of 321 | 4 tests failed on GitHub, and their causes are known. **Next to land**, `main` is kept free for it |
-| "Batch 15", not pushed yet | 293, 300, 307, 315, 316 | Being joined by the Engine Integrator |
-| Screens batch 38, on `h5gm4o` | 325, and the docs page for the ready downloads | Being joined |
+| `batch/work-16` (PR 308, "batch 14") | 268, 281, 293, 298, 299, 300, 303, 315, 316 (its first part), 320, 321, 322 | Full check runs at 6ba62617, the two earlier faults were in tests. One sample build with Nixpacks failed on it. **Next to land**, `main` is kept free for it |
+| Screens batch 38, on `h5gm4o` | 317 (texts), 319, 324, 325, 330, choosing the server of something new, all tabs for one-click services | Its browser tests passed. Lands right after batch 14 |
+| `batch/work-18` (PR 329, "batch 15") | 306, 307, 317, 319, 325 and the newest commits of 268, 293, 300, 315, on top of batch 14 | Full check runs at 73ab455d |
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 268 | `6k3md5` | Ports, config files, server folders and Docker options for apps | Cleared | In batch 14. 3 of the 4 failed tests are its own |
+| 268 | `6k3md5` | Ports, config files, server folders and Docker options for apps | Cleared | In batch 14 and 15 |
 | 281 | `mgfeyu` | A preview for every branch | Cleared | In batch 14 |
-| 293 | `odgj49` | Deploys that undo themselves, and an alert when one fails | Cleared | Batch 15 |
-| 295 | `vrlxez` | A test that the bin removes an app from all its servers | - | In batch 14 |
-| 298 | `rmoudh` | Notice when GitHub ends a build without a word | Cleared | In batch 14. One of the 4 failed tests |
+| 293 | `odgj49` | Deploys that undo themselves, and an alert when one fails | Cleared | In batch 14 and 15 |
+| 295 | `vrlxez` | Several copies of an app on the same server | Two things must change first | Do not merge yet |
+| 298 | `rmoudh` | Notice when GitHub ends a build without a word | Cleared | In batch 14 |
 | 299 | `klut1f` | Work on a copy of a database | Cleared | In batch 14 |
-| 300 | `5gd05n` | Docker Swarm, switched off | Cleared to land switched off | Batch 14 has it, its last fixes come in 15 |
+| 300 | `5gd05n` | Docker Swarm, switched off | Cleared to land switched off | In batch 14 and 15 |
 | 303 | `rpdila` | Nixpacks, Heroku and Paketo tried on ARM | - | In batch 14 |
-| 306 | `n1d0w2` | A Git connection says if it works and when its host last sent something | Not seen | Engine or Core batch |
-| 307 | `alhsu6` | The firewall lets in the servers of the same Swarm | Cleared | Batch 15 |
-| 315 | `sd55fm` | Pages for ports, config files, folders and options | Screens | Batch 15, after 268 |
-| 316 | `mk0nz2` | Show that a version was undone, and why | Screens | Batch 15, after 293 |
-| 317 | `jnp2t6` | Words on the Compose pages, a test of moves | - | Next batch |
-| 319 | `i8u4zs` | Backups say when they were restored, right steps for a lost server | Screens | Screens batch |
-| 320 | `4v122v` | Private images in one-click services | Cleared | Next batch |
-| 321 | `isg62a` | DNS records for people's domains, if a person chooses it | Cleared but for a last look | Its server part is in batch 14 |
-| 322 | `z39max` | A server terminal that cannot open says why | Cleared | Next batch |
-| 323 | `0ragop` | Docs: where the server terminal does not work | - | The Screens Integrator lands it alone |
-| 324 | `gcy1es` | The page for 321 | Draft | After 321 |
+| 306 | `n1d0w2` | A Git connection says if it works and when its host last sent something | Not seen | In batch 15 |
+| 307 | `alhsu6` | The firewall lets in the servers of the same Swarm, clear reasons when it can't work | Cleared | In batch 15 |
+| 315 | `sd55fm` | Pages for ports, config files, folders and options | Screens | In batch 14 and 15 |
+| 316 | `mk0nz2` | Now also: files from the browser, `[skip ci]`, a message when a deploy worked | Fixes are asked for | Only its first part is in batch 14 |
+| 317 | `jnp2t6` | Private base images for Compose projects that build from a Dockerfile | Cleared | In batch 15 |
+| 319 | `i8u4zs` | Backups say when they were restored, right steps for a lost server | Screens | In both later batches |
+| 320 | `4v122v` | Private images in one-click services | Cleared | In batch 14 |
+| 321 | `isg62a` | DNS records for people's domains, if a person chooses it | Cleared | In batch 14 |
+| 322 | `z39max` | A server terminal that cannot open says why | Cleared | In batch 14 |
+| 324 | `gcy1es` | The page for 321, and all tabs for one-click services | Screens | In screens batch 38 |
 | 325 | `dhz3hp` | Move a service to another server from its settings | Screens | In screens batch 38 |
+| 327 | `tvffq7` | The release check notices a busy port 443 at once | - | Core, right after batch 14 |
+| 328 | `cjsa4q` | Connect a database to an app in one step (database step 0008) | Three fixes were asked for | Core, when cleared |
+| 330 | `v7jybj` | Sign-in in the middle on a phone | Screens | In screens batch 38 |
+| 332 | `2ihsew` | Podnest's own domains on a page in Settings | The root part needs one fix, the rest is not reviewed | When cleared. The second preview is out, so it may land |
+| 333 | `16sz8b` | Apps without a web page, and private apps | Not reviewed yet, it touches Docker | Its full test run is going |
+
+**Pushed, without a pull request:** `otjes7` leads a path of a site to another place, `bm92wu` loads a
+database file and downloads a backup, `0ragop` holds the docs page for choosing the server.
 
 ## What is left
 
@@ -89,32 +96,32 @@ Integrator has already joined it and is testing it.
 
 | What | Waits for |
 |---|---|
-| Masked copy of the database for previews (cleared) | 281 and 299 |
-| Private base images for Compose projects that build from a Dockerfile | A review and a pull request |
-| A clear reason when a machine keeps containers away from the server itself | 307 |
-| Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicts with `main` in `start.rs` now |
+| Masked copy of the database for previews (cleared), then a comment with the preview's address (cleared) | 281 and 299 |
+| A separate build server (cleared) | 303, its branch is still in use. Then `make check` and a pull request |
+| Logs of databases | Its tests and a review |
+| Address, commit and branch as env vars, fields for the build and install command, single-page apps | 298. Two more build settings are being added |
+| Backups: a restore ends when nothing moves, the right data for a lost server, a test of a new place | 299 and a review |
+| "Forgot password" and changing one's own name and email | Fixes from its review |
+| Usage graphs for every service | 325, and the end of its tests |
+| Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicted with `main` in `start.rs` |
 
-**Being built since this evening:**
+**Being built:**
 
-- Apps without a web page (workers, chat bots), and apps that only their neighbours can reach.
-- Changing the dashboard's own domain on a page in Settings. It must stay out of `main` until the second
-  preview is published.
+- A star domain such as `*.shop.com` for one app.
+- A database's own settings (done), then the update to a newer main version with a way back.
+- Backups of a database inside a Compose project.
+- A deploy without the build cache, and stopping at a chosen stage of a Dockerfile.
 
-**Found by comparing Podnest with Dokploy, Coolify, Vercel and Render.** The owner wants nothing left out.
-The private pack has the full table of 28 gaps with sizes. These come first,
-and nobody was building them when this page was written:
-
-- Choose the server when making an app, database, Compose project or one-click service. The API can do it.
-- Domains, logs and a terminal on the page of a one-click service. The API can do the first two.
-- Logs of databases, and usage graphs for each service. Only servers have graphs now.
-- Connect a database to an app in one step, and give an app its own address and commit as env vars.
-- A build command field, a message when a deploy worked, a deploy without the build cache.
-- **A separate build server does not exist**, but `site/src/data/features.json` lists one.
-  Correct that line, and "usage graphs", soon: the website is public.
+These close the gaps found by comparing Podnest with Dokploy, Coolify, Vercel and Render. The owner wants
+nothing left out. The private pack has the table of all 28 and who builds each. Left for v1: a single
+command in a fresh copy of an app, private Git submodules, a limit for disk space. The large ones (build
+server, Compose databases, database versions, star domains) also go to v1 if they are not proven by the
+evening of 3 January.
 
 **Also to do:**
 
-- Swarm stays switched off until it was tried on real servers, with the firewall of 307.
+- Swarm stays switched off until it was tried on real servers. That needs three rented servers for a day,
+  and the owner's yes.
 - Templates: all 948 have a result. 782 work, 78 do not, and 88 were not tested, mostly because they want
   control over the server. Only those that work are listed.
 - Trials with real accounts of outside services. Only GitHub, Let's Encrypt and Cloudflare in
@@ -135,26 +142,23 @@ and nobody was building them when this page was written:
   until January. Try again from 1 January.
 - GitHub's full run takes about 24 minutes. The label `full check` on a pull
   request runs it there. Read each failure, it can be real.
-- The first public preview, **0.1.5-preview.1**, is published for Intel and ARM. Known fault: after some use
-  it can take about 170 MB, not 150. The second one measured 138 MB on Intel. Its release run measures ARM.
-- The downloads of the command line are out as 0.1.5-preview.2. The server's second preview is being
-  built and tested on GitHub from 23e403bc. It is published only if every test passes.
+- The newest public preview is **0.1.5-preview.2**, made from 23e403bc on 31 December for Intel and ARM.
+  It takes about 138 MB after some use on Intel. The downloads of the command line have the same number.
+  The next one needs a new version number first.
 - The owner said yes to previews until the beta. The beta release itself needs its own yes.
 - Reviews with open safety findings are in the private pack. Never describe an open hole on GitHub.
 
 ## What to do next
 
-1. See that the `release` run on 23e403bc is green and 0.1.5-preview.2 is published. Then start the workflow
-   `install`, which tries it on fresh servers, and update the test server to it.
-2. Repair the 4 tests of `batch/work-16`, run the full check again and land it.
-   Nothing else lands before it.
-3. Land batch 15, then 306, 317, 320, 321, 322 and 324. The Screens Integrator lands 319, 323 and 325.
-4. Open the pull request for the masked copy as soon as 281 and 299 are in `main`.
-5. Close the gaps listed above, the first ones first, and correct the two lines on the website.
-6. Finish the tests on real domains (wildcard, tunnel) once the test server has the second preview, and the
-   build on GitHub's machines from 1 January.
-7. Keep the docs and `site/src/data/features.json` in step with what lands.
-8. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
+1. Land batch 14 (PR 308) when its full check is green, then screens batch 38, then batch 15 (PR 329) and
+   327.
+2. Open the pull requests that waited for batch 14: see the table above. Each needs its review.
+3. Land 295, 316, 328, 332 and 333 when their reviews are cleared.
+4. Raise the version, measure the memory, publish the third preview, and update the test server to it.
+5. Finish the tests on real domains: the wildcard waits for a token from the owner, the tunnel comes after
+   it. Try the build on GitHub's machines again from 1 January.
+6. Keep the docs and `site/src/data/features.json` in step with what lands.
+7. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
    [design](design.md), switch off what fails, then ask the owner before the beta release.
 
 ## How lanes, reviews and merges work
