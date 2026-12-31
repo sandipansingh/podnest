@@ -114,7 +114,7 @@ function LogoForm({ team }: { team: Team }) {
       <Problem error={wrong ?? change.error} fields={['logo']} />
       {team.logo && (
         <Button
-          look="plain"
+          look="danger-soft"
           className="self-start"
           disabled={change.isPending}
           onClick={() => change.save({ logo: null })}
@@ -145,13 +145,14 @@ function Delete({ team }: { team: Team }) {
           title={team.name}
           about="Only an empty team can be deleted: no projects, also not in the bin, and no servers."
         >
-          <Button look="plain" onClick={() => setAsking(true)}>
+          <Button look="danger" onClick={() => setAsking(true)}>
             Delete team
           </Button>
         </Row>
       </List>
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the team ${team.name} for good?`}
           action="Delete team for good"
           pending={remove.isPending}

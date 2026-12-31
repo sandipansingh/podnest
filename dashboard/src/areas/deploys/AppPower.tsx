@@ -45,7 +45,7 @@ export function AppPower({ app, project }: { app: Service; project: Project }) {
       <>
         <Problem error={start.error} />
         <Button
-          look="plain"
+          look="go-soft"
           className="h-9"
           disabled={start.isPending}
           onClick={() => start.mutate({ params })}
@@ -59,19 +59,20 @@ export function AppPower({ app, project }: { app: Service; project: Project }) {
   return (
     <>
       {can('services.restart', place) && (
-        <Button look="plain" className="h-9" onClick={() => setAsking('restart')}>
+        <Button look="warn-soft" className="h-9" onClick={() => setAsking('restart')}>
           <RotateCw size={16} className="md:hidden" />
           <span className="max-md:sr-only">Restart</span>
         </Button>
       )}
       {can('services.update', place) && (
-        <Button look="plain" className="h-9" onClick={() => setAsking('stop')}>
+        <Button look="warn-soft" className="h-9" onClick={() => setAsking('stop')}>
           <Square size={16} className="md:hidden" />
           <span className="max-md:sr-only">Stop</span>
         </Button>
       )}
       {asking === 'restart' && (
         <Confirm
+          look="warn"
           title={`Restart ${app.name}?`}
           action="Restart"
           pending={restart.isPending}
@@ -84,6 +85,7 @@ export function AppPower({ app, project }: { app: Service; project: Project }) {
       )}
       {asking === 'stop' && (
         <Confirm
+          look="warn"
           title={`Stop ${app.name}?`}
           action="Stop"
           pending={stop.isPending}

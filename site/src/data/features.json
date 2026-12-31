@@ -232,7 +232,7 @@
       {
         "name": "Export a project as plain Docker Compose files",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; through the API only, no button yet"
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -252,7 +252,7 @@
       {
         "name": "Private image registries",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; choosing the login needs the API"
+        "proof": "Automatic tests in the repository; not tried with a real registry account"
       },
       {
         "name": "Heroku and Paketo buildpacks",
@@ -264,9 +264,13 @@
         "status": "planned"
       },
       {
-        "name": "Several servers over SSH and a separate build server",
+        "name": "Several servers over SSH",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "A separate build server",
+        "status": "planned"
       },
       {
         "name": "Create servers at Hetzner, DigitalOcean, Vultr or Hostinger",
@@ -294,7 +298,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Usage graphs, request logs, visitor analytics, uptime checks and alerts",
+        "name": "Usage (graphs for servers only), request logs, visitor analytics, uptime checks and alerts",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
@@ -350,7 +354,8 @@
       },
       {
         "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Log and metric export, such as OpenTelemetry, Loki and Prometheus",
@@ -377,7 +382,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Move an app between servers",
+        "name": "Move an app between servers (API only, no screen yet)",
         "status": "experimental",
         "proof": "Automatic tests in the repository; not tried on real servers"
       },
@@ -388,7 +393,8 @@
       },
       {
         "name": "Sandboxes",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Docker Swarm and high availability",

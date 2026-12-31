@@ -15,6 +15,7 @@ export function Stop({ sandbox, close }: { sandbox: Sandbox; close: () => void }
     <Confirm
       title="Stop this sandbox?"
       action="Stop sandbox"
+      look="warn"
       pending={stop.isPending}
       error={stop.error}
       onConfirm={() => stop.mutate({ params: { path: { id: sandbox.id } } })}

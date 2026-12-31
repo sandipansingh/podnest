@@ -353,7 +353,12 @@ function Actions({ apiKey, own, owner }: { apiKey: ApiKey; own: boolean; owner: 
         <IconButton icon={Pencil} label={`Change ${name}`} onClick={() => setOpen('change')} />
       )}
       {(own || can('api_keys.delete', { team_id, project_id })) && (
-        <IconButton icon={Trash2} label={`Delete ${name}`} onClick={() => setOpen('delete')} />
+        <IconButton
+          look="danger-soft"
+          icon={Trash2}
+          label={`Delete ${name}`}
+          onClick={() => setOpen('delete')}
+        />
       )}
       {open === 'see' && (
         <Rights
@@ -373,6 +378,7 @@ function Actions({ apiKey, own, owner }: { apiKey: ApiKey; own: boolean; owner: 
       )}
       {open === 'delete' && (
         <Confirm
+          look="danger"
           title={`Delete the key ${name} for good?`}
           action="Delete key"
           pending={remove.isPending}

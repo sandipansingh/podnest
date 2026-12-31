@@ -97,7 +97,7 @@ export default function EnvVars(props: Props) {
         )}
         {can('env_vars.delete', place) && (
           <Button
-            look="plain"
+            look="danger-soft"
             aria-label={`Delete ${item.name}`}
             onClick={() => setOpen({ what: 'delete', item })}
           >
@@ -388,6 +388,7 @@ function Delete({ app, item, close }: OneProps) {
   })
   return (
     <Confirm
+      look="danger"
       title={`Delete ${item.name}?`}
       action="Delete env var"
       pending={remove.isPending}

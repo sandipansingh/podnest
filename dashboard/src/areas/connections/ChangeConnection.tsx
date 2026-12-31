@@ -93,6 +93,7 @@ export function DeleteConnection({ connection, close }: Props) {
   })
   return (
     <Confirm
+      look="danger"
       title={`Delete the connection ${connection.name}?`}
       action="Delete connection"
       pending={remove.isPending || plan.isLoading}

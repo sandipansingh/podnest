@@ -61,7 +61,7 @@ function Page({ sandbox }: { sandbox: SandboxData }) {
       actions={
         !over &&
         can('sandboxes.stop', sandbox) && (
-          <Button look="plain" onClick={() => setStopping(true)}>
+          <Button look="warn-soft" onClick={() => setStopping(true)}>
             Stop
           </Button>
         )
@@ -136,7 +136,7 @@ function Command({ id }: { id: string }) {
             error={run.error}
           />
         </div>
-        <Button type="submit" disabled={run.isPending}>
+        <Button look="go" type="submit" disabled={run.isPending}>
           <Play size={16} />
           Run
         </Button>
