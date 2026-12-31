@@ -3,35 +3,16 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, Field, Load, Panel } from '../../ui'
 import { Section } from '../../ui/Card'
-import {
-  type Database,
-  isFile,
-  nameOf,
-  type Place,
-  targetOf,
-  useChanged,
-  useConnection,
-} from './data'
+import { type Database, nameOf, type Place, targetOf, useChanged, useConnection } from './data'
+import { Folders } from './Folders'
 import { ownComputer } from './words'
 import { Ask, hasSecret, Line, OnlyOnce, Values, Waits } from './parts'
 
 /** What an app needs to use the database. */
 export function Connect({ database, place }: { database: Database; place: Place | undefined }) {
   const can = useCan()
-  const file = isFile(database.database.engine)
-  const connection = useConnection(database.id, !file)
-  if (file) {
-    return (
-      <Section title="Connect an app">
-        <Line>
-          <p>{database.database.engine_name} is a file, not a server.</p>
-          <p className="text-muted">
-            It has no address and no password, and nothing outside can reach it.
-          </p>
-        </Line>
-      </Section>
-    )
-  }
+  const connection = useConnection(database.id)
+  if (database.database.is_file) return <Folders database={database} place={place} />
   return (
     <>
       <Section

@@ -45,10 +45,9 @@ pub const PERMISSION: &str = "servers.protect";
 /// How long a change that could lock people out waits to be kept.
 pub const KEEP_WITHIN_MINUTES: u32 = 10;
 const MOST_PORTS: usize = 100;
-/// Whether this also works on the server Podnest runs on. `engine` has no rights there, so it needs
-/// a short-lived privileged container (`Here` in crates/engine/src/server_safety/shell.rs). That is
-/// written, but stays off until the owner of the project agreed to it.
-pub const OWN_SERVER: bool = false;
+/// Said before every look and change on the server Podnest runs on. `engine` has no rights there, only Docker.
+const OWN_SERVER: &str = "This is the server Podnest runs on. Podnest starts a small container with \
+                          full rights over it, only for this one task.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -122,12 +121,10 @@ pub async fn target(db: &impl ConnectionTrait, server_id: &str) -> Result<Target
     })
 }
 
-/// Refuses a server that cannot be looked after yet.
-pub fn check_server(server_id: &str) -> Result<()> {
-    if OWN_SERVER || server_id != LOCAL_SERVER {
-        return Ok(());
-    }
-    Err(Error::conflict("For now, this works only on other servers, not on Podnest's own."))
+/// What reaches the server Podnest runs on gives control of everything. So a role with only some
+/// permissions is not enough there, also not one that an Owner made: it must have all of them.
+pub fn more_on_own_server(server_id: &str, target: Target) -> Vec<(String, Target)> {
+    if server_id == LOCAL_SERVER { vec![("*".to_owned(), target)] } else { Vec::new() }
 }
 
 /// The job that looks at a server at `run_at_ms`.
@@ -162,13 +159,25 @@ impl Action for LookAtServer {
     const RISK: Risk = Risk::Safe;
     type Output = ();
 
+    /// On Podnest's own server even a look needs a container with full rights, so an AI never
+    /// starts one alone.
+    fn risk(&self) -> Risk {
+        if self.server_id == LOCAL_SERVER { Risk::Risky } else { Self::RISK }
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         target(&**tx, &self.server_id).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(more_on_own_server(&self.server_id, self.target(tx).await?))
+    }
+
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
-        check_server(&self.server_id)?;
-        Ok(Change { after: json!({ "new_versions": self.refresh }), ..Default::default() })
+        let own = self.server_id == LOCAL_SERVER;
+        let warnings = own.then(|| OWN_SERVER.to_owned()).into_iter().collect();
+        let after = json!({ "new_versions": self.refresh });
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
@@ -415,10 +424,16 @@ impl Action for ChangeServerSafety {
         target(&**tx, &self.server_id).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(more_on_own_server(&self.server_id, self.target(tx).await?))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        check_server(&self.server_id)?;
         let report = known(tx, &self.server_id).await?;
-        let warnings = self.step.check(&report)?;
+        let mut warnings = self.step.check(&report)?;
+        if self.server_id == LOCAL_SERVER {
+            warnings.push(OWN_SERVER.to_owned());
+        }
         Ok(Change { before: self.step.before(&report), after: self.step.after(), warnings })
     }
 

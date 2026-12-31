@@ -1,9 +1,10 @@
+import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, Service, Volume } from '../../api/schema'
 import { Empty, Load } from '../../ui'
-import { Select } from '../../ui/fields'
+import { box } from '../../ui/fields'
 import { Folder } from './Folder'
 
 /** The files in the volumes of one app, inside the app's page. */
@@ -47,23 +48,36 @@ function Volumes({ app, volumes, ...rights }: { app: Service; volumes: Volume[] 
   const volume = volumes.find(({ id }) => id === chosen) ?? volumes[0]
   if (!volume) return null
   return (
-    <div className="flex flex-col gap-6">
-      {volumes.length > 1 && (
-        <Select label="Volume" value={volume.id} onChange={(e) => setChosen(e.target.value)}>
-          {volumes.map(({ id, name, mount_path }) => (
-            <option key={id} value={id}>
-              {name} ({mount_path})
-            </option>
-          ))}
-        </Select>
-      )}
+    <div className="flex flex-col gap-4">
       {app.kind === 'compose' && volume.name === 'project files' && (
         <p className="text-muted">
           These are the files next to the Compose file. The next deploy writes them again, so
           changes here do not last.
         </p>
       )}
-      <Folder key={volume.id} serviceId={app.id} volume={volume} {...rights} />
+      <Folder key={volume.id} serviceId={app.id} volume={volume} {...rights}>
+        {volumes.length > 1 && (
+          <div className="relative">
+            <select
+              aria-label="Volume"
+              value={volume.id}
+              onChange={(event) => setChosen(event.target.value)}
+              className={`h-10 max-w-64 appearance-none truncate pr-9 ${box}`}
+            >
+              {volumes.map(({ id, name, mount_path }) => (
+                <option key={id} value={id}>
+                  {name} ({mount_path})
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={16}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 right-3 text-muted"
+            />
+          </div>
+        )}
+      </Folder>
     </div>
   )
 }

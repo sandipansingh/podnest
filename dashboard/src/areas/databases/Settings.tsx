@@ -5,7 +5,7 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { type Database, isFile, type Place, targetOf, useChanged, useEngines } from './data'
+import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
@@ -26,7 +26,7 @@ export function Settings({ database, place }: { database: Database; place: Place
 function Change({ database }: { database: Database }) {
   const { id, name } = database
   const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
-  const file = isFile(database.database.engine)
+  const file = database.database.is_file
   const [same, setSame] = useState(false)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
   const changed = useChanged()
@@ -102,7 +102,7 @@ function Change({ database }: { database: Database }) {
   )
 }
 
-function Delete({ database: { id, name } }: { database: Database }) {
+function Delete({ database: { id, name, database } }: { database: Database }) {
   const [asks, setAsks] = useState(false)
   const navigate = useNavigate()
   const changed = useChanged()
@@ -123,7 +123,11 @@ function Delete({ database: { id, name } }: { database: Database }) {
           </Button>
         }
       >
-        <p>Apps that use it stop working.</p>
+        <p>
+          {database.is_file
+            ? 'Take the file away from all apps first.'
+            : 'Apps that use it stop working.'}
+        </p>
         <p className="text-muted">You can bring it back with its data for 7 days.</p>
       </Line>
       {remove.data && !('id' in remove.data) && <Waits />}
@@ -136,8 +140,8 @@ function Delete({ database: { id, name } }: { database: Database }) {
           onConfirm={() => remove.mutate({ params: { path: { id } } })}
           close={() => setAsks(false)}
         >
-          It stops, and apps that use it stop working. Its data stays in the bin for 7 days, and you
-          can restore it until then.
+          {!database.is_file && 'It stops, and apps that use it stop working. '}
+          Its data stays in the bin for 7 days, and you can restore it until then.
         </Confirm>
       )}
     </Section>

@@ -9,6 +9,7 @@ import { Status } from '../../ui/Status'
 import { Tabs } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
 import { type Item, places } from '../map/facts'
+import { More, moreLook } from './More'
 import { projectTabs, Trail } from './tabs'
 
 const ProjectMap = lazy(() => import('../map/ProjectMap'))
@@ -52,27 +53,24 @@ function Page({ project, data }: { project: Project; data: Data }) {
         about={countOf(data)}
         actions={
           <>
-            {mayAdd && (
-              <Link to="/templates" className={`${buttonLook('plain')} max-lg:hidden`}>
-                One-click service
-              </Link>
-            )}
-            {mayAdd && (
-              <Link
-                to={`/compose/new/${project.id}`}
-                className={`${buttonLook('plain')} max-lg:hidden`}
-              >
-                New Compose project
-              </Link>
-            )}
-            {mayAddDatabase && (
-              <Link
-                to="/databases/new"
-                search={{ environment: place.id }}
-                className={`${buttonLook('plain')} max-lg:hidden`}
-              >
-                New database
-              </Link>
+            {(mayAdd || mayAddDatabase) && (
+              <More>
+                {mayAdd && (
+                  <Link to="/templates" className={moreLook}>
+                    One-click service
+                  </Link>
+                )}
+                {mayAddDatabase && (
+                  <Link to="/databases/new" search={{ environment: place.id }} className={moreLook}>
+                    New database
+                  </Link>
+                )}
+                {mayAdd && (
+                  <Link to={`/compose/new/${project.id}`} className={moreLook}>
+                    New Compose project
+                  </Link>
+                )}
+              </More>
             )}
             {mayAdd && (
               <Link to={`${base}/new-app`} className={buttonLook()}>
