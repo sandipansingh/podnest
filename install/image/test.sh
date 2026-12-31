@@ -47,21 +47,30 @@ first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
 second=${first%.*}.$((${first##*.} + 1))
 broken=${first%.*}.$((${first##*.} + 2))
 
-prepare() {
+prepare() { # the part that will run, or nothing for all
+  local tags="$first"
   docker rm -f podnest-test-registry >/dev/null 2>&1
   docker run -d --name podnest-test-registry -p $registry:5000 registry:2 >/dev/null || exit 2
-  # The same code with a higher version number is the update.
-  mkdir "$work/next"
-  (cd "$root" && git ls-files -co --exclude-standard -z | xargs -0 tar -c --ignore-failed-read 2>/dev/null) | tar -x -C "$work/next"
-  sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
-  sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
   # shellcheck disable=SC2086
-  "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
-    "$work/next/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
-    printf 'FROM %s\nLABEL org.opencontainers.image.version=%s\nENTRYPOINT ["sh", "-c", "echo broken on purpose; exit 1"]\n' \
-      "$image:$second" "$broken" | docker build -q -t "$image:$broken" - >>"$work/build" 2>&1 ||
-    { tail -30 "$work/build"; exit 2; }
-  for tag in "$first" "$second" "$broken"; do docker push -q "$image:$tag" >/dev/null || exit 2; done
+  "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 || { tail -30 "$work/build"; exit 2; }
+  case ${1:-} in
+    to-postgres | lost-server | change-domain) ;; # these never update
+    *)
+      # The same code with a higher version number is the update.
+      mkdir "$work/next"
+      (cd "$root" && git ls-files -co --exclude-standard -z | xargs -0 tar -c --ignore-failed-read 2>/dev/null) | tar -x -C "$work/next"
+      sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
+      sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
+      # shellcheck disable=SC2086
+      if ! "$work/next/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 ||
+        ! printf 'FROM %s\nLABEL org.opencontainers.image.version=%s\nENTRYPOINT ["sh", "-c", "echo broken on purpose; exit 1"]\n' \
+          "$image:$second" "$broken" | docker build -q -t "$image:$broken" - >>"$work/build" 2>&1; then
+        tail -30 "$work/build"; exit 2
+      fi
+      tags+=" $second $broken"
+      ;;
+  esac
+  for tag in $tags; do docker push -q "$image:$tag" >/dev/null || exit 2; done
 }
 newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
 
@@ -281,7 +290,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-prepare
+prepare "$@"
 for part in ${1:-sqlite postgres to-postgres lost-server change-domain}; do
   case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; change-domain) change_domain ;; *) scenario "$part" ;; esac
 done
