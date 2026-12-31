@@ -46,6 +46,9 @@ const LAST_LINES: usize = 10;
 /// returns goes into the deploy's log. After an error, the command does not run and the deploy
 /// fails. If engine crashes before the command has started, it is called again.
 ///
+/// The deploy holds `compose::lock` of the app meanwhile. So do not back up the volumes of the same app
+/// here: that would wait for this deploy forever.
+///
 /// When the deploy is stopped, the token is canceled and the deploy waits for you, so end soon.
 pub struct BeforeCommand {
     pub name: &'static str,
@@ -74,6 +77,8 @@ pub(super) async fn run(
     if let Some(other) = old.take_if(|old| !belongs(old, &row.id) || !has_started(old)) {
         end(host, &other).await?;
     }
+    // The command can change the files of the app.
+    let _held = super::hold(found, log, stop).await?;
     if old.is_some() {
         log.say(
             "Podnest was interrupted after the command before going live had started. It was not \

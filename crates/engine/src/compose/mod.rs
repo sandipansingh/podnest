@@ -76,7 +76,7 @@ pub async fn lock(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
 }
 
-fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
+pub(crate) fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
     lock_of(service_id).try_lock_owned().ok()
 }
 

@@ -8,6 +8,7 @@ mod alert;
 mod keep;
 mod make;
 mod own;
+mod project;
 mod recover;
 mod restore;
 mod schedule;
@@ -35,6 +36,7 @@ use crate::{
     work::{Every, Handler},
 };
 pub use recover::{recovery_file, restore_server};
+pub(crate) use restore::is_restoring;
 
 inventory::submit! {
     Handler {
@@ -67,7 +69,12 @@ inventory::submit! {
             if job.payload[recover::AFTER_LOSS] == true {
                 backups.make_empty(backup_id(&job)?).await?;
             }
-            backups.restore(backup_id(&job)?, before, again, &stop).await
+            let into = job.payload["into"].as_str();
+            backups.restore(backup_id(&job)?, before, into, again, &stop).await?;
+            if job.payload[recover::AFTER_LOSS] == true && job.payload[recover::RUNS] == true {
+                backups.let_run(backup_id(&job)?).await?;
+            }
+            Ok(())
         }),
     }
 }
@@ -132,7 +139,11 @@ impl<'a> Backups<'a> {
     /// The empty database that a backup is loaded into, on a server that has nothing yet.
     async fn make_empty(&self, backup_id: &str) -> Result<()> {
         let row = self.find(backup_id).await?;
-        let id = row.service_id.ok_or_else(|| Error::not_found("database"))?;
+        let id = row.service_id.ok_or_else(|| Error::not_found("service"))?;
+        if project::has_files(&self.service(&id).await?) {
+            // Its volumes are made when they are filled.
+            return Ok(());
+        }
         self.databases(&id).await?.0.apply(&id).await
     }
 

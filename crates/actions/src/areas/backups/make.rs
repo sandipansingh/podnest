@@ -44,7 +44,7 @@ impl Action for CreateBackup {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let thing = Thing::find(&**tx, &self.service_id).await?;
-        thing.check_running()?;
+        thing.check_ready(&**tx).await?;
         let store = store_of_team(&**tx, &self.store_id, thing.team_id()).await?;
         let after = json!({ "of": thing.name(), "saved_in": store.name });
         Ok(Change { after, warnings: thing.warnings(&store), ..Default::default() })

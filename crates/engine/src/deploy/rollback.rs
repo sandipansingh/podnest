@@ -14,7 +14,7 @@ use super::{
     switch::{Who, switch_to},
     values,
 };
-use crate::{Engine, work::Handler};
+use crate::{Engine, compose, work::Handler};
 
 inventory::submit! {
     Handler {
@@ -32,7 +32,7 @@ inventory::submit! {
 pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
     let row = find(engine, deploy_id).await?;
     if row.service_id == service_id && is_stack(engine, service_id).await? {
-        return crate::compose::switch_to(engine, &row, Who::Chosen).await;
+        return compose::switch_to(engine, &row, Who::Chosen).await;
     }
     wake(engine, deploy_id, "go live again").await?;
     switch_to(engine, service_id, deploy_id).await
@@ -53,10 +53,12 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result
     }
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     let host = engine.host(&found.service.server_id).await?;
+    // Before the look: a backup stops the app while its files are copied.
+    let held = compose::lock(&row.service_id).await;
     let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
     let result = async {
         if !awake {
-            start(engine, &found, &row).await?;
+            start(engine, &found, &row, &held).await?;
         }
         check::check(&*host, &row).await
     }

@@ -16,11 +16,12 @@ mod verify;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backup_stores, backups, jobs, services},
-    kinds::{BackupReason, BackupState, JobState, ServiceKind, StoreKind},
+    entities::{backup_plans, backup_stores, backups, jobs, services, volumes},
+    kinds::{BackupReason, BackupState, JobState, ServiceKind, StoreKind, VolumeKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+        sea_query::Expr,
     },
 };
 use serde_json::{Value, json};
@@ -37,7 +38,9 @@ pub use schedule::Schedule;
 pub use stores::{
     ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, open, provider, settings,
 };
-pub use verify::{VERIFY, VerifyBackup, is_checked, verify_group, verify_later};
+pub use verify::{
+    VERIFY, VerifyBackup, is_checked, is_tried, trial_of, verify_group, verify_later,
+};
 
 /// The handlers of the jobs in `engine`. Each payload holds the `backup_id`.
 pub const MAKE: &str = "backups.make";
@@ -67,7 +70,7 @@ pub struct Subject {
 }
 
 impl Subject {
-    /// Not in the bin, and of a kind that can be backed up.
+    /// Not in the bin.
     pub async fn find(db: &impl ConnectionTrait, service_id: &str) -> Result<Self> {
         let missing = || Error::not_found("service");
         let service = services::Entity::find_by_id(service_id).one(db).await?;
@@ -76,21 +79,28 @@ impl Subject {
         if !place.is_active() {
             return Err(missing());
         }
-        if service.kind != ServiceKind::Database {
-            return Err(Error::invalid(
-                "service_id",
-                "Only databases can be backed up so far. Backups of volumes are planned.",
-            ));
-        }
         Ok(Self { service, place })
+    }
+
+    /// An app, a Compose project or a one-click service. Its backup holds all its volumes.
+    pub fn has_files(&self) -> bool {
+        self.service.kind != ServiceKind::Database
     }
 
     pub fn target(&self, kind: &'static str, id: &str) -> Target {
         self.place.target(kind, id)
     }
 
-    /// Its container must run to be copied or restored.
-    pub fn check_running(&self) -> Result<()> {
+    /// The container of a database must run to be copied or restored. Others must have volumes.
+    pub async fn check_ready(&self, db: &impl ConnectionTrait) -> Result<()> {
+        if self.has_files() {
+            if volumes_of(db, &self.service.id).await?.is_empty() {
+                return Err(Error::conflict(
+                    "It has no volumes on the server, so there are no files to back up.",
+                ));
+            }
+            return Ok(());
+        }
         if databases::Settings::read(&self.service)?.stopped {
             return Err(Error::conflict("This database is stopped. Start it first."));
         }
@@ -147,9 +157,9 @@ impl Thing {
         }
     }
 
-    pub fn check_running(&self) -> Result<()> {
+    pub async fn check_ready(&self, db: &impl ConnectionTrait) -> Result<()> {
         match self {
-            Self::Service(subject) => subject.check_running(),
+            Self::Service(subject) => subject.check_ready(db).await,
             Self::Podnest { .. } => Ok(()),
         }
     }
@@ -158,7 +168,8 @@ impl Thing {
     fn warnings(&self, store: &backup_stores::Model) -> Vec<String> {
         let local = store.kind == StoreKind::Local;
         let own = matches!(self, Self::Podnest { .. });
-        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE)]
+        let files = matches!(self, Self::Service(subject) if subject.has_files());
+        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE), (files, STOPS)]
             .into_iter()
             .filter(|(applies, _)| *applies)
             .map(|(_, text)| text.to_owned())
@@ -168,6 +179,9 @@ impl Thing {
 
 const ON_THIS_SERVER: &str = "This place is on the server itself. If the server is lost, the backups \
                               are lost with it.";
+const STOPS: &str = "It is offline while its volumes are copied, so that no file changes halfway. It \
+                     starts again by itself. With many files this can take minutes, so choose an hour \
+                     with few visitors.";
 const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need its recovery file. Run \
                                    podnest-admin recovery-file on this server, and keep what it \
                                    prints somewhere else. Without it nobody can open the backups.";
@@ -177,6 +191,19 @@ const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need i
 pub fn is_own(backup: &backups::Model) -> bool {
     let in_folder = |name: &String| name.split('/').next() == Some(OWN_FOLDER);
     backup.service_id.is_none() && backup.location.as_ref().is_some_and(in_folder)
+}
+
+/// The volumes of a service, by name. Each has the name of its row's ID in Docker.
+pub async fn volumes_of(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+) -> Result<Vec<volumes::Model>> {
+    let rows = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(service_id))
+        .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+        .filter(volumes::Column::DeletedAt.is_null())
+        .order_by_asc(volumes::Column::Name);
+    Ok(rows.all(db).await?)
 }
 
 /// What to back up, and why.

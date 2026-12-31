@@ -40,10 +40,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use super::{Backups, own, seal};
+use super::{
+    Backups, own,
+    project::{has_files, is_project, set_stopped},
+    seal,
+};
 
 /// In the payload of a restore: the server is new, so the database does not exist yet.
 pub const AFTER_LOSS: &str = "after_loss";
+/// Next to it: the project ran, so it starts once its files are back.
+pub const RUNS: &str = "runs";
 pub const DEPLOY_AGAIN: &str = "backups.deploy_again";
 const AGAIN_MS: i64 = 5_000;
 const OPEN: [BackupState; 2] = [BackupState::Queued, BackupState::Running];
@@ -360,7 +366,9 @@ async fn adopt(db: &Db, secrets: &SecretBox) -> Result<Vec<backups::ActiveModel>
 #[derive(Default)]
 struct Report {
     databases: usize,
-    /// The databases without any backup.
+    /// Those whose volumes are restored.
+    files: usize,
+    /// Those without any backup that can be used.
     empty: Vec<String>,
     apps: usize,
 }
@@ -412,28 +420,38 @@ async fn clean_up(
 
     let mut report = Report::default();
     for service in local.into_iter().filter(|service| service.deleted_at.is_none()) {
-        if service.kind == ServiceKind::Database {
-            if databases::Settings::read(&service)?.stopped {
-                report.empty.push(format!("{} (it is stopped)", service.name));
-                continue;
-            }
-            let backup = backups::Entity::find()
-                .filter(backups::Column::ServiceId.eq(&service.id))
-                .filter(backups::Column::State.eq(BackupState::Done))
-                .filter(backups::Column::VerifyResult.is_null())
-                .order_by_desc(backups::Column::Id)
-                .one(&**tx)
-                .await?;
-            let Some(backup) = backup else {
-                report.empty.push(service.name);
-                continue;
-            };
-            let payload = json!({ "handler": RESTORE, "backup_id": backup.id, AFTER_LOSS: true });
-            order(tx, payload, Some(service.id)).await?;
-            report.databases += 1;
-        } else if comes_back(&service)? {
-            report.apps += 1;
+        let runs = comes_back(&service)?;
+        report.apps += usize::from(runs);
+        let project = is_project(&service);
+        let files = has_files(&service);
+        if files && area::volumes_of(&**tx, &service.id).await?.is_empty() {
+            continue;
         }
+        if !files && databases::Settings::read(&service)?.stopped {
+            report.empty.push(format!("{} (it is stopped)", service.name));
+            continue;
+        }
+        let backup = backups::Entity::find()
+            .filter(backups::Column::ServiceId.eq(&service.id))
+            .filter(backups::Column::State.eq(BackupState::Done))
+            .filter(backups::Column::VerifyResult.is_null())
+            .order_by_desc(backups::Column::Id)
+            .one(&**tx)
+            .await?;
+        let Some(backup) = backup else {
+            report.empty.push(service.name);
+            continue;
+        };
+        let mut payload = json!({ "handler": RESTORE, "backup_id": backup.id, AFTER_LOSS: true });
+        let id = service.id.clone();
+        report.files += usize::from(files);
+        report.databases += usize::from(!files);
+        if project {
+            payload[RUNS] = json!(runs);
+            // It must not start with empty volumes, which many programs fill with something new.
+            set_stopped(service, true).update(&**tx).await?;
+        }
+        order(tx, payload, Some(id)).await?;
     }
     order(tx, json!({ "handler": DEPLOY_AGAIN }), None).await?;
     Ok(report)
@@ -456,11 +474,12 @@ impl Report {
         let made = OffsetDateTime::from_unix_timestamp(made).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         let mut text = format!(
             "Podnest has its data of {} {:02}:{:02} UTC again. When it starts, it restores {} \
-             databases and then deploys {} apps.",
+             databases and the files of {} apps and projects, and then deploys {} apps.",
             made.date(),
             made.hour(),
             made.minute(),
             self.databases,
+            self.files,
             self.apps
         );
         if found.damaged > 0 {
@@ -468,21 +487,18 @@ impl Report {
         }
         if !self.empty.is_empty() {
             text += &format!(
-                "\nThese databases have no backup that can be restored now, so they start empty: \
-                 {}.",
+                "\nThese have no backup that can be restored now, so they start empty: {}.",
                 self.empty.join(", ")
             );
         }
-        text + "\nFiles in the volumes of apps are not in the backups.\nNow let your domains lead \
-                to this server."
+        text + "\nNow let your domains lead to this server."
     }
 }
 
 /// Whether an app or project was running. One that a person stopped must stay so.
 fn comes_back(service: &services::Model) -> Result<bool> {
-    let stopped = matches!(service.kind, ServiceKind::Compose | ServiceKind::Template)
-        && StackSettings::read(&service.settings.0)?.stopped;
-    Ok(service.live_deploy_id.is_some() && !stopped)
+    let stopped = is_project(service) && StackSettings::read(&service.settings.0)?.stopped;
+    Ok(service.kind != ServiceKind::Database && service.live_deploy_id.is_some() && !stopped)
 }
 
 async fn deploy_soon(cx: &Cx, tx: &WriteTx, go_live: &[String]) -> Result<()> {

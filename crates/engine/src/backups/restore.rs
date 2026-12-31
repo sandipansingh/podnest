@@ -3,10 +3,11 @@ use std::time::Duration;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::{backups, jobs},
+    entities::{backups, jobs, services},
     kinds::{BackupState, JobKind, JobState},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -15,7 +16,11 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Backups, BoxRead, Source, make::check_room};
+use super::{
+    Backups, BoxRead, Source,
+    make::check_room,
+    project::{has_files, kind_name},
+};
 use crate::databases;
 
 const PATIENCE: Duration = Duration::from_secs(180);
@@ -23,8 +28,18 @@ const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
                            one.";
 
+/// Whether a restore of this service has begun and not ended, also if engine was interrupted in it.
+pub(crate) async fn is_restoring(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let begun = jobs::Entity::find()
+        .filter(jobs::Column::Kind.eq(JobKind::Restore))
+        .filter(jobs::Column::GroupKey.eq(service_id))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .filter(jobs::Column::Tries.gt(0));
+    Ok(begun.one(db).await?.is_some())
+}
+
 impl Backups<'_> {
-    /// Replaces the data of a database with that of a backup.
+    /// Replaces the data of a database, app or project with that of a backup.
     ///
     /// Nothing is touched before the data of now is saved as `before_id`, and the whole backup was
     /// read once and found intact. If the restore then fails anyway, the data of now is put back.
@@ -32,28 +47,60 @@ impl Backups<'_> {
     /// After a crash it runs `again`. The copy from before is then already there, and is not made a
     /// second time, because the database may be half restored by now. For the same reason, the copy
     /// is put back whatever goes wrong in the second try.
+    ///
+    /// `into` is another service than the one it was made from. The backup is then tried in a
+    /// container of its own first, because nobody knows whether it fits.
     pub async fn restore(
         &self,
         backup_id: &str,
         before_id: Option<&str>,
+        into: Option<&str>,
         again: bool,
         stop: &CancellationToken,
     ) -> Result<()> {
         let row = self.find(backup_id).await?;
-        let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
+        let service_id =
+            into.or(row.service_id.as_deref()).ok_or_else(|| Error::not_found("service"))?;
+        let service = self.service(service_id).await?;
+        let restored = self.replace(&row, &service, before_id, into.is_some(), again, stop).await;
+        if has_files(&service) {
+            self.wake(service_id).await?;
+        }
+        restored
+    }
+
+    async fn replace(
+        &self,
+        row: &backups::Model,
+        service: &services::Model,
+        before_id: Option<&str>,
+        other: bool,
+        again: bool,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let what = kind_name(service);
         let half = match before_id {
             Some(id) => self.find(id).await?.state == BackupState::Done,
             None => again,
         };
-        let prepared = tokio::select! {
-            prepared = self.prepare(&row, before_id, stop) => prepared,
-            () = stop.cancelled() => return Err(Error::conflict("The restore was stopped.")),
+        // The copy from before is made after it, so with that it has passed.
+        let fits = if other && !(half && before_id.is_some()) {
+            self.try_for(row, service, stop).await
+        } else {
+            Ok(())
+        };
+        let prepared = match fits {
+            Err(error) => Err(error),
+            Ok(()) => tokio::select! {
+                prepared = self.prepare(row, service, before_id, stop) => prepared,
+                () = stop.cancelled() => return Err(Error::conflict("The restore was stopped.")),
+            },
         };
         // From here on it is not stopped halfway, because that is worse than any end. A repair must
         // not touch the container either, which may stop on purpose.
-        let _held = databases::hold(service_id).await;
+        let _held = databases::hold(&service.id).await;
         let error = match prepared {
-            Ok(()) => match self.load(service_id, backup_id).await {
+            Ok(()) => match self.load(service, &row.id).await {
                 Ok(()) => return Ok(()),
                 Err(error) => error,
             },
@@ -64,11 +111,12 @@ impl Backups<'_> {
             }
         };
         let end = match before_id {
-            None => "The data from before was not saved, and the database may now hold only a \
-                     part of the data."
-                .to_owned(),
-            Some(before_id) => match self.load(service_id, before_id).await {
-                Ok(()) => "The database has its data from right before again.".to_owned(),
+            None => format!(
+                "The data from before was not saved, and the {what} may now hold only a part of \
+                 the data."
+            ),
+            Some(before_id) => match self.load(service, before_id).await {
+                Ok(()) => format!("The {what} has its data from right before again."),
                 Err(error) => format!(
                     "Putting the data from right before back failed too: {} {STILL_SAVED}",
                     sentence(&error)
@@ -81,14 +129,18 @@ impl Backups<'_> {
         )))
     }
 
-    async fn load(&self, service_id: &str, backup_id: &str) -> Result<()> {
-        self.source(service_id).await?.load(self.read(backup_id).await?).await
+    async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+        if has_files(service) {
+            return self.load_project(&service.id, self.read(backup_id).await?).await;
+        }
+        self.source(&service.id).await?.load(self.read(backup_id).await?).await
     }
 
     /// Everything that can go wrong before the data changes.
     async fn prepare(
         &self,
         backup: &backups::Model,
+        service: &services::Model,
         before_id: Option<&str>,
         stop: &CancellationToken,
     ) -> Result<()> {
@@ -107,9 +159,13 @@ impl Backups<'_> {
                 Error::conflict(format!("The data of now could not be saved first: {reason}"))
             })?;
         }
-        let service_id = backup.service_id.as_deref().unwrap_or_default();
         // Most databases fill a second copy first.
-        check_room(&*self.source(service_id).await?.host).await
+        let host = if has_files(service) {
+            self.engine.host(&service.server_id).await?
+        } else {
+            self.source(&service.id).await?.host
+        };
+        check_room(&*host).await
     }
 
     /// The queue gives a job up after two crashes. The person must know what that means for a
@@ -126,7 +182,7 @@ impl Backups<'_> {
             let end = if job.payload.0["before_id"].is_string() { STILL_SAVED } else { "" };
             let error = job.error.clone().unwrap_or_default();
             let mut job = job.into_active_model();
-            let error = format!("{error} The database may hold only a part of the data. {end}");
+            let error = format!("{error} It may hold only a part of the data now. {end}");
             job.error = Set(Some(error.trim_end().to_owned()));
             job.update(&**tx).await?;
         }

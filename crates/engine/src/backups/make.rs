@@ -11,17 +11,22 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
-    entities::{backup_stores, backups},
-    kinds::{BackupState, StoreKind},
+    entities::{backup_stores, backups, services},
+    kinds::{BackupReason, BackupState, StoreKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
+use podnest_integrations::backup_stores::BackupStore;
 use sha2::{Digest, Sha256};
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, own, seal};
+use super::{
+    Backups, BoxRead, Source, own,
+    project::{has_files, kind_name},
+    seal,
+};
 use crate::host::Host;
 
 /// What was learned while a file went by.
@@ -30,6 +35,31 @@ struct Seen {
     digest: Sha256,
     /// Why reading it failed.
     error: Option<String>,
+}
+
+/// What a backup is of, ready to be copied.
+enum Of {
+    Database(Source),
+    Files(services::Model),
+    Podnest,
+}
+
+/// Why a backup is not in its store.
+enum NotSaved {
+    /// Reading the data failed, for this reason.
+    Data(String),
+    Store(Error),
+}
+
+impl NotSaved {
+    fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
+        match self {
+            Self::Data(reason) => {
+                Error::conflict(format!("The {what} could not be copied: {}", clean(&reason)))
+            }
+            Self::Store(error) => error,
+        }
+    }
 }
 
 /// Lets the data pass and looks at it.
@@ -92,49 +122,89 @@ impl Backups<'_> {
     }
 
     async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
-        // Empty for Podnest itself.
-        let source = match &row.service_id {
-            Some(id) => Some(self.source(id).await?),
-            None if area::is_own(row) => None,
-            None => return Err(Error::not_found("database")),
+        let of = match &row.service_id {
+            Some(id) => {
+                let service = self.service(id).await?;
+                if has_files(&service) {
+                    Of::Files(service)
+                } else {
+                    Of::Database(self.source(id).await?)
+                }
+            }
+            None if area::is_own(row) => Of::Podnest,
+            None => return Err(Error::not_found("service")),
         };
         let db = self.engine.cx.db.read();
         let place = backup_stores::Entity::find_by_id(&row.store_id).one(db).await?;
-        if source.is_none() || place.is_some_and(|place| place.kind == StoreKind::Local) {
-            let host = match &source {
-                Some(source) => source.host.clone(),
-                None => self.engine.host(LOCAL_SERVER).await?,
+        let own = matches!(of, Of::Podnest);
+        if own || place.is_some_and(|place| place.kind == StoreKind::Local) {
+            let host = match &of {
+                Of::Database(source) => source.host.clone(),
+                Of::Files(service) => self.engine.host(&service.server_id).await?,
+                Of::Podnest => self.engine.host(LOCAL_SERVER).await?,
             };
             check_room(&*host).await?;
         }
         let store = self.store(&row.store_id).await?;
-        let folder = source.as_ref().map_or(OWN_FOLDER, |source| &source.database.spec.name);
+        let folder = match &of {
+            Of::Database(source) => &source.database.spec.name,
+            Of::Files(service) => &service.slug,
+            Of::Podnest => OWN_FOLDER,
+        };
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
         store.remove(&name).await.ok();
 
-        let data: BoxRead = match &source {
-            Some(source) => source.dump().await?,
-            None => {
-                let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
-                Box::pin(tokio::fs::File::from_std(copy))
+        match &of {
+            Of::Database(source) => {
+                let saved = self.save_file(&row.id, &*store, &name, source.dump().await?).await;
+                saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
             }
-        };
+            Of::Podnest => {
+                let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
+                let data = Box::pin(tokio::fs::File::from_std(copy));
+                let saved = self.save_file(&row.id, &*store, &name, data).await;
+                saved.map_err(|failed| failed.about("database", str::to_owned))
+            }
+            Of::Files(service) => {
+                let saved = async {
+                    let (copying, data) = self.copy_project(&service.id).await?;
+                    let saved = self.save_file(&row.id, &*store, &name, data).await;
+                    copying.end().await?;
+                    saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
+                }
+                .await;
+                // Before a restore it stays stopped: what it writes now would be lost.
+                if row.reason != BackupReason::BeforeRestore {
+                    self.wake(&service.id).await?;
+                }
+                saved
+            }
+        }
+    }
+
+    /// Encrypts data and puts it into a store. If that fails, nothing stays there.
+    async fn save_file(
+        &self,
+        backup_id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        data: BoxRead,
+    ) -> Result<(u64, String), NotSaved> {
         let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
-        let sealed = seal::seal(&self.engine.cx.secrets, &row.id, watch(data, Arc::clone(&read)))?;
-        let saved = store.put(&name, watch(sealed, stored.clone())).await;
+        let sealed = seal::seal(&self.engine.cx.secrets, backup_id, watch(data, Arc::clone(&read)));
+        let saved = store.put(name, watch(sealed.map_err(NotSaved::Store)?, stored.clone())).await;
 
         let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {
-            store.remove(&name).await.ok();
+            store.remove(name).await.ok();
         }
-        // The store only knows that its input broke off. The reason is with the database.
+        // The store only knows that its input broke off. The reason is with the data.
         if let Some(reason) = failed {
-            let reason = source.map_or(reason.clone(), |source| source.clean(&reason));
-            return Err(Error::conflict(format!("The database could not be copied: {reason}")));
+            return Err(NotSaved::Data(reason));
         }
-        let size = saved?;
+        let size = saved.map_err(NotSaved::Store)?;
         let digest = stored.lock().unwrap_or_else(PoisonError::into_inner).digest.clone();
         let checksum = digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
         Ok((size, checksum))

@@ -291,6 +291,63 @@ async fn a_stopped_database_or_one_in_the_bin_is_refused() {
     .await;
 }
 
+/// Its volumes are backed up, so it needs some. It may be stopped: that is what a backup does.
+#[tokio::test]
+async fn an_app_or_project_needs_volumes() {
+    for of in [ServiceKind::App, ServiceKind::Compose, ServiceKind::Template] {
+        both(|db| async move {
+            let shop = Shop::new(db).await;
+            let make = || CreateBackup::new(&shop.service, &shop.store);
+            let kind = async |kind| {
+                let tx = shop.cx.db.begin_write().await.unwrap();
+                let row =
+                    services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+                let mut row = row.into_active_model();
+                row.kind = Set(kind);
+                row.settings = Set(Json(json!({ "stopped": true })));
+                row.update(&*tx).await.unwrap();
+                volumes::Entity::delete_many().exec(&*tx).await.unwrap();
+                tx.commit().await.unwrap();
+            };
+            kind(of).await;
+            assert_eq!(shop.fails(make()).await.code(), "conflict");
+            let volume = async |kind, deleted_at| {
+                let tx = shop.cx.db.begin_write().await.unwrap();
+                let id = new_id("vol");
+                let row = volumes::ActiveModel {
+                    id: Set(id.clone()),
+                    service_id: Set(shop.service.clone()),
+                    name: Set(id),
+                    mount_path: Set("/data".into()),
+                    kind: Set(kind),
+                    deleted_at: Set(deleted_at),
+                    ..Default::default()
+                };
+                row.insert(&*tx).await.unwrap();
+                tx.commit().await.unwrap();
+            };
+            // A folder of the server is not Podnest's, and one in the bin is gone for the project.
+            volume(VolumeKind::Folder, None).await;
+            volume(VolumeKind::Volume, Some(1)).await;
+            assert_eq!(shop.fails(make()).await.code(), "conflict");
+            volume(VolumeKind::Volume, None).await;
+
+            let shown = crate::preview(&shop.cx, &shop.team.admin, make()).await.unwrap();
+            assert!(
+                shown.warnings.iter().any(|text| text.contains("It is offline while")),
+                "{:?}",
+                shown.warnings
+            );
+            let id = shop.backup().await;
+            shop.state(&id, BackupState::Done).await;
+            shop.finish_jobs().await;
+            shop.run(RestoreData::new(&id, false)).await;
+            assert_eq!(shop.job().await.payload.0["handler"], RESTORE);
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn a_plan_is_checked_changed_and_brought_back() {
     both(|db| async move {
@@ -524,6 +581,96 @@ async fn only_the_first_team_reaches_a_private_network() {
             let said = answer.map_or(String::new(), |list| list.err().unwrap().public_message());
             assert_eq!(said.contains("private network"), refused, "{said}");
         }
+    })
+    .await;
+}
+
+/// The service can be gone for good. Its data must still be of use.
+#[tokio::test]
+async fn a_backup_can_go_into_another_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        let from = services::Entity::find_by_id(&shop.service).one(shop.cx.db.read()).await;
+        let from = from.unwrap().unwrap();
+        let new = async |project: Option<&str>, engine: &str| {
+            let mut environment = from.environment_id.clone();
+            if let Some(name) = project {
+                let project = shop.run(CreateProject::new(&shop.team.id, name)).await.0.id;
+                let rows = environments::Entity::find()
+                    .filter(environments::Column::ProjectId.eq(project))
+                    .one(shop.cx.db.read());
+                environment = rows.await.unwrap().unwrap().id;
+            }
+            let database = NewDatabase {
+                environment_id: environment,
+                server_id: LOCAL_SERVER.into(),
+                name: format!("New {engine}"),
+                engine: engine.into(),
+                ..Default::default()
+            };
+            shop.run(CreateDatabase::new(database).unwrap()).await.0.id
+        };
+        let into =
+            |service: &str| RestoreData::new(&id, false).into_service(Some(service.to_owned()));
+        let (other, redis) = (new(Some("Second"), "postgres").await, new(None, "redis").await);
+        shop.finish_jobs().await;
+
+        let error = shop.fails(into(&redis)).await.public_message();
+        assert_eq!(error, "This backup holds postgres, and New redis needs redis.");
+
+        // Both ends need the right: the data can be read where it goes.
+        let two = RestoreData::new(&id, false).into_service(Some(other.clone()));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let source = Place::find(&*tx, &from.environment_id).await.unwrap().project.id;
+        assert_ne!(two.target(&tx).await.unwrap().project_id, Some(source.clone()));
+        let needs = two.needs(&tx).await.unwrap();
+        assert_eq!(needs[0].0, "backups.restore");
+        assert_eq!(needs[0].1.project_id, Some(source));
+        assert!(into(&shop.service).needs(&tx).await.unwrap().is_empty());
+        drop(tx);
+
+        // Gone for good.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        backups::Entity::update_many()
+            .col_expr(backups::Column::ServiceId, Expr::value(Option::<String>::None))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let error = shop.fails(RestoreData::new(&id, false)).await.public_message();
+        assert!(error.contains("Choose another"), "{error}");
+        let (_, event) = shop.run(into(&other)).await;
+        let job = shop.job().await;
+        assert_eq!(job.group_key.as_ref(), Some(&other));
+        assert_eq!(job.payload.0["into"], *other);
+        let before = shop.rows().await.remove(1);
+        assert_eq!(before.service_id.as_ref(), Some(&other));
+        assert!(is_tried(&[job.payload.0], &trial_of(&id)));
+
+        // Undo puts the data of that database back, and needs no trial.
+        shop.finish_jobs().await;
+        shop.state(&before.id, BackupState::Done).await;
+        shop.undo(&event).await;
+        let job = shop.job().await;
+        assert_eq!(job.payload.0["backup_id"], *before.id);
+        assert_eq!((job.payload.0.get("into"), job.group_key), (None, Some(other.clone())));
+
+        // Another team can use neither the backup nor the database.
+        shop.finish_jobs().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let team = teams::Entity::find_by_id(&shop.team.id).one(&*tx).await.unwrap().unwrap();
+        let mut far = team.into_active_model();
+        far.id = Set("team_far".into());
+        far.slug = Set("far".into());
+        teams::Entity::insert(far).exec_without_returning(&*tx).await.unwrap();
+        let project = Place::find(&*tx, &from.environment_id).await.unwrap().project;
+        let mut project = project.into_active_model();
+        project.team_id = Set("team_far".into());
+        project.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.fails(into(&shop.service)).await.code() != "conflict");
     })
     .await;
 }

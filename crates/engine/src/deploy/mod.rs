@@ -37,11 +37,13 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
+use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
     build::{BuildRequest, Commit, Method},
+    compose,
     engine::BUILDS,
     git, network, patches, repo_settings, server_safety,
     work::Handler,
@@ -152,8 +154,9 @@ async fn steps(
         log.say(&note).await;
     }
     before::run(engine, &*host, found, &row, log, stop).await?;
+    let held = hold(found, log, stop).await?;
     log.say("Starting the new version").await;
-    until(stop, start(engine, found, &row)).await?;
+    until(stop, start(engine, found, &row, &held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     until(stop, check::check(&*host, &row)).await?;
@@ -300,8 +303,29 @@ pub(crate) async fn spec(
     })
 }
 
-/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it.
-pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+/// Waits while the files of the app are backed up or restored. That does not begin again before the
+/// guard is dropped.
+async fn hold(
+    found: &Found,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<OwnedMutexGuard<()>> {
+    let id = &found.service.id;
+    if let Some(held) = compose::try_lock(id) {
+        return Ok(held);
+    }
+    log.say("Waiting: Podnest works on this app now, such as copying its files for a backup").await;
+    until(stop, async { Ok(compose::lock(id).await) }).await
+}
+
+/// Starts a new container for a deploy, in place of an old one, and lets Caddy reach it. The caller
+/// shows that it holds `compose::lock` of the app.
+pub(crate) async fn start(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    _held: &OwnedMutexGuard<()>,
+) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
     let spec = spec(engine, found, row).await?;

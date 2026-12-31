@@ -16,11 +16,12 @@ use podnest_actions::{
         backups::{
             CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery, recovery,
         },
-        compose::{CreateCompose, Stack, StopCompose},
+        compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback},
         notifications::CreateNotificationTarget,
         projects::CreateProject,
+        volumes::CreateVolume,
     },
     run as act,
     testing::Team,
@@ -49,7 +50,7 @@ use world::{World, docker, run, runs};
 
 /// A Compose project with one container.
 const SITE: &str = "services: { web: { image: 'busybox:1.37', init: true, expose: [80], \
-                    command: httpd -f -h /etc } }";
+                    command: httpd -f -h /www, volumes: ['www:/www'] } }\nvolumes: { www: {} }";
 const PASSWORD: &str = "p%41s's\"$w/@:#?";
 
 /// An install without Docker, with a folder for its backups.
@@ -502,6 +503,7 @@ fn apps_and_databases_come_back_on_a_new_server() {
 
         let app_id = {
             let app = world.app(&new_id("app").replace('_', "-")).await;
+            world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
             app.push_text("still here");
             app.deploy().await;
             assert_eq!(app.visit("/").await, (200, "still here".into()));
@@ -512,6 +514,8 @@ fn apps_and_databases_come_back_on_a_new_server() {
             world.act(Rollback { deploy_id: good }).await;
             world.finish().await;
             assert_eq!(app.visit("/").await, (200, "still here".into()));
+            let live = app.live().await.unwrap();
+            docker(&["exec", &live, "sh", "-c", "echo cat > /srv/uploads/picture"]);
             app.id.clone()
         };
         let project = async |name: &str| {
@@ -525,6 +529,10 @@ fn apps_and_databases_come_back_on_a_new_server() {
             id
         };
         let (site, stopped) = (project("site").await, project("stopped").await);
+        for id in [&site, &stopped] {
+            let page = format!("echo {id} > /www/index.html");
+            docker(&["exec", &format!("{id}-web"), "sh", "-c", &page]);
+        }
         world.act(StopCompose { id: stopped.clone() }).await;
         world.finish().await;
         let name = new_id("shop").replace('_', "-");
@@ -546,6 +554,10 @@ fn apps_and_databases_come_back_on_a_new_server() {
         sql(&name, "CREATE TABLE t (v text); INSERT INTO t VALUES ('first')");
         world.act(CreateBackup::new(&service, &store)).await;
         world.finish().await;
+        for id in [&app_id, &site, &stopped] {
+            world.act(CreateBackup::new(id, &store)).await;
+            world.finish().await;
+        }
         world.act(CreateBackup::new(PODNEST, &store)).await;
         world.finish().await;
         // Podnest's own copy does not know this one yet.
@@ -582,7 +594,12 @@ fn apps_and_databases_come_back_on_a_new_server() {
 
         let new = new_install(&folder.path().join("new"));
         let text = restore_server(&new, &lead_to(&file, &places)).await.unwrap();
-        assert!(text.contains("it restores 1 databases and then deploys 2 apps"), "{text}");
+        assert!(
+            text.contains(
+                "it restores 1 databases and the files of 3 apps and projects, and then deploys 2 apps"
+            ),
+            "{text}"
+        );
         assert!(text.contains("1 newer backups could not be opened"), "{text}");
         world.config.data_dir = new.data_dir.clone();
         world.cx.db = Db::connect(&new.database_url).await.unwrap();
@@ -611,8 +628,16 @@ fn apps_and_databases_come_back_on_a_new_server() {
         let app = app.unwrap();
         let answer = world.visit(&format!("{}.apps.test", app.slug), "/").await.unwrap();
         assert_eq!(answer, (200, "still here".into()));
+        let live = app.live_deploy_id.as_ref().unwrap();
+        assert_eq!(docker(&["exec", live, "cat", "/srv/uploads/picture"]), "cat");
         assert!(app.auto_deploy_paused_at.is_some(), "the next push must still wait");
         assert_eq!(runs(&format!("{site}-web")), Some(true));
+        let page = docker(&["exec", &format!("{site}-web"), "cat", "/www/index.html"]);
+        assert_eq!(page, site);
         assert_eq!(runs(&format!("{stopped}-web")), None);
+        world.act(StartCompose { id: stopped.clone() }).await;
+        world.finish().await;
+        let page = docker(&["exec", &format!("{stopped}-web"), "cat", "/www/index.html"]);
+        assert_eq!(page, stopped);
     });
 }
