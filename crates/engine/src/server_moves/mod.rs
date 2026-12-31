@@ -21,7 +21,7 @@ use podnest_core::{ContainerSpec, Error, Extras, Result, new_id};
 use podnest_db::{
     entities::{deploys, servers, service_servers, services, volumes},
     kinds::{DeployState, ServiceKind},
-    queue::{Job, JobKind},
+    queue::{self, Job, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -41,6 +41,11 @@ use crate::{
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
+/// The clean-up and the repair also hold the lock, but only for a moment.
+const TURN: Duration = Duration::from_secs(5);
+const AGAIN_MS: i64 = 60 * 1000;
+/// What must stay free on the new server.
+const SPARE: u64 = 2 * 1024 * 1024 * 1024;
 /// The other moves wait for this one.
 const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
@@ -60,7 +65,10 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     let text = |name: &str| job.payload[name].as_str().unwrap_or_default().to_owned();
     let (service_id, to) = (text("service_id"), text("server_id"));
     let stays_ms = job.payload["old_server_hours"].as_i64().unwrap_or_default() * HOUR_MS;
-    let _moving = engine.moving.write().await;
+    // Another move can take hours. This one must not keep a place in the queue meanwhile.
+    let Ok(_moving) = timeout(TURN, engine.moving.write()).await else {
+        return if stop.is_cancelled() { Ok(()) } else { put_back(engine, job).await };
+    };
     let found = Found::find_active(engine.cx.db.read(), &service_id).await?;
     let from = found.service.server_id.clone();
     // After a crash at the very end.
@@ -107,6 +115,20 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     };
     log.finish().await;
     result
+}
+
+/// Tries it again in a minute. The group of the service stays the same, so nothing overtakes it.
+async fn put_back(engine: &Engine, job: &Job) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    let again = NewJob {
+        kind: job.kind,
+        payload: job.payload.clone(),
+        server_id: job.server_id.clone(),
+        group_key: job.group_key.clone(),
+        run_at_ms: engine.cx.clock.now_ms() + AGAIN_MS,
+    };
+    queue::enqueue(&tx, again).await?;
+    tx.commit().await
 }
 
 /// One machine can be added twice, under two addresses. Then both have the same containers and
@@ -170,7 +192,8 @@ async fn copy(
         disk.check_room_for_build()?;
         let here = engine.host(&found.service.server_id).await?;
         let copy = async {
-            there.load_image(at_most(disk.free_bytes, here.save_image(image).await?)).await
+            let room = disk.free_bytes.saturating_sub(SPARE);
+            there.load_image(at_most(room, here.save_image(image).await?)).await
         };
         let slow = |_| Error::conflict("Copying the image took more than an hour.");
         timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;

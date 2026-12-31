@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use podnest_db::{
-    entities::environments,
-    kinds::{DeployState, DeployTrigger, ServerKind},
-    sea_orm::ActiveModelTrait,
+    entities::{environments, members, roles},
+    kinds::{DeployState, DeployTrigger, ServerKind, VolumeKind},
+    sea_orm::{ActiveModelTrait, sea_query::Expr},
     testing::both,
 };
 
@@ -116,6 +116,41 @@ async fn it_only_asks_engine_to_move() {
 }
 
 #[tokio::test]
+async fn people_see_that_a_move_runs_or_failed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        let last = async || last_move(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert_eq!(last().await, LastMove::default());
+        done(run(&shop.cx, &shop.team.owner, shop.to("two")).await);
+        let mut wanted =
+            LastMove { state: Some(MoveState::Moving), server_id: Some("two".into()), error: None };
+        assert_eq!(last().await, wanted);
+
+        let set = async |state, error: Option<&str>| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            jobs::Entity::update_many()
+                .col_expr(jobs::Column::State, Expr::value(state))
+                .col_expr(jobs::Column::Error, Expr::value(error))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        set(JobState::Failed, Some("The disk is full.")).await;
+        wanted.state = Some(MoveState::Failed);
+        wanted.error = Some("The disk is full.".into());
+        assert_eq!(last().await, wanted);
+        // A new try takes its place.
+        done(run(&shop.cx, &shop.team.owner, shop.to("two")).await);
+        assert_eq!(last().await.state, Some(MoveState::Moving));
+        set(JobState::Done, None).await;
+        assert_eq!(last().await, LastMove::default());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_stopped_app_is_not_tried_first() {
     both(|db| async move {
         let shop = Shop::new(db).await;
@@ -125,6 +160,7 @@ async fn a_stopped_app_is_not_tried_first() {
             set_stopped(&tx, &shop.app, stopped).await.unwrap();
             let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
             assert_eq!(warnings.contains("It is stopped"), stopped, "{warnings}");
+            assert!(warnings.contains("still come to this server"), "{warnings}");
         }
     })
     .await;
@@ -232,6 +268,35 @@ async fn what_keeps_data_stops_and_leaves_a_copy() {
             assert!(warnings.contains(text), "{warnings}");
         }
 
+        // Who may only change apps cannot move a database.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let everything = shop.team.member.id.clone();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_apps".into()),
+            team_id: Set(Some(shop.team.id.clone())),
+            name: Set("Apps".into()),
+            permissions: Set(Json(json!(["services.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value("role_apps"))
+            .filter(members::Column::UserId.eq(everything))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let member = &shop.team.member;
+        let refused = run(&shop.cx, member, shop.to("two")).await;
+        assert!(matches!(refused, Err(Error::Forbidden { .. })));
+        change(ServiceKind::App, json!({})).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let needs = shop.to("two").needs(&tx).await.unwrap();
+        drop(tx);
+        assert!(needs.is_empty(), "{needs:?}");
+
         // An app with a volume too, also if the volume is in the bin.
         change(ServiceKind::App, json!({})).await;
         let owner = &shop.team.owner;
@@ -292,6 +357,36 @@ async fn an_older_copy_of_the_database_is_not_trusted() {
         }
         look().await;
         assert!(newest().await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn data_that_two_services_use_stays_together() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        let folder = async |service_id: &str, of: &str| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            volumes::Entity::delete_many().exec(&*tx).await.unwrap();
+            volumes::Entity::insert(volumes::ActiveModel {
+                id: Set("vol_1".into()),
+                service_id: Set(service_id.into()),
+                name: Set("Orders".into()),
+                mount_path: Set("/orders".into()),
+                kind: Set(VolumeKind::Folder),
+                marker_id: Set(Some(of.into())),
+                deleted_at: Set(None),
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        };
+        folder(&shop.app, "svc_database").await;
+        assert!(shop.refused("two").await.contains("another service"));
+        folder("svc_other", &shop.app).await;
+        assert!(shop.refused("two").await.contains("other apps use"));
     })
     .await;
 }

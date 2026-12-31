@@ -15,7 +15,7 @@ use std::{sync::PoisonError, time::Duration};
 use podnest_actions::areas::{
     audit::is_newest,
     deploys::{RUNNING, is_stopped},
-    moves::{Left, left, save_left},
+    moves::{Left, left, refuse_shared, save_left},
     services::Found,
     templates::TemplateSettings,
 };
@@ -31,7 +31,7 @@ use podnest_db::{
 use tokio::{io::AsyncReadExt, sync::OwnedMutexGuard, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use super::at_most;
+use super::{SPARE, at_most};
 use crate::{
     Engine, compose, databases, deploy,
     deploy::SERVICE,
@@ -45,8 +45,6 @@ const TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 const STOP: Duration = Duration::from_secs(10);
 const FOLDER: &str = "/data";
 const GB: u64 = 1024 * 1024 * 1024;
-/// What must stay free on the new server.
-const SPARE: u64 = 2 * GB;
 
 /// One line for everything in a volume: the kind, rights, owner and size of each file, where a link
 /// leads, and what is in it. A program that runs makes its sockets again, so `tar` leaves them out.
@@ -197,6 +195,7 @@ impl Move<'_> {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         self.check_no_deploy(engine.cx.db.read()).await?;
+        refuse_shared(engine.cx.db.read(), self.id()).await?;
         // Normally that is an old copy. But if the database is one, the newest data may be there.
         let there = engine.host(self.to).await?.volumes(&service.environment_id).await?;
         let mine = volumes_of(engine, self.id()).await?;
@@ -274,7 +273,7 @@ impl Move<'_> {
                 compose::images(engine, &*here, &self.found, &version).await?
             };
             for image in images {
-                let room = there.disk().await?.free_bytes.saturating_sub(bytes);
+                let room = there.disk().await?.free_bytes.saturating_sub(bytes + SPARE);
                 let file = at_most(room, here.save_image(&image).await?);
                 there.load_image(file).await?;
             }
@@ -470,7 +469,8 @@ async fn copy(here: &dyn Host, old: &str, there: &dyn Host, new: &str) -> Result
     let tar = |flags: &str| ["tar", flags, "-f", "-", "-C", FOLDER].map(String::from).to_vec();
     let pack = [tar("-c"), vec![".".to_owned()]].concat();
     let files = here.exec_stream(old, &pack, None).await?;
-    let files = at_most(there.disk().await?.free_bytes, files);
+    let room = there.disk().await?.free_bytes.saturating_sub(SPARE);
+    let files = at_most(room, files);
     let mut done = there.exec_stream(new, &tar("-xp"), Some(files)).await?;
     tokio::io::copy(&mut done, &mut tokio::io::sink()).await.map_err(broken)?;
     read(there, new, "sync").await?;

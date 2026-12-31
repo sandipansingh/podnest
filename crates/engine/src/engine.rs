@@ -38,7 +38,8 @@ pub struct Engine {
     /// One move to another server at a time, because each sends a whole image. It also keeps the
     /// clean-up of old servers from removing what a move back needs. Who only reads where apps are
     /// shares it.
-    pub(crate) moving: RwLock<()>,
+    #[doc(hidden)]
+    pub moving: RwLock<()>,
     /// The app and the server whose data is just being copied away, so nothing may change it there.
     pub(crate) taken: std::sync::Mutex<Option<(String, String)>>,
     /// The image that scans others. Only tests set it, before the first scan.

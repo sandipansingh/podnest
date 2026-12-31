@@ -22,7 +22,7 @@ use podnest_actions::{
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
-        moves::{MoveService, left},
+        moves::{MoveService, is_moving, left},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE},
         services::{DeleteService, RestoreService},
         volumes::CreateVolume,
@@ -543,6 +543,27 @@ async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), Stri
         .unwrap()
         .unwrap();
     if job.state == JobState::Done { Ok(()) } else { Err(job.error.unwrap_or_default()) }
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_move_that_waits_for_another_keeps_no_place() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app("shop").await;
+        let other = world.engine.moving.read().await;
+        // It comes back, because it only looks whether it is its turn.
+        move_to(&world, &app, &second.id).await;
+        assert_eq!(server_of(&world, &app).await, LOCAL_SERVER);
+        assert!(is_moving(world.cx.db.read(), &app.id).await.unwrap());
+        drop(other);
+        world.team.clock.advance(Duration::from_secs(61));
+        world.finish().await;
+        assert_eq!(server_of(&world, &app).await, second.id);
+        assert!(!is_moving(world.cx.db.read(), &app.id).await.unwrap());
+    });
 }
 
 async fn a_day_later(world: &World) {
