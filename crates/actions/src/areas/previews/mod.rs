@@ -8,6 +8,7 @@
 
 mod actions;
 mod branches;
+mod data;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,11 @@ use crate::{Actor, Cx, areas::services::Found, run};
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
 pub use branches::{
     BRANCHES, BranchJob, BranchPush, look_later, open_of_branches, pushed, save_job,
+};
+pub(crate) use data::Swap;
+pub use data::{
+    Copied, DATA, DataJob, DataState, HIDEABLE, HiddenData, RetryPreviewData, SetPreviewData,
+    all_copied, copied, data_done, hidden_data, newest_backup,
 };
 pub use state::{
     Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, forget_lost, is_fork,
