@@ -61,7 +61,7 @@ function Page({ sandbox }: { sandbox: SandboxData }) {
       actions={
         !over &&
         can('sandboxes.stop', sandbox) && (
-          <Button look="plain" onClick={() => setStopping(true)}>
+          <Button look="warn-soft" onClick={() => setStopping(true)}>
             Stop
           </Button>
         )
