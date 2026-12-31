@@ -109,6 +109,9 @@ pub struct Service {
     pub settings: Value,
     pub source: Option<Source>,
     pub auto_deploy_paused_at: Option<i64>,
+    /// A person stopped it.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 #[derive(Deserialize)]
