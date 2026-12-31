@@ -198,7 +198,9 @@ fn at_once(kind: JobKind, builds: i64) -> u32 {
         JobKind::Deploy => builds.try_into().unwrap_or(1).max(1),
         JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
         JobKind::Backup | JobKind::Update => 2,
-        JobKind::Switch | JobKind::Cron | JobKind::Check => 4,
+        JobKind::Switch | JobKind::Check => 4,
+        // Mostly they wait for an app, and some for hours. They must not hold up the others.
+        JobKind::Cron => 20,
     }
 }
 

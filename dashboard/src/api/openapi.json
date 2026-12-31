@@ -1231,13 +1231,39 @@
           "id": {
             "type": "string"
           },
+          "limit_minutes": {
+            "description": "A run that takes longer is stopped.",
+            "format": "int64",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
+          "next_at": {
+            "description": "Empty while it is switched off.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "overlap": {
+            "description": "Whether it may start while the last run still goes on.",
+            "type": "boolean"
+          },
+          "part": {
+            "description": "The service inside a Compose project that runs the command.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "run_if_missed": {
+            "description": "Whether it runs once, late, when its time passed while the server was off.",
             "type": "boolean"
           },
           "schedule": {
+            "description": "Five cron fields, such as `0 3 * * *` for every day at 3.",
             "type": "string"
           },
           "time_zone": {
@@ -1250,10 +1276,91 @@
           "schedule",
           "time_zone",
           "command",
+          "overlap",
           "run_if_missed",
+          "limit_minutes",
           "enabled"
         ],
         "type": "object"
+      },
+      "CronReason": {
+        "description": "Why a scheduled job ran. `Missed` is a run that is made up for later.",
+        "enum": [
+          "schedule",
+          "missed",
+          "manual"
+        ],
+        "type": "string"
+      },
+      "CronRun": {
+        "properties": {
+          "due_at": {
+            "description": "The time of the schedule, or when a person asked for it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "exit_code": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "description": "Why it was skipped or failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output": {
+            "description": "The end of what the command wrote. The values of env vars are replaced by `***`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CronReason"
+          },
+          "started_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/CronState"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "state",
+          "due_at"
+        ],
+        "type": "object"
+      },
+      "CronState": {
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed",
+          "skipped"
+        ],
+        "type": "string"
       },
       "DatabaseChoice": {
         "description": "What to run, for a new service of the kind `database`",
@@ -1742,6 +1849,7 @@
         "type": "object"
       },
       "EditCron": {
+        "description": "Only the fields to change.",
         "properties": {
           "command": {
             "type": [
@@ -1755,7 +1863,26 @@
               "null"
             ]
           },
+          "limit_minutes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overlap": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "part": {
             "type": [
               "string",
               "null"
@@ -3326,21 +3453,54 @@
       "NewCron": {
         "properties": {
           "command": {
+            "description": "Runs in `/bin/sh`. Everyone who may see the service can read it and what it writes, so do not\nwrite a secret here, use an env var. What it leaves in the background is stopped when it\nends. A program that it starts without its env vars, such as with `env -i` or `sudo`, cannot\nbe found, so neither the time limit nor deleting the job stops that one.",
             "type": "string"
+          },
+          "enabled": {
+            "description": "Empty means yes.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "limit_minutes": {
+            "description": "A run that takes longer is stopped. Up to 1440, and empty means 60.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
           },
+          "overlap": {
+            "description": "Whether it may start while the last run still goes on, up to 4 at once. Empty means no.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "The service inside a Compose project that runs the command. Others have none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "run_if_missed": {
+            "description": "Whether it runs once, late, when its time passed while the server was off. Empty means no.",
             "type": [
               "boolean",
               "null"
             ]
           },
           "schedule": {
+            "description": "Five cron fields, such as `0 3 * * *` for every day at 3.",
             "type": "string"
           },
           "time_zone": {
+            "description": "Such as `Asia/Kolkata`. Empty means UTC.",
             "type": [
               "string",
               "null"
@@ -4666,6 +4826,165 @@
                 "name",
                 "status",
                 "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Cron": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "limit_minutes": {
+                  "description": "A run that takes longer is stopped.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "next_at": {
+                  "description": "Empty while it is switched off.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "overlap": {
+                  "description": "Whether it may start while the last run still goes on.",
+                  "type": "boolean"
+                },
+                "part": {
+                  "description": "The service inside a Compose project that runs the command.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "run_if_missed": {
+                  "description": "Whether it runs once, late, when its time passed while the server was off.",
+                  "type": "boolean"
+                },
+                "schedule": {
+                  "description": "Five cron fields, such as `0 3 * * *` for every day at 3.",
+                  "type": "string"
+                },
+                "time_zone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "schedule",
+                "time_zone",
+                "command",
+                "overlap",
+                "run_if_missed",
+                "limit_minutes",
+                "enabled"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_CronRun": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "due_at": {
+                  "description": "The time of the schedule, or when a person asked for it.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "exit_code": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "finished_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "message": {
+                  "description": "Why it was skipped or failed.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "output": {
+                  "description": "The end of what the command wrote. The values of env vars are replaced by `***`.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "$ref": "#/components/schemas/CronReason"
+                },
+                "started_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/CronState"
+                }
+              },
+              "required": [
+                "id",
+                "reason",
+                "state",
+                "due_at"
               ],
               "type": "object"
             },
@@ -17352,6 +17671,510 @@
         "x-podnest-planned": true
       }
     },
+    "/servers/{id}/crons": {
+      "get": {
+        "operationId": "list_server_crons",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Cron"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Scheduled jobs on the server itself. Only for the owner of the first team"
+      },
+      "post": {
+        "description": "Only for the owner of the first team, because the command can change everything there.",
+        "operationId": "create_server_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCron"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Run a command on the server itself at fixed times, as root. Planned: it answers 501",
+        "x-podnest-action": "servers.crons.create",
+        "x-podnest-permission": "servers.run"
+      }
+    },
+    "/servers/{id}/crons/{item}": {
+      "delete": {
+        "operationId": "delete_server_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a scheduled job on the server itself. If it runs now, it is stopped",
+        "x-podnest-action": "servers.crons.delete",
+        "x-podnest-permission": "servers.run"
+      },
+      "get": {
+        "operationId": "read_server_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cron"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One scheduled job on the server itself"
+      },
+      "patch": {
+        "operationId": "change_server_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCron"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change a scheduled job on the server itself",
+        "x-podnest-action": "servers.crons.change",
+        "x-podnest-permission": "servers.run"
+      }
+    },
+    "/servers/{id}/crons/{item}/run": {
+      "post": {
+        "operationId": "run_server_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Run a scheduled job on the server itself now. Gives back the ID of the run",
+        "x-podnest-action": "servers.crons.run",
+        "x-podnest-permission": "servers.run"
+      }
+    },
+    "/servers/{id}/crons/{item}/runs": {
+      "get": {
+        "operationId": "list_server_cron_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CronRun"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The last 100 runs of a scheduled job on the server itself, the newest first"
+      }
+    },
     "/servers/{id}/images": {
       "get": {
         "operationId": "get_servers_id_images",
@@ -18438,7 +19261,7 @@
     },
     "/services/{id}/crons": {
       "get": {
-        "operationId": "get_services_id_crons",
+        "operationId": "list_service_crons",
         "parameters": [
           {
             "in": "path",
@@ -18449,14 +19272,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -18470,39 +19297,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Cron"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Cron"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: scheduled tasks",
-        "x-podnest-planned": true
+        "summary": "Scheduled jobs of a service"
       },
       "post": {
-        "operationId": "post_services_id_crons",
+        "operationId": "create_service_cron",
         "parameters": [
           {
             "in": "path",
@@ -18537,26 +19341,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18603,13 +19391,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: scheduled tasks",
-        "x-podnest-planned": true
+        "summary": "Run a command in a service at fixed times",
+        "x-podnest-action": "crons.create",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/crons/{item}": {
       "delete": {
-        "operationId": "delete_services_id_crons_item",
+        "operationId": "delete_service_cron",
         "parameters": [
           {
             "in": "path",
@@ -18642,26 +19431,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18708,11 +19481,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: scheduled tasks",
-        "x-podnest-planned": true
+        "summary": "Delete a scheduled job of a service. If it runs now, it is stopped",
+        "x-podnest-action": "crons.delete",
+        "x-podnest-permission": "services.update"
       },
       "get": {
-        "operationId": "get_services_id_crons_item",
+        "operationId": "read_service_cron",
         "parameters": [
           {
             "in": "path",
@@ -18739,15 +19513,13 @@
                   "$ref": "#/components/schemas/Cron"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: scheduled tasks",
-        "x-podnest-planned": true
+        "summary": "One scheduled job of a service"
       },
       "patch": {
-        "operationId": "patch_services_id_crons_item",
+        "operationId": "change_service_cron",
         "parameters": [
           {
             "in": "path",
@@ -18790,26 +19562,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18856,8 +19612,154 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: scheduled tasks",
-        "x-podnest-planned": true
+        "summary": "Change a scheduled job of a service",
+        "x-podnest-action": "crons.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/crons/{item}/run": {
+      "post": {
+        "operationId": "run_service_cron",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Run a scheduled job of a service now. Gives back the ID of the run",
+        "x-podnest-action": "crons.run",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/crons/{item}/runs": {
+      "get": {
+        "operationId": "list_service_cron_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CronRun"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The last 100 runs of a scheduled job, the newest first"
       }
     },
     "/services/{id}/deploy-hooks": {

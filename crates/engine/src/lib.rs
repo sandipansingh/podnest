@@ -3,6 +3,7 @@
 pub mod backups;
 pub mod build;
 pub mod compose;
+pub mod crons;
 pub mod databases;
 pub mod deploy;
 mod engine;

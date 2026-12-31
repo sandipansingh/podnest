@@ -6,6 +6,7 @@ mod check;
 mod exec;
 mod local;
 mod logs;
+mod on_server;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
@@ -100,6 +101,13 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Runs a command on the server itself, outside of every container and as its most powerful
+    /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
+    /// does not stop the command. Whoever calls this must know that the owner of the install asked
+    /// for it.
+    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
