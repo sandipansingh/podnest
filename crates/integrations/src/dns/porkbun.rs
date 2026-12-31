@@ -7,7 +7,7 @@ use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -124,8 +124,12 @@ impl Porkbun {
 
     /// The records with the same name and type, whatever their value.
     async fn existing(&self, zone: &Zone, record: &Record) -> Result<Vec<RecordAnswer>> {
+        self.of_type(zone, record, record.kind.as_str()).await
+    }
+
+    async fn of_type(&self, zone: &Zone, record: &Record, kind: &str) -> Result<Vec<RecordAnswer>> {
         let sub = sub_domain(zone, record)?;
-        let mut path = vec!["dns", "retrieveByNameType", &zone.id, record.kind.as_str()];
+        let mut path = vec!["dns", "retrieveByNameType", &zone.id, kind];
         if !sub.is_empty() {
             path.push(&sub);
         }
@@ -151,6 +155,17 @@ impl DnsProvider for Porkbun {
                 return Ok(zones);
             }
         }
+    }
+
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        let [record, ..] = Record::leading(name);
+        // New domains at Porkbun have an ALIAS that shows an advertisement.
+        for kind in ["A", "AAAA", "CNAME", "ALIAS"] {
+            let found = self.of_type(zone, &record, kind).await?;
+            all.extend(found.iter().map(|one| describe(kind, name, &one.content)));
+        }
+        Ok(all)
     }
 
     async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
@@ -343,5 +358,17 @@ mod tests {
         assert!(error.public_message().contains("Porkbun"), "{error}");
         assert!(error.public_message().contains("not opted in"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = stand_in("ALIAS", &[("1", "pixie.porkbun.com")]).await;
+        Mock::given(path_regex("^/dns/retrieveByNameType/"))
+            .respond_with(ok(json!({ "records": [] })))
+            .mount(&server)
+            .await;
+        let found = porkbun(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["ALIAS x.example.com pixie.porkbun.com"]);
+        assert!(changes(&server).await.is_empty());
     }
 }

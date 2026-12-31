@@ -12,7 +12,7 @@ use reqwest::Method;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     aws::{Signer, set_query},
@@ -327,6 +327,26 @@ impl DnsProvider for Route53 {
         }
     }
 
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let start = format!("{name}.");
+        let query = [("name", start.as_str()), ("maxitems", "100")];
+        let path = ["hostedzone", &zone.id, "rrset"];
+        let answer: Sets = self.call(Method::GET, &path, &query, String::new()).await?;
+        let kinds = Record::leading(name).map(|record| record.kind.as_str());
+        let mut all = Vec::new();
+        for set in answer.resource_record_sets.sets {
+            if !kinds.contains(&&*set.kind) || !plain_name(&set.name).eq_ignore_ascii_case(name) {
+                continue;
+            }
+            match set.resource_records {
+                Some(values) => all
+                    .extend(values.records.iter().map(|one| describe(&set.kind, name, &one.value))),
+                None => all.push(describe(&set.kind, name, "alias")),
+            }
+        }
+        Ok(all)
+    }
+
     async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
         let existing = self.existing(zone, record).await?;
         let new = written(record);
@@ -602,5 +622,23 @@ mod tests {
         let error = route53(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Route 53"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = MockServer::start().await;
+        let alias = "<ResourceRecordSet><Name>x.example.com.</Name><Type>AAAA</Type><AliasTarget>\
+            <DNSName>lb.test.</DNSName></AliasTarget></ResourceRecordSet>";
+        let sets = [
+            set("x.example.com.", "A", 60, &["1.1.1.1", "2.2.2.2"]),
+            alias.to_owned(),
+            set("x.example.com.", "TXT", 60, &["\"text\""]),
+            set("y.example.com.", "A", 60, &["3.3.3.3"]),
+        ];
+        existing(&server, sets.concat()).await;
+        let found = route53(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        let expected =
+            ["A x.example.com 1.1.1.1", "A x.example.com 2.2.2.2", "AAAA x.example.com alias"];
+        assert_eq!(found, expected);
     }
 }

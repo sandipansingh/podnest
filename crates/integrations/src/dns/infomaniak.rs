@@ -7,7 +7,7 @@ use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -175,6 +175,15 @@ impl DnsProvider for Infomaniak {
         let name = |domain: &DomainAnswer| domain.name.clone().or(domain.customer_name.clone());
         let domains = self.all(&path, DOMAINS_PER_PAGE, name).await?;
         Ok(domains.iter().filter_map(name).map(|name| Zone { id: name.clone(), name }).collect())
+    }
+
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for record in Record::leading(name) {
+            let found = self.existing(zone, &record).await?;
+            all.extend(found.iter().map(|one| describe(record.kind.as_str(), name, &one.target)));
+        }
+        Ok(all)
     }
 
     async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
@@ -358,5 +367,18 @@ mod tests {
         let error = infomaniak(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Infomaniak"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = stand_in(&[
+            (1, "x", "TXT", "text"),
+            (2, "x", "CNAME", "a.test."),
+            (3, "y", "A", "1.1.1.1"),
+        ])
+        .await;
+        let found = infomaniak(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["CNAME x.example.com a.test"]);
+        assert!(infomaniak(&server).found_at(&zone(), "z.example.com").await.unwrap().is_empty());
     }
 }

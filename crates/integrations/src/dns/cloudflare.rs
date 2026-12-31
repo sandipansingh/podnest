@@ -7,7 +7,7 @@ use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -131,6 +131,15 @@ impl DnsProvider for Cloudflare {
             }
         }
         Ok(zones)
+    }
+
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for record in Record::leading(name) {
+            let found = self.existing(zone, &record).await?;
+            all.extend(found.iter().map(|one| describe(record.kind.as_str(), name, &one.content)));
+        }
+        Ok(all)
     }
 
     async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
@@ -329,5 +338,16 @@ mod tests {
         let error = cloudflare(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Cloudflare"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = MockServer::start().await;
+        existing(&server, "A", json!([{ "id": "r1", "content": "1.1.1.1" }])).await;
+        existing(&server, "AAAA", json!([])).await;
+        existing(&server, "CNAME", json!([{ "id": "r2", "content": "a.test" }])).await;
+        let found = cloudflare(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["A x.example.com 1.1.1.1", "CNAME x.example.com a.test"]);
+        assert!(changes(&server).await.is_empty());
     }
 }

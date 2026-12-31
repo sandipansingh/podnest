@@ -11,6 +11,10 @@ pub trait DnsProvider: Send + Sync {
     /// Every domain this account can change, also when there are several pages of them.
     async fn zones(&self) -> Result<Vec<Zone>>;
 
+    /// What leads visitors of this name somewhere, each like `A shop.example.com 203.0.113.7`. Also
+    /// the provider's own kinds, such as an alias. Empty if the name is free.
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>>;
+
     /// Makes sure the record exists. Doing it twice changes nothing.
     ///
     /// An A, AAAA or CNAME record replaces all others with the same name and type. A TXT record is
@@ -40,6 +44,23 @@ pub struct Record {
     pub value: String,
     /// Empty means the provider's own default.
     pub ttl_seconds: Option<u32>,
+}
+
+impl Record {
+    /// One of each kind that leads visitors somewhere, to ask a provider for them.
+    fn leading(name: &str) -> [Self; 3] {
+        [RecordKind::A, RecordKind::Aaaa, RecordKind::Cname].map(|kind| Self {
+            name: name.to_owned(),
+            kind,
+            value: String::new(),
+            ttl_seconds: None,
+        })
+    }
+}
+
+/// For a person, and to compare it. Providers write some values with a dot at the end.
+fn describe(kind: &str, name: &str, value: &str) -> String {
+    format!("{kind} {name} {}", value.trim_end_matches('.'))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
