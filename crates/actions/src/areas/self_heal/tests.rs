@@ -1,5 +1,6 @@
 use podnest_db::{
-    entities::{environments, jobs, services},
+    entities::{deploys, environments, jobs, services},
+    kinds::{DeployState, DeployTrigger},
     testing::both,
 };
 
@@ -34,12 +35,32 @@ async fn service(cx: &Cx, team: &Team, kind: ServiceKind) -> String {
         kind: Set(kind),
         name: Set("Shop".to_owned()),
         slug: Set(id.clone()),
-        live_deploy_id: Set(Some("dep_1".to_owned())),
         ..Default::default()
     })
     .exec_without_returning(&*tx)
     .await
     .unwrap();
+    if kind == ServiceKind::App {
+        deploys::Entity::insert(deploys::ActiveModel {
+            id: Set("dep_1".to_owned()),
+            service_id: Set(id.clone()),
+            number: Set(1),
+            url_id: Set("abcdefghij".to_owned()),
+            state: Set(DeployState::Ready),
+            trigger: Set(DeployTrigger::Manual),
+            settings: Set(Json(json!({}))),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        let live = services::ActiveModel {
+            id: Set(id.clone()),
+            live_deploy_id: Set(Some("dep_1".to_owned())),
+            ..Default::default()
+        };
+        services::Entity::update(live).exec(&*tx).await.unwrap();
+    }
     tx.commit().await.unwrap();
     id
 }

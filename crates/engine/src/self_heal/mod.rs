@@ -49,6 +49,8 @@ use crate::{
 const LOOKS: u32 = 3;
 /// Looks that are further apart are not in a row, because Podnest was away in between.
 const IN_A_ROW_MS: i64 = 5 * 60_000;
+/// Looks that are closer together count once, such as right after a restart of Podnest.
+const APART_MS: i64 = 45_000;
 /// After so many good looks in a row, a restart has helped.
 const WELL: u32 = 5;
 /// Each question is a small container of up to 32 MB.
@@ -317,11 +319,14 @@ fn note(seen: &mut Seen, answers: &[(String, String, Answer)], now: i64) {
                 let goes_on = seen.silent.get(name).filter(|silent| {
                     silent.container == *container && now - silent.last_ms <= IN_A_ROW_MS
                 });
-                let (since_ms, times) = match goes_on {
-                    Some(silent) => (silent.since_ms, silent.times + 1),
-                    None => (now, 1),
+                let (container, since_ms) = (container.clone(), now);
+                let silent = match goes_on {
+                    Some(silent) if now - silent.last_ms < APART_MS => continue,
+                    Some(silent) => {
+                        Silent { last_ms: now, times: silent.times + 1, ..silent.clone() }
+                    }
+                    None => Silent { container, since_ms, last_ms: now, times: 1 },
                 };
-                let silent = Silent { container: container.clone(), since_ms, last_ms: now, times };
                 seen.silent.insert(name.clone(), silent);
             }
             Answer::Unknown | Answer::Silent => {}
@@ -470,6 +475,8 @@ mod tests {
         // Podnest was away.
         assert!(saw(&mut seen, "b", Answer::Silent, 30).is_empty());
         saw(&mut seen, "b", Answer::Silent, 31);
+        // The same minute again.
+        assert!(saw(&mut seen, "b", Answer::Silent, 31).is_empty());
         // It was stopped, or sleeps.
         assert!(saw(&mut seen, "", Answer::Unknown, 32).is_empty());
         assert!(saw(&mut seen, "b", Answer::Silent, 33).is_empty());

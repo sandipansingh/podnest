@@ -14,7 +14,10 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
-use podnest_engine::{repair::repair, self_heal::look};
+use podnest_engine::{
+    repair::{Machine, after_start, repair},
+    self_heal::look,
+};
 use serde_json::{Value, json};
 use world::{App, World, docker, run, runs};
 
@@ -57,7 +60,9 @@ async fn told(world: &World) -> Vec<Value> {
 
 async fn open_alerts(world: &World) -> Vec<String> {
     let open = alerts::Entity::find().filter(alerts::Column::State.eq(AlertState::Open));
-    open.all(world.cx.db.read()).await.unwrap().into_iter().map(|alert| alert.rule).collect()
+    let open = open.all(world.cx.db.read()).await.unwrap().into_iter().map(|alert| alert.rule);
+    // The disk of the test machine may be full.
+    open.filter(|rule| rule.starts_with("app.")).collect()
 }
 
 #[test]
@@ -121,6 +126,12 @@ fn podnest_stops_trying_when_restarts_do_not_help() {
         assert_eq!(restarts(&world).await, 1);
         // A restart of Podnest does not make it count anew.
         world.restart_engine();
+        // It waits for the live sites first, so this one answers for a moment.
+        let site = "httpd -p $PORT -h /app/www";
+        docker(&["exec", &live, "sh", "-c", site]);
+        let machine = Machine::read().await.unwrap();
+        after_start(&world.engine, &machine, async { None }).await.unwrap();
+        docker(&["exec", &live, "killall", "httpd"]);
         minutes(&world, 25).await;
         assert_eq!(restarts(&world).await, 3);
         assert_eq!(open_alerts(&world).await, ["app.unresponsive"]);
