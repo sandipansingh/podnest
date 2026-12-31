@@ -26,6 +26,7 @@ test('an app asks for graphics cards, and its server says what is missing', asyn
   await page.reload()
   await expect(count).toHaveValue('2')
 
+  await expect(part.getByRole('heading', { name: 'Cards of this server' })).toBeVisible()
   // `engine` looks at the server, and it does not run in this test. The question itself is real.
   await expect(part.getByText('Podnest did not look for cards yet.')).toBeVisible()
   const looked = page.waitForResponse((answer) => answer.url().endsWith('/gpus/look'))
