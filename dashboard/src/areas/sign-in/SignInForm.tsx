@@ -76,16 +76,18 @@ function FirstStep({
         autoComplete="current-password"
         required
       />
+      <Forgot />
       <Problem error={signIn.error ?? passkey.error} />
       <Submit pending={pending} done={isIn}>
         Sign in
       </Submit>
       {company === undefined ? (
-        <div className="grid grid-flow-col auto-cols-fr gap-2.5">
+        // Side by side if the words fit, else below each other.
+        <div className="flex flex-wrap gap-2.5 *:grow *:basis-[calc(50%-5px)]">
           {hasPasskeys() && (
             <Button
               look="plain"
-              className="h-10"
+              className="h-10 px-2! whitespace-nowrap"
               disabled={pending || isIn}
               onClick={() => passkey.mutate()}
             >
@@ -95,7 +97,7 @@ function FirstStep({
           )}
           <Button
             look="plain"
-            className="h-10 whitespace-nowrap"
+            className="h-10 px-2! whitespace-nowrap"
             disabled={pending || isIn}
             onClick={(event) => {
               const field = event.currentTarget.form?.elements.namedItem('email')
@@ -112,6 +114,20 @@ function FirstStep({
       )}
       <Providers search={search} />
     </form>
+  )
+}
+
+/** Only if Podnest can write emails to people. */
+function Forgot() {
+  const choice = api.useQuery('get', '/sign-in/forgot-password')
+  if (!choice.data?.available) return null
+  return (
+    <a
+      href="/sign-in/forgot-password"
+      className="-mt-1 self-start text-muted underline hover:text-text"
+    >
+      Forgot password?
+    </a>
   )
 }
 

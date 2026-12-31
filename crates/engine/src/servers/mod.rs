@@ -3,6 +3,7 @@
 //! `Servers` hands out the `Host` and the `Caddy` of a server by its ID, so the rest of `engine`
 //! does the same work on every server.
 
+mod answers;
 mod door;
 mod gate;
 mod host;

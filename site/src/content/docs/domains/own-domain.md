@@ -25,7 +25,7 @@ record was added.
 If a [DNS account](/docs/domains/certificates/) that you connected manages the domain, Podnest offers
 to create the record. It shows the exact record first and does nothing until you choose **Create the
 record at** your account. It never changes a record that is already there, and it removes only what
-it created. This is experimental, newer than 0.1.5-preview.2, and was not tried with a real account.
+it created. This is experimental, from version 0.1.5-preview.3, and was not tried with a real account.
 
 ## Send visitors to another domain
 

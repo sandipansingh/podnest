@@ -10,6 +10,9 @@ marker=$copies/in-progress # exists only while an update runs. Says what to do i
 units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
+domains_request=$data/run/engine/domains-request # the same two files, for other domains
+saved=$app/domains-before # the domains that "change-domain --back" uses again
+domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
 firewall=/usr/local/lib/podnest/podnest-firewall # not in $app, because it stays as long as hosted apps do
@@ -38,6 +41,7 @@ Usage: podnest-admin <command>
   change-domain [--domain NAME] [--apps-domain NAME] [--tls public|internal] [--without-certificates]
                                Give the dashboard, or the free addresses of apps, another domain. It gets
                                the new certificates first, and changes nothing if that fails
+         [--or-go-back]        Use the old domains again if the dashboard does not answer at the new one
   change-domain --back         Use the domains from before again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
@@ -137,12 +141,16 @@ start() {
   # Before any app starts, because these rules keep apps out of the server's private network.
   install -D -m 755 "$app/files/podnest-firewall" "$firewall"
   "$firewall" find-old || fail "The firewall rules that keep apps out of this server's private network could not be set. Podnest needs iptables, which comes with Docker."
+  if [ -e "$domains_request" ] || [ -L "$domains_request" ]; then # nothing here took it, and it must not start weeks later
+    rm -rf "$domains_request"
+    report "$domains_answer" "" failed "The server did not take the request in time. Nothing was changed. Ask again."
+  fi
   if [ -d /run/systemd/system ]; then
     cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$app"/files/podnest-*.timer "$units/"
     systemctl daemon-reload
     systemctl -q enable podnest-recover.service podnest-firewall.service podnest-room-boot.service
     systemctl -q enable --now podnest-firewall.path podnest-firewall.timer podnest-room.timer
-    systemctl -q enable --now podnest-update.path
+    systemctl -q enable --now podnest-update.path podnest-domains.path
   fi
 
   if uses_postgres; then
@@ -150,7 +158,12 @@ start() {
   fi
   compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
-  wait_until_healthy
+  wait_until_healthy || return 1
+  # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
+  if [ -s "$saved" ]; then
+    pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
+      say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
+  fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -201,6 +214,7 @@ make_copy() { # name. web and engine must be stopped
 put_copy_back() { # name
   local dir=$copies/$1
   [ -s "$dir/version" ] || fail "The copy $dir is not complete."
+  rm -rf "$domains_request" # an older version may not know it
   compose stop -t 30 web engine >/dev/null 2>&1 || true
   if [ -e "$dir/podnest.dump" ]; then
     use_database postgres
@@ -364,13 +378,15 @@ replace_caddy() { # image, networks to join
 
 # Tells the dashboard how an update goes. engine and web read this file. "version" is the installed
 # one. "tried" is the one to install, and empty while it is not known, such as after a failed download.
-tell() { # state, one sentence
-  local text new
+tell() { report "$answer" "$(cat "$app/.found" 2>/dev/null)" "$@"; }
+report() { # file, tried, state, one sentence
+  local file=$1 tried=$2 text new
+  shift 2
   text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
   new=$(mktemp "$data/status.XXXXXX")
-  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$(cat "$app/.found" 2>/dev/null)" "$text" "$(date +%s)" >"$new"
+  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$tried" "$text" "$(date +%s)" >"$new"
   chown "$user:$user" "$new"
-  mv -T "$new" "$answer"
+  mv -T "$new" "$file"
 }
 
 # Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
@@ -396,6 +412,43 @@ requested_update() {
     say "$output"
     output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p' | tail -n 1)
     tell failed "${output:-The update stopped without a reason. See: journalctl -u podnest-update}"
+    return 1
+  fi
+}
+
+# The same for other domains. Whoever asked may have no terminal, so nothing may lock them out: the
+# certificates come first, and the old domains come back if the dashboard does not answer in the end.
+requested_domains() {
+  local text='' domain='' apps='' output
+  [ -e "$domains_request" ] || [ -L "$domains_request" ] || return 0
+  # Never through a link, and at most two names long.
+  if [ -f "$domains_request" ] && [ ! -L "$domains_request" ]; then
+    text=$(timeout 5 head -c 500 "$domains_request" | tr -d '\000') || text=
+  fi
+  rm -rf "$domains_request"
+  { read -r domain; read -r apps; } <<<"$text" || true
+  if ! valid_domain "$domain" || ! valid_domain "$apps"; then
+    report "$domains_answer" "" failed "Nothing was changed, because the request does not hold two domains."
+    return 1
+  fi
+  if ! output=$(check_settings change-domain 2>&1); then
+    report "$domains_answer" "$domain" failed "${output#Error: }"
+    return 1
+  fi
+  # Podnest has no HTTPS of its own then, and only Cloudflare could tell whether the new address works.
+  if behind_tunnel; then
+    report "$domains_answer" "$domain" failed "Nothing was changed. Behind a Cloudflare Tunnel, run on the server: podnest-admin change-domain --domain $domain --apps-domain $apps"
+    return 1
+  fi
+  report "$domains_answer" "$domain" running "Getting the certificates for the new addresses. Until then everything stays as it is."
+  if output=$("$app/podnest-admin" change-domain --domain "$domain" --apps-domain "$apps" --or-go-back --yes 2>&1); then
+    report "$domains_answer" "$domain" "done" "Podnest is at https://$domain."
+    say "$output"
+  else
+    say "$output"
+    # The reason stands in the lines before the error.
+    output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p; /^No certificate for:/p; /^Most often /p' | tail -n 3 | sed 's/\([^.:]\)$/\1./' | tr '\n' ' ')
+    report "$domains_answer" "$domain" failed "${output:-The change stopped without a reason. See: journalctl -u podnest-domains}"
     return 1
   fi
 }
@@ -459,7 +512,8 @@ dashboard_answers() { # as a browser sees it: with a certificate that it trusts
   local domain trust=()
   domain=$(setting PODNEST_DASHBOARD_DOMAIN)
   [ "$(setting PODNEST_TLS)" != internal ] || trust=(-k)
-  answers "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health"
+  # Caddy says 200 with nothing in it for a name that it does not know yet.
+  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
 }
 
 caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
@@ -509,19 +563,22 @@ get_certificates() { # tls, names...
 }
 
 change_domain() {
-  local domain apps tls new_tls='' before wanted name names site until saved=$app/domains-before skip=0 tunnel=0
+  local domain apps tls new_tls='' before wanted name names site until check=() skip=0 tunnel=0 or_back=0 last=''
   before=$(domains_of_now)
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
   if [ "${1:-}" = --back ]; then
     [ $# = 1 ] || fail "--back takes no other options."
-    skip=1 # whatever is wrong with the new ones, going back must work
+    check=(--back) skip=1 # whatever is wrong with the new ones, going back must work
     [ -s "$saved" ] || fail "The domains were not changed before."
     domain=$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved") apps=$(sed -n 's/^PODNEST_APPS_DOMAIN=//p' "$saved")
     tls=$(sed -n 's/^PODNEST_TLS=//p' "$saved")
   else
     [ $# -gt 0 ] || fail "Use: podnest-admin change-domain --domain deploy.example.com --apps-domain apps.example.com"
     while [ $# -gt 0 ]; do
-      if [ "$1" = --without-certificates ]; then skip=1; shift; continue; fi
+      case $1 in
+        --without-certificates) skip=1; shift; continue ;;
+        --or-go-back) or_back=1; shift; continue ;;
+      esac
       [ $# -ge 2 ] || fail "$1 needs a value."
       name=${2,,} name=${name#http*://} name=${name%/} name=${name#\*.}
       case $1 in
@@ -548,7 +605,7 @@ change_domain() {
     return 0
   fi
   recover quiet
-  pass_on check-domains "$domain" "$apps" </dev/null || fail "Nothing was changed."
+  pass_on check-domains "${check[@]}" "$domain" "$apps" </dev/null || fail "Nothing was changed."
 
   if behind_tunnel; then tunnel=1; fi
   name=$(setting PODNEST_APPS_DOMAIN) names=("$domain")
@@ -576,6 +633,7 @@ change_domain() {
     fi
   fi
   trap '' HUP INT TERM
+  [ ! -s "$saved" ] || last=$(cat "$saved")
   (umask 077; echo "$before" >"$saved.new") && mv "$saved.new" "$saved"
   use_domains "$wanted"
   if ! "$app/podnest-admin" start; then
@@ -586,6 +644,7 @@ change_domain() {
     fail "The domains were not changed."
   fi
   if [ $tunnel = 1 ]; then # "start" has checked that Podnest runs, and the way in is not on this server
+    sign_everybody_out "$before"
     say "Podnest is now at https://$domain, through the tunnel. To use the old domains again: podnest-admin change-domain --back"
     return 0
   fi
@@ -593,13 +652,28 @@ change_domain() {
   until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-120}))
   until dashboard_answers; do
     if [ $SECONDS -ge $until ]; then
+      if [ $or_back = 1 ]; then
+        say "https://$domain does not answer. Going back..."
+        use_domains "$before"
+        if [ -n "$last" ]; then (umask 077; echo "$last" >"$saved"); else rm -f "$saved"; fi
+        "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+        fail "The dashboard did not answer at https://$domain, so the old domains are back."
+      fi
+      sign_everybody_out "$before"
       say "https://$domain does not work yet. Most often its DNS record is missing or new, or port 80 or 443 is closed."
       say "Podnest tries again by itself. To use the old domains again, run: podnest-admin change-domain --back"
       fail "The domains are changed, but the dashboard cannot be reached there yet."
     fi
     sleep 2
   done
+  sign_everybody_out "$before"
   say "Podnest is now at https://$domain. To use the old domains again: podnest-admin change-domain --back"
+}
+
+# Browsers may still send their sessions to the old address of the dashboard. They count at the new one too.
+sign_everybody_out() { # the domains of before
+  ! grep -qxF "PODNEST_DASHBOARD_DOMAIN=$(setting PODNEST_DASHBOARD_DOMAIN)" <<<"$1" || return 0
+  pass_on sign-everybody-out </dev/null >/dev/null || say "Warning: the sessions from the old address did not end."
 }
 
 back() {
@@ -852,11 +926,12 @@ uninstall() {
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
   if [ -d /run/systemd/system ]; then
-    systemctl -q disable --now podnest-update.path podnest-room.timer || true
+    systemctl -q disable --now podnest-update.path podnest-domains.path podnest-room.timer || true
     systemctl -q disable podnest-recover.service podnest-room-boot.service || true
     # Otherwise systemd keeps listing one that failed, even without its file.
-    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path podnest-room.service 2>/dev/null || true
+    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path podnest-domains.service podnest-domains.path podnest-room.service 2>/dev/null || true
     rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
+    rm -f "$units"/podnest-domains.service "$units"/podnest-domains.path
     rm -f "$units"/podnest-room-boot.service "$units"/podnest-room.service "$units"/podnest-room.timer
     systemctl daemon-reload
   fi
@@ -908,7 +983,7 @@ main() {
   case $command in help | -h | --help) usage; exit 0 ;; esac
   [ "$(id -u)" = 0 ] || fail "Run this as root: sudo podnest-admin $command"
   case $command in
-    requested-update) ;; # checks by itself, after taking the request away
+    requested-update | requested-domains) ;; # checks by itself, after taking the request away
     status) [ -s "$app/.env" ] || fail "Podnest is not installed here." ;;
     *) check_settings "$command" ;;
   esac
@@ -917,6 +992,7 @@ main() {
     status) status ;;
     reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
+    requested-domains) requested_domains ;;
     start | update | back | recover | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"

@@ -3,6 +3,7 @@
 mod domains;
 mod logs;
 mod usage;
+pub mod usage_history;
 mod volumes;
 mod wildcard;
 
@@ -174,6 +175,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .read(routes!(logs::logs))
         .read(routes!(usage::usage))
+        .read(routes!(usage::history))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))

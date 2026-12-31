@@ -1417,6 +1417,22 @@ async fn engine_streams_logs_of_apps_only() {
         engine.ask("GET", &format!("/servers/srv_a/containers/{foreign}/logs")).await;
     assert!(code == 404 && !body.contains("private"), "{code} {body}");
 
+    // A person chooses the name of a database, and another container can have it already.
+    let mut spec = env.spec("db", "echo rows; sleep 300");
+    spec.labels.insert("dev.podnest.service".into(), "svc_a".into());
+    let database = host.start(&spec).await.unwrap();
+    for (name, service, code) in [
+        (&*database, "svc_a", 200),
+        (&*spec.name, "svc_a", 200),
+        (&*spec.name, "svc_b", 404),
+        (&*id, "svc_a", 404),
+    ] {
+        let path = format!("/servers/srv_a/containers/{name}/logs?last=10&service_id={service}");
+        let (said, body) = engine.ask("GET", &path).await;
+        assert_eq!(said, code, "{name} of {service}: {body}");
+        assert!(code == 200 || !body.contains("rows"), "{body}");
+    }
+
     // Somebody still following a log does not keep the engine from stopping.
     let mut open = UnixStream::connect(&engine.socket).await.unwrap();
     let request = format!("GET {path}?follow=true HTTP/1.1\r\nHost: engine\r\n\r\n");

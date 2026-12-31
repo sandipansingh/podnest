@@ -17,9 +17,13 @@ test('a place for alerts is added, tested, changed, deleted and brought back', a
   await page.getByLabel('To', { exact: true }).fill('ada@example.com')
   await page.getByRole('radio', { name: 'Only what I choose' }).check()
   await page.getByRole('checkbox', { name: 'A site is down, or back' }).check()
+  const worked = page.getByRole('checkbox', { name: 'Also when a deploy worked' })
+  await expect(worked).not.toBeChecked()
+  await worked.check()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'On call' })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'A site is down, or back' })).toBeChecked()
+  await expect(worked).toBeChecked()
   const server = page.getByLabel('Server', { exact: true })
   await expect(server).toHaveValue('smtp.example.com')
 

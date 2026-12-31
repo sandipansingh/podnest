@@ -4,6 +4,7 @@
 //! minute must not take a site offline. The person only sees what is wrong.
 
 mod dns;
+pub mod own;
 mod place;
 mod records;
 mod star;
