@@ -26,7 +26,7 @@ use super::{
 use crate::{
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, Task, of_server, only,
+        ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
     },
     inspect::{Inside, ServerShell},
     routes::Caddy,
@@ -235,6 +235,12 @@ impl Host for SshHost {
         let (door, host) = self.own_door()?;
         let output = self.there(host.run_apart(apart)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        let (door, host) = self.own_door()?;
+        let used = self.there(host.space(of)).await;
+        if door.broken() { Err(broke_off().into()) } else { used }
     }
 
     async fn exec_stream(

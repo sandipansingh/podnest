@@ -4,6 +4,8 @@
 //! `check` keeps nothing in memory. What has to be remembered is in the database: the last answers
 //! of a site in `uptime_checks`, and what the team already knows in `alerts`.
 //!
+//! `space::check` measures the disk space of the apps for which a person asked for it.
+//!
 //! Lost servers and full disks are always looked for. Sites are only asked, and usage is only
 //! measured, while the setting `monitoring.enabled` is `true`.
 
@@ -11,6 +13,7 @@ mod disks;
 pub mod notify;
 mod servers;
 mod sites;
+pub mod space;
 mod trouble;
 mod usage;
 mod work;

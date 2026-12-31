@@ -27,7 +27,7 @@ use podnest_db::{
 use podnest_engine::{
     host::{
         BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
-        Host, LocalHost, MANAGED, ServerUsage,
+        Host, LocalHost, MANAGED, ServerUsage, SpaceOf,
     },
     monitoring::Hosts,
     network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
@@ -1535,4 +1535,53 @@ async fn extras_reach_the_container() {
     let mut wrong = env.spec("wrong", "sleep 300");
     wrong.extras.parts = vec![part("missing", "/x")];
     assert!(host.start(&wrong).await.is_err());
+}
+
+#[tokio::test]
+async fn the_space_of_an_app_is_what_its_containers_and_volumes_hold() {
+    const MB: u64 = 1024 * 1024;
+    let host = local();
+    let env = Env::new(&host).await;
+    let (service, volume, other) = (new_id("svc"), new_id("vol"), new_id("vol"));
+    let fill = "head -c 5242880 /dev/urandom > /own; head -c 9437184 /dev/urandom > /data/a; \
+                mkdir -m 700 /data/closed; echo x > /data/closed/b; chown -R 1234 /data/closed; \
+                touch /data/ready; exec sleep 600";
+    let mut spec = env.spec("writer", fill);
+    spec.labels.insert("dev.podnest.service".into(), service.clone());
+    let to_data = |source: &String| Mount {
+        source: source.clone(),
+        target: "/data".into(),
+        read_only: false,
+    };
+    spec.mounts = vec![to_data(&volume)];
+    let id = host.start(&spec).await.unwrap();
+    // Another app of the environment does not count.
+    let mut neighbor = env.spec("neighbor", fill);
+    neighbor.mounts = vec![to_data(&other)];
+    host.start(&neighbor).await.unwrap();
+    let start = Instant::now();
+    while sh(&host, &id, "test -e /data/ready").await.exit_code != 0 {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let missing = new_id("vol");
+    let volumes = [volume.clone(), missing.clone()];
+    let of = SpaceOf { service_id: &service, environment_id: &env.id, volumes: &volumes };
+    // Also while it is stopped, because its files are still there.
+    for _ in 0..2 {
+        let used = host.space(of).await.unwrap();
+        assert!((5 * MB..6 * MB).contains(&used.container_bytes), "{used:?}");
+        assert_eq!(used.volumes.keys().collect::<Vec<_>>(), [&volume]);
+        assert!((9 * MB..10 * MB).contains(&used.volumes[&volume]), "{used:?}");
+        host.stop(&id, Duration::ZERO).await.unwrap();
+    }
+    // Asking must not make a volume, and leaves no container behind.
+    assert!(try_docker(&["volume", "inspect", &missing]).is_err());
+    let name = format!("name=podnest-space-{service}");
+    assert_eq!(docker(&["ps", "-aq", "--filter", &name]), "");
+
+    // A volume of another environment is not read.
+    let of = SpaceOf { environment_id: "env_other", ..of };
+    assert!(host.space(of).await.unwrap().volumes.is_empty());
 }

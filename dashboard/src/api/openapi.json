@@ -2852,6 +2852,55 @@
         ],
         "type": "string"
       },
+      "DiskSpace": {
+        "properties": {
+          "measured": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeasuredSpace",
+                "description": "Empty before the first count, which comes within minutes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "description": "Why the last count failed. The numbers are older then",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runs_until": {
+            "description": "Somebody started it again, so Podnest does not stop it before this time",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stopped": {
+            "description": "Podnest stopped the app because of its size, and nobody started it since",
+            "type": "boolean"
+          },
+          "watched": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Watched",
+                "description": "What was chosen for this app. Empty while it is not measured"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "type": "object"
+      },
       "DockerOptions": {
         "additionalProperties": false,
         "description": "Options for the app's container. They count for each new version from its deploy on.",
@@ -5709,6 +5758,38 @@
           "name",
           "two_factor",
           "teams"
+        ],
+        "type": "object"
+      },
+      "MeasuredSpace": {
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "container_bytes": {
+            "description": "What the app wrote outside of its volumes. The next deploy removes it",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volumes": {
+            "items": {
+              "$ref": "#/components/schemas/VolumeSpace"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "total_bytes",
+          "container_bytes",
+          "volumes"
         ],
         "type": "object"
       },
@@ -14126,6 +14207,27 @@
         ],
         "type": "string"
       },
+      "VolumeSpace": {
+        "properties": {
+          "bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "bytes"
+        ],
+        "type": "object"
+      },
       "WantedGpus": {
         "additionalProperties": false,
         "properties": {
@@ -14183,6 +14285,41 @@
         "required": [
           "ports"
         ],
+        "type": "object"
+      },
+      "WantedWatch": {
+        "additionalProperties": false,
+        "properties": {
+          "watched": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Watched",
+                "description": "Empty stops measuring"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Watched": {
+        "description": "What a person chose. The app is only measured while there is one.",
+        "properties": {
+          "alert_mb": {
+            "description": "The team is told when the app uses this much, and shortly before. Empty only measures",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stop_app": {
+            "description": "Also stop the app then. Its data stays",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "Web": {
@@ -28830,6 +28967,125 @@
         "summary": "Deploy a service",
         "x-podnest-action": "deploys.create",
         "x-podnest-permission": "deploys.create"
+      }
+    },
+    "/services/{id}/disk": {
+      "get": {
+        "description": "Podnest counts about every 10 minutes, and only for apps for which a person asked for it. Images,\nlogs, folders of the server and volumes in the bin are not counted.",
+        "operationId": "read_disk_space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiskSpace"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The disk space that an app uses"
+      },
+      "put": {
+        "description": "This is not a hard limit: the app can write more between two counts. With `stop_app`, Podnest\nstops the app when it reaches the size. Podnest never deletes its data because of this.",
+        "operationId": "watch_disk_space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedWatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Measure the disk space of an app, and choose what happens at a size",
+        "x-podnest-action": "disk.watch",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/domains": {
