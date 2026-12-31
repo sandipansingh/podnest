@@ -192,7 +192,8 @@ function Run({ run }: { run: SandboxRun }) {
         <Status look={look}>{word}</Status>
       </div>
       {run.message && <p className="border-t border-line px-4 py-3 text-failed">{run.message}</p>}
-      {run.exit_code ? (
+      {/* The message says it too. */}
+      {run.exit_code && !run.message ? (
         <p className="border-t border-line px-4 py-3 text-failed">Exit code {run.exit_code}</p>
       ) : null}
       {run.output && (
