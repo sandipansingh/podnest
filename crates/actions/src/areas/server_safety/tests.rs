@@ -9,6 +9,41 @@ use serde_json::json;
 use super::*;
 use crate::{Actor, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
 
+const SECOND: &str = "srv_second";
+
+async fn install(db: podnest_db::Db) -> (Cx, Team) {
+    let (cx, team) = Team::new(db).await;
+    let tx = cx.db.begin_write().await.unwrap();
+    servers::Entity::insert(servers::ActiveModel {
+        id: Set(SECOND.into()),
+        name: Set("Second".into()),
+        kind: Set(podnest_db::kinds::ServerKind::Ssh),
+        roles: Set(Json(json!(["run"]))),
+        builds_at_once: Set(1),
+        status: Set("online".into()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (cx, team)
+}
+
+#[tokio::test]
+async fn podnests_own_server_is_refused_for_now() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let look = LookAtServer { server_id: LOCAL_SERVER.into(), refresh: false };
+        assert!(refused(run(&cx, &team.owner, look).await).contains("only on other servers"));
+        let step = Step::Guard { on: true };
+        let change = ChangeServerSafety { server_id: LOCAL_SERVER.into(), step };
+        assert!(refused(run(&cx, &team.owner, change).await).contains("only on other servers"));
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 0);
+    })
+    .await;
+}
+
 fn port(protocol: Protocol, port: u16) -> NamedPort {
     NamedPort { protocol, port }
 }
@@ -28,12 +63,12 @@ fn report() -> Report {
 
 async fn found(cx: &Cx, report: &Report) {
     let tx = cx.db.begin_write().await.unwrap();
-    save(&tx, LOCAL_SERVER, report).await.unwrap();
+    save(&tx, SECOND, report).await.unwrap();
     tx.commit().await.unwrap();
 }
 
 fn change(step: Step) -> ChangeServerSafety {
-    ChangeServerSafety { server_id: LOCAL_SERVER.into(), step }
+    ChangeServerSafety { server_id: SECOND.into(), step }
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {
@@ -43,10 +78,10 @@ fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {
 #[tokio::test]
 async fn only_the_first_teams_owner_may_look_or_change() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         let other = Team::add(&cx, "other").await;
         found(&cx, &report()).await;
-        let look = || LookAtServer { server_id: LOCAL_SERVER.into(), refresh: false };
+        let look = || LookAtServer { server_id: SECOND.into(), refresh: false };
         for actor in [&team.admin, &team.member, &other.owner] {
             assert!(run(&cx, actor, look()).await.is_err());
             assert!(run(&cx, actor, change(Step::Guard { on: true })).await.is_err());
@@ -62,7 +97,7 @@ async fn only_the_first_teams_owner_may_look_or_change() {
 #[tokio::test]
 async fn a_server_of_another_team_is_also_only_for_the_first_teams_owner() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         let other = Team::add(&cx, "other").await;
         let server = crate::areas::servers::AddServer::new(
             Some(other.id.clone()),
@@ -85,7 +120,7 @@ async fn a_server_of_another_team_is_also_only_for_the_first_teams_owner() {
 #[tokio::test]
 async fn an_ai_needs_approval() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         found(&cx, &report()).await;
         let ai = Actor { kind: crate::ActorKind::Mcp, ..team.key.clone() };
         let outcome = run(&cx, &ai, change(Step::InstallUpdates { docker: false })).await.unwrap();
@@ -97,7 +132,7 @@ async fn an_ai_needs_approval() {
 #[tokio::test]
 async fn nothing_is_changed_before_a_look() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         let result = preview(&cx, &team.owner, change(Step::Guard { on: true })).await;
         assert!(refused(result).contains("Look at the safety"));
     })
@@ -107,7 +142,7 @@ async fn nothing_is_changed_before_a_look() {
 #[tokio::test]
 async fn passwords_stay_while_no_key_works() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         found(&cx, &report()).await;
         let off = || change(Step::Passwords { on: false });
         assert!(refused(run(&cx, &team.owner, off()).await).contains("locked out"));
@@ -127,7 +162,7 @@ async fn passwords_stay_while_no_key_works() {
 #[tokio::test]
 async fn the_preview_says_what_the_firewall_closes_and_what_not() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         let mut now = report();
         now.open = vec![
             open(80, "caddy", true),
@@ -157,7 +192,7 @@ async fn the_preview_says_what_the_firewall_closes_and_what_not() {
 #[tokio::test]
 async fn wrong_ports_are_refused() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         found(&cx, &report()).await;
         for ports in [vec![port(Protocol::Tcp, 0)], vec![port(Protocol::Udp, 53); 101]] {
             let on = change(Step::Firewall { on: true, ports });
@@ -170,7 +205,7 @@ async fn wrong_ports_are_refused() {
 #[tokio::test]
 async fn a_change_is_undone_to_how_the_server_was() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         found(&cx, &report()).await;
         let ports = vec![port(Protocol::Udp, 51820), port(Protocol::Tcp, 9100)];
         let on = Step::Firewall { on: true, ports: ports.clone() };
@@ -197,7 +232,7 @@ async fn a_change_is_undone_to_how_the_server_was() {
 #[tokio::test]
 async fn updates_cannot_be_undone_and_docker_is_warned_about() {
     both(|db| async move {
-        let (cx, team) = Team::new(db).await;
+        let (cx, team) = install(db).await;
         found(&cx, &report()).await;
         let all = || change(Step::InstallUpdates { docker: true });
         let shown = preview(&cx, &team.owner, all()).await.unwrap();

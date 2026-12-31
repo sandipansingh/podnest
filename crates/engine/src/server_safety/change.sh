@@ -128,7 +128,7 @@ passwords_off() {
   none_waits
   has sshd || fail "This server has no OpenSSH server."
   passwords_allowed || fail "SSH on this server already refuses passwords."
-  [ -n "$(working_keys)" ] || fail "No administrator has signed in to this server with an SSH key yet, so without passwords you could be locked out. Podnest's own key does not count. Sign in once with your key, then try again."
+  [ -n "$(working_keys "-90 days")" ] || fail "No administrator has signed in to this server with an SSH key yet, so without passwords you could be locked out. Podnest's own key does not count. Sign in once with your key, then try again."
   arm passwords
   mkdir -p "${SSH_FILE%/*}"
   cat >"$SSH_FILE" <<EOF
@@ -190,9 +190,7 @@ EOF
       systemctl -q enable podnest-safety-firewall.service
       ;;
     passwords)
-      admins=$(admins)
-      printf '%s\n' "$new" | awk -v own="$OWN_KEY" '$3 != "" && $3 != "-" && $3 != own { print $1 }' |
-        grep -qxF -- "$admins" ||
+      working_keys "@$((since + 1))" | grep -q . ||
         fail "First make sure that you can still get in: open a new terminal, sign in to the server with your SSH key, and then keep the change."
       ;;
   esac

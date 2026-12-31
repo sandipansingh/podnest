@@ -28,6 +28,8 @@ pub fn routes() -> Routes {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ServerSafety {
+    /// Whether Podnest can look after this server. Its own is still to come.
+    pub available: bool,
     /// What the last look found. Empty if nobody looked yet.
     pub report: Option<Report>,
     /// A look or a change was ordered and has not ended.
@@ -63,6 +65,7 @@ async fn read(
         .await?;
     let failed = last.filter(|job| !working && job.state == JobState::Failed);
     Ok(Json(ServerSafety {
+        available: server_safety::check_server(&id).is_ok(),
         report: server_safety::read(db, &id).await?,
         working,
         problem: failed.and_then(|job| job.error),

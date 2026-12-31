@@ -1,4 +1,7 @@
-//! Firewall, SSH, Fail2ban and updates on a stand-in server with its own systemd. Needs Docker.
+//! Firewall, SSH, Fail2ban and updates on stand-in servers. Needs Docker.
+//!
+//! Most of it needs a server with its own systemd, so a privileged container. Those tests run only
+//! when somebody asks for them: scripts/test.sh -p podnest-engine --test server_safety -- --ignored
 
 use std::{
     net::SocketAddr,
@@ -49,21 +52,42 @@ fn docker(args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// A whole server in a container, removed at the end.
+fn build() {
+    static BUILT: OnceLock<()> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/safety_machine");
+        docker(&["build", "-q", "-t", IMAGE, folder.to_str().unwrap()]);
+    });
+}
+
+/// A server in a container, removed at the end.
 struct Server(String);
 
 impl Server {
+    /// A whole one with systemd. Its container is privileged.
     async fn start() -> Self {
-        static BUILT: OnceLock<()> = OnceLock::new();
-        BUILT.get_or_init(|| {
-            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/safety_machine");
-            docker(&["build", "-q", "-t", IMAGE, folder.to_str().unwrap()]);
-        });
+        build();
         let server = Self(new_id("podnest-test-safety"));
         let own = ["--privileged", "--cgroupns=private", "--tmpfs=/run", "--tmpfs=/tmp"];
         let name = ["run", "-d", "--name", &server.0];
         docker(&[&name[..], &own, &[IMAGE]].concat());
         server.wait().await;
+        server
+    }
+
+    /// Only SSH, in an ordinary container without extra rights. Its journal is what sshd writes.
+    async fn only_ssh() -> Self {
+        build();
+        let server = Self(new_id("podnest-test-safety"));
+        let start = "printf '#!/bin/sh\\ntac /journal\\n' >/usr/local/sbin/journalctl; \
+                     chmod +x /usr/local/sbin/journalctl; mkdir -p /run/sshd; \
+                     exec /usr/sbin/sshd -D -E /journal";
+        docker(&["run", "-d", "--name", &server.0, IMAGE, "sh", "-c", start]);
+        let since = Instant::now();
+        while !server.answers(22).await {
+            assert!(since.elapsed() < Duration::from_secs(60), "SSH does not start");
+            sleep(Duration::from_millis(100)).await;
+        }
         server
     }
 
@@ -147,6 +171,7 @@ fn reason(result: Result<()>) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn a_report_says_what_is_open() {
     let server = Server::start().await;
     for safety in [server.over_ssh().await, server.from_inside()] {
@@ -162,6 +187,7 @@ async fn a_report_says_what_is_open() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn a_firewall_that_nobody_keeps_takes_itself_back() {
     let server = Server::start().await;
     let safety = server.over_ssh().await.keep_within(6);
@@ -180,6 +206,7 @@ async fn a_firewall_that_nobody_keeps_takes_itself_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn only_a_firewall_that_was_kept_is_there_after_a_restart() {
     let server = Server::start().await;
     let safety = server.over_ssh().await;
@@ -217,6 +244,7 @@ async fn server_restarts_without_web(server: &Server) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn passwords_are_switched_off_only_with_a_key_that_works() {
     let server = Server::start().await;
     let safety = server.over_ssh().await;
@@ -248,6 +276,7 @@ async fn passwords_are_switched_off_only_with_a_key_that_works() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn passwords_that_the_servers_own_settings_allow_are_noticed() {
     let server = Server::start().await;
     let own = "printf 'Match User root\\n PasswordAuthentication yes\\n' >>/etc/ssh/sshd_config";
@@ -261,6 +290,7 @@ async fn passwords_that_the_servers_own_settings_allow_are_noticed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn on_podnests_own_server_only_the_owners_sign_in_counts() {
     let server = Server::start().await;
     let safety = server.from_inside();
@@ -276,6 +306,7 @@ async fn on_podnests_own_server_only_the_owners_sign_in_counts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn fail2ban_blocks_and_lets_in_again() {
     let server = Server::start().await;
     let safety = server.over_ssh().await;
@@ -294,6 +325,7 @@ async fn fail2ban_blocks_and_lets_in_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn automatic_updates_never_restart_the_server() {
     let server = Server::start().await;
     let safety = server.from_inside();
@@ -308,8 +340,8 @@ async fn automatic_updates_never_restart_the_server() {
 
 /// Ordered by a person, done by engine, and read by `web`.
 #[tokio::test(flavor = "multi_thread")]
-async fn it_all_works_through_the_queue() {
-    let server = Server::start().await;
+async fn looks_and_changes_go_through_the_queue() {
+    let server = Server::only_ssh().await;
     both(async |db| {
         let (cx, team) = Team::new(db).await;
         let Login { host, private_key, host_key, .. } =
@@ -323,30 +355,42 @@ async fn it_all_works_through_the_queue() {
         let look = LookAtServer { server_id: id.clone(), refresh: false };
         run(&cx, &team.owner, look).await.unwrap();
         assert_eq!(finish(&cx, &work).await, None);
-        let read = async || server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
-        assert!(read().await.system.starts_with("Debian"));
+        let found = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+        assert!(found.system.starts_with("Debian") && !found.can_change, "{found:?}");
 
-        let order = async |step| {
-            let change = ChangeServerSafety { server_id: id.clone(), step };
-            run(&cx, &team.owner, change).await.unwrap();
-            finish(&cx, &work).await
-        };
-        assert_eq!(order(firewall(&[])).await, None);
-        assert!(read().await.pending.is_some());
-        // Podnest signs in once more by itself, but in the same second that would not count.
-        sleep(Duration::from_millis(1100)).await;
-        assert_eq!(order(Step::Keep).await, None);
-        let now = read().await;
-        assert!(now.firewall.on && now.pending.is_none(), "{now:?}");
-        assert_eq!(order(Step::Firewall { on: false, ports: vec![] }).await, None);
-
-        docker(&["exec", &server.0, "systemctl", "stop", "fail2ban"]);
-        let nobody = Step::Unblock { address: "192.0.2.1".parse().unwrap() };
-        let problem = order(nobody).await.expect("it fails");
-        assert!(problem.contains("not blocked"), "{problem}");
-        docker(&["exec", &server.0, "sh", "-c", "rm -r /var/lib/podnest-safety"]);
+        // As if the server had lost its systemd since the last look.
+        let tx = cx.db.begin_write().await.unwrap();
+        let before = Report { can_change: true, ..found.clone() };
+        server_safety::save(&tx, &id, &before).await.unwrap();
+        tx.commit().await.unwrap();
+        let change = ChangeServerSafety { server_id: id.clone(), step: firewall(&[]) };
+        run(&cx, &team.owner, change).await.unwrap();
+        let problem = finish(&cx, &work).await.expect("it fails");
+        assert!(problem.contains("systemd"), "{problem}");
+        // It looked again, so people see how the server is now.
+        let now = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+        assert!(!now.can_change);
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_keys_that_help_the_owner_count() {
+    let server = Server::only_ssh().await;
+    let safety = server.over_ssh().await;
+    let now = report(&safety).await;
+    assert_eq!((now.ssh.ports.as_slice(), now.ssh.passwords), (&[22][..], Some(true)));
+    assert_eq!(now.ssh.working_keys, [], "Podnest's own key counts");
+    server.owner_signs_in().await;
+    assert_eq!(report(&safety).await.ssh.working_keys[0].user, "root");
+
+    // One that may run only one command.
+    let keys = "{ cat /podnest.pub; printf 'command=\"backup\" '; cat /owner.pub; }";
+    let save = format!("{keys} >/root/.ssh/authorized_keys");
+    docker(&["exec", &server.0, "sh", "-c", &save]);
+    assert_eq!(report(&safety).await.ssh.working_keys, []);
+    docker(&["exec", &server.0, "cp", "/podnest.pub", "/root/.ssh/authorized_keys"]);
+    assert_eq!(report(&safety).await.ssh.working_keys, []);
 }
 
 fn work(cx: &Cx) -> Work {
@@ -378,6 +422,7 @@ async fn finish(cx: &Cx, work: &Work) -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
 async fn a_change_that_is_asked_for_twice_is_made_once() {
     let server = Server::start().await;
     let safety = server.from_inside();

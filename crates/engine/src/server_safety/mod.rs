@@ -125,6 +125,7 @@ impl Safety {
 }
 
 async fn safety(engine: &Engine, server_id: &str) -> Result<Safety> {
+    area::check_server(server_id)?;
     Safety::new(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
         None => Shell::Here(Here::from_env()),

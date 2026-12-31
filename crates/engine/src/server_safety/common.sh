@@ -35,7 +35,9 @@ admins() {
   done | sed '/^$/d' | sort -u
 }
 
-keys_of() { # user: the fingerprints of the keys that may sign in as this user
+# The fingerprints of the keys that may sign in as this user and do everything. A key that may run
+# only one command, such as for backups, does not help an owner who is locked out.
+keys_of() { # user
   home=$(getent passwd "$1" | cut -d: -f6)
   for file in $(sshd_says "$1" | awk '$1 == "authorizedkeysfile" { $1 = ""; print }'); do
     case $file in
@@ -45,7 +47,7 @@ keys_of() { # user: the fingerprints of the keys that may sign in as this user
     esac
     # Paths may hold %h and %u.
     file=$(printf %s "$file" | sed -e "s|%h|$home|g" -e "s|%u|$1|g")
-    [ ! -f "$file" ] || ssh-keygen -lf "$file" 2>/dev/null | awk '{ print $2 }'
+    [ ! -f "$file" ] || grep -vi 'command=' "$file" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }'
   done
 }
 
@@ -59,9 +61,9 @@ sign_ins() { # since
 
 # Keys that signed in as an administrator and may still do so: user, fingerprint. Podnest's own key
 # does not count, because the owner cannot use it.
-working_keys() {
+working_keys() { # since
   admins=$(admins)
-  sign_ins "-90 days" | awk -v own="$OWN_KEY" '$3 != "-" && $3 != own && !seen[$1 $3]++ { print $1, $3 }' |
+  sign_ins "$1" | awk -v own="$OWN_KEY" '$3 != "-" && $3 != own && !seen[$1 $3]++ { print $1, $3 }' |
     head -50 | while read -r user key; do
       printf '%s\n' "$admins" | grep -qxF -- "$user" || continue
       ! keys_of "$user" | grep -qxF -- "$key" || echo "$user $key"

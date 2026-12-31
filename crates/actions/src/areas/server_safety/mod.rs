@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
+use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action};
 
 pub use report::{
     Firewall, Guard, NamedPort, OpenPort, Pending, PendingKind, Report, Ssh, Update, Updates,
@@ -40,6 +40,10 @@ pub const PERMISSION: &str = "servers.protect";
 /// How long a change that could lock people out waits to be kept.
 pub const KEEP_WITHIN_MINUTES: u32 = 10;
 const MOST_PORTS: usize = 100;
+/// Whether this also works on the server Podnest runs on. `engine` has no rights there, so it needs
+/// a short-lived privileged container (`Here` in crates/engine/src/server_safety/shell.rs). That is
+/// written, but stays off until the owner of the project agreed to it.
+pub const OWN_SERVER: bool = false;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -103,6 +107,14 @@ pub async fn target(db: &impl ConnectionTrait, server_id: &str) -> Result<Target
     })
 }
 
+/// Refuses a server that cannot be looked after yet.
+pub fn check_server(server_id: &str) -> Result<()> {
+    if OWN_SERVER || server_id != LOCAL_SERVER {
+        return Ok(());
+    }
+    Err(Error::conflict("For now, this works only on other servers, not on Podnest's own."))
+}
+
 /// The job that looks at a server at `run_at_ms`.
 pub fn look_job(server_id: &str, refresh: bool, run_at_ms: i64) -> NewJob {
     job(server_id, json!({ "handler": LookAtServer::NAME, "refresh": refresh }), run_at_ms)
@@ -140,6 +152,7 @@ impl Action for LookAtServer {
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
+        check_server(&self.server_id)?;
         Ok(Change { after: json!({ "new_versions": self.refresh }), ..Default::default() })
     }
 
@@ -377,6 +390,7 @@ impl Action for ChangeServerSafety {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_server(&self.server_id)?;
         let report = known(tx, &self.server_id).await?;
         let warnings = self.step.check(&report)?;
         Ok(Change { before: self.step.before(&report), after: self.step.after(), warnings })

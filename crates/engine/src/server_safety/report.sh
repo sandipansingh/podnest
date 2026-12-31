@@ -1,6 +1,6 @@
 # Tells how safe a server is. It changes nothing. Each line is a word, a tab, and the values.
 
-say() { local IFS='	'; echo "$*"; }
+say() { (IFS='	'; echo "$*"); }
 
 [ ! -r /etc/os-release ] || say system "$(. /etc/os-release && echo "${PRETTY_NAME:-Linux}")"
 [ ! -d /run/systemd/system ] || say systemd
@@ -13,7 +13,7 @@ if has sshd && [ -n "$(sshd_says root)" ]; then
   say root_login "$(sshd_says root | awk '$1 == "permitrootlogin" { print $2 }')"
 fi
 [ ! -f "$SSH_FILE" ] || say ssh_managed
-working_keys | while read -r user key; do say working_key "$user" "$key"; done
+working_keys "-90 days" | while read -r user key; do say working_key "$user" "$key"; done
 
 # --- What others can reach
 ss -Hltunp 2>/dev/null | awk -v OFS='\t' '
