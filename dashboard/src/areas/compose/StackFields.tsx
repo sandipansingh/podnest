@@ -197,7 +197,7 @@ export function StackFields({ settings, error }: FieldsProps) {
         label="Open its ports on the server"
         name="open_ports"
         defaultChecked={settings?.open_ports}
-        hint="Everyone on the internet can then reach them. Websites do not need it, but a game server does."
+        hint="Everyone on the internet can then reach them, except those with 127.0.0.1 in front. Websites do not need it, but a game server does."
       />
       {mayMount && (
         <TextArea

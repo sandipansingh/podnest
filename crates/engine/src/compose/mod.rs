@@ -300,6 +300,9 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
                 missing.join(", ")
             )));
         }
+        if version.settings.open_ports {
+            version.project.check_ports()?;
+        }
         count(engine, &row.service_id, &version.settings).await?;
         let end = version.end();
         let beside = run::apply(engine, &found, &version, Mode::Update, end, Some(&log)).await?;

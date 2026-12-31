@@ -110,7 +110,7 @@ impl Stack {
         let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
         self.settings().check()?;
         check_files(&self.files)?;
-        check_file(self.compose.expose(), &self.web, &self.server_folders, &env)
+        check_file(self.compose.expose(), &self.web, &self.server_folders, self.open_ports, &env)
     }
 
     /// Without the sealed part.
@@ -154,6 +154,7 @@ pub fn check_file(
     text: &str,
     web: &[Web],
     server_folders: &[String],
+    open_ports: bool,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
@@ -162,6 +163,10 @@ pub fn check_file(
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
+    // With values that are still missing, an address may be a wrong guess. The deploy knows it.
+    if open_ports && warnings.is_empty() {
+        project.check_ports()?;
+    }
     let missing = project.folders_not_in(server_folders);
     if !missing.is_empty() {
         let message = format!(
