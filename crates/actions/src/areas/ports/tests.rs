@@ -205,7 +205,7 @@ async fn people_hear_that_a_port_opens_an_app_without_visitors() {
         done(run(&shop.cx, &shop.team.owner, ports()).await);
         for value in ["private", "nobody"] {
             let warnings = shop.warnings(reach(value)).await;
-            assert!(warnings.contains("everyone can still reach the port 7000."), "{warnings}");
+            assert!(warnings.contains("everyone can still reach port 7000."), "{warnings}");
         }
         done(run(&shop.cx, &shop.team.owner, reach("private")).await);
         assert!(shop.warnings(ports()).await.contains("visitors cannot open it"));
@@ -233,7 +233,7 @@ async fn a_port_only_on_the_server_is_not_called_open() {
         };
         let local = || set_local(&shop.app, &[(1, Some(3000))]);
         let warnings = shop.warnings(local()).await;
-        assert!(warnings.contains("Only the server itself can reach the port 3000"), "{warnings}");
+        assert!(warnings.contains("Only the server itself can reach port 3000"), "{warnings}");
         assert!(!warnings.contains("Everyone"), "{warnings}");
         run(&shop.cx, &shop.team.owner, local()).await.unwrap();
         let saved = of(shop.cx.db.read(), &shop.app).await.unwrap();
@@ -246,8 +246,8 @@ async fn a_port_only_on_the_server_is_not_called_open() {
         let mut mixed = local();
         mixed.ports.extend(set(&shop.app, &[(2, Some(4000))]).ports);
         let warnings = shop.warnings(mixed.clone()).await;
-        assert!(warnings.contains("can reach the port 4000, also past"), "{warnings}");
-        assert!(warnings.contains("Only the server itself can reach the port 3000"), "{warnings}");
+        assert!(warnings.contains("can reach port 4000, also past"), "{warnings}");
+        assert!(warnings.contains("Only the server itself can reach port 3000"), "{warnings}");
         run(&shop.cx, &shop.team.owner, mixed).await.unwrap();
         for warnings in [shop.warnings(gate()).await, shop.warnings(hide()).await] {
             assert!(warnings.contains("4000") && !warnings.contains("3000"), "{warnings}");

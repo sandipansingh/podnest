@@ -268,7 +268,7 @@ fn a_port_is_open_only_on_the_second_server_itself() {
         };
         for local_only in [false, true] {
             let port = WantedPort {
-                container: 3000,
+                container: 8080,
                 server: Some(port),
                 local_only,
                 ..Default::default()

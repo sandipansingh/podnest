@@ -27,7 +27,7 @@ use podnest_actions::{
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
         moves::MoveService,
-        ports::{PortProtocol, SetPorts, WantedPort},
+        ports::{SetPorts, WantedPort},
         servers::{AddServer, CheckServer},
         services::DeleteService,
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},

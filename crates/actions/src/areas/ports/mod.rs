@@ -372,14 +372,14 @@ impl Action for SetPorts {
     }
 }
 
-/// The ports of one kind in words, such as `the ports 25565, 25566`.
+/// The ports of one kind in words, such as `ports 25565, 25566`.
 fn numbers(ports: &[AppPort], local_only: bool) -> Option<String> {
     // A game often has the same number for TCP and UDP.
     let all: BTreeSet<u16> =
         ports.iter().filter(|port| port.local_only == local_only).map(|port| port.server).collect();
     let word = if all.len() == 1 { "port" } else { "ports" };
     let all: Vec<_> = all.iter().map(u16::to_string).collect();
-    (!all.is_empty()).then(|| format!("the {word} {}", all.join(", ")))
+    (!all.is_empty()).then(|| format!("{word} {}", all.join(", ")))
 }
 
 /// The ports of an app that everyone can reach, in words. Whatever closes an app to visitors has to

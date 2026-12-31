@@ -115,8 +115,8 @@ function Form({ app, saved, mayEdit }: { app: Service; saved: AppPort[]; mayEdit
           ))}
           {lines.some((line) => line.localOnly) && (
             <p className="text-muted">
-              Programs on the server reach a port that is open to only this server at 127.0.0.1. You
-              reach it from your computer through an SSH tunnel.
+              A port that is open to only this server answers there at 127.0.0.1. From your computer,
+              go through an SSH tunnel.
             </p>
           )}
           <Problem error={error} />

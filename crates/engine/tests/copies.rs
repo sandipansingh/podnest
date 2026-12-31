@@ -19,7 +19,7 @@ use podnest_actions::{
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
-        ports::{PortProtocol, SetPorts, WantedPort},
+        ports::{SetPorts, WantedPort},
         services::ChangeService,
         volumes::CreateVolume,
     },

@@ -44,7 +44,7 @@ test('an app gets ports of the server, after a warning', async ({ page, podnest 
   await first.getByLabel('Kind').selectOption('udp')
   await part.getByRole('button', { name: 'Save ports' }).click()
   const question = page.getByRole('dialog', { name: 'Open these ports?' })
-  await expect(question).toContainText('Everyone on the internet can reach the port 20000')
+  await expect(question).toContainText('Everyone on the internet can reach port 20000')
   await question.getByRole('button', { name: 'Save ports' }).click()
   await expect(question).toBeHidden()
   await expect(first.getByLabel('On the server')).toHaveValue('20000')
@@ -53,7 +53,7 @@ test('an app gets ports of the server, after a warning', async ({ page, podnest 
 
   await first.getByLabel('Open to').selectOption('server')
   await part.getByRole('button', { name: 'Save ports' }).click()
-  await expect(question).toContainText('Only the server itself can reach the port 20000')
+  await expect(question).toContainText('Only the server itself can reach port 20000')
   await expect(question).not.toContainText('Everyone')
   await question.getByRole('button', { name: 'Save ports' }).click()
   await expect(question).toBeHidden()
