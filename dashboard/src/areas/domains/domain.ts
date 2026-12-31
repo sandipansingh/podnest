@@ -1,6 +1,9 @@
 import type { components } from '../../api/schema'
 
-export type Domain = components['schemas']['Domain']
+export type Domain = components['schemas']['Domain'] & {
+  /** What is wrong now, in a sentence. Also for a live one, if its DNS changed later. */
+  problem?: string | null
+}
 export type EditDomain = components['schemas']['EditDomain']
 
 /** Where a new domain is on its way to being live. */

@@ -17,16 +17,17 @@ use crate::network::network_name;
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
-const DASHBOARD: &str = "podnest-web.podnest:3000";
+pub(super) const WEB: &str = "podnest-web.podnest:3000";
 
 /// Cloudflare always writes the visitor's address here, whatever the visitor sent.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
-pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
-    let mut routes = sites.into_iter().map(|site| route(site, tls)).collect::<Result<Vec<_>>>()?;
+    let mut routes =
+        sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -38,8 +39,12 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": {}
     });
+    let tls = match tls {
+        Tls::TunnelAway(inside) => inside,
+        tls => tls,
+    };
     match tls {
-        Tls::Off | Tls::Tunnel { .. } => {
+        Tls::Off | Tls::Tunnel { .. } | Tls::TunnelAway(_) => {
             servers["main"] = json!({
                 "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes
             });
@@ -51,7 +56,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
         }
     }
     match tls {
-        Tls::Off | Tls::Public { email: None } => {}
+        Tls::Off | Tls::Public { email: None } | Tls::TunnelAway(_) => {}
         Tls::Tunnel { from } => {
             let main = &mut servers["main"];
             main["trusted_proxies"] = json!({ "source": "static", "ranges": [from] });
@@ -115,13 +120,13 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls) -> Result<Value> {
+fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Before everything else, so that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
-        handle.extend(gate(service_id, tls));
+        handle.extend(gate(service_id, tls, web));
     }
     if !site.headers.is_empty() {
         handle.push(json!({
@@ -143,9 +148,9 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
             proxy(&placeholder(&site.host), tls)
         }
         SiteTarget::Dashboard => {
-            let mut dashboard = proxy(DASHBOARD, tls);
+            let mut dashboard = proxy(WEB, tls);
             // Only the gate may name a service, so `web` can trust the name.
-            dashboard["headers"]["request"]["delete"] = json!([SERVICE]);
+            remove(&mut dashboard, SERVICE);
             dashboard
         }
         SiteTarget::Redirect(to) => {
@@ -179,7 +184,20 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
             "X-Forwarded-Proto": ["https"]
         });
     }
+    if let Tls::TunnelAway(_) = tls {
+        // Caddy itself replaces the other headers about the visitor.
+        remove(&mut proxy, VISITOR_ADDRESS);
+    }
     proxy
+}
+
+/// Takes a header out of what visitors send.
+fn remove(proxy: &mut Value, header: &str) {
+    let removed = &mut proxy["headers"]["request"]["delete"];
+    match removed.as_array_mut() {
+        Some(removed) => removed.push(json!(header)),
+        None => *removed = json!([header]),
+    }
 }
 
 /// The header in which the gate tells `web` which service a visitor wants.
@@ -187,9 +205,9 @@ const SERVICE: &str = "X-Podnest-Service";
 
 /// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
-fn gate(service_id: &str, tls: &Tls) -> [Value; 3] {
+fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
     let ask = |path: &str| {
-        let mut ask = proxy(DASHBOARD, tls);
+        let mut ask = proxy(web, tls);
         ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
         // Waits while `web` restarts, such as during an update.
         ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
@@ -199,7 +217,7 @@ fn gate(service_id: &str, tls: &Tls) -> [Value; 3] {
         request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
         request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
         // Meant for the app.
-        request["delete"] = json!(["Authorization"]);
+        remove(&mut ask, "Authorization");
         ask
     };
     let mut check = ask("check");
@@ -330,6 +348,10 @@ fn check_name(name: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+        super::config(sites, tls, WEB)
+    }
+
     fn site(host: &str, to: SiteTarget) -> Site {
         Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
     }
@@ -371,6 +393,21 @@ mod tests {
         assert_eq!(dashboard["delete"][0], SERVICE);
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
+    }
+
+    #[test]
+    fn without_its_tunnel_nobody_is_told_an_address_that_a_visitor_wrote() {
+        let gated = Site { gate: Some("svc_1".into()), ..site("www.test", SiteTarget::Dashboard) };
+        let away = Tls::TunnelAway(Box::new(Tls::Internal));
+        let made = config(&[gated], &away).unwrap();
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        let deleted = |handler: &Value| handler["headers"]["request"]["delete"].clone();
+        assert_eq!(deleted(&handle[1]), json!([VISITOR_ADDRESS, "Authorization"]));
+        assert_eq!(
+            deleted(&handle[handle.as_array().unwrap().len() - 1]),
+            json!([VISITOR_ADDRESS, SERVICE])
+        );
+        assert_eq!(made["apps"]["tls"], config(&[], &Tls::Internal).unwrap()["apps"]["tls"]);
     }
 
     #[test]

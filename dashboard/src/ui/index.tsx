@@ -1,6 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { type ComponentProps, type ReactNode, useEffect, useId } from 'react'
+import { type ComponentProps, type ReactNode, useId } from 'react'
 import { ApiError, codeOf } from '../api/client'
+import { useTitle } from './branding'
 
 type ButtonProps = ComponentProps<'button'> & { look?: 'main' | 'plain' }
 
@@ -89,9 +90,7 @@ export function Load<T>(props: { query: UseQueryResult<T>; children: (data: T) =
 
 /** The frame of one screen. */
 export function Screen(props: { title: string; actions?: ReactNode; children: ReactNode }) {
-  useEffect(() => {
-    document.title = `${props.title} · Podnest`
-  }, [props.title])
+  useTitle(props.title)
   return (
     <div className="flex flex-col gap-6">
       <div className="flex min-h-9 items-center justify-between gap-4">

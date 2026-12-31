@@ -66,7 +66,9 @@ CRUD /environments, CRUD /tags,
 CRUD /services, POST /services/{}/restart, POST /services/{}/stop, POST /services/{}/start,
 POST /services/{}/move, GET /services/{}/logs, GET /services/{}/usage, GET /services/{}/terminal,
 CRUD /services/{}/env-vars, CRUD /services/{}/domains, CRUD /services/{}/volumes,
-CRUD /services/{}/crons, GET /services/{}/deploy-hooks, POST /services/{}/deploy-hooks,
+CRUD /services/{}/crons, POST /services/{}/crons/{}/run, GET /services/{}/crons/{}/runs,
+CRUD /servers/{}/crons, POST /servers/{}/crons/{}/run, GET /servers/{}/crons/{}/runs,
+GET /services/{}/deploy-hooks, POST /services/{}/deploy-hooks,
 DELETE /services/{}/deploy-hooks/{}, GET /services/{}/files, POST /services/{}/files,
 DELETE /services/{}/files,
 GET /deploys, POST /services/{}/deploys, GET /deploys/{}, GET /deploys/{}/logs,
@@ -177,7 +179,13 @@ fn no_two_types_share_a_name_in_the_description() {
 async fn a_planned_route_says_so() {
     both(|db| async move {
         let (web, _) = Web::with_team(db).await;
-        web.call("", "GET /templates", Value::Null).await.fails(501, "not_built_yet");
+        // Whichever is left, so that building one breaks no test.
+        let planned = operations().into_iter().find(|(method, path, operation)| {
+            method == "GET" && !path.contains('{') && operation["x-podnest-planned"] == true
+        });
+        if let Some((_, path, _)) = planned {
+            web.call("", &format!("GET {path}"), Value::Null).await.fails(501, "not_built_yet");
+        }
         web.call("", "GET /nothing", Value::Null).await.fails(404, "not_found");
         web.call("", "DELETE /me", Value::Null).await.fails(405, "invalid");
     })

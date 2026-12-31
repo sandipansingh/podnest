@@ -1,40 +1,60 @@
 //! One-click services.
 
-use axum::http::Method;
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::Method,
+};
+use podnest_actions::areas::templates::Definition;
+use podnest_core::Error;
+use podnest_db::{
+    entities::templates,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::routes;
 
 use crate::{
-    Routes,
+    Answer, AppState, Caller, Page, Query, Routes,
     later::{self, Id},
+    list::{Order, PageQuery},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct Template {
     pub slug: String,
     pub name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
     pub version: String,
-    pub source: String,
-    pub license: String,
-    pub checked_at: Option<i64>,
-    pub check_result: Option<String>,
+    /// What it asks for on the server, such as `ports`
+    pub needs: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TemplateDetails {
-    pub slug: String,
-    pub name: String,
-    pub version: String,
+    #[serde(flatten)]
+    pub template: Template,
+    pub docs: Option<String>,
+    /// The page it was made from
     pub source: String,
     pub license: String,
-    pub definition: String,
+    /// When it was last started and tested
+    pub checked_at: Option<i64>,
+    /// Its Docker Compose file
+    pub compose: String,
+    /// What a person can fill in. Passwords and addresses are made by Podnest
     pub variables: Vec<TemplateVariable>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TemplateVariable {
     pub name: String,
     pub default: Option<String>,
+    pub required: bool,
+    /// Hide it while it is typed
     pub secret: bool,
 }
 
@@ -47,9 +67,7 @@ pub struct InstallTemplate {
 }
 
 pub fn routes() -> Routes {
-    Routes::new().planned([
-        later::list::<Template>("/templates", "All one-click services"),
-        later::read::<TemplateDetails>("/templates/{slug}", "One of them"),
+    Routes::new().read(routes!(list)).read(routes!(read)).planned([
         later::change::<InstallTemplate, Id>(
             Method::POST,
             "/templates/{slug}/install",
@@ -61,4 +79,94 @@ pub fn routes() -> Routes {
             "Update it, and go back if it breaks",
         ),
     ])
+}
+
+impl From<Definition> for Template {
+    fn from(template: Definition) -> Self {
+        Self {
+            slug: template.slug,
+            name: template.name,
+            description: template.description,
+            category: template.category,
+            tags: template.tags,
+            version: template.version,
+            needs: template.needs,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct Search {
+    /// Words that its name, description or tags must hold.
+    q: Option<String>,
+    category: Option<String>,
+}
+
+impl Search {
+    fn finds(&self, template: &Definition) -> bool {
+        if self.category.as_ref().is_some_and(|category| *category != template.category) {
+            return false;
+        }
+        let Some(words) = &self.q else { return true };
+        let Definition { slug, name, description, tags, .. } = template;
+        let text = format!("{slug} {name} {description} {}", tags.join(" ")).to_lowercase();
+        words.to_lowercase().split_whitespace().all(|word| text.contains(word))
+    }
+}
+
+/// One-click services you can install
+///
+/// Only those that were started and tested in this version. They are the same for everyone.
+#[utoipa::path(get, path = "/templates", operation_id = "list_templates",
+    params(PageQuery, Search), responses((status = 200, body = Page<Template>)))]
+async fn list(
+    State(state): State<AppState>,
+    _: Caller,
+    Query(page): Query<PageQuery>,
+    Query(search): Query<Search>,
+) -> Answer<Page<Template>> {
+    let id_of = |row: &templates::Model| row.id.clone();
+    let show = |row: templates::Model| {
+        let read = Definition::read(&row.definition);
+        read.inspect_err(|error| tracing::error!("the template {}: {error}", row.slug))
+            .ok()
+            .filter(|template| search.finds(template))
+            .map(Template::from)
+    };
+    let (rows, id) = (templates::Entity::find(), templates::Column::Id);
+    let db = state.cx.db.read();
+    Ok(Json(page.read(db, rows, id, Order::OldestFirst, id_of, show).await?))
+}
+
+/// One one-click service, with what it asks for
+#[utoipa::path(get, path = "/templates/{slug}", operation_id = "read_template",
+    params(("slug" = String, Path)), responses((status = 200, body = TemplateDetails)))]
+async fn read(
+    State(state): State<AppState>,
+    _: Caller,
+    Path(slug): Path<String>,
+) -> Answer<TemplateDetails> {
+    let row = templates::Entity::find()
+        .filter(templates::Column::Slug.eq(slug))
+        .one(state.cx.db.read())
+        .await?
+        .ok_or_else(|| Error::not_found("template"))?;
+    let definition = Definition::read(&row.definition)?;
+    let asked = definition.variables.iter().filter(|variable| variable.is_input());
+    let variables = asked.map(|variable| TemplateVariable {
+        name: variable.name.clone(),
+        default: variable.value.clone(),
+        required: variable.required,
+        secret: variable.looks_secret(),
+    });
+    Ok(Json(TemplateDetails {
+        variables: variables.collect(),
+        docs: definition.docs.clone(),
+        compose: definition.compose.clone(),
+        template: definition.into(),
+        source: row.source,
+        license: row.license,
+        checked_at: row.checked_at,
+    }))
 }
