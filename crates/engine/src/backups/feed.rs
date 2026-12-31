@@ -111,6 +111,7 @@ async fn nothing_moves(host: &dyn Host, container: &str, moved: &AtomicU64, stil
     loop {
         sleep(still).await;
         let now = look().await;
+        eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), format!("looks {:?} {:?} cpu {:?} {:?}", before.1, now.1, before.2, now.2));
         // Without both numbers nobody knows, and work is never ended on a guess. They start at
         // zero again when the container restarts.
         if let (Some(then), Some(cpu)) = (before.2, now.2)

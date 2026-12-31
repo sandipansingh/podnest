@@ -231,6 +231,7 @@ async fn fill(
 /// Whether a command works, and soon.
 async fn answers(host: &dyn Host, container: &str, command: &ContainerCommand) -> bool {
     let out = timeout(ANSWER, host.exec_with(container, command)).await;
+    eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), match &out { Ok(Ok(o)) => format!("exit {}", o.exit_code), Ok(Err(e)) => e.public_message(), Err(_) => "HUNG".into() });
     out.is_ok_and(|out| out.is_ok_and(|out| out.exit_code == 0))
 }
 
@@ -305,16 +306,23 @@ impl Backups<'_> {
         let InProject { host, database, .. } = &into;
         let (kind, container) = (database.kind, &*database.container);
         let restart = async || {
+            eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "stop");
             host.stop(container, STOP).await?;
+            eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "bring back");
             compose::bring_back(self.engine, &service.id).await;
-            wait(&**host, kind, container).await
+            eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "wait");
+            let end = wait(&**host, kind, container).await;
+            eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "answers");
+            end
         };
         // A crash of engine does not end what it started in the container. It would go on beside
         // this one, and mix two copies.
         if !answers(&**host, container, &kind.is_free()).await {
             restart().await?;
         }
+        eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "load");
         let loaded = load(&**host, kind, container, data, false, self.limits).await;
+        eprintln!("PROBE {:?} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), "loaded");
         let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
         if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
