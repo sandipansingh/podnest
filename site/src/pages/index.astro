@@ -16,7 +16,7 @@ import database from '../assets/shots/database.webp';
 import server from '../assets/shots/server.webp';
 
 const SERVICES = tested.length;
-const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sh' : `git clone ${REPO}`;
+const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bash' : `git clone ${REPO}`;
 
 const stack = [
   ['siNextdotjs', 'Next.js'], ['siReact', 'React'], ['siVuedotjs', 'Vue'], ['siSvelte', 'Svelte'], ['siAstro', 'Astro'],
