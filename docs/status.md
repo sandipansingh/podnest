@@ -109,7 +109,6 @@ Integrator has already joined it and is testing it.
 
 ## Known gaps
 
-- Volumes are in no backup until 227 lands.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a tunnel, a certificate over DNS, a deploy from a real GitHub
   repository, a second server. Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
