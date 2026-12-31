@@ -7,15 +7,21 @@ use std::time::Duration;
 
 use machine::{Machine, there};
 use podnest_actions::areas::{
+    gate::SetLoginGate,
     notifications::CreateNotificationTarget,
     servers::{AddServer, CheckServer},
     settings::ChangeSettings,
 };
 use podnest_db::{
     entities::usage_samples,
+    kinds::DeployState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_engine::work::Every;
+use podnest_engine::{
+    monitoring::{self, Watch},
+    routes::Tls,
+    work::Every,
+};
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use world::{World, docker, run};
@@ -70,6 +76,54 @@ fn a_site_that_is_down_is_reported_and_its_usage_is_saved() {
             .unwrap();
         // The last reading is kept for the whole program, so the other test may have made the first.
         assert!(samples.last().unwrap().memory_bytes > 0, "{samples:?}");
+    });
+}
+
+/// Answers with the status in a file, so that a test can break it.
+const BREAKABLE: &str = r#"FROM busybox:1.37
+RUN echo "200 OK" > /status
+CMD ["sh", "-c", "while :; do printf \"HTTP/1.1 $(cat /status)\\r\\nContent-Length: 0\\r\\n\\r\\n\" | nc -l -p $PORT; done"]
+"#;
+
+#[test]
+fn a_broken_app_behind_the_login_gate_is_noticed() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", BREAKABLE)]);
+        let live = app.deploy().await;
+        assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
+        world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
+        let webhook = webhook(&world).await;
+        // Stands in for the gate, which sends everybody to the sign-in.
+        let gate = MockServer::builder().start().await;
+        Mock::given(any()).respond_with(ResponseTemplate::new(302)).mount(&gate).await;
+        app.domain(&gate.address().to_string()).await;
+        let watch = Watch {
+            db: &world.cx.db,
+            clock: &*world.cx.clock,
+            hosts: &world.engine.servers,
+            tls: Tls::Off,
+            apps_domain: None,
+        };
+        for _ in 0..2 {
+            monitoring::check(&watch).await.unwrap();
+        }
+        world.finish().await;
+        assert!(titles(&webhook).await.is_empty());
+
+        docker(&["exec", &live.id, "sh", "-c", "echo '500 No' > /status"]);
+        // One answer may have been written before.
+        for _ in 0..3 {
+            monitoring::check(&watch).await.unwrap();
+        }
+        world.finish().await;
+        assert_eq!(titles(&webhook).await, ["shop is down"]);
+
+        docker(&["stop", "-t", "0", &live.id]);
+        monitoring::check(&watch).await.unwrap();
+        world.finish().await;
+        assert_eq!(titles(&webhook).await.len(), 1, "it is still down");
     });
 }
 

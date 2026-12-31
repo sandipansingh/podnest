@@ -7,23 +7,27 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
+use podnest_actions::areas::gate;
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
-    entities::{domains, environments, projects, servers, services, uptime_checks},
+    entities::{deploys, domains, environments, projects, servers, services, uptime_checks},
     kinds::ServiceKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use podnest_integrations::notifications::Level;
 use reqwest::{Client, redirect::Policy};
+use tokio::time::timeout;
 
 use super::{
     Watch, is_on,
     servers::OFFLINE,
     trouble::{Known, Subject, notice},
 };
-use crate::routes::Tls;
+use crate::{deploy, routes::Tls};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than the script, because Docker has to start it.
+const INSIDE_TIMEOUT: Duration = Duration::from_secs(30);
 const AT_ONCE: usize = 16;
 /// Two failed checks in a row are needed. Older ones do not count, because there was a break.
 const IN_A_ROW: Duration = Duration::from_secs(5 * 60);
@@ -35,6 +39,16 @@ struct Site {
     service: services::Model,
     team_id: String,
     url: String,
+    /// With a login gate, visitors who are not signed in only see the way to the sign-in, also when
+    /// the app behind it is broken. So the app itself is asked too.
+    behind_gate: Option<Inside>,
+}
+
+/// Where an app answers inside its network.
+struct Inside {
+    container: String,
+    port: u16,
+    path: String,
 }
 
 struct Answer {
@@ -61,7 +75,7 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
     let sites = sites.into_iter().filter(|site| !lost.contains(site.service.server_id.as_str()));
     let client = client(&watch.tls)?;
     let answers: Vec<_> = stream::iter(sites)
-        .map(|site| ask(&client, site))
+        .map(|site| ask(watch, &client, site))
         .buffer_unordered(AT_ONCE)
         .collect()
         .await;
@@ -97,15 +111,14 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)
         .await?;
-    let mut addresses: HashMap<String, String> = HashMap::new();
+    let mut addresses: HashMap<String, domains::Model> = HashMap::new();
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Status.eq("active"))
         .order_by_asc(domains::Column::Id);
     for domain in domains.all(db).await? {
         if !domain.host.starts_with('*') {
-            let address = format!("{}{}", domain.host, domain.path);
-            addresses.entry(domain.service_id).or_insert(address);
+            addresses.entry(domain.service_id.clone()).or_insert(domain);
         }
     }
     let environments: HashMap<String, String> = environments::Entity::find()
@@ -124,16 +137,33 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .await?
         .into_iter()
         .collect();
+    let gated = gate::all_on(db).await?;
+    let live = services.iter().filter(|service| gated.contains(&service.id));
+    let live: Vec<_> = live.filter_map(|service| service.live_deploy_id.clone()).collect();
+    let deploys = deploys::Entity::find().filter(deploys::Column::Id.is_in(live)).all(db).await?;
+    let mut deploys: HashMap<_, _> =
+        deploys.into_iter().map(|deploy| (deploy.id.clone(), deploy)).collect();
     let scheme = if matches!(watch.tls, Tls::Off) { "http" } else { "https" };
     let site = |service: services::Model| {
         let team_id =
             environments.get(&service.environment_id).and_then(|project| teams.get(project))?;
-        let own = addresses.remove(&service.id);
-        let address = own.or_else(|| {
-            let domain = watch.apps_domain.as_ref()?;
-            (service.kind == ServiceKind::App).then(|| format!("{}.{domain}/", service.slug))
-        })?;
-        Some(Site { team_id: team_id.clone(), url: format!("{scheme}://{address}"), service })
+        let is_app = service.kind == ServiceKind::App;
+        let (host, path, port) = match addresses.remove(&service.id) {
+            Some(own) => (own.host, own.path, own.port),
+            None if is_app => {
+                let domain = watch.apps_domain.as_ref()?;
+                (format!("{}.{domain}", service.slug), "/".to_owned(), None)
+            }
+            None => return None,
+        };
+        let url = format!("{scheme}://{host}{path}");
+        let deploy = service.live_deploy_id.as_ref().and_then(|id| deploys.remove(id));
+        let behind_gate = deploy.filter(|_| is_app).map(|deploy| Inside {
+            port: port.and_then(|port| port.try_into().ok()).unwrap_or(deploy::port(&deploy)),
+            container: deploy.id,
+            path,
+        });
+        Some(Site { team_id: team_id.clone(), url, behind_gate, service })
     };
     Ok(services.into_iter().filter_map(site).collect())
 }
@@ -152,7 +182,7 @@ fn client(tls: &Tls) -> Result<Client> {
         .internal()
 }
 
-async fn ask(client: &Client, site: Site) -> Answer {
+async fn ask(watch: &Watch<'_>, client: &Client, site: Site) -> Answer {
     let start = Instant::now();
     let result = client.get(&site.url).send().await;
     let duration_ms = start.elapsed().as_millis() as i64;
@@ -169,7 +199,45 @@ async fn ask(client: &Client, site: Site) -> Answer {
             Some("cannot be reached".to_owned())
         }
     };
+    let problem = match (&problem, &site.behind_gate) {
+        (None, Some(app)) => ask_inside(watch, &site.service.server_id, app).await,
+        _ => problem,
+    };
     Answer { site, duration_ms, problem }
+}
+
+/// Prints the status of the first answer. The address is not 127.0.0.1, because visitors do not
+/// come from there.
+const SCRIPT: &str = r#"
+ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
+timeout 10 wget -S -O /dev/null "http://$ip:$1$2" 2>&1 |
+  sed -n 's|^ *HTTP/[0-9.]* \([0-9][0-9]*\).*|\1|p' | head -n 1
+"#;
+
+/// What is wrong with an app behind a login gate. If Docker cannot tell, nothing is: a lost server
+/// has an alert of its own.
+async fn ask_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Option<String> {
+    let error = match timeout(INSIDE_TIMEOUT, answer_inside(watch, server_id, app)).await {
+        Ok(Ok(problem)) => return problem,
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "it takes too long".to_owned(),
+    };
+    tracing::warn!("the app {} could not be asked behind its login gate: {error}", app.container);
+    None
+}
+
+async fn answer_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Result<Option<String>> {
+    let host = watch.hosts.host(server_id).await?;
+    if !host.state(&app.container).await?.is_some_and(|state| state.running) {
+        return Ok(Some("does not run".to_owned()));
+    }
+    let command = ["sh", "-c", SCRIPT, "sh", &app.port.to_string(), &app.path];
+    let output = host.run_beside(&app.container, &command.map(str::to_owned)).await?;
+    Ok(match String::from_utf8_lossy(&output.out).trim().parse::<u16>() {
+        Ok(status) if status >= 500 => Some(format!("answers with the error {status}")),
+        Ok(_) => None,
+        Err(_) => Some("does not answer behind its login gate".to_owned()),
+    })
 }
 
 /// Whether the check before this one failed too.
