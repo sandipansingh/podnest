@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { CircleCheck } from 'lucide-react'
+import { ChevronRight, CircleCheck } from 'lucide-react'
 import type { Alert } from '../../api/schema'
 import { Button, Load, Panel } from '../../ui'
 import { useNow } from '../../ui/now'
@@ -37,10 +37,13 @@ export function OpenAlerts({ server_id }: Props) {
           <>
             <ul className="divide-y divide-failed/20 rounded-lg border border-failed/30 bg-failed-bg/30">
               {items.map((alert) => (
-                <li key={alert.id} className="flex items-center gap-3 px-5 py-4">
+                <li
+                  key={alert.id}
+                  className="relative flex items-center gap-3 px-5 py-4 has-[a]:hover:bg-failed-bg/40"
+                >
                   <StateIcon look="failed" size={18} />
                   <p className="min-w-0 flex-1 font-medium wrap-anywhere">
-                    <About alert={alert} subject={subjects.get(subjectOf(alert))} />
+                    <About alert={alert} subject={subjects.get(subjectOf(alert))} wide />
                   </p>
                   <span
                     className="shrink-0 text-muted"
@@ -48,6 +51,9 @@ export function OpenAlerts({ server_id }: Props) {
                   >
                     {ago(alert.opened_at, now)}
                   </span>
+                  {subjects.has(subjectOf(alert)) && (
+                    <ChevronRight size={16} className="shrink-0 text-muted" />
+                  )}
                 </li>
               ))}
             </ul>
@@ -110,11 +116,18 @@ const pick = (pages: { items: Alert[] }[], server_id: string | undefined) =>
 
 const subjectOf = ({ service_id, server_id }: Alert) => service_id ?? server_id ?? ''
 
-function About({ alert, subject }: { alert: Alert; subject?: { name: string; to: string } }) {
+type AboutProps = {
+  alert: Alert
+  subject?: { name: string; to: string }
+  /** The whole row is the link. */
+  wide?: boolean
+}
+
+function About({ alert, subject, wide }: AboutProps) {
   const text = describeAlert(alert, subject?.name)
   if (!subject) return text
   return (
-    <Link to={subject.to} className="hover:underline">
+    <Link to={subject.to} className={wide ? 'after:absolute after:inset-0' : 'hover:underline'}>
       {text}
     </Link>
   )

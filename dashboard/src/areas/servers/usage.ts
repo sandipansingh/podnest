@@ -51,6 +51,10 @@ export function amountOf(sample: ServerUsage, kind: Kind): Amount {
   }
 }
 
+/** The same limit as the alert that a disk is almost full. */
+export const isFull = (kind: Kind, part: number | undefined) =>
+  kind === 'disk' && part !== undefined && part >= 0.8
+
 /** Such as `4 cores, 8 GB`, if the sample says it. */
 export function sizeOf(sample: ServerUsage): string | undefined {
   const { cpu_total_milli: cpu, memory_total_bytes: memory } = sample

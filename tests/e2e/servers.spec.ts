@@ -199,4 +199,7 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
 
   await page.goto(`${podnest.url}/servers`)
   await expect(page.getByRole('cell', { name: '20 GB / 80 GB' })).toBeVisible()
+  for (const item of items) item.disk_bytes = 70 * GB
+  await page.reload()
+  await expect(page.getByRole('cell', { name: /70 GB ?, almost full/ })).toBeVisible()
 })

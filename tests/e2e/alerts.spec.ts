@@ -83,7 +83,9 @@ test('alerts are shown with the name of what is wrong', async ({ page, podnest }
   const earlier = page.getByRole('region', { name: 'Earlier' })
   await expect(earlier.getByText(`${server.name} did not answer`)).toBeVisible()
   await expect(earlier.getByRole('cell', { name: '5 min' })).toBeVisible()
-  await page.goto(`${podnest.url}/servers/${server.id}/alerts`)
+  await page.getByRole('region', { name: 'Now' }).getByRole('listitem').click()
+  await expect(page.getByRole('heading', { name: server.name, level: 1 })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Parts of the server' }).getByText('Alerts').click()
   await expect(page.getByRole('region', { name: 'Now' }).getByText(/almost full/)).toBeVisible()
 })
 

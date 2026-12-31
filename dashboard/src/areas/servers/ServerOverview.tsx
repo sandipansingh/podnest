@@ -5,6 +5,7 @@ import { useCan } from '../../api/access'
 import type { ServerDetails, ServerUsage, Service } from '../../api/schema'
 import { Load } from '../../ui'
 import { useNow } from '../../ui/now'
+import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
 import { useTeams } from '../connections/data'
 import { ago } from '../deploys/words'
@@ -15,7 +16,7 @@ import { orderWord, priceOf } from './order'
 import { Box, Copy, Details } from './parts'
 import { commandFor } from './server'
 import { mayChange, mayMeasure } from './tabs'
-import { amountOf, isFresh, type Kind, KINDS, percent, sizeOf } from './usage'
+import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf } from './usage'
 
 /** The first tab: what the server is, what it does right now, and what runs on it. */
 export function ServerOverview({ server }: { server: ServerDetails }) {
@@ -177,11 +178,19 @@ const PIECES = Array.from({ length: 24 }, (_, at) => at / 24)
 
 function Disk({ sample }: { sample: ServerUsage }) {
   const { used, total, part } = amountOf(sample, 'disk')
+  const full = isFull('disk', part)
   return (
     <Box
       title="Disk"
       icon={HardDrive}
-      actions={part !== undefined && <span className="px-2 tabular-nums">{percent(part)}</span>}
+      actions={
+        part !== undefined && (
+          <>
+            {full && <Status look="failed">Almost full</Status>}
+            <span className="px-2 tabular-nums">{percent(part)}</span>
+          </>
+        )
+      }
     >
       <p>
         <span className="text-xl font-semibold">{used}</span>
@@ -192,7 +201,7 @@ function Disk({ sample }: { sample: ServerUsage }) {
           {PIECES.map((from) => (
             <span
               key={from}
-              className={`flex-1 rounded-[3px] ${from < part ? 'bg-text' : 'bg-selected'}`}
+              className={`flex-1 rounded-[3px] ${from >= part ? 'bg-selected' : full ? 'bg-failed' : 'bg-text'}`}
             />
           ))}
         </div>

@@ -1,4 +1,15 @@
-import { ArrowLeft, Plus, Send, Trash2 } from 'lucide-react'
+import {
+  ArrowLeft,
+  Bell,
+  type LucideIcon,
+  Plus,
+  Mail,
+  MessagesSquare,
+  Send,
+  Smartphone,
+  Trash2,
+  Webhook,
+} from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -7,7 +18,6 @@ import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, Select } from '../../ui/fields'
 import { Tools } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
 import { useTeams } from '../connections/data'
 import {
   changedSettings,
@@ -23,6 +33,34 @@ import { useAlertPlaces, useNotifiers } from './data'
 import { Buttons, Details, Tabs } from './parts'
 
 const NEW = 'new'
+
+const signs: Record<string, LucideIcon> = {
+  email: Mail,
+  resend: Mail,
+  pushover: Smartphone,
+  gotify: Smartphone,
+  ntfy: Smartphone,
+  mattermost: MessagesSquare,
+  teams: MessagesSquare,
+  lark: MessagesSquare,
+  slack: MessagesSquare,
+  discord: MessagesSquare,
+  telegram: MessagesSquare,
+  webhook: Webhook,
+}
+
+/** Like `Tile`, with a sign for mail, a phone or a chat. */
+function PlaceTile({ provider, small }: { provider: string; small?: boolean }) {
+  const Sign = signs[provider] ?? Bell
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid shrink-0 place-items-center rounded-md border border-line-strong/60 bg-selected bg-linear-to-b from-text/5 to-transparent ${small ? 'size-8' : 'size-10'}`}
+    >
+      <Sign size={small ? 16 : 18} />
+    </span>
+  )
+}
 
 /** The places on the left, and the chosen one beside them. On a phone only one of both shows. */
 export default function AlertPlaces() {
@@ -78,7 +116,7 @@ export default function AlertPlaces() {
                         className="flex w-full cursor-pointer items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-raised md:aria-[current=true]:bg-selected"
                         onClick={() => pick(one.id)}
                       >
-                        <Tile of={[one.provider]} name={nameOf(one)} size="small" />
+                        <PlaceTile provider={one.provider} small />
                         <span className="min-w-0">
                           <span className="block truncate font-medium">{one.name}</span>
                           <span className="block truncate text-[13px] text-muted">
@@ -145,7 +183,7 @@ function Place({ place, kind }: { place: NotificationTarget; kind: Provider | un
   return (
     <section aria-label={place.name} className="flex max-w-120 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <Tile of={[place.provider]} name={kind?.name ?? place.provider} />
+        <PlaceTile provider={place.provider} />
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold wrap-anywhere">{place.name}</h2>
           <p className="text-muted">{kind?.name ?? place.provider}</p>

@@ -39,7 +39,11 @@ function Page({ server }: { server: ServerDetails }) {
       actions={
         server.kind !== 'local' &&
         mayChange(can, server) && (
-          <Button disabled={check.isPending || server.checking} onClick={check.run}>
+          <Button
+            look={server.status === 'online' ? 'plain' : 'main'}
+            disabled={check.isPending || server.checking}
+            onClick={check.run}
+          >
             <RefreshCw size={16} />
             Check server
           </Button>

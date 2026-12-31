@@ -12,7 +12,7 @@ import { ago } from '../deploys/words'
 import { useServers, useUsage } from './data'
 import { State, Tabs } from './parts'
 import { addressOf, finds } from './server'
-import { amountOf, isFresh, type Kind, KINDS, percent } from './usage'
+import { amountOf, isFresh, isFull, type Kind, KINDS, percent } from './usage'
 
 export default function Servers() {
   const servers = useServers()
@@ -119,14 +119,16 @@ function Used({ server, kind }: { server: Server; kind: Kind }) {
   const newest = useUsage(server.id, 1, may).data?.items[0]
   if (!newest || !isFresh(newest, now)) return <None />
   const { used, total, part } = amountOf(newest, kind)
+  const full = isFull(kind, part)
   return (
     <span className="flex items-center gap-2.5 whitespace-nowrap tabular-nums">
-      {part !== undefined && <Bar part={part} />}
+      {part !== undefined && <Bar part={part} full={full} />}
       {part !== undefined && kind === 'cpu' ? (
         <span title={`${used} of ${total}`}>{percent(part)}</span>
       ) : (
-        <span>
-          {used}
+        <span title={full ? 'Almost full' : undefined}>
+          <span className={full ? 'text-failed' : ''}>{used}</span>
+          {full && <span className="sr-only">, almost full</span>}
           {total && <span className="text-muted"> / {total}</span>}
         </span>
       )}
@@ -134,11 +136,14 @@ function Used({ server, kind }: { server: Server; kind: Kind }) {
   )
 }
 
-const Bar = ({ part }: { part: number }) => (
+const Bar = ({ part, full }: { part: number; full: boolean }) => (
   <span
     aria-hidden="true"
     className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-line-strong"
   >
-    <span className="block h-full rounded-full bg-text" style={{ width: percent(part) }} />
+    <span
+      className={`block h-full rounded-full ${full ? 'bg-failed' : 'bg-text'}`}
+      style={{ width: percent(part) }}
+    />
   </span>
 )
