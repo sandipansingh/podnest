@@ -120,7 +120,11 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
             sleep(Duration::from_millis(250)).await;
             look(&world.engine, Some(&app.id)).await.unwrap();
         }
-        assert_eq!(row(&world, &id).await.1.problem, None);
+        let check = row(&world, &id).await.1;
+        assert_eq!(
+            (check.problem, check.away_since, check.no_certificate_since),
+            (None, None, None)
+        );
         assert_eq!(world.visit("shop.test", "/").await.unwrap(), (200, "hello".into()));
 
         // It stays online when its DNS breaks, but the person learns about it.
@@ -129,6 +133,7 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
         let (status, check) = row(&world, &id).await;
         assert_eq!((&*status, check.ready), (ACTIVE, true));
         assert!(check.problem.unwrap().contains("198.51.100.1"));
+        assert_eq!(check.away_since, Some(check.checked_at));
         assert_eq!(world.visit("shop.test", "/").await.unwrap().0, 200);
 
         world.act(DeleteDomain { id }).await;

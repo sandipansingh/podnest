@@ -18,6 +18,11 @@ export const GROUPS = [
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
   { event: 'cron.*', label: 'A scheduled job failed or did not run, or works again' },
+  {
+    event: 'domain.*',
+    label:
+      'A domain does not lead here, has no certificate or one that ends soon, or is fine again',
+  },
 ] as const
 
 /** A place gets this only if it is named: `*` and `deploy.*` are about what goes wrong. */
@@ -79,6 +84,13 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
     const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
     const what = part ? `${part} in ${whole}` : whole
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
+  }
+  if (rule === 'domain.away') {
+    return closed ? `${part} did not lead here` : `${part} does not lead here as it should`
+  }
+  if (rule === 'domain.no_certificate') return `${part} ${closed ? 'had' : 'has'} no certificate`
+  if (rule === 'domain.certificate_ending' || rule === 'domain.certificate_last_days') {
+    return `A certificate${name ? ` of ${name}` : ''} ${closed ? 'almost ended' : 'ends soon'}`
   }
   if (rule === 'cron.failed') {
     return `A scheduled job${name ? ` of ${name}` : ''} ${closed ? 'failed' : 'fails'}`

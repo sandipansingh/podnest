@@ -45,6 +45,7 @@ test('an event that a script has set can still be ticked', () => {
     'disk.*',
     'tunnel.*',
     'cron.*',
+    'domain.*',
     'deploy.failed',
     'cron.failed',
   ])
@@ -100,6 +101,18 @@ test('an alert says what runs out', () => {
   expect(said('server.cpu_high')).toBe('A server runs out of processor time')
   expect(said('app.memory_high', 'Shop')).toBe('Shop runs out of memory')
   expect(said('app.cpu_high', undefined, 'closed')).toBe('An app ran out of processor time')
+})
+
+test('an alert about a domain names it', () => {
+  const said = (rule: string, name?: string, state: Alert['state'] = 'open') =>
+    describeAlert({ ...alert, rule, state }, name)
+  expect(said('domain.away:shop.com', 'Shop')).toBe('shop.com does not lead here as it should')
+  expect(said('domain.away:shop.com', 'Shop', 'closed')).toBe('shop.com did not lead here')
+  expect(said('domain.no_certificate:shop.com', 'Shop')).toBe('shop.com has no certificate')
+  expect(said('domain.certificate_ending:crt_1', 'Shop')).toBe('A certificate of Shop ends soon')
+  expect(said('domain.certificate_last_days:crt_1', undefined, 'closed')).toBe(
+    'A certificate almost ended',
+  )
 })
 
 test('a duration has at most two parts', () => {

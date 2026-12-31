@@ -1,8 +1,9 @@
 //! What a team was already told, so that it hears about each trouble once.
 
 use podnest_actions::areas::notifications;
-use podnest_core::{Result, new_id};
+use podnest_core::{Clock, Result, new_id};
 use podnest_db::{
+    Db,
     entities::{alerts, servers, teams},
     kinds::AlertState,
     sea_orm::{
@@ -64,32 +65,13 @@ impl Known {
         if self.has(&subject) {
             return Ok(());
         }
-        let (service_id, server_id) = match subject {
-            Subject::Service(id) => (Some(id), None),
-            Subject::Server(id) => (None, Some(id)),
-        };
-        let about = service_id.clone();
-        let tx = watch.db.begin_write().await?;
-        alerts::Entity::insert(alerts::ActiveModel {
-            id: Set(new_id("alr")),
-            team_id: Set(team_id.to_owned()),
-            service_id: Set(service_id),
-            server_id: Set(server_id),
-            rule: Set(self.rule.to_owned()),
-            state: Set(AlertState::Open),
-            opened_at: Set(watch.clock.now_ms()),
-            closed_at: Set(None),
-        })
-        .exec_without_returning(&*tx)
-        .await?;
-        notifications::send_about(&tx, watch.clock, team_id, about.as_deref(), &notice).await?;
-        tx.commit().await
+        open(watch.db, watch.clock, team_id, self.rule, subject, &notice).await
     }
 
     /// Closes the alert if there is one, and tells the team that it is over.
     pub async fn close(&self, watch: &Watch<'_>, subject: &Subject, notice: Notice) -> Result<()> {
         for alert in self.open.iter().filter(|alert| subject.is(alert)) {
-            close(watch, alert, Some(&notice)).await?;
+            close(watch.db, watch.clock, alert, Some(&notice)).await?;
         }
         Ok(())
     }
@@ -101,21 +83,58 @@ impl Known {
         over: impl Fn(&alerts::Model) -> bool,
     ) -> Result<()> {
         for alert in self.open.iter().filter(|alert| over(alert)) {
-            close(watch, alert, None).await?;
+            close(watch.db, watch.clock, alert, None).await?;
         }
         Ok(())
     }
 }
 
-async fn close(watch: &Watch<'_>, alert: &alerts::Model, notice: Option<&Notice>) -> Result<()> {
-    let tx = watch.db.begin_write().await?;
+/// Saves an alert and tells the team. The caller knows that there is none yet.
+pub async fn open(
+    db: &Db,
+    clock: &dyn Clock,
+    team_id: &str,
+    rule: &str,
+    subject: Subject,
+    notice: &Notice,
+) -> Result<()> {
+    let (service_id, server_id) = match subject {
+        Subject::Service(id) => (Some(id), None),
+        Subject::Server(id) => (None, Some(id)),
+    };
+    let about = service_id.clone();
+    let tx = db.begin_write().await?;
+    alerts::Entity::insert(alerts::ActiveModel {
+        id: Set(new_id("alr")),
+        team_id: Set(team_id.to_owned()),
+        service_id: Set(service_id),
+        server_id: Set(server_id),
+        rule: Set(rule.to_owned()),
+        state: Set(AlertState::Open),
+        opened_at: Set(clock.now_ms()),
+        closed_at: Set(None),
+    })
+    .exec_without_returning(&*tx)
+    .await?;
+    notifications::send_about(&tx, clock, team_id, about.as_deref(), notice).await?;
+    tx.commit().await
+}
+
+/// Without a notice, the team is not told.
+pub async fn close(
+    db: &Db,
+    clock: &dyn Clock,
+    alert: &alerts::Model,
+    notice: Option<&Notice>,
+) -> Result<()> {
+    let tx = db.begin_write().await?;
     let mut row = alert.clone().into_active_model();
     row.state = Set(AlertState::Closed);
-    row.closed_at = Set(Some(watch.clock.now_ms()));
+    row.closed_at = Set(Some(clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
         let about = alert.service_id.as_deref();
-        notifications::send_about(&tx, watch.clock, &alert.team_id, about, notice).await?;
+        notifications::send_about(&tx, clock, &alert.team_id, about, notice).await?;
     }
     tx.commit().await
 }

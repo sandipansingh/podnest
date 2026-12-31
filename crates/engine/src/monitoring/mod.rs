@@ -15,7 +15,7 @@ pub mod notify;
 mod servers;
 mod sites;
 pub mod space;
-mod trouble;
+pub(crate) mod trouble;
 mod usage;
 mod work;
 

@@ -31,7 +31,8 @@ export function titleOf(item: TimelineItem): string {
 }
 
 function alertTitle(rule: string, over: boolean): string {
-  const [now, before] = ALERTS[rule] ?? []
+  // After a colon stands which one, such as a domain.
+  const [now, before] = ALERTS[rule.split(':')[0] ?? rule] ?? []
   return (over ? before : now) ?? `Alert: ${rule}`
 }
 
@@ -41,6 +42,11 @@ const ALERTS: Record<string, [now: string, before: string]> = {
   'app.memory_high': ['The app runs out of memory', 'The app ran out of memory'],
   'app.cpu_high': ['The app runs out of processor time', 'The app ran out of processor time'],
   'backup.failed': ['Its backup fails', 'Its backup failed'],
+  'cron.failed': ['A scheduled job fails', 'A scheduled job failed'],
+  'domain.away': ['A domain does not lead here as it should', 'A domain did not lead here'],
+  'domain.no_certificate': ['A domain has no certificate', 'A domain had no certificate'],
+  'domain.certificate_ending': ['A certificate ends soon', 'A certificate almost ended'],
+  'domain.certificate_last_days': ['A certificate ends in days', 'A certificate almost ended'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],
   'server.memory_high': ['Its server runs out of memory', 'Its server ran out of memory'],
   'server.cpu_high': [

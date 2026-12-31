@@ -70,6 +70,10 @@ test('every kind has a title that says what happened', () => {
   expect(titleOf(alert(1, { rule: 'server.cpu_high', about_server: true, closed_at: 2 }))).toBe(
     'Its server ran out of processor time',
   )
+  expect(titleOf(alert(1, { rule: 'domain.away:shop.com' }))).toBe(
+    'A domain does not lead here as it should',
+  )
+  expect(titleOf(alert(1, { rule: 'backup.failed:db', closed_at: 2 }))).toBe('Its backup failed')
   expect(titleOf(alert(1, { rule: 'new.rule' }))).toBe('Alert: new.rule')
 })
 

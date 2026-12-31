@@ -38,6 +38,13 @@ pub struct Check {
     /// Whether its DNS leads to this server now.
     #[serde(default)]
     pub leads_here: bool,
+    /// Since when an active domain does not lead here, or not only here. A DNS server that does not
+    /// answer changes nothing.
+    #[serde(default)]
+    pub away_since: Option<i64>,
+    /// Since when it waits for a certificate, although its app is live.
+    #[serde(default)]
+    pub no_certificate_since: Option<i64>,
 }
 
 /// The last checks of these domains, by ID. One that nobody looked at yet is missing.

@@ -12,6 +12,7 @@ pub mod crons;
 pub mod databases;
 pub mod deploy;
 pub mod doctor;
+pub mod domain_alerts;
 pub mod domains;
 mod engine;
 pub mod git;

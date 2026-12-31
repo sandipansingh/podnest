@@ -248,6 +248,11 @@ fn pause(row: &domains::Model, check: &Check, now: i64) -> i64 {
     }
 }
 
+/// A DNS server that does not answer changes nothing.
+fn away_since(silent: bool, away: bool, before: Option<i64>, now: i64) -> Option<i64> {
+    if silent { before } else { away.then(|| before.unwrap_or(now)) }
+}
+
 /// What visitors of a domain find behind it.
 enum Shown {
     Yes,
@@ -416,6 +421,9 @@ impl<'a> Server<'a> {
             ready: ready && live,
             active_since: active.then_some(since),
             checked_at: now,
+            away_since: away_since(seen.silent, active && !right, before.away_since, now),
+            no_certificate_since: (active && live && !ready)
+                .then(|| before.no_certificate_since.unwrap_or(now)),
         };
         let new = self.save(&row, active, check).await?;
         // Caddy may still have the one that ends. It ignores a config that changes nothing.
@@ -734,6 +742,15 @@ mod tests {
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_silent_dns_server_does_not_change_since_when_a_domain_is_away() {
+        assert_eq!(away_since(false, true, None, 5), Some(5));
+        assert_eq!(away_since(false, true, Some(3), 5), Some(3));
+        assert_eq!(away_since(false, false, Some(3), 5), None);
+        assert_eq!(away_since(true, true, None, 5), None);
+        assert_eq!(away_since(true, true, Some(3), 5), Some(3));
     }
 
     #[test]
