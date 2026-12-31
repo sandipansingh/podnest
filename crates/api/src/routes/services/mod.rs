@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashSet};
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     Ref, Target,
@@ -43,7 +42,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
     routes::databases::{self, DatabaseChoice, DatabaseOverview, MadeService},
 };
@@ -144,8 +143,6 @@ pub struct EditEnvVar {
 }
 
 pub fn routes() -> Routes {
-    let base = "/services/{id}";
-    let at = |end: &str| format!("{base}{end}");
     volumes::add(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
