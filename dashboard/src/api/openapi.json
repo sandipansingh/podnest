@@ -1433,6 +1433,41 @@
         ],
         "type": "object"
       },
+      "CoolifyInstall": {
+        "properties": {
+          "projects": {
+            "description": "Names or UUIDs of the projects to bring over. Empty means all",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server_id": {
+            "description": "Where the services will run. Empty means the server Podnest is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "token": {
+            "description": "An API token of Coolify with the permission `read:sensitive`. It is used once and never saved",
+            "type": "string"
+          },
+          "url": {
+            "description": "Address of the Coolify dashboard, such as `https://coolify.example.com`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "url",
+          "token"
+        ],
+        "type": "object"
+      },
       "Cron": {
         "properties": {
           "command": {
@@ -4266,33 +4301,6 @@
         "required": [
           "path",
           "content_base64"
-        ],
-        "type": "object"
-      },
-      "NewImport": {
-        "properties": {
-          "export": {
-            "description": "An exported file instead of an address"
-          },
-          "team_id": {
-            "type": "string"
-          },
-          "token": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "description": "Address of the old install",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "team_id"
         ],
         "type": "object"
       },
@@ -14015,7 +14023,8 @@
     },
     "/imports/coolify": {
       "post": {
-        "operationId": "post_imports_coolify",
+        "description": "Reads an install through its API, and creates its projects with their environments, apps and\ndatabases. Nothing is deployed, and nothing changes in Coolify. With `plan=true` it only shows\nwhat it would create and what cannot come over.",
+        "operationId": "import_from_coolify",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -14031,7 +14040,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewImport"
+                "$ref": "#/components/schemas/CoolifyInstall"
               }
             }
           },
@@ -14042,26 +14051,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -14109,7 +14102,8 @@
           }
         },
         "summary": "Move over from Coolify",
-        "x-podnest-planned": true
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/imports/dokploy": {
