@@ -1,12 +1,14 @@
 //! Copies services with their settings. A copy shares nothing with its original: it has its own
 //! address and empty storage, and it never answers for the original's domains.
 
+use std::collections::BTreeSet;
+
 use podnest_core::{Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{
-        backup_plans, crons, databases, domains, env_vars, environments, limits, service_tags,
-        services, sources, volumes,
+        backup_plans, crons, databases, deploys, domains, env_vars, environments, limits,
+        service_tags, services, sources, volumes,
     },
     kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
@@ -14,6 +16,7 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
         QueryOrder,
     },
+    values::Json,
 };
 use serde_json::json;
 
@@ -21,6 +24,7 @@ use super::addresses::Renamed;
 use crate::{
     Cx,
     areas::{
+        compose::{Content, Project, StackSettings, Web},
         databases::{APPLY, password_place},
         env_vars::{open, place},
         gate,
@@ -29,9 +33,10 @@ use crate::{
     },
 };
 
-/// The other kinds keep sealed files in their settings, so their areas have to copy them.
+/// A one-click service is part of the list of its area, which also keeps it up to date. Installing it
+/// a second time takes one click, and gives it passwords of its own.
 pub fn can_copy(kind: ServiceKind) -> bool {
-    matches!(kind, ServiceKind::App | ServiceKind::Database)
+    !matches!(kind, ServiceKind::Template)
 }
 
 /// The environments of a project that a copy gets. A preview may hold a stranger's code, which must
@@ -61,10 +66,32 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     let ids: Vec<&str> = copied.clone().map(|service| &*service.id).collect();
     let mut warnings = Vec::new();
     for service in all.iter().filter(|service| !can_copy(service.kind)) {
-        warnings.push(format!("\"{}\" is not copied. That is planned.", service.name));
+        warnings.push(format!(
+            "\"{}\" is not copied. Install it a second time from the one-click services.",
+            service.name
+        ));
     }
-    if copied.clone().any(|service| service.kind == ServiceKind::App) {
+    if copied.clone().any(|service| service.kind != ServiceKind::Database) {
         warnings.push("The copied apps start with their first deploy.".to_owned());
+    }
+    for service in copied.clone().filter(|service| service.kind == ServiceKind::Compose) {
+        let settings = StackSettings::read(&service.settings.0)?;
+        let name = &service.name;
+        if settings.open_ports {
+            warnings.push(format!("The ports that \"{name}\" opens on the server stay with it."));
+        }
+        if !settings.server_folders.is_empty() {
+            warnings.push(format!(
+                "The copy of \"{name}\" may not use its folders of the server: {}. It cannot start \
+                 until the owner of this install allows them for it, or its file no longer names \
+                 them.",
+                settings.server_folders.join(", ")
+            ));
+        }
+        warnings.push(format!(
+            "If the Compose file of \"{name}\" itself names another app or database of the \
+             environment, change that name in the copy. Env vars get the new names."
+        ));
     }
     if copied.clone().any(|service| service.kind == ServiceKind::Database) {
         let text = "The copied databases start empty, with the password of the original.";
@@ -74,7 +101,7 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     if found.count(&**tx).await? > 0 {
         warnings.push("Own domains stay with the original.".to_owned());
     }
-    let apps = copied.clone().filter(|service| service.kind == ServiceKind::App);
+    let apps = copied.clone().filter(|service| service.kind != ServiceKind::Database);
     let found = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(apps.map(|service| &*service.id)))
         .filter(volumes::Column::DeletedAt.is_null())
@@ -120,8 +147,16 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
 #[derive(Default)]
 pub struct Copy {
     renamed: Renamed,
-    /// The scopes whose env vars are still missing: the original and the copy.
-    scopes: Vec<(ScopeType, String, String)>,
+    /// The scopes whose env vars are still missing.
+    scopes: Vec<Scope>,
+}
+
+struct Scope {
+    kind: ScopeType,
+    from: String,
+    to: String,
+    /// The names in the file of a Compose project. They mean its own containers.
+    own: BTreeSet<String>,
 }
 
 impl Copy {
@@ -150,7 +185,8 @@ impl Copy {
             .exec_without_returning(&**tx)
             .await?;
         }
-        self.scopes.push((kind, from.to_owned(), to.to_owned()));
+        let (from, to) = (from.to_owned(), to.to_owned());
+        self.scopes.push(Scope { kind, from, to, own: BTreeSet::new() });
         Ok(())
     }
 
@@ -175,6 +211,11 @@ impl Copy {
     ) -> Result<()> {
         let slug = free_slug(tx, &old.slug).await?;
         self.renamed.add(&old.slug, &slug);
+        let mut settings = old.settings.clone();
+        let mut own = BTreeSet::new();
+        if old.kind == ServiceKind::Compose {
+            (settings, own) = copy_stack(cx, tx, old, id).await?;
+        }
         services::Entity::insert(services::ActiveModel {
             id: Set(id.to_owned()),
             environment_id: Set(environment_id.to_owned()),
@@ -182,7 +223,7 @@ impl Copy {
             kind: Set(old.kind),
             name: Set(name.to_owned()),
             slug: Set(slug),
-            settings: Set(old.settings.clone()),
+            settings: Set(settings),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -191,8 +232,14 @@ impl Copy {
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.own = own;
+        }
         copy_source(tx, &old.id, id).await?;
-        copy_volumes(tx, &old.id, id).await?;
+        // Those of a Compose project are in its file. Its first deploy makes them.
+        if old.kind != ServiceKind::Compose {
+            copy_volumes(tx, &old.id, id).await?;
+        }
         copy_crons(tx, &old.id, id).await?;
         copy_tags(tx, &old.id, id).await?;
         if old.kind == ServiceKind::Database {
@@ -203,14 +250,14 @@ impl Copy {
 
     /// An app with the folder of a database gets the one of the copied database, if that was copied too.
     async fn folders(&self, tx: &WriteTx) -> Result<()> {
-        let services = || self.scopes.iter().filter(|(kind, ..)| *kind == ScopeType::Service);
+        let services = || self.scopes.iter().filter(|scope| scope.kind == ScopeType::Service);
         let rows = volumes::Entity::find()
-            .filter(volumes::Column::ServiceId.is_in(services().map(|(_, from, _)| from)))
+            .filter(volumes::Column::ServiceId.is_in(services().map(|scope| &scope.from)))
             .filter(volumes::Column::Kind.eq(VolumeKind::Database))
             .filter(volumes::Column::DeletedAt.is_null())
             .all(&**tx)
             .await?;
-        let copy_of = |id: &str| services().find(|(_, from, _)| from == id).map(|(.., to)| to);
+        let copy_of = |id: &str| services().find(|scope| scope.from == id).map(|scope| &scope.to);
         for row in rows {
             let app = copy_of(&row.service_id);
             let database = row.marker_id.as_deref().and_then(copy_of);
@@ -233,7 +280,7 @@ impl Copy {
     /// Copies the env vars, with the addresses of the copied services.
     pub async fn finish(self, cx: &Cx, tx: &WriteTx) -> Result<()> {
         self.folders(tx).await?;
-        for (kind, from, to) in &self.scopes {
+        for Scope { kind, from, to, own } in &self.scopes {
             let vars = env_vars::Entity::find()
                 .filter(env_vars::Column::ScopeType.eq(*kind))
                 .filter(env_vars::Column::ScopeId.eq(from))
@@ -241,7 +288,8 @@ impl Copy {
                 .await?;
             for old in vars {
                 let id = new_id("var");
-                let value = self.renamed.apply(&old.name, open(cx, &old)?.expose());
+                let value = open(cx, &old)?;
+                let value = self.renamed.apply_except(&old.name, value.expose(), own);
                 let sealed = cx.secrets.seal(value.as_bytes(), &place(&id))?;
                 env_vars::Entity::insert(env_vars::ActiveModel {
                     id: Set(id),
@@ -258,6 +306,46 @@ impl Copy {
         }
         Ok(())
     }
+}
+
+/// The settings of a copied Compose project, and the names in its file. It must not take what only
+/// one can have, such as a port of the server, nor what the owner agreed to only for the original.
+async fn copy_stack(
+    cx: &Cx,
+    tx: &WriteTx,
+    old: &services::Model,
+    id: &str,
+) -> Result<(Json, BTreeSet<String>)> {
+    let mut settings = StackSettings::read(&old.settings.0)?;
+    let mut content = settings.open(cx, &old.id)?;
+    if settings.sealed.is_some() {
+        settings.seal(cx, id, &content)?;
+    } else if let Some(live) = &old.live_deploy_id
+        && let Some(live) = deploys::Entity::find_by_id(live).one(&**tx).await?
+    {
+        // The file is in Git, and here only in the versions that were deployed.
+        content = StackSettings::read(&live.settings.0)?.open(cx, &old.id)?;
+    }
+    settings.open_ports = false;
+    settings.server_folders = Vec::new();
+    settings.stopped = false;
+    settings.restarted_at = None;
+    // Its pages get addresses of their own, each once.
+    let mut pages: Vec<Web> = Vec::new();
+    for web in std::mem::take(&mut settings.web) {
+        if !pages.iter().any(|page| (&page.service, page.port) == (&web.service, web.port)) {
+            pages.push(Web { host: None, ..web });
+        }
+    }
+    settings.web = pages;
+    Ok((Json(settings.to_json()), names_in(&content)))
+}
+
+fn names_in(content: &Content) -> BTreeSet<String> {
+    let project = Project::read(content.compose.expose(), &|_| Some("1".to_owned()));
+    let services = project.map(|project| project.services).unwrap_or_default();
+    let others = services.values().flat_map(|service| service.names.iter().cloned());
+    services.keys().cloned().chain(others).collect()
 }
 
 async fn copy_source(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
