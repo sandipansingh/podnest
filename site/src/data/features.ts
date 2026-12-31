@@ -29,7 +29,7 @@ export const features: Feature[] = [
       ['file-cog', 'Settings in the repository', 'A podnest.toml file changes together with the code.'],
     ],
     steps: [['Push', 'GitHub, GitLab, Bitbucket, Gitea, Forgejo, Azure DevOps or any Git address tells Podnest.'], ['Build', 'On your server, one after another, so that a build does not slow down your sites.'], ['Check', 'The new version must answer on its port, or on the health path you choose.'], ['Switch', 'Caddy sends new visitors to the new version.']],
-    state: ['Deploy from GitHub when you push, with the result shown on the commit', 'Builds with Railpack, a Dockerfile, a static site or Nixpacks', 'Switch to a new version without dropped requests', 'One-click rollback without rebuilding', 'A preview for every pull request or branch, with a masked copy of the database', 'Settings as a file in your repository'],
+    state: ['Deploy from GitHub when you push, with the result shown on the commit', 'Builds with Railpack, a Dockerfile, a static site or Nixpacks', 'Switch to a new version without dropped requests', 'One-click rollback without rebuilding', 'A preview for every pull request or branch', 'A masked copy of the database for previews', 'Settings as a file in your repository'],
   },
   {
     slug: 'databases', name: 'Databases', icon: 'database', tone: 'green', shot: database, shows: 'Internet access of a database',
