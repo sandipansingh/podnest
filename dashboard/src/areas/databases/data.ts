@@ -18,7 +18,8 @@ export type Database = Service & { database: DatabaseOverview }
 const limit = 100
 
 /** While something starts, a person waits for it. */
-const pace = (states: State[]) => (states.includes('starting') ? 2_000 : 15_000)
+const pace = (states: State[]) =>
+  states.includes('starting') || states.includes('downloading') ? 2_000 : 15_000
 
 export const useDatabases = () =>
   useQuery({

@@ -106,3 +106,26 @@ test('opening a database to the internet warns first', async ({ page, podnest })
   await question.getByRole('button', { name: 'Close it' }).click()
   await expect(page.getByText('Closed.')).toBeVisible()
 })
+
+test('a database whose image is still coming says so, and the page follows it', async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest)
+  await create(page)
+  let state = 'downloading'
+  await page.route(/\/api\/v1\/services(\/svc_\w+)?(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const json = await response.json()
+    for (const service of json.items ?? [json]) service.database.state = state
+    return route.fulfill({ response, json })
+  })
+  await page.goto(`${podnest.url}/databases`)
+  await expect(page.getByText('Downloading', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Shop DB' }).click()
+  await expect(page.getByText('Downloading', { exact: true })).toBeVisible()
+  // Soon, and not only after the 15 seconds between two looks at a database that runs.
+  state = 'running'
+  await expect(page.getByText('Running', { exact: true })).toBeVisible({ timeout: 6_000 })
+})

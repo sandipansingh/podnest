@@ -7,6 +7,7 @@ export const linkButton = 'rounded-sm bg-button px-3 py-1.5 font-medium text-but
 
 const states: Record<State, [word: string, colors: string]> = {
   starting: ['Starting', 'bg-building-bg text-building'],
+  downloading: ['Downloading', 'bg-building-bg text-building'],
   running: ['Running', 'bg-live-bg text-live'],
   stopped: ['Stopped', 'bg-asleep-bg text-asleep'],
   failed: ['Failed', 'bg-failed-bg text-failed'],
