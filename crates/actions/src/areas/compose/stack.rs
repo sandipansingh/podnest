@@ -308,6 +308,19 @@ impl StackSettings {
         self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
     }
 
+    /// Never counts less than the version that runs, so that a file nobody deployed frees nothing.
+    pub fn count_at_least(&mut self, live: &Self) {
+        let Some(live_memory) = live.total_memory_mb else { return };
+        let known = self.total_memory_mb.is_some();
+        self.total_memory_mb = self.total_memory_mb.max(Some(live_memory));
+        // Without a limit for the processor, there is nothing larger.
+        self.total_cpu_milli = match (self.total_cpu_milli, live.total_cpu_milli) {
+            (Some(own), Some(live)) => Some(own.max(live)),
+            (None, live) if !known => live,
+            _ => None,
+        };
+    }
+
     /// The same before a deploy, when some values may still be missing. The deploy counts again.
     pub fn count_text(&mut self, text: &str, env: &dyn Fn(&str) -> Option<String>) {
         let env = |name: &str| env(name).or_else(|| Some("1".to_owned()));
