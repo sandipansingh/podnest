@@ -102,7 +102,7 @@ impl Edge {
 
     /// Visits a site, as a browser would through Cloudflare.
     pub async fn visit(&self, host: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
-        let program = self.state.program.lock().unwrap().clone().expect("no tunnel is connected");
+        let program = self.connected().await;
         let mut all = vec![("cf-connecting-ip", "203.0.113.7")];
         if !headers.iter().any(|(name, _)| *name == "x-forwarded-proto") {
             all.push(("x-forwarded-proto", "https"));
@@ -114,6 +114,18 @@ impl Edge {
         let status = answer.status().as_u16();
         let body = String::from_utf8(read(answer.into_body()).await.unwrap()).unwrap();
         Answer { status, headers, body }
+    }
+
+    /// The tunnel says that it is ready a moment before its connection is noted here.
+    async fn connected(&self) -> SendRequest<Bytes> {
+        for _ in 0..100 {
+            let program = self.state.program.lock().unwrap().clone();
+            if let Some(program) = program {
+                return program;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no tunnel connected within 5 seconds");
     }
 
     pub fn signed_in_with(&self, secret: &[u8]) -> bool {
