@@ -1030,6 +1030,14 @@ async fn whole_life(sample: &'static Sample) {
         assert_eq!(shown, None, "a secret is in the arguments of a program");
     }
 
+    let lines = shop.host.logs(&shop.name, 0, false).await.unwrap();
+    let lines: Vec<_> = lines.map(|line| line.unwrap().text).collect().await;
+    assert!(!lines.is_empty());
+    for secret in &secrets {
+        let shown = lines.iter().find(|line| line.contains(secret));
+        assert_eq!(shown, None, "a secret is in the database's log");
+    }
+
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let routes = podnest_engine::databases::tunnel::routes(

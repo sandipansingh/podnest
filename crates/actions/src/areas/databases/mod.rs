@@ -42,7 +42,7 @@ pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, is_file, volume_of};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
-pub use password::SetPassword;
+pub use password::{SetPassword, in_logs};
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;

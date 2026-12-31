@@ -27,12 +27,12 @@ async fn logs_come_from_the_server_of_the_container() {
     tokio::spawn(async { axum::serve(listener, app).await });
 
     let engine = EngineClient::new(&socket);
-    let lines = engine.logs("srv_a", "web-1", 0).await.unwrap();
+    let lines = engine.logs("srv_a", "web-1", None, 0).await.unwrap();
     let lines: Vec<_> = lines.try_collect().await.unwrap();
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].text, "hello");
 
-    let refused = async |server, id| engine.logs(server, id, 0).await.map(drop).unwrap_err();
+    let refused = async |server, id| engine.logs(server, id, None, 0).await.map(drop).unwrap_err();
     assert!(matches!(refused("srv_b", "web-1").await, Error::NotFound { .. }));
     assert_eq!(refused("srv_lost", "web-1").await.public_message(), "It is offline.");
     for (server, id) in [("srv_a/../srv_b", "web-1"), ("srv_a", "x/../y"), ("srv_a", "x?a=b")] {
