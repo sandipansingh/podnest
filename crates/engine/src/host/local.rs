@@ -45,8 +45,8 @@ use super::{
 };
 use crate::{
     build::port_of,
-    inspect::Inside,
     gpu::look,
+    inspect::Inside,
     network::{self, network_name},
 };
 
