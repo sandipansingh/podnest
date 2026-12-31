@@ -13,8 +13,9 @@ use bollard::{
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
-        HostConfig, HostConfigLogConfig, Mount, MountType, NetworkingConfig, PortBinding,
-        RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        HealthConfig, HealthStatusEnum, HostConfig, HostConfigLogConfig, Mount, MountType,
+        MountVolumeOptions, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
+        RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
@@ -24,13 +25,15 @@ use bollard::{
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
-use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Port, Result, Stream};
+use podnest_core::{
+    Config, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result, Stream, VolumePart,
+};
 use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
-    ServerUsage, beside,
+    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
+    MANAGED, ServerUsage, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -261,8 +264,10 @@ impl Host for LocalHost {
         let mut all_labels = check_labels(&spec.labels, &image_labels)?;
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
-        for mount in spec.mounts.iter().filter(|mount| !mount.source.starts_with('/')) {
-            self.ensure_volume(&mount.source, &spec.environment_id).await?;
+        let named = spec.mounts.iter().map(|mount| &mount.source);
+        let named = named.filter(|source| !source.starts_with('/'));
+        for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
+            self.ensure_volume(volume, &spec.environment_id).await?;
         }
 
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
@@ -436,6 +441,14 @@ impl Host for LocalHost {
         Ok(port_of(&env, &config.exposed_ports.unwrap_or_default()))
     }
 
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        match self.docker().await?.inspect_image(name, None::<InspectImageOptions>).await {
+            Ok(image) => Ok(image.id),
+            Err(error) if status(&error) == Some(404) => Ok(None),
+            Err(error) => Err(explain(error, "image")),
+        }
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<()> {
         if name.is_empty() {
             return Ok(());
@@ -532,30 +545,63 @@ fn body(
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
         (format!("{}/tcp", port.container), Some(vec![binding]))
     });
-    let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
+    let extras = &spec.extras;
+    let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
+    let endpoint = EndpointSettings {
+        aliases: Some(spec.aliases.clone()),
+        links: Some(links.collect()),
+        ..Default::default()
+    };
+    // Raw network access would let an app pretend to be its neighbour.
+    let mut drop_rights: Vec<String> = vec!["NET_RAW".into(), "MKNOD".into()];
+    drop_rights.extend(extras.drop_rights.iter().cloned());
+    let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
+    let ulimits = extras.ulimits.iter().map(|(name, soft, hard)| ResourcesUlimits {
+        name: Some(name.clone()),
+        soft: Some(*soft),
+        hard: Some(*hard),
+    });
+    let restart = match extras.only_after_failure {
+        true => RestartPolicyNameEnum::ON_FAILURE,
+        // Not "always": an app that was put to sleep stays asleep after a reboot.
+        false => RestartPolicyNameEnum::UNLESS_STOPPED,
+    };
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
         entrypoint: spec.entrypoint.clone(),
         cmd: spec.command.clone(),
         labels: Some(labels),
+        healthcheck: extras.health.as_ref().map(to_health),
+        hostname: extras.hostname.clone(),
+        user: extras.user.clone(),
+        working_dir: extras.working_dir.clone(),
+        tty: Some(extras.tty),
+        open_stdin: Some(extras.stdin),
+        stop_signal: extras.stop_signal.clone(),
+        stop_timeout: extras.stop_seconds.map(Into::into),
         exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
             network_mode: Some(network.clone()),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
-            mounts: Some(spec.mounts.iter().map(to_mount).collect()),
+            mounts: Some(mounts.collect()),
             port_bindings: Some(ports.clone().collect()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
-            // Raw network access would let an app pretend to be its neighbour.
-            cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
-            // Not "always": an app that was put to sleep stays asleep after a reboot.
-            restart_policy: spec.restart.then(|| RestartPolicy {
-                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
-                ..Default::default()
-            }),
+            cap_drop: Some(drop_rights),
+            cap_add: Some(extras.keep_rights.clone()),
+            tmpfs: Some(extras.tmpfs.clone().into_iter().collect()),
+            shm_size: extras.shm_bytes.map(|bytes| bytes as i64),
+            ulimits: Some(ulimits.collect()),
+            sysctls: Some(extras.sysctls.clone().into_iter().collect()),
+            extra_hosts: Some(extras.hosts.clone()),
+            init: Some(extras.init),
+            readonly_rootfs: Some(extras.read_only),
+            restart_policy: spec
+                .restart
+                .then(|| RestartPolicy { name: Some(restart), ..Default::default() }),
             log_config: Some(HostConfigLogConfig {
                 typ: Some("json-file".into()),
                 config: Some(HashMap::from([
@@ -583,6 +629,33 @@ fn to_mount(mount: &podnest_core::Mount) -> Mount {
     }
 }
 
+fn to_part(part: &VolumePart) -> Mount {
+    Mount {
+        source: Some(part.volume.clone()),
+        target: Some(part.target.clone()),
+        typ: Some(MountType::VOLUME),
+        read_only: Some(part.read_only),
+        volume_options: Some(MountVolumeOptions {
+            subpath: Some(part.path.clone()),
+            no_copy: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn to_health(health: &HealthTest) -> HealthConfig {
+    let nanos = |ms: u64| Some(ms as i64 * 1_000_000);
+    HealthConfig {
+        test: Some(health.test.clone()),
+        interval: nanos(health.interval_ms),
+        timeout: nanos(health.timeout_ms),
+        start_period: nanos(health.start_ms),
+        retries: Some(health.retries.into()),
+        ..Default::default()
+    }
+}
+
 fn to_state(found: ContainerInspectResponse) -> ContainerState {
     let state = found.state.unwrap_or_default();
     // Between two tries it is not running, but it is not over either.
@@ -598,6 +671,14 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
         exit_code: state.exit_code.filter(|_| started && !running),
         restarts: found.restart_count.unwrap_or_default().try_into().unwrap_or_default(),
         out_of_memory: state.oom_killed == Some(true),
+        health: state.health.and_then(|health| health.status).filter(|_| running).and_then(
+            |status| match status {
+                HealthStatusEnum::STARTING => Some(Health::Starting),
+                HealthStatusEnum::HEALTHY => Some(Health::Healthy),
+                HealthStatusEnum::UNHEALTHY => Some(Health::Unhealthy),
+                HealthStatusEnum::NONE | HealthStatusEnum::EMPTY => None,
+            },
+        ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
     }
 }

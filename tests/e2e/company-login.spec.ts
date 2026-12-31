@@ -132,3 +132,23 @@ test('the provider sends a group, and an Owner picks its role', async ({ page, p
   })
   expect(refused.status).toBe(401)
 })
+
+test('a login page that is a script is never opened', async ({ page, podnest }) => {
+  await open(page, podnest)
+  const logins = await addAcme(page)
+  // Whoever owns the team chooses the provider, and the provider names its login page.
+  const url = "javascript:document.title='stolen';void 0"
+  await page.route('**/api/v1/sso/*/link', (route) => route.fulfill({ json: { url } }))
+
+  await logins.getByRole('button', { name: 'Connect my account to Acme' }).click()
+  await expect(logins.getByRole('alert')).toContainText('is not a web address')
+  await expect(page).not.toHaveTitle('stolen')
+
+  await page.route('**/api/v1/sso/find?*', (route) =>
+    route.fulfill({ json: [{ id: 'sso_1', name: 'Acme' }] }),
+  )
+  await page.goto(`${podnest.url}/account`)
+  await page.getByRole('button', { name: 'Connect Acme' }).click()
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('is not a web address')
+  await expect(page).not.toHaveTitle('stolen')
+})

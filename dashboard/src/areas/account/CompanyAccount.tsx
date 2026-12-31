@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { api, client } from '../../api/client'
 import { Button, Problem } from '../../ui'
+import { openLoginPage } from '../sign-in/leave'
 import { List, Section } from '../teams/parts'
 import { useAgain } from './again'
 
@@ -13,7 +14,7 @@ export function CompanyAccount({ email }: { email: string }) {
       const params = { path: { connection } }
       return (await again(() => client.POST('/sso/{connection}/link', { params }))).data!
     },
-    onSuccess: ({ url }) => window.location.assign(url),
+    onSuccess: ({ url }) => openLoginPage(url),
   })
   if (!found.data?.length) return null
   return (

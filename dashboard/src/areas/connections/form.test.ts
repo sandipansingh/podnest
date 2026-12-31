@@ -1,0 +1,78 @@
+import { expect, test } from 'vitest'
+import type { Connection, Provider, ProviderField } from '../../api/schema'
+import { changedSettings, groupsOf, needsSecrets, newSettings, savedValues } from './form'
+
+const field = (id: string, more: Partial<ProviderField> = {}): ProviderField => ({
+  id,
+  name: id,
+  help: '',
+  secret: false,
+  required: true,
+  ...more,
+})
+const fields = [
+  field('url'),
+  field('user', { required: false }),
+  field('token', { secret: true }),
+  field('hook', { secret: true, required: false }),
+]
+const connection: Connection = {
+  id: 'con_1',
+  team_id: 'team_1',
+  kind: 'git',
+  provider: 'gitea',
+  name: 'Our Gitea',
+  status: 'ok',
+  settings: [
+    { name: 'url', secret: false, value: 'https://git.example.com' },
+    { name: 'token', secret: true, value: null },
+    { name: 'hook', secret: true, value: null },
+  ],
+}
+const provider = (kind: string, id: string): Provider => ({
+  kind,
+  id,
+  name: id,
+  experimental: true,
+  fields,
+})
+
+test('only providers that can be connected here are offered', () => {
+  const all = [
+    provider('notifications', 'email'),
+    provider('clouds', 'hetzner'),
+    provider('git', 'gitea'),
+  ]
+  const groups = groupsOf(all)
+  expect(groups.map((group) => [group.kind, group.providers[0]?.id])).toEqual([
+    ['git', 'gitea'],
+    ['cloud', 'hetzner'],
+  ])
+})
+
+test('a new connection leaves empty fields out and trims what is not secret', () => {
+  expect(newSettings(fields, { url: ' https://a.example ', user: ' ', token: ' t ' })).toEqual({
+    url: 'https://a.example',
+    token: ' t ',
+  })
+})
+
+test('nothing is sent when nothing changed', () => {
+  const values = savedValues(connection)
+  expect(values).toEqual({ url: 'https://git.example.com' })
+  expect(changedSettings(connection, fields, values)).toEqual({})
+  expect(changedSettings(connection, fields, { ...values, token: '' })).toEqual({})
+})
+
+test('a new token is sent alone, and a saved value can be removed', () => {
+  const values = { ...savedValues(connection), token: 'new', hook: null }
+  const changed = changedSettings(connection, fields, values)
+  expect(changed).toEqual({ token: 'new', hook: null })
+  expect(needsSecrets(fields, changed)).toBe(false)
+})
+
+test('another address needs the secrets again', () => {
+  const changed = changedSettings(connection, fields, { url: 'https://b.example', user: 'ada' })
+  expect(changed).toEqual({ url: 'https://b.example', user: 'ada' })
+  expect(needsSecrets(fields, changed)).toBe(true)
+})

@@ -33,6 +33,7 @@ use podnest_db::{
 use tokio::time::timeout;
 
 pub use host::SshHost;
+pub(crate) use link::quote;
 pub use link::{Login, first_contact};
 #[doc(hidden)]
 pub use set_up::Places;
@@ -115,6 +116,11 @@ impl Servers {
             host.let_ask(gated);
         }
         Ok(())
+    }
+
+    /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
+    pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
+        self.remote(&self.row(server_id).await?)
     }
 
     async fn row(&self, server_id: &str) -> Result<servers::Model> {

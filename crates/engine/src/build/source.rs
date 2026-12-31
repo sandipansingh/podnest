@@ -102,6 +102,10 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str, reach: Reac
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
+/// Submodules are fetched like a stranger would: without the token, without SSH keys, and never from
+/// a private network. Whoever can push to this repository, or open a pull request, chooses their
+/// addresses, and could otherwise read everything else that Podnest can.
+///
 /// `url` is `https://`, `http://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
 pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Result<Commit> {
@@ -119,7 +123,11 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Res
             .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
-            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"]).await?;
+            let public = remote.without_access();
+            let git = Git::new(&public, into, Reach::new(false)).await?;
+            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"])
+                .await
+                .map_err(|failure| failure.explain_submodule(reach.first_team))?;
         }
         Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
@@ -200,7 +208,7 @@ impl Remote {
             }
             parsed.set_username("").map_err(|_| wrong())?;
             parsed.set_password(None).map_err(|_| wrong())?;
-            // Only for this host, so that a submodule elsewhere never gets it.
+            // Only for this host, so that another one never gets it.
             remote.config = Secret::from(format!(
                 "[http \"{}/\"]\n\textraHeader = Authorization: Basic {header}\n",
                 parsed.origin().ascii_serialization()
@@ -213,6 +221,15 @@ impl Remote {
         remote.hidden.retain(|secret| !secret.is_empty());
         Ok(remote)
     }
+
+    fn without_access(&self) -> Self {
+        Self {
+            address: self.address.clone(),
+            config: Secret::default(),
+            hidden: self.hidden.clone(),
+            ssh: None,
+        }
+    }
 }
 
 struct Git<'a> {
@@ -221,7 +238,7 @@ struct Git<'a> {
     remote: &'a Remote,
     reach: Reach,
     gate: Gate,
-    /// What Git uses for SSH. Without it, SSH is switched off, also for submodules.
+    /// What Git uses for SSH. Without it, SSH is switched off.
     ssh: Option<String>,
 }
 
@@ -229,7 +246,7 @@ impl<'a> Git<'a> {
     async fn new(remote: &'a Remote, folder: &'a Path, reach: Reach) -> Result<Self> {
         let gate = Gate::open(reach).await?;
         // A file instead of arguments, because every program on the server can read those. It is a
-        // global setting, so submodules use the gate, and on the same host the token as well.
+        // global setting, so submodules use the gate as well.
         let mut config = tempfile::NamedTempFile::new()?;
         write!(config, "[http]\n\tproxy = {}\n{}", gate.url(), remote.config.expose())?;
         let ssh = match &remote.ssh {
@@ -287,8 +304,7 @@ impl<'a> Git<'a> {
     }
 }
 
-/// Every connection goes to the one address that was checked, whatever host is asked for. So a
-/// submodule on another host does not work, and cannot lead anywhere else.
+/// Every connection goes to the one address that was checked, whatever host is asked for.
 fn ssh_command(host: &str, port: u16, ip: IpAddr) -> String {
     // The name under which SSH keeps the server's key. With an alias it leaves out the port.
     let name = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
@@ -312,6 +328,18 @@ struct GitFailure {
 }
 
 impl GitFailure {
+    fn explain_submodule(self, may_quote: bool) -> Error {
+        let mut text = "Could not get a submodule. Submodules must be public and use https, \
+                        because Podnest's access is only for the repository itself."
+            .to_owned();
+        if let Some(Unreachable::Refused(_)) = self.problem {
+            text += " This one is in a private network or on this server.";
+        } else if let (true, Some(last)) = (may_quote, self.text.lines().last()) {
+            text += &format!(" Git says: {last}");
+        }
+        Error::invalid("source", text)
+    }
+
     fn explain(self, commit: Option<&str>) -> Error {
         if self.problem.is_some() {
             return self.into();

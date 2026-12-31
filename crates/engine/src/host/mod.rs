@@ -15,6 +15,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
 
@@ -115,6 +116,10 @@ pub trait Host: Send + Sync {
     async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
         Err(Error::NotBuiltYet)
     }
+    /// Changes when the image behind this name does. `None` if the server has none.
+    async fn image_id(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
@@ -141,7 +146,17 @@ pub struct ContainerState {
     pub exit_code: Option<i64>,
     pub restarts: u32,
     pub out_of_memory: bool,
+    /// Empty while it does not run, or when it has no test.
+    pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// What the test of a container says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::{gate, site_rules},
+    areas::{
+        gate,
+        site_rules::{self, Rules},
+    },
 };
 use podnest_core::Result;
 use podnest_db::{
@@ -14,7 +17,7 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, deploy,
+    Engine, compose, deploy,
     routes::{Site, SiteTarget},
 };
 
@@ -24,19 +27,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
     let live = live(engine, server_id).await?;
-    // Every address of a service needs its gate and rules, or that address is a way around them.
-    let gated = gate::all_on(engine.cx.db.read()).await?;
-    let ruled = site_rules::all(&engine.cx).await?;
-    // An own header of the domain wins over the same one of its service.
-    let site = |service: &services::Model, host, to, mut headers: BTreeMap<String, String>| {
-        let rules = ruled.get(&service.id).cloned().unwrap_or_default();
-        for (name, value) in &rules.headers {
-            if !headers.keys().any(|own| own.eq_ignore_ascii_case(name)) {
-                headers.insert(name.clone(), value.clone());
-            }
-        }
-        Site { host, path: None, to, headers, gate: gated.get(&service.id).cloned(), rules }
-    };
+    let guards = Guards::read(engine).await?;
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -53,7 +44,10 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         let path = Some(domain.path).filter(|path| path != "/");
-        add(Site { path, ..site(service, domain.host, to, headers) });
+        add(Site { path, ..guards.site(&service.id, domain.host, to, headers) });
+    }
+    for site in compose::own_domains(engine, server_id, &guards).await? {
+        add(site);
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
@@ -61,8 +55,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(site(service, host, to, BTreeMap::new()));
+            add(guards.site(&service.id, host, to, BTreeMap::new()));
         }
+    }
+    for site in compose::addresses(engine, server_id, &guards).await? {
+        add(site);
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
@@ -73,15 +70,55 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     Ok(sites.into_values().collect())
 }
 
+/// What stands in front of every address of a service: its login gate and its rules. An address
+/// without them is a way around them, so all are made here.
+pub(crate) struct Guards {
+    gates: HashSet<String>,
+    rules: HashMap<String, Rules>,
+}
+
+impl Guards {
+    async fn read(engine: &Engine) -> Result<Self> {
+        let gates = gate::all_on(engine.cx.db.read()).await?;
+        Ok(Self { gates, rules: site_rules::all(&engine.cx).await? })
+    }
+
+    /// `headers` are those of a domain. They win over the same ones of its service.
+    pub(crate) fn site(
+        &self,
+        service_id: &str,
+        host: String,
+        to: SiteTarget,
+        mut headers: BTreeMap<String, String>,
+    ) -> Site {
+        let rules = self.rules.get(service_id).cloned().unwrap_or_default();
+        for (name, value) in &rules.headers {
+            if !headers.keys().any(|own| own.eq_ignore_ascii_case(name)) {
+                headers.insert(name.clone(), value.clone());
+            }
+        }
+        Site { host, path: None, to, headers, gate: self.gates.get(service_id).cloned(), rules }
+    }
+}
+
 /// The apps that are not in the bin, each with its live deploy.
 pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
+    live_of(engine, server_id, &[ServiceKind::App]).await
+}
+
+/// The same for other kinds of services.
+pub(crate) async fn live_of(
+    engine: &Engine,
+    server_id: &str,
+    kinds: &[ServiceKind],
+) -> Result<Vec<(services::Model, deploys::Model)>> {
     let db = engine.cx.db.read();
     let services = services::Entity::find()
         .filter(services::Column::ServerId.eq(server_id))
-        .filter(services::Column::Kind.eq(ServiceKind::App))
+        .filter(services::Column::Kind.is_in(kinds.iter().copied()))
         .filter(services::Column::DeletedAt.is_null())
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)
