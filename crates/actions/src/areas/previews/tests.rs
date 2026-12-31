@@ -266,7 +266,8 @@ async fn a_preview_does_not_get_the_database_of_its_app() {
         shop.hear(&pull(ONE)).await;
         let copy = shop.one().await.2;
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
-        assert_eq!(shop.env_of(&deploy).await, pairs(&[("OWN", "value")]));
+        let expected = pairs(&[("OWN", "value"), ("PODNEST_PULL_REQUEST", "12")]);
+        assert_eq!(shop.env_of(&deploy).await, expected);
     })
     .await;
 }
