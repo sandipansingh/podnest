@@ -298,13 +298,25 @@ fn it_works_on_a_connected_server_and_one_that_hangs_holds_up_no_other() {
         let add =
             AddServer::new(None, "Berlin", "127.0.0.1", machine.port.into(), "root", Some(key));
         let id = world.act(add.unwrap()).await.id;
+        world.act(CheckServer { id: id.clone() }).await;
+        world.finish().await;
+        let running = || there(&["inspect", "-f", "{{.State.Running}}", &places.caddy]).unwrap();
+
+        // Neither a look nor a check starts one that is stopped on purpose.
+        there(&["update", "--restart", "no", &places.caddy]).unwrap();
+        there(&["stop", "-t", "0", &places.caddy]).unwrap();
+        look_after(&world, 30).await;
+        look_after(&world, 30).await;
         world.act(CheckServer { id }).await;
         world.finish().await;
+        assert_eq!(running(), "false");
+        there(&["update", "--restart", "unless-stopped", &places.caddy]).unwrap();
+        there(&["start", &places.caddy]).unwrap();
+        look_after(&world, 3600).await;
 
         there(&["stop", "-t", "0", &places.caddy]).unwrap();
         look_after(&world, 30).await;
         look_after(&world, 30).await;
-        let running = || there(&["inspect", "-f", "{{.State.Running}}", &places.caddy]).unwrap();
         assert_eq!(running(), "true");
         let told = world.told_of(AGAIN).await;
         assert_eq!(told.len(), 1);
