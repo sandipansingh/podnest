@@ -20,7 +20,7 @@ use podnest_actions::{
     areas::{
         password::strict_teams,
         sso::{Settings, account_names, open, target},
-        two_factor::team::required_of,
+        two_factor::team::{before_joining, required_of},
     },
     instance_team, record,
 };
@@ -649,6 +649,7 @@ async fn join(
     ip: Option<IpAddr>,
     now: i64,
 ) -> Result<(), Problem> {
+    before_joining(tx, &invite.team_id, user_id).await?;
     members::Entity::insert(members::ActiveModel {
         id: Set(new_id("mbr")),
         team_id: Set(invite.team_id.clone()),

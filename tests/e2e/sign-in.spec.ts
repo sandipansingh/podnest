@@ -99,13 +99,17 @@ test('a team requires codes of everyone, and nobody is locked out', async ({
   const rule = region(page, 'Two-factor codes for everyone')
   await expect(rule.getByRole('button', { name: 'Require codes' })).toBeDisabled()
   await rule.getByRole('link', { name: 'your own account' }).click()
-  await switchOn(page)
+  const { key } = await switchOn(page)
   await page.goto(`${team}/settings`)
   await rule.getByRole('button', { name: 'Require codes' }).click()
   const ask = page.getByRole('dialog')
   await expect(ask).toContainText('These people have no codes.')
   await expect(ask).toContainText('Bob')
   await ask.getByRole('button', { name: 'Require codes from everyone' }).click()
+  // Everyone with codes signs in again, the Owner too, and comes back to the same page.
+  await signIn(page)
+  await page.getByLabel('Two-factor code').fill(codeOf(key, 1))
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(rule).toContainText('Still without codes: Bob')
 
   // Bob is told why the team is gone, and gets it back.

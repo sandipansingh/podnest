@@ -4,13 +4,21 @@ mod common;
 
 use common::{Reply, Web, request};
 use podnest_actions::{
-    Actor, ActorKind, Outcome, ROLE_OWNER, areas::two_factor::team::RequireTwoFactor, run,
+    Actor, ActorKind, Outcome, ROLE_MEMBER, ROLE_OWNER,
+    areas::{
+        teams::{
+            invites::accept,
+            members::{AddMember, Membership},
+        },
+        two_factor::team::RequireTwoFactor,
+    },
+    run,
     testing::Team,
 };
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{linked_accounts, members, sessions, settings, users},
+    entities::{invites, linked_accounts, members, sessions, settings, users},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
@@ -61,6 +69,7 @@ async fn strict(db: Db) -> (Web, Team, String) {
     codes(&db, &team.owner, true).await;
     let owner = web.session(&team.owner).await;
     require(&web, &team, &owner, true).await.is(200);
+    let owner = web.session(&team.owner).await;
     (web, team, owner)
 }
 
@@ -82,6 +91,8 @@ async fn only_an_owner_with_codes_switches_it_on() {
         require(&web, &team, &admin, true).await.fails(403, "forbidden");
         codes(&db, &team.owner, true).await;
         require(&web, &team, &owner, true).await.is(200);
+        let owner = web.session(&team.owner).await;
+        let admin = web.session(&team.admin).await;
         require(&web, &team, &admin, false).await.fails(403, "forbidden");
         require(&web, &team, &owner, false).await.is(200);
         assert_eq!(settings::Entity::find().all(db.read()).await.unwrap().len(), 1);
@@ -127,6 +138,8 @@ async fn whoever_has_no_codes_reaches_nothing_of_the_team() {
         }
         codes(&db, &team.owner, true).await;
         require(&web, &team, &owner, true).await.is(200);
+
+        let owner = web.session(&team.owner).await;
 
         // The sessions and keys from before count no longer.
         let line = format!("/projects/{project}");
@@ -182,6 +195,7 @@ async fn undo_switches_it_off_again() {
         let owner = web.session(&team.owner).await;
         let member = web.session(&team.member).await;
         let done = require(&web, &team, &owner, true).await.is(200);
+        let owner = web.session(&team.owner).await;
         let line = format!("GET /teams/{}", team.id);
         web.call(&member, &line, Value::Null).await.fails(404, "not_found");
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
@@ -191,36 +205,90 @@ async fn undo_switches_it_off_again() {
     .await;
 }
 
-/// A company login did not ask for a code until now, so it has to be done again.
+async fn company_account(db: &Db, person: &Actor) {
+    let tx = db.begin_write().await.unwrap();
+    linked_accounts::Entity::insert(linked_accounts::ActiveModel {
+        id: Set(new_id("lnk")),
+        user_id: Set(person.id.clone()),
+        provider: Set("sso:sso_1".to_owned()),
+        subject: Set(person.id.clone()),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn signed_in(db: &Db, person: &Actor) -> bool {
+    let own = sessions::Entity::find().filter(sessions::Column::UserId.eq(&person.id));
+    own.one(db.read()).await.unwrap().is_some()
+}
+
+/// Their sessions may be older than the codes, or come from a company login that asked for none.
 #[tokio::test]
-async fn it_ends_the_sessions_of_company_accounts() {
+async fn switching_it_on_signs_everyone_out_who_has_codes() {
     both(|db| async move {
         let (web, team) = Web::with_team(db.clone()).await;
         for person in [&team.owner, &team.admin] {
             codes(&db, person, true).await;
         }
-        let tx = db.begin_write().await.unwrap();
-        for (person, provider) in [(&team.admin, "sso:sso_1"), (&team.member, "with:gitlab:x")] {
-            linked_accounts::Entity::insert(linked_accounts::ActiveModel {
-                id: Set(new_id("lnk")),
-                user_id: Set(person.id.clone()),
-                provider: Set(provider.to_owned()),
-                subject: Set(person.id.clone()),
+        let stranger = Team::add(&web.cx, "other").await.owner;
+        codes(&db, &stranger, true).await;
+        let owner = web.session(&team.owner).await;
+        for person in [&team.admin, &team.member, &stranger] {
+            web.session(person).await;
+        }
+        require(&web, &team, &owner, true).await.is(200);
+        assert!(!signed_in(&db, &team.owner).await && !signed_in(&db, &team.admin).await);
+        // Without codes a session reaches nothing, and it is needed to set them up.
+        assert!(signed_in(&db, &team.member).await && signed_in(&db, &stranger).await);
+
+        // It was on already, so nobody has to do it twice.
+        let owner = web.session(&team.owner).await;
+        require(&web, &team, &owner, true).await.is(200);
+        assert!(signed_in(&db, &team.owner).await);
+    })
+    .await;
+}
+
+/// The company login of their other team asked for no code.
+#[tokio::test]
+async fn whoever_joins_with_a_company_account_signs_in_again() {
+    both(|db| async move {
+        let (web, team, _) = strict(db.clone()).await;
+        let other = Team::add(&web.cx, "other").await;
+        for person in [&other.owner, &other.member] {
+            codes(&db, person, true).await;
+            web.session(person).await;
+        }
+        company_account(&db, &other.owner).await;
+        for person in [&other.owner, &other.member] {
+            let tx = db.begin_write().await.unwrap();
+            invites::Entity::insert(invites::ActiveModel {
+                id: Set(new_id("inv")),
+                team_id: Set(team.id.clone()),
+                email: Set("someone@example.com".to_owned()),
+                role_id: Set(ROLE_MEMBER.to_owned()),
+                token_hash: Set(person.id.clone()),
+                expires_at: Set(i64::MAX),
+                ..Default::default()
             })
             .exec_without_returning(&*tx)
             .await
             .unwrap();
+            accept(&tx, person, &person.id, web.cx.clock.now_ms()).await.unwrap();
+            tx.commit().await.unwrap();
         }
-        tx.commit().await.unwrap();
-        let owner = web.session(&team.owner).await;
-        for person in [&team.admin, &team.member] {
-            web.session(person).await;
-        }
-        require(&web, &team, &owner, true).await.is(200);
-        let left = sessions::Entity::find().all(db.read()).await.unwrap();
-        let left: Vec<_> = left.iter().map(|session| &session.user_id).collect();
-        assert!(!left.contains(&&team.admin.id), "{left:?}");
-        assert!(left.contains(&&team.owner.id) && left.contains(&&team.member.id), "{left:?}");
+        assert!(!signed_in(&db, &other.owner).await);
+        assert!(signed_in(&db, &other.member).await, "every other sign-in asked for a code");
+
+        // Another role in the same team changes nothing.
+        web.session(&other.owner).await;
+        let project = web.new_project(&web.session(&team.owner).await, &team, "Shop").await;
+        let mut new = Membership::new(&team.id, &other.owner.id, ROLE_MEMBER);
+        new.project_id = Some(project);
+        run(&web.cx, &team.owner, AddMember(new)).await.unwrap();
+        assert!(signed_in(&db, &other.owner).await);
     })
     .await;
 }
@@ -245,6 +313,30 @@ async fn a_deleted_team_leaves_nothing_behind() {
         let delete = podnest_actions::areas::teams::DeleteTeam { id: other.id.clone() };
         run(&web.cx, &other.owner, delete).await.unwrap();
         assert_eq!(count().await, before - 1);
+    })
+    .await;
+}
+
+/// A session from before the codes never showed one. Whoever has it could be somebody who knows only
+/// the password, and must not get into the team because the right person set codes up elsewhere.
+#[tokio::test]
+async fn setting_codes_up_does_not_open_the_team_for_older_sessions() {
+    both(|db| async move {
+        let (web, team, _) = strict(db.clone()).await;
+        let old = web.session(&team.member).await;
+        let line = format!("GET /teams/{}", team.id);
+        web.call(&old, &line, Value::Null).await.fails(404, "not_found");
+
+        let here = web.fresh_session(&team.member).await;
+        let new = web.call(&here, "POST /me/two-factor", Value::Null).await.is(200);
+        let secret = totp_rs::Secret::try_from_base32(new["secret"].as_str().unwrap()).unwrap();
+        let totp = totp_rs::Builder::new().with_secret(secret).build_noncompliant();
+        let now = podnest_core::Clock::now_ms(&*web.cx.clock) as u64 / 1000;
+        let confirm = json!({ "id": new["id"], "code": totp.generate(now).to_string() });
+        web.call(&here, "POST /me/two-factor/confirm", confirm).await.is(200);
+
+        web.call(&here, &line, Value::Null).await.is(200);
+        assert_ne!(web.call(&old, &line, Value::Null).await.status, 200, "the old session is in");
     })
     .await;
 }

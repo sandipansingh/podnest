@@ -61,6 +61,25 @@ async fn people(db: &impl ConnectionTrait, which: impl IntoCondition) -> Result<
     Ok(people.all(db).await?)
 }
 
+/// Call it before somebody becomes a member, in whatever way. The company login of another team may
+/// have asked them for no code, so if this team requires codes, their sessions end.
+pub async fn before_joining(tx: &WriteTx, team_id: &str, user_id: &str) -> Result<()> {
+    if requiring(&**tx, &[team_id.to_owned()]).await?.is_empty() {
+        return Ok(());
+    }
+    let there = members::Entity::find()
+        .filter(members::Column::TeamId.eq(team_id))
+        .filter(members::Column::UserId.eq(user_id));
+    let company = linked_accounts::Entity::find()
+        .filter(linked_accounts::Column::UserId.eq(user_id))
+        .filter(linked_accounts::Column::Provider.starts_with("sso:"));
+    if there.one(&**tx).await?.is_none() && company.one(&**tx).await?.is_some() {
+        let own = sessions::Entity::delete_many().filter(sessions::Column::UserId.eq(user_id));
+        own.exec(&**tx).await?;
+    }
+    Ok(())
+}
+
 /// For a team that is deleted.
 pub async fn forget(tx: &WriteTx, team_id: &str) -> Result<()> {
     let row = settings::Entity::delete_many().filter(settings::Column::Key.eq(key(team_id)));
@@ -103,6 +122,7 @@ impl Action for RequireTwoFactor {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = !requiring(&**tx, std::slice::from_ref(&self.team_id)).await?.is_empty();
         let mut warnings = Vec::new();
         if self.required {
             let owners = Condition::all()
@@ -128,12 +148,11 @@ impl Action for RequireTwoFactor {
                      the team until they set them up."
                 )),
             }
-            if !self.company_accounts(tx).await?.is_empty() {
-                let text = "People who use the company login have to sign in again, with a code.";
+            if !before {
+                let text = "Everyone who has codes is signed out, you too, and signs in with one.";
                 warnings.push(text.to_owned());
             }
         }
-        let before = !requiring(&**tx, std::slice::from_ref(&self.team_id)).await?.is_empty();
         Ok(Change {
             before: json!({ "require_two_factor": before }),
             after: json!({ "require_two_factor": self.required }),
@@ -154,8 +173,14 @@ impl Action for RequireTwoFactor {
             .exec_without_returning(&**tx)
             .await?;
             if !before {
+                // Their sessions may be older than their codes, or come from a company login that
+                // asked for none. Those of people without codes reach nothing, and end when they
+                // set codes up.
+                let mut people = people(&**tx, members::Column::TeamId.eq(&*self.team_id)).await?;
+                people.retain(|user| user.totp_sealed.is_some());
+                let people = people.into_iter().map(|user| user.id);
                 sessions::Entity::delete_many()
-                    .filter(sessions::Column::UserId.is_in(self.company_accounts(tx).await?))
+                    .filter(sessions::Column::UserId.is_in(people))
                     .exec(&**tx)
                     .await?;
             }
@@ -167,19 +192,5 @@ impl Action for RequireTwoFactor {
             expects: json!({ "require_two_factor": self.required }),
         };
         Ok((Ref { id: self.team_id.clone() }, undo))
-    }
-}
-
-impl RequireTwoFactor {
-    /// The people of the team with an account at a company login. Until now it asked for no code, so
-    /// their sessions do not show that they have one.
-    async fn company_accounts(&self, tx: &WriteTx) -> Result<Vec<String>> {
-        let of_team = people(&**tx, members::Column::TeamId.eq(&*self.team_id)).await?;
-        let accounts = linked_accounts::Entity::find()
-            .filter(linked_accounts::Column::UserId.is_in(of_team.into_iter().map(|user| user.id)))
-            .filter(linked_accounts::Column::Provider.starts_with("sso:"))
-            .all(&**tx)
-            .await?;
-        Ok(accounts.into_iter().map(|account| account.user_id).collect())
     }
 }

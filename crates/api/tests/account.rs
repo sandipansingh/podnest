@@ -352,8 +352,9 @@ async fn the_last_owner_of_a_team_that_requires_codes_can_set_them_up_again() {
         let rule = format!("PUT /teams/{team}/two-factor");
         let on = json!({ "required": true });
         ada.web.call(&here, &rule, on.clone()).await.fails(409, "conflict");
-        ada.two_factor(&here).await;
+        let (secret, _) = ada.two_factor(&here).await;
         ada.web.call(&here, &rule, on).await.is(200);
+        let here = kept(&ada.try_code(&ada.code(&secret)).await);
         let read = format!("GET /teams/{team}");
         ada.web.call(&here, &read, Value::Null).await.is(200);
 

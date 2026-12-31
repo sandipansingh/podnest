@@ -22080,6 +22080,7 @@
     },
     "/me/two-factor/confirm": {
       "post": {
+        "description": "It ends your other sessions.",
         "operationId": "confirm_two_factor",
         "parameters": [
           {

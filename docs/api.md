@@ -92,13 +92,15 @@ back together with its database, and after that until automatic deploys are resu
   the answer to `POST /sign-in/passkey` within 5 minutes. No two-factor code is asked for, because
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
-  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes and ends
+  the person's other sessions.
 - **A team that requires codes:** `PUT /teams/{id}/two-factor` with `required`. It needs `teams.update`
   and `sso.update`, and an Owner who has codes. Whoever has none still signs in, but reaches nothing
   of the team until they set them up: its things answer 404, its apps behind the login page stay
   closed, and their API keys for it answer 401. `GET /me` says so with `needs_two_factor`. The company
   login then asks for a code too, at `/sign-in#ticket=…`. A passkey still needs none. Tokens that
-  belong to no person, such as those for SCIM and deploy hooks, go on.
+  belong to no person, such as those for SCIM and deploy hooks, go on. Switching it on ends the
+  sessions of everyone who has codes.
 - **Forgotten password:** `GET /sign-in/forgot-password` says whether Podnest can send a link.
   `POST /sign-in/forgot-password` with an `email` always answers 202, whether or not there is an
   account. The link leads to `/sign-in/new-password#ticket=…`, and the ticket goes with the new `password` to

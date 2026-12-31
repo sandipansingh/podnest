@@ -98,7 +98,7 @@ function Rule({ team, rule }: { team: Team; rule: TeamTwoFactor }) {
               {missing.length > 0 && (
                 <p className="font-medium wrap-anywhere">{missing.join(', ')}</p>
               )}
-              <p>People who use the company login have to sign in again, with a code.</p>
+              <p>Everyone who has codes is signed out, you too, and signs in again with one.</p>
             </>
           )}
         </Confirm>

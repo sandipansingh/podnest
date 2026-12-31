@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { encode } from 'uqr'
 import { api, client, codeOf } from '../../api/client'
@@ -47,6 +48,13 @@ export function RecoveryCodes({ codes, close }: { codes: string[]; close: () => 
           <li key={code}>{code}</li>
         ))}
       </ul>
+      <p>
+        You are signed out everywhere else. Passkeys and{' '}
+        <Link to="/api-keys" target="_blank" className="text-text underline">
+          API keys
+        </Link>{' '}
+        from before go on working, so remove those that you do not know.
+      </p>
     </OnlyOnce>
   )
 }

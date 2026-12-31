@@ -152,6 +152,7 @@ async fn every_sign_in_keeps_to_what_the_company_says() {
         let on = RequireTwoFactor { team_id: team.id.clone(), required: true };
         codes(&web, &owner).await;
         run(&web.cx, &team.owner, on.clone()).await.unwrap();
+        let owner = web.fresh_session(&team.owner).await;
         let session = cookies(&sign_in(&web, &company, &company_path).await);
         let read = format!("GET /teams/{}", team.id);
         web.call(&session, &read, Value::Null).await.fails(404, "not_found");

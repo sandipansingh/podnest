@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::{teams, users},
+    entities::{sessions, teams, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -159,6 +159,8 @@ pub struct EnableTwoFactor {
     pub secret: Secret,
     #[serde(with = "podnest_core::secret::for_sealing")]
     pub code: Secret,
+    /// Every other session ends. It may belong to someone who knows only the password.
+    pub keep_session: Option<String>,
 }
 
 register_action!(EnableTwoFactor);
@@ -178,7 +180,8 @@ impl Action for EnableTwoFactor {
         if find_user(tx, &self.user_id).await?.totp_sealed.is_some() {
             return Err(already_on());
         }
-        Ok(switched(false, true))
+        let warnings = vec!["You are signed out everywhere else.".to_owned()];
+        Ok(Change { warnings, ..switched(false, true) })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(RecoveryCodes, Undo)> {
@@ -189,6 +192,12 @@ impl Action for EnableTwoFactor {
         let (codes, recovery) = RecoveryCodes::new();
         let secret = self.secret.expose().to_owned();
         save(cx, tx, user, Some(&Saved { secret, last_step, recovery })).await?;
+        let mut others =
+            sessions::Entity::delete_many().filter(sessions::Column::UserId.eq(&*self.user_id));
+        if let Some(keep) = &self.keep_session {
+            others = others.filter(sessions::Column::Id.ne(keep.as_str()));
+        }
+        others.exec(&**tx).await?;
         let reason = "Switch two-factor codes off instead.".to_owned();
         Ok((codes, Undo::Impossible { reason }))
     }

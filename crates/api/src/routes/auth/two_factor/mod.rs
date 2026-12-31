@@ -85,6 +85,8 @@ pub struct RecoveryCodes {
 }
 
 /// Switch two-factor codes on with a first code
+///
+/// It ends your other sessions.
 #[utoipa::path(post, path = "/me/two-factor/confirm", operation_id = "confirm_two_factor",
     request_body = FirstCode, responses((status = 200, body = Changed<RecoveryCodes>)))]
 async fn confirm(
@@ -97,7 +99,12 @@ async fn confirm(
     let setup = ticket::open::<Setup>(&state.cx, SETUP, &given.id);
     let setup = setup.filter(|setup| setup.user_id == user_id);
     let setup = setup.ok_or_else(|| Error::invalid("id", "This took too long. Start again."))?;
-    let action = EnableTwoFactor { user_id, secret: setup.secret.into(), code: given.code };
+    let action = EnableTwoFactor {
+        user_id,
+        secret: setup.secret.into(),
+        code: given.code,
+        keep_session: caller.session_id.clone(),
+    };
     caller.change(&state, plan, action).await
 }
 
