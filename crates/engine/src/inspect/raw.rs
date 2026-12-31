@@ -31,14 +31,24 @@ pub async fn start_terminal(
     (columns, rows): (u16, u16),
 ) -> Result<Upgraded> {
     let start = serde_json::json!({ "Detach": false, "Tty": true, "ConsoleSize": [rows, columns] });
+    connect(socket, format!("/exec/{exec_id}/start"), start.to_string()).await
+}
+
+/// The input and output of a whole container that has a terminal, which may not have started yet.
+pub async fn attach(socket: &Path, container: &str) -> Result<Upgraded> {
+    let what = "stream=1&stdin=1&stdout=1&stderr=1";
+    connect(socket, format!("/containers/{container}/attach?{what}"), String::new()).await
+}
+
+async fn connect(socket: &Path, path: String, body: String) -> Result<Upgraded> {
     let request = Request::builder()
         .method(Method::POST)
-        .uri(format!("/exec/{exec_id}/start"))
+        .uri(path)
         .header(HOST, "docker")
         .header(CONTENT_TYPE, "application/json")
         .header(CONNECTION, "Upgrade")
         .header(UPGRADE, "tcp")
-        .body(Body::from(start.to_string()))
+        .body(Body::from(body))
         .internal()?;
     let work = async {
         let mut answer = send(socket, request).await?;
