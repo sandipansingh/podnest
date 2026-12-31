@@ -20,7 +20,7 @@ use bollard::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
         InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -36,12 +36,17 @@ use super::{
     logs::Lines,
     usage::{of_container, of_server},
 };
-use crate::network::{self, network_name};
+use crate::{
+    build::port_of,
+    network::{self, network_name},
+};
 
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// Docker answers only after it has read a whole image.
+/// A registry that sends very slowly must not block a server's deploys.
+const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
 const MOST_PROCESSES: i64 = 4096;
@@ -397,34 +402,38 @@ impl Host for LocalHost {
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {
-        let refuse =
-            |reason: &str| Err(Error::invalid("image", format!("The image \"{image}\" {reason}")));
-        if image.is_empty() {
-            return refuse("has no name.");
-        }
+        not_ours(image)?;
         let docker = self.docker().await?;
-        match docker.inspect_image(image, None::<InspectImageOptions>).await {
-            Ok(_) => return Ok(()),
-            Err(error) if matches!(status(&error), Some(400 | 404)) => {}
-            Err(error) => return Err(explain(error, "image")),
+        if has_image(docker, image).await? { Ok(()) } else { download(docker, image).await }
+    }
+
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        not_ours(image)?;
+        let docker = self.docker().await?;
+        let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
+        for last in [false, true] {
+            let there = has_image(docker, image).await?;
+            download(docker, image).await?;
+            let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
+            match docker.tag_image(image, Some(options)).await {
+                Ok(()) if there => break,
+                // Otherwise it would stay on the disk for ever.
+                Ok(()) => {
+                    self.remove_image(image).await?;
+                    break;
+                }
+                // Another app that takes the same image just removed its first name.
+                Err(error) if status(&error) == Some(404) && !last => {}
+                Err(error) => return Err(explain(error, "image")),
+            }
         }
-        // Without a tag, Docker would download every version there is.
-        let last_part = image.rsplit('/').next().unwrap_or(image);
-        let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
-        let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
-        let progress = docker.create_image(Some(options), None, None);
-        let Err(error) = progress.try_for_each(async |_| Ok(())).await else { return Ok(()) };
-        let reason = message(&error);
-        if status(&error) == Some(400) {
-            return refuse("is not a valid name. It looks like postgres:17.");
-        }
-        if status(&error) == Some(404) || reason.contains("not found") {
-            return refuse(
-                "was not found. Check its name and version. Private images are not supported yet.",
-            );
-        }
-        tracing::warn!("{image} could not be downloaded: {reason}");
-        Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+        let found = docker
+            .inspect_image(name, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let config = found.config.unwrap_or_default();
+        let env = config.env.unwrap_or_default();
+        Ok(port_of(&env, &config.exposed_ports.unwrap_or_default()))
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
@@ -619,4 +628,62 @@ fn explain(error: DockerError, what: &str) -> Error {
         Some(400) => Error::invalid(what, message(&error)),
         _ => Error::Internal(anyhow::Error::new(error).context("Docker")),
     }
+}
+
+/// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
+/// another one, or a download could replace it.
+fn not_ours(image: &str) -> Result<()> {
+    let short = image.strip_prefix("index.").unwrap_or(image);
+    if short.strip_prefix("docker.io/").unwrap_or(short).starts_with("podnest-app/") {
+        return Err(refused(image, "has a name that is used by Podnest."));
+    }
+    Ok(())
+}
+
+fn refused(image: &str, reason: &str) -> Error {
+    Error::invalid("image", format!("The image \"{image}\" {reason}"))
+}
+
+/// Whether there is an image with this name. The ID of one does not count, because it can be the
+/// app of another team.
+async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
+    if image.is_empty() {
+        return Ok(false);
+    }
+    match docker.inspect_image(image, None::<InspectImageOptions>).await {
+        Ok(found) => {
+            let bare = |id: &str| id.trim_start_matches("sha256:").to_owned();
+            Ok(!bare(&found.id.unwrap_or_default()).starts_with(&bare(image)))
+        }
+        Err(error) if matches!(status(&error), Some(400 | 404)) => Ok(false),
+        Err(error) => Err(explain(error, "image")),
+    }
+}
+
+/// Downloads an image, even if there is one with this name already.
+async fn download(docker: &Docker, image: &str) -> Result<()> {
+    if image.is_empty() {
+        return Err(refused(image, "has no name."));
+    }
+    // Without a tag, Docker would download every version there is.
+    let last_part = image.rsplit('/').next().unwrap_or(image);
+    let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
+    let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
+    let progress = docker.create_image(Some(options), None, None).try_for_each(async |_| Ok(()));
+    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+        return Err(refused(image, "could not be downloaded within 30 minutes."));
+    };
+    let Err(error) = result else { return Ok(()) };
+    let reason = message(&error);
+    if status(&error) == Some(400) {
+        return Err(refused(image, "is not a valid name. It looks like postgres:17."));
+    }
+    if status(&error) == Some(404) || reason.contains("not found") {
+        return Err(refused(
+            image,
+            "was not found. Check its name and version. Private images are not supported yet.",
+        ));
+    }
+    tracing::warn!("{image} could not be downloaded: {reason}");
+    Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
 }
