@@ -12,12 +12,8 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{deploys, services},
-    kinds::DeployState,
     queue::{self, JobKind, NewJob},
-    sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
-    },
+    sea_orm::EntityTrait,
 };
 use serde_json::json;
 
@@ -25,7 +21,7 @@ use super::{copies, deploy_id, find, renew, start};
 use crate::{
     Engine, compose,
     host::{ContainerState, Host},
-    spread,
+    make_room, spread,
     work::Handler,
 };
 
@@ -35,8 +31,6 @@ pub(crate) const GRACE_MS: i64 = 30_000;
 pub(super) const SLEEP: &str = "sleep";
 /// The time an app gets to end well.
 const STOP: Duration = Duration::from_secs(10);
-/// Besides the live one.
-const IMAGES_KEPT: usize = 10;
 
 /// Stops all copies of a version at once. One that is gone is fine too. Returns whether one was
 /// running.
@@ -130,7 +124,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         }
     }
     spread::sleep(engine, &row).await?;
-    remove_old(engine, &service).await
+    make_room::keep(engine, &service.id, false, Some(&row.id)).await
 }
 
 /// Whether it has to run.
@@ -138,31 +132,4 @@ async fn is_live(engine: &Engine, service: &services::Model, row: &deploys::Mode
     let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
     let db = engine.cx.db.read();
     Ok(live && !is_stopped(db, &service.id).await? && !is_asleep(db, &service.id).await?)
-}
-
-/// Only the last versions can come back, because images are what fills a disk.
-async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
-    let old: Vec<deploys::Model> = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&service.id))
-        .filter(deploys::Column::State.eq(DeployState::Ready))
-        .filter(deploys::Column::Image.is_not_null())
-        .order_by_desc(deploys::Column::Number)
-        .all(engine.cx.db.read())
-        .await?
-        .into_iter()
-        .filter(|row| service.live_deploy_id.as_ref() != Some(&row.id))
-        .skip(IMAGES_KEPT)
-        .collect();
-    let host = engine.host(&service.server_id).await?;
-    spread::remove(engine, &service.id, &old).await?;
-    for row in old {
-        copies::remove(&*host, &copies::names(&row)).await?;
-        host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
-        let tx = engine.cx.db.begin_write().await?;
-        let mut row = row.into_active_model();
-        row.image = Set(None);
-        row.update(&*tx).await?;
-        tx.commit().await?;
-    }
-    Ok(())
 }

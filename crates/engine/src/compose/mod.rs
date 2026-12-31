@@ -31,10 +31,7 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, volumes},
     kinds::{DeployState, ServiceKind},
-    sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
-    },
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
 use serde_json::json;
@@ -53,7 +50,7 @@ use crate::{
         until, values,
     },
     host::Host,
-    swarm,
+    make_room, swarm,
 };
 use run::Beside;
 
@@ -70,8 +67,6 @@ pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";
-/// Versions whose images are kept, besides the live one.
-const IMAGES_KEPT: usize = 10;
 
 type Locks = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
 static LOCKS: LazyLock<Locks> = LazyLock::new(Mutex::default);
@@ -175,7 +170,7 @@ async fn go_live(
         }
         log.say("This version is live").await;
         take_over(engine, found, &beside).await;
-        if let Err(error) = remove_old(engine, found).await {
+        if let Err(error) = make_room::keep(engine, &found.service.id, true, None).await {
             tracing::warn!("old images of {} stay for now: {error}", row.service_id);
         }
     } else {
@@ -492,7 +487,7 @@ async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {
 }
 
 /// Removes what was built for a version that will never run.
-async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
+pub(crate) async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
     let result = async {
         let host = engine.host(&found.service.server_id).await?;
         for image in StackSettings::read(&row.settings.0)?.images.values() {
@@ -504,29 +499,6 @@ async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
     if let Err(error) = result.await {
         tracing::warn!("images of {} stay for now: {error}", row.id);
     }
-}
-
-/// Only the last versions can come back, because images are what fills a disk.
-async fn remove_old(engine: &Engine, found: &Found) -> Result<()> {
-    let old = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&found.service.id))
-        .filter(deploys::Column::State.eq(DeployState::Ready))
-        .order_by_desc(deploys::Column::Number)
-        .all(engine.cx.db.read())
-        .await?;
-    // The first is the live one.
-    for row in old.into_iter().skip(1 + IMAGES_KEPT) {
-        let mut settings = StackSettings::read(&row.settings.0)?;
-        if settings.images.is_empty() {
-            continue;
-        }
-        remove_images(engine, found, &row).await;
-        settings.images = BTreeMap::new();
-        let mut change = row.into_active_model();
-        change.settings = Set(Json(settings.to_json()));
-        save(engine, change).await?;
-    }
-    Ok(())
 }
 
 impl Version {

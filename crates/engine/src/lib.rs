@@ -22,6 +22,7 @@ pub mod hole_watch;
 pub mod host;
 pub mod inspect;
 pub mod log_export;
+pub mod make_room;
 pub mod monitoring;
 pub mod moves;
 pub mod network;
