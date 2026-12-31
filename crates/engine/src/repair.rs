@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use futures_util::future::join_all;
 use podnest_actions::areas::{
     deploys::RUNNING,
+    moves::left,
     servers::{OFFLINE, WAITING},
     services::Found,
 };
@@ -26,6 +27,7 @@ use podnest_db::{
 use crate::{
     Engine, compose, deploy,
     host::ENVIRONMENT,
+    moves,
     sites::live,
     work::{Every, Handler},
 };
@@ -82,9 +84,15 @@ inventory::submit! {
         run: |engine, job, _| Box::pin(async move {
             // The job itself always runs here, but the app's Caddy is on the app's server.
             let service = job.payload["service_id"].as_str().unwrap_or_default();
+            let left = left(engine.cx.db.read(), service).await?;
             let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
             let server = service.map_or(job.server_id, |service| service.server_id);
-            engine.apply_routes(&server).await
+            engine.apply_routes(&server).await?;
+            // Those that the app has just left still send visitors to it.
+            for left in left {
+                engine.apply_routes(&left.server_id).await?;
+            }
+            Ok(())
         }),
     }
 }
@@ -136,10 +144,12 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         // A person may have switched since the list was made.
-        let found = Found::find_active(db, &service.id).await?;
-        if found.service.live_deploy_id.as_ref() != Some(&row.id) {
+        let mut found = Found::find_active(db, &service.id).await?;
+        let moved = found.service.server_id != server_id;
+        if !moved && found.service.live_deploy_id.as_ref() != Some(&row.id) {
             continue;
         }
+        found.service.server_id = server_id.to_owned();
         match deploy::start(engine, &found, row).await {
             Ok(()) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
@@ -159,6 +169,10 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         match rows.get(name.as_str()) {
             Some(row) if RUNNING.contains(&row.state) => {}
             Some(row) if row.state == DeployState::Ready => {
+                if moves::remove_lost(engine, &*host, server_id, row, state).await? {
+                    report.removed.push(name.clone());
+                    continue;
+                }
                 let awake = state.running || state.restarting;
                 if awake && stop_later(engine, row).await? {
                     report.stopped.push(name.clone());

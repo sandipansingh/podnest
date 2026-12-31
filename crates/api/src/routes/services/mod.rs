@@ -16,6 +16,7 @@ use podnest_actions::{
         databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
         deploys::scopes,
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
+        moves::MoveService as Move,
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
 };
@@ -87,6 +88,9 @@ pub struct EditService {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoveService {
     pub server_id: String,
+    /// How long the old server also serves the app, until its addresses lead to the new one. 24 if
+    /// left out
+    pub old_server_hours: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -263,11 +267,11 @@ pub fn routes() -> Routes {
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<Move>(routes!(move_service))
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
         .planned([
-            later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
             later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
             later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])
@@ -450,7 +454,25 @@ async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
     Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
 }
 
-/// Restart without a deploy. Not for apps yet
+/// Move an app to another server. It stays where it is until it works there
+#[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
+    params(("id" = String, Path)), request_body = MoveService,
+    responses((status = 200, body = Changed<Id>)))]
+async fn move_service(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(to): Body<MoveService>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = Move::new(id, to.server_id);
+    if let Some(hours) = to.old_server_hours {
+        action.old_server_hours = hours;
+    }
+    caller.change(&state, plan, action).await
+}
+
+/// Restart without a deploy. Only databases for now
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(

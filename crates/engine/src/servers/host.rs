@@ -257,6 +257,12 @@ impl Host for SshHost {
         Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
     }
 
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.save_image(image)).await?;
+        Ok(Box::pin(Whole { output, door }))
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         self.there(self.streams.load_image(tar)).await
     }

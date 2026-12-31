@@ -1,0 +1,181 @@
+use podnest_db::{
+    entities::environments,
+    kinds::{DeployState, DeployTrigger, ServerKind},
+    testing::both,
+};
+
+use super::*;
+use crate::{
+    Outcome,
+    areas::{
+        projects::CreateProject,
+        servers::{DeleteServer, ONLINE},
+        services::CreateService,
+    },
+    run,
+    testing::Team,
+};
+
+struct Shop {
+    cx: Cx,
+    team: Team,
+    app: String,
+}
+
+impl Shop {
+    async fn new(db: podnest_db::Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let project = CreateProject::new(&team.id, "Shop");
+        let project = done(run(&cx, &team.owner, project).await).id;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let new = |name: &str| CreateService::new(&environment, ServiceKind::App, name);
+        let app = done(run(&cx, &team.owner, new("Web")).await).id;
+        done(run(&cx, &team.owner, new("Mail")).await);
+        Self { cx, team, app }
+    }
+
+    async fn server(&self, id: &str, team_id: Option<&str>, status: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set(id.into()),
+            team_id: Set(team_id.map(str::to_owned)),
+            name: Set(format!("Server {id}")),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            status: Set(status.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn to(&self, server: &str) -> MoveService {
+        MoveService::new(&self.app, server)
+    }
+
+    async fn refused(&self, server: &str) -> String {
+        let result = run(&self.cx, &self.team.owner, self.to(server)).await;
+        result.map(|_| ()).expect_err(server).public_message()
+    }
+
+    async fn jobs(&self) -> Vec<jobs::Model> {
+        let mine = jobs::Column::GroupKey.eq(switch_group(&self.app));
+        jobs::Entity::find().filter(mine).all(self.cx.db.read()).await.unwrap()
+    }
+}
+
+fn done(result: Result<Outcome<Ref>>) -> Ref {
+    match result.unwrap() {
+        Outcome::Done { value, .. } => value,
+        _ => panic!("it waits for approval"),
+    }
+}
+
+#[tokio::test]
+async fn it_only_asks_engine_to_move() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let warnings = shop.to("two").preview(&tx).await.unwrap().warnings.join("\n");
+        drop(tx);
+        for text in
+            ["Server two (192.0.2.7)", "24 more hours", "their names: Mail.", "runs on both"]
+        {
+            assert!(warnings.contains(text), "{warnings}");
+        }
+
+        let denied = run(&shop.cx, &shop.team.member, shop.to("two")).await;
+        assert!(matches!(denied, Err(Error::Forbidden { .. })));
+        done(run(&shop.cx, &shop.team.owner, shop.to("two")).await);
+        let jobs = shop.jobs().await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].payload.0["server_id"], "two");
+        // The app is where it was until engine says so.
+        let service = Found::find(shop.cx.db.read(), &shop.app).await.unwrap().service;
+        assert_eq!(service.server_id, LOCAL_SERVER);
+        assert!(shop.refused("two").await.contains("already moving"));
+        let mut long = shop.to("two");
+        long.old_server_hours = 169;
+        assert!(run(&shop.cx, &shop.team.owner, long).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn some_servers_and_moments_are_refused() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let other = Team::add(&shop.cx, "other").await;
+        shop.server("two", None, ONLINE).await;
+        shop.server("away", None, OFFLINE).await;
+        shop.server("theirs", Some(&other.id), ONLINE).await;
+        assert!(shop.refused(LOCAL_SERVER).await.contains("already on"));
+        assert!(shop.refused("away").await.contains("cannot reach Server away"));
+        let hidden = shop.refused("theirs").await;
+        assert_eq!(hidden, shop.refused("nowhere").await);
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &shop.app, true).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.refused("two").await.contains("login gate"));
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &shop.app, false).await.unwrap();
+        deploys::Entity::insert(deploys::ActiveModel {
+            id: Set("dep_1".into()),
+            service_id: Set(shop.app.clone()),
+            number: Set(1),
+            state: Set(DeployState::Queued),
+            url_id: Set("abcdefghij".into()),
+            trigger: Set(DeployTrigger::Manual),
+            settings: Set(Json(json!({}))),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.refused("two").await.contains("running deploy"));
+        assert!(shop.jobs().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_that_still_serves_an_app_cannot_be_deleted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.server("two", None, ONLINE).await;
+        let left = |until_ms| Left {
+            server_id: "two".into(),
+            deploy_id: "dep_1".into(),
+            until_ms,
+            earlier: Vec::new(),
+        };
+        let save = async |all: &[Left]| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            save_left(&tx, &shop.app, all).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        // Also when its time is over, because something may still be there.
+        save(&[left(0)]).await;
+        let delete = || run(&shop.cx, &shop.team.owner, DeleteServer { id: "two".into() });
+        let error = delete().await.map(|_| ()).unwrap_err().public_message();
+        assert!(error.contains("moved away"), "{error}");
+        save(&[]).await;
+        // It has no key in this test, which is only asked for after that.
+        let error = delete().await.map(|_| ()).unwrap_err();
+        assert!(matches!(error, Error::Internal(_)), "{error:?}");
+    })
+    .await;
+}
