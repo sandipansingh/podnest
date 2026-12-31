@@ -78,7 +78,9 @@ impl Bench {
         static SHARED: Mutex<Weak<Bench>> = Mutex::new(Weak::new());
         let mut shared = SHARED.lock().unwrap();
         shared.upgrade().unwrap_or_else(|| {
-            let name = new_id("podnest-test-buildkit");
+            // A builder that was prepared by hand, for networks with their own certificate.
+            let own = std::env::var("PODNEST_TEST_BUILDER").ok();
+            let name = own.unwrap_or_else(|| new_id("podnest-test-buildkit"));
             let builder = Builder::new(&name, IDLE).unwrap();
             let bench = Arc::new(Self(name, Arc::new(builder)));
             *shared = Arc::downgrade(&bench);
@@ -89,6 +91,9 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        if std::env::var("PODNEST_TEST_BUILDER").is_ok() {
+            return;
+        }
         let _ = Command::new("docker").args(["rm", "-f", "-v", &self.0]).output();
         let _ = Command::new("docker").args(["volume", "rm", &self.0]).output();
     }
@@ -247,16 +252,24 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
+        let (browser, site) = self.browser(host)?;
+        let answer = browser.get(format!("{site}{path}")).send().await?;
+        Ok((answer.status().as_u16(), answer.text().await?))
+    }
+
+    /// A browser that knows where this site is, and the start of its address.
+    pub fn browser(&self, host: &str) -> Result<(reqwest::Client, String), reqwest::Error> {
         let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
-        let address = port.lines().next().unwrap().parse().unwrap();
+        let address: std::net::SocketAddr = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
+            // The version of HTTP that loses requests most easily.
+            .http1_only()
             .timeout(Duration::from_secs(10))
             .build()?;
-        let answer = client.get(format!("https://{host}:{}{path}", address.port())).send().await?;
-        Ok((answer.status().as_u16(), answer.text().await?))
+        Ok((client, format!("https://{host}:{}", address.port())))
     }
 }
 
