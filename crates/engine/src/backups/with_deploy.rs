@@ -188,6 +188,38 @@ async fn structure(engine: &Engine, database_id: &str) -> Option<String> {
     })
 }
 
+/// Why the version before may not go live again by itself after this deploy. `None` if it may.
+///
+/// Many versions prepare the database when they start, or later while they run. So this looks at how
+/// it is now, not at what was noted right after the deploy.
+pub(crate) async fn keeps_from_undo(
+    engine: &Engine,
+    row: &deploys::Model,
+    old: &deploys::Model,
+) -> Result<Option<&'static str>> {
+    let Some(before) = row.schema_before.as_deref().and_then(Mark::read) else {
+        let prepares = AppSettings::read(&row.settings.0)?.before_live_command.is_some();
+        return Ok(prepares.then_some(
+            "its command before going live may have changed data that Podnest does not know",
+        ));
+    };
+    let used = old.schema_after.as_deref().or(old.schema_before.as_deref()).and_then(Mark::read);
+    if used.is_some_and(|used| used.database != before.database) {
+        return Ok(Some("the version before used another database"));
+    }
+    let now = match Backups::new(engine).source(&before.database).await {
+        Ok(source) => source.structure().await,
+        Err(error) => Err(error),
+    };
+    Ok(match (now, before.structure) {
+        // This kind of database has none.
+        (Ok(None), None) => None,
+        (Ok(Some(now)), Some(before)) if now == before => None,
+        (Ok(Some(_)), Some(_)) => Some("the structure of its database has changed since then"),
+        _ => Some("Podnest cannot tell whether its database has changed"),
+    })
+}
+
 impl Source {
     async fn structure(&self) -> Result<Option<String>> {
         let spec = &self.database.spec;

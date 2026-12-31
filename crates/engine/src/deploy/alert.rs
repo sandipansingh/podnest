@@ -1,6 +1,8 @@
 //! Tells the team that a deploy failed, once for each. A deploy that a person stopped is no news.
 
-use podnest_actions::areas::{deploys::is_stopped, notifications, services::Found};
+use podnest_actions::areas::{
+    deploys::is_stopped, environments::Place, notifications, services::Found,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
@@ -40,19 +42,31 @@ pub(crate) async fn failed(engine: &Engine, tx: &WriteTx, row: &deploys::Model) 
         text.push_str(" The version from before is still live.");
     }
     text.push_str(" The page of the deploy says why.");
+    let title = format!("{} did not deploy", service.name);
+    say(engine, tx, row, &place, ("deploy.failed", Level::Error, title, text)).await
+}
+
+/// A message about one deploy. It leaves the server, so nothing that an app printed belongs in it.
+pub(super) async fn say(
+    engine: &Engine,
+    tx: &WriteTx,
+    row: &deploys::Model,
+    place: &Place,
+    (event, level, title, text): (&str, Level, String, String),
+) -> Result<()> {
     let fact = |name: &str, value: String| Fact { name: name.to_owned(), value };
     let mut facts = vec![
-        fact("Project", place.project.name),
-        fact("Environment", place.environment.name),
+        fact("Project", place.project.name.clone()),
+        fact("Environment", place.environment.name.clone()),
         fact("Deploy", format!("#{}", row.number)),
     ];
     facts.extend(row.branch.clone().map(|branch| fact("Branch", branch)));
     let cx = &engine.cx;
     let dashboard = engine.config.dashboard_domain.as_ref();
     let notice = Notice {
-        event: "deploy.failed".to_owned(),
-        level: Level::Error,
-        title: format!("{} did not deploy", service.name),
+        event: event.to_owned(),
+        level,
+        title,
         text,
         facts,
         url: dashboard.map(|domain| format!("https://{domain}/deploys/{}", row.id)),

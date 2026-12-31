@@ -120,7 +120,6 @@ new sign-in page.
 **Not started, or no owner seen:**
 
 - The masked copy of the database for previews, and previews of a branch.
-- Deploys that undo themselves when visitors' errors jump. `request_logs.deploy_id` was made for it.
 - Export to Compose needs its route.
 - The new look on every page except the projects and the project page.
 - Most templates: 956 are converted, 440 have a test result. Only tested ones may be listed.

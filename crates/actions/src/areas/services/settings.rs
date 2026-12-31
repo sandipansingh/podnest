@@ -27,6 +27,10 @@ pub struct AppSettings {
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
+    /// Watches a new version for its first 10 minutes. If clearly more visitors get server errors
+    /// than with the version before, that one goes live again. It needs the app's request log, and
+    /// never happens if the new version changed the database's structure.
+    pub undo_on_errors: bool,
 }
 
 /// Whose machines do the work of a build.
@@ -75,6 +79,7 @@ impl Default for AppSettings {
             memory_mb: 512,
             cpu_milli: None,
             save_database: false,
+            undo_on_errors: false,
         }
     }
 }

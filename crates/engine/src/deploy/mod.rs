@@ -12,6 +12,7 @@ mod rollback;
 mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
+pub mod undo;
 mod upload;
 mod visit;
 
@@ -203,6 +204,9 @@ async fn steps(
         log.say("This version is ready, but the app is stopped. Start the app to see it").await;
     } else if live {
         log.say("This version is live").await;
+        if let Some(line) = undo::says(engine, &row).await? {
+            log.say(line).await;
+        }
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }

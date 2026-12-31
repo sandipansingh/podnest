@@ -217,6 +217,11 @@
               "string",
               "null"
             ]
+          },
+          "undo_on_errors": {
+            "default": false,
+            "description": "Watches a new version for its first 10 minutes. If clearly more visitors get server errors\nthan with the version before, that one goes live again. It needs the app's request log, and\nnever happens if the new version changed the database's structure.",
+            "type": "boolean"
           }
         },
         "type": "object"

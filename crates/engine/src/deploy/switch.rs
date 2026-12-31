@@ -41,13 +41,15 @@ inventory::submit! {
 
 /// When a deploy may become the live one.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Who {
+pub(crate) enum Who<'a> {
     /// A person chose it.
     Chosen,
     /// Not if the live one is newer.
     Newer,
     /// Also not while automatic deploys are paused.
     Automatic,
+    /// Only while this one is live, and the app is not stopped.
+    InsteadOf(&'a str),
 }
 
 /// Makes a ready deploy live, whatever its number. Its container must run.
@@ -64,7 +66,7 @@ pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     change(engine, row, Who::Automatic).await
 }
 
-pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> Result<bool> {
+pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<bool> {
     let tx = engine.cx.db.begin_write().await?;
     let (live, server_id) = save(engine, &tx, &row.id, who).await?;
     tx.commit().await?;
@@ -75,7 +77,7 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> R
     Ok(live)
 }
 
-async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool, String)> {
+async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(bool, String)> {
     let now = engine.cx.clock.now_ms();
     let row = deploys::Entity::find_by_id(id).one(&**tx).await?;
     let row = row.ok_or_else(|| Error::not_found("deploy"))?;
@@ -93,6 +95,10 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
         Who::Chosen => true,
         Who::Newer => newer,
         Who::Automatic => newer && service.auto_deploy_paused_at.is_none(),
+        Who::InsteadOf(other) => {
+            service.live_deploy_id.as_deref() == Some(other)
+                && !is_stopped(&**tx, &service.id).await?
+        }
     };
     let mut change = row.into_active_model();
     if ends {

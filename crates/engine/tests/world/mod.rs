@@ -30,11 +30,12 @@ use podnest_actions::{
     run as act,
     testing::Team,
 };
-use podnest_core::{Config, Secret, new_id};
+use podnest_core::{Clock, Config, Secret, SystemClock, new_id};
 use podnest_db::{
     Db,
     entities::{
-        build_logs, deploys, domains, env_vars, environments, jobs, notification_targets, services,
+        build_logs, deploys, domains, env_vars, environments, jobs, notification_targets,
+        request_logs, services,
     },
     kinds::{JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
@@ -377,11 +378,15 @@ impl World {
     /// The messages about deploys that failed, the oldest first. Each counts once, however often it
     /// was tried.
     pub async fn told_of_failures(&self) -> Vec<Value> {
+        self.told_of("deploy.failed").await
+    }
+
+    pub async fn told_of(&self, event: &str) -> Vec<Value> {
         let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
         let jobs = jobs.all(self.cx.db.read()).await.unwrap().into_iter().map(|job| job.payload.0);
         jobs.filter(|job| job["handler"] == "notify" && job["failed_tries"] == 0)
             .map(|job| job["notice"].clone())
-            .filter(|notice| notice["event"] == "deploy.failed")
+            .filter(|notice| notice["event"] == event)
             .collect()
     }
 
@@ -395,6 +400,30 @@ impl World {
             .into_iter()
             .map(|row| row.line)
             .collect()
+    }
+
+    /// The time in the tests stands still, but Caddy writes the real one into the request log.
+    pub fn catch_up(&self) {
+        let behind = SystemClock.now_ms() - self.cx.clock.now_ms();
+        self.team.clock.advance(Duration::from_millis(behind.max(0) as u64));
+    }
+
+    /// Requests in the last minute, as the request log has them. So many of 100 are broken.
+    pub async fn requests(&self, deploy: &deploys::Model, broken: i64) {
+        let rows = (0..100).map(|number| request_logs::ActiveModel {
+            id: Set(new_id("req")),
+            service_id: Set(deploy.service_id.clone()),
+            deploy_id: Set(Some(deploy.id.clone())),
+            at: Set(self.cx.clock.now_ms() - number * 600),
+            method: Set("GET".into()),
+            path: Set("/".into()),
+            status: Set(if number * 37 % 100 < broken { 500 } else { 200 }),
+            duration_ms: Set(1),
+            bytes: Set(1),
+            country: Set(None),
+        });
+        let rows = request_logs::Entity::insert_many(rows);
+        rows.exec_without_returning(self.cx.db.usage()).await.unwrap();
     }
 
     /// What a visitor gets, as the status and the text.

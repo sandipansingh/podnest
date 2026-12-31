@@ -197,7 +197,7 @@ async fn bring_back(engine: &Engine, service_id: &str) {
 
 /// Goes back to an earlier version, or on to the newest one when automatic deploys are resumed.
 /// If it does not work, the live one comes back.
-pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -> Result<()> {
+pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<()> {
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }

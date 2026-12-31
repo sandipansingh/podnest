@@ -13,6 +13,7 @@ use podnest_actions::{
         backups::{CreatePlan, CreateStore, Fields, GoBackWithDatabase, VERIFY},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, is_stopped},
+        request_logs::SetRequestLogs,
     },
     preview, undo,
 };
@@ -28,7 +29,7 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::repair;
+use podnest_engine::{deploy::undo::watch, repair};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, World, docker, run, runs};
@@ -192,6 +193,50 @@ impl<'a> Shop<'a> {
         .unwrap();
         tx.commit().await.unwrap();
     }
+}
+
+#[test]
+fn it_goes_back_by_itself_only_while_the_database_has_the_same_structure() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.app.set("undo_on_errors", json!(true)).await;
+        world.act(SetRequestLogs { service_id: shop.app.id.clone(), on: true }).await;
+        let look = async |row: &deploys::Model| {
+            world.team.clock.advance(Duration::from_secs(60));
+            world.requests(row, 50).await;
+            watch(&world.engine).await.unwrap();
+            world.finish().await;
+            world.deploy(&row.id).await.reason
+        };
+        let one = shop.push(ONE, "name").await;
+        world.team.clock.advance(Duration::from_secs(60));
+        world.requests(&one, 0).await;
+
+        // It uses the same table.
+        let same = shop.push("SELECT 1", "name").await;
+        let reason = look(&same).await.unwrap();
+        assert!(reason.contains("went back to deploy #1"), "{reason}");
+        assert_eq!(shop.app.live().await.as_ref(), Some(&one.id));
+
+        // This one renames a column, so the version before would break.
+        let two = shop.push(TWO, "title").await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        let reason = look(&two).await.unwrap();
+        assert!(reason.contains("the structure of its database has changed"), "{reason}");
+        assert_eq!(shop.app.live().await.as_ref(), Some(&two.id));
+        assert_eq!(world.told_of("deploy.undone").await.len(), 0);
+
+        // An app can also change its database long after it went live.
+        world.team.clock.advance(Duration::from_secs(3700));
+        world.requests(&two, 0).await;
+        let three = shop.push("SELECT 1", "title").await;
+        assert_eq!(three.schema_before, three.schema_after);
+        shop.sql("CREATE TABLE later (id int)");
+        let reason = look(&three).await.unwrap();
+        assert!(reason.contains("the structure of its database has changed"), "{reason}");
+        assert_eq!(shop.app.live().await.as_ref(), Some(&three.id));
+    });
 }
 
 #[test]

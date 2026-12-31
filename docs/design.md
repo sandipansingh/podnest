@@ -332,6 +332,19 @@ shapes the deploy steps):
 - Podnest never moves a database back by itself, because that would delete new data.
 - Automatic undo after live errors first starts the old deploy and checks it against today's
   database. If the old one fails too, the new one stays live and the owner is told.
+- It is a switch of each app (`undo_on_errors`), off by default, and needs the app's request log. For
+  10 minutes Podnest compares the server errors (status 500 and above) of the new version with those
+  of the version before in the hour before. "Clearly more" means at least 20 requests and 10 errors,
+  in at least four quarters of a minute and still in the last minute, at least 5% of the requests,
+  more than three times as often as before, and more than chance explains. So an app with few
+  visitors stays as it is. **(call)**
+- It does not go back if the database's structure is not the same any more, if Podnest cannot tell,
+  or if a command ran before going live and the app's database is not known. Then it only tells the
+  team. Changed data in the same structure is not noticed.
+- Automatic deploys go on afterwards, so the repair goes live as usual. Each deploy is judged once,
+  and a version that somebody chose is never judged.
+- Limits: apps only, not Compose projects. Whoever can cause many server errors in an app on
+  purpose can also cause this, so it is not for apps where one address fails for anybody who asks.
 - Files in volumes are not rolled back with the code. They are restored from a volume backup.
 
 ## Parts
