@@ -810,3 +810,47 @@ async fn a_processor_limit_asks_each_service_for_its_own() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_compose_project_counts_with_all_its_services() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (_, environment_id) = project(&cx, &team, "Shop").await;
+        let new = CreateService::new(&environment_id, ServiceKind::App, "stack");
+        let stack = id(run(&cx, &team.owner, new).await);
+        let most = Amounts { memory_mb: Some(1000), cpu_milli: Some(2000), ..Amounts::default() };
+        // `memory_mb` is what each of its services gets, and the total is for the whole file.
+        let fits = async |settings: Value| {
+            sql(&db, "DELETE FROM limits").await;
+            sql(&db, &format!("UPDATE services SET settings = '{settings}' WHERE id = '{stack}'"))
+                .await;
+            let limit = CreateLimit::new(ScopeType::Team, &team.id, most);
+            run(&cx, &team.owner, limit).await.unwrap();
+            let tx = cx.db.begin_write().await.unwrap();
+            limits::hold(&tx, &environment_id, None).await.is_ok()
+        };
+        let total = |memory: i64, cpu: Value| {
+            json!({ "memory_mb": 512, "cpu_milli": 100,
+                    "total_memory_mb": memory, "total_cpu_milli": cpu })
+        };
+        assert!(fits(total(1000, json!(2000))).await);
+        assert!(!fits(total(1001, json!(2000))).await);
+        assert!(!fits(total(1000, json!(2001))).await);
+        // One of its services has no processor limit, so the project has none.
+        assert!(!fits(total(1000, Value::Null)).await);
+    })
+    .await;
+}
+
+#[test]
+fn a_compose_project_grows_with_its_total() {
+    let total = |memory: i64, cpu: Value| {
+        json!({ "memory_mb": 512, "cpu_milli": 100,
+                "total_memory_mb": memory, "total_cpu_milli": cpu })
+    };
+    let old = total(1000, json!(2000));
+    assert!(!limits::grows(&old, &old));
+    assert!(!limits::grows(&old, &total(900, json!(1000))));
+    assert!(limits::grows(&old, &total(1001, json!(2000))));
+    assert!(limits::grows(&old, &total(1000, Value::Null)));
+}
