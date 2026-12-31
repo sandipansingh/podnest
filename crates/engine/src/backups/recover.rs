@@ -24,7 +24,10 @@ use podnest_actions::{
 use podnest_core::{Config, Error, OrInternal, Result, Secret, SecretBox, created_at_ms};
 use podnest_db::{
     Db, WriteTx,
-    entities::{backup_plans, backup_stores, backups, deploys, jobs, services, volumes},
+    entities::{
+        backup_plans, backup_stores, backups, deploys, environments, jobs, projects, services,
+        volumes,
+    },
     kinds::{BackupReason, BackupState, DeployState, JobKind, JobState, ServiceKind, StoreKind},
     queue::{self, NewJob},
     sea_orm::{
@@ -170,9 +173,8 @@ pub async fn restore_server(config: &Config, recovery_file: &str) -> Result<Stri
     let found = download(&recovery, &secrets, folder.path()).await?;
     let new = folder.path().join("new.db");
     let report = {
-        let db = Db::connect(&format!("sqlite://{}", found.file.display())).await?;
-        check(&db).await?;
-        let adopted = adopt(&db, &secrets).await?;
+        let db = &found.db;
+        let adopted = adopt(db, &secrets).await?;
         let tx = db.begin_write().await?;
         let report = clean_up(&tx, &found, adopted).await?;
         tx.commit().await?;
@@ -202,10 +204,11 @@ pub async fn restore_server(config: &Config, recovery_file: &str) -> Result<Stri
 }
 
 struct Found {
+    db: Db,
     file: std::path::PathBuf,
     backup_id: String,
     size: u64,
-    /// Newer ones that could not be opened.
+    /// Newer ones that could not be used.
     damaged: usize,
 }
 
@@ -217,7 +220,7 @@ fn parse(name: &str) -> Option<(&str, &str)> {
     Some((folder, id))
 }
 
-/// Gets the newest backup of Podnest itself that can be opened.
+/// Gets the newest backup of Podnest itself that can be opened and is sound.
 async fn download(recovery: &Recovery, secrets: &SecretBox, folder: &Path) -> Result<Found> {
     let store = recovery.store()?;
     let mut files = store.list().await?;
@@ -229,7 +232,7 @@ async fn download(recovery: &Recovery, secrets: &SecretBox, folder: &Path) -> Re
     let mut last = None;
     for (damaged, found) in files.iter().enumerate() {
         let Some((_, id)) = parse(&found.name) else { continue };
-        let file = folder.join("old.db");
+        let file = folder.join(format!("{id}.db"));
         // A store that does not answer is not a damaged file, so that ends it.
         let data = store.get(&found.name).await?;
         let opened = async {
@@ -239,13 +242,20 @@ async fn download(recovery: &Recovery, secrets: &SecretBox, folder: &Path) -> Re
                 Error::conflict(format!("The backup could not be read: {error}"))
             })?;
             to.sync_all().await?;
-            Ok::<_, Error>(())
+            let db = Db::connect(&format!("sqlite://{}", file.display())).await?;
+            check(&db).await?;
+            Ok::<_, Error>(db)
         };
         match opened.await {
-            Ok(()) => {
-                return Ok(Found { file, backup_id: id.to_owned(), size: found.size, damaged });
+            Ok(db) => {
+                let backup_id = id.to_owned();
+                return Ok(Found { db, file, backup_id, size: found.size, damaged });
             }
             Err(error) => last = Some(error),
+        }
+        // It can be large, and the next one needs the room.
+        for end in ["", "-wal", "-shm"] {
+            fs::remove_file(folder.join(format!("{id}.db{end}"))).ok();
         }
     }
     let last = last.map(|error| error.public_message()).unwrap_or_default();
@@ -276,11 +286,24 @@ async fn adopt(db: &Db, secrets: &SecretBox) -> Result<Vec<backups::ActiveModel>
         .into_iter()
         .map(|row| row.id)
         .collect();
-    let services: HashMap<String, String> = services::Entity::find()
+    let first_team = instance_team(db.read()).await?;
+    let projects: HashMap<String, String> = projects::Entity::find()
         .all(db.read())
         .await?
         .into_iter()
-        .map(|service| (service.slug, service.id))
+        .map(|project| (project.id, project.team_id))
+        .collect();
+    let teams: HashMap<String, &String> = environments::Entity::find()
+        .all(db.read())
+        .await?
+        .into_iter()
+        .filter_map(|one| Some((one.id, projects.get(&one.project_id)?)))
+        .collect();
+    let services: HashMap<String, (String, Option<&String>)> = services::Entity::find()
+        .all(db.read())
+        .await?
+        .into_iter()
+        .map(|service| (service.slug, (service.id, teams.get(&service.environment_id).copied())))
         .collect();
     let plans = backup_plans::Entity::find().all(db.read()).await?;
     let mut new = Vec::new();
@@ -299,8 +322,13 @@ async fn adopt(db: &Db, secrets: &SecretBox) -> Result<Vec<backups::ActiveModel>
         };
         for file in files {
             let Some((folder, id)) = parse(&file.name) else { continue };
-            let service = services.get(folder);
-            if known.contains(id) || (service.is_none() && folder != OWN_FOLDER) {
+            let (service, team) = match services.get(folder) {
+                Some((id, team)) => (Some(id), *team),
+                None => (None, (folder == OWN_FOLDER).then_some(&first_team)),
+            };
+            // Whoever runs a place chooses the names in it. Without this, a team could put its own
+            // data into the database of another team.
+            if known.contains(id) || team != Some(&place.team_id) {
                 continue;
             }
             // Another install may use the same place.
@@ -531,16 +559,17 @@ impl Backups<'_> {
         let mut open = Vec::new();
         for id in ids {
             let deploy = deploys::Entity::find_by_id(id).one(cx.db.read()).await?;
-            match deploy.map(|deploy| deploy.state) {
-                Some(state) if RUNNING.contains(&state) => open.push(id.clone()),
-                Some(DeployState::Ready) => {
+            // The person sees why one failed in the list of deploys.
+            let Some(deploy) = deploy else { continue };
+            match deploy.state {
+                state if RUNNING.contains(&state) => open.push(id.clone()),
+                DeployState::Ready if !self.newer_is_live(&deploy).await? => {
                     let back = Rollback { deploy_id: id.clone() };
                     // Such as when a person chose a version meanwhile.
                     if let Err(error) = run(cx, &Actor::system("restore-server"), back).await {
                         tracing::warn!("{id} does not go live: {error}");
                     }
                 }
-                // The person sees why in the list of deploys.
                 _ => {}
             }
         }
@@ -550,5 +579,16 @@ impl Backups<'_> {
         let tx = cx.db.begin_write().await?;
         deploy_soon(cx, &tx, &open).await?;
         tx.commit().await
+    }
+
+    /// Such as when a person let new versions go live again meanwhile.
+    async fn newer_is_live(&self, deploy: &deploys::Model) -> Result<bool> {
+        let db = self.engine.cx.db.read();
+        let service = services::Entity::find_by_id(&deploy.service_id).one(db).await?;
+        let Some(live) = service.and_then(|service| service.live_deploy_id) else {
+            return Ok(false);
+        };
+        let live = deploys::Entity::find_by_id(live).one(db).await?;
+        Ok(live.is_some_and(|live| live.number > deploy.number))
     }
 }

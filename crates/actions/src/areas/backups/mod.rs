@@ -172,10 +172,10 @@ const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need i
                                    prints somewhere else. Without it nobody can open the backups.";
 
 /// Whether a backup holds Podnest's own data. Its `service_id` is also empty if the service was
-/// removed for good, but then the folder tells.
+/// removed for good, even before the backup began, so only the folder tells.
 pub fn is_own(backup: &backups::Model) -> bool {
     let in_folder = |name: &String| name.split('/').next() == Some(OWN_FOLDER);
-    backup.service_id.is_none() && backup.location.as_ref().is_none_or(in_folder)
+    backup.service_id.is_none() && backup.location.as_ref().is_some_and(in_folder)
 }
 
 /// What to back up, and why.
@@ -224,6 +224,8 @@ async fn insert(tx: &WriteTx, id: &str, new: NewBackup, thing: &Thing) -> Result
         id: Set(id.to_owned()),
         plan_id: Set(new.plan_id),
         service_id: Set(thing.service_id().map(str::to_owned)),
+        // `is_own` asks for it before the backup begins. Then it gets the real name.
+        location: Set(thing.service_id().is_none().then(|| format!("{OWN_FOLDER}/{id}.backup"))),
         store_id: Set(new.store_id),
         state: Set(BackupState::Queued),
         reason: Set(new.reason),

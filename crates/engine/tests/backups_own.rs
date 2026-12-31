@@ -28,8 +28,9 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{backup_stores, backups, jobs, projects, services},
-    kinds::{BackupReason, BackupState, JobState, StoreKind},
+    entities::{backup_stores, backups, environments, jobs, projects, services},
+    kinds::{BackupReason, BackupState, JobKind, JobState, StoreKind},
+    queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -335,6 +336,83 @@ async fn it_says_what_is_missing_for_a_recovery() {
     .await;
 }
 
+/// Another team cannot put its own data into a database of this one, by naming a file in its own
+/// place like a backup of that database.
+#[tokio::test]
+async fn a_place_of_another_team_gives_nothing_to_this_one() {
+    both(|db| async move {
+        let old = Install::new(db).await;
+        let cx = old.cx();
+        let project = CreateProject::new(&old.team.id, "Shop");
+        let project = done(cx, &old.team.owner, project).await.id;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        let new = NewDatabase {
+            environment_id: environment.id,
+            server_id: LOCAL_SERVER.into(),
+            name: "db".into(),
+            engine: "postgres".into(),
+            password: Some(Secret::from(PASSWORD)),
+            ..Default::default()
+        };
+        let service = done(cx, &old.team.owner, CreateDatabase::new(new).unwrap()).await.id;
+        let slug = services::Entity::find_by_id(&service).one(cx.db.read()).await.unwrap();
+        let slug = slug.unwrap().slug;
+
+        let other = Team::add(cx, "other").await;
+        let theirs = old.places.with_extension("theirs");
+        let store = add_store(cx, &old.team, &theirs).await;
+        let tx = cx.db.begin_write().await.unwrap();
+        let row = backup_stores::Entity::find_by_id(&store).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.team_id = Set(other.id.clone());
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let file = old.recovery_file().await;
+        old.backup().await;
+        // A good file of this install, which the first backup does not know.
+        let newest = old.backup().await;
+        let from = old.file(&newest);
+        fs::create_dir_all(theirs.join(&slug)).unwrap();
+        fs::rename(&from, theirs.join(&slug).join(from.file_name().unwrap())).unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let new = new_install(folder.path());
+        let text = restore_server(&new, &file).await.unwrap();
+        assert!(text.contains("it restores 0 databases"), "{text}");
+        let db = Db::connect(&new.database_url).await.unwrap();
+        let rows = backups::Entity::find().all(db.read()).await.unwrap();
+        assert!(rows.iter().all(|row| row.store_id != store), "{rows:?}");
+    })
+    .await;
+}
+
+/// The service was deleted for good while its backup still waited.
+#[tokio::test]
+async fn a_backup_of_a_removed_service_never_becomes_one_of_podnest() {
+    both(|db| async move {
+        let old = Install::new(db).await;
+        let tx = old.cx().db.begin_write().await.unwrap();
+        let row = backups::ActiveModel {
+            id: Set(new_id("bak")),
+            store_id: Set(old.store.clone()),
+            state: Set(BackupState::Queued),
+            reason: Set(BackupReason::Manual),
+            ..Default::default()
+        };
+        let id = row.insert(&*tx).await.unwrap().id;
+        tx.commit().await.unwrap();
+        let made = Backups::new(&old.engine).make(&id, &CancellationToken::new()).await;
+        assert!(made.is_err(), "{:?}", old.row(&id).await);
+    })
+    .await;
+}
+
 /// The messages that wait to be sent.
 async fn told(cx: &Cx) -> Vec<String> {
     let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id).all(cx.db.read()).await;
@@ -382,6 +460,32 @@ async fn the_team_hears_once_that_planned_backups_fail_and_when_they_work_again(
         assert_eq!(told(cx).await, both);
     })
     .await;
+}
+
+/// The job that makes an older version live again came late.
+#[test]
+fn a_version_that_a_person_let_go_live_meanwhile_stays() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app(&new_id("app").replace('_', "-")).await;
+        app.push_text("older");
+        app.deploy().await;
+        let older = app.live().await.unwrap();
+        app.push_text("newer");
+        app.deploy().await;
+        let job = NewJob {
+            kind: JobKind::Restore,
+            payload: serde_json::json!({ "handler": "backups.deploy_again", "go_live": [older] }),
+            server_id: LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: 0,
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        queue::enqueue(&tx, job).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "newer".into()));
+    });
 }
 
 /// The whole promise, with a real app and a real database.
@@ -451,6 +555,13 @@ fn apps_and_databases_come_back_on_a_new_server() {
         let made = backups::Entity::find().all(world.cx.db.read()).await.unwrap();
         assert!(made.iter().all(|row| row.state == BackupState::Done), "{made:?}");
         let file = recovery_file(&world.config, &world.cx).await.unwrap();
+        // One that is newer and opens, but is no copy of Podnest.
+        world.act(CreateBackup::new(&service, &store)).await;
+        world.finish().await;
+        let made = backups::Entity::find().order_by_desc(backups::Column::Id);
+        let made = made.one(world.cx.db.read()).await.unwrap().unwrap().location.unwrap();
+        let wrong = places.join("podnest.install").join(made.split_once('/').unwrap().1);
+        fs::rename(places.join(&made), wrong).unwrap();
 
         // The server is gone, with its containers, volumes and images.
         let label = format!("label=dev.podnest.environment={}", world.environment);
@@ -472,6 +583,7 @@ fn apps_and_databases_come_back_on_a_new_server() {
         let new = new_install(&folder.path().join("new"));
         let text = restore_server(&new, &lead_to(&file, &places)).await.unwrap();
         assert!(text.contains("it restores 1 databases and then deploys 2 apps"), "{text}");
+        assert!(text.contains("1 newer backups could not be opened"), "{text}");
         world.config.data_dir = new.data_dir.clone();
         world.cx.db = Db::connect(&new.database_url).await.unwrap();
         world.cx.secrets = Arc::new(SecretBox::load_or_create(&new.key_file()).unwrap());
