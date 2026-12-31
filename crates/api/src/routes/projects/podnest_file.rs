@@ -21,7 +21,7 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result, slug};
 use podnest_db::{
     entities::{crons, databases, env_vars, environments, projects, services, volumes},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, SourceKind, VolumeKind},
     sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
@@ -278,8 +278,9 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
             let own = |(name, value): (&String, &Value)| {
                 let one = json!({ name.as_str(): value });
                 // Its connections belong to one team.
-                let of_a_connection = ["base_images", "submodules"].contains(&name.as_str());
-                let fits = !of_a_connection && AppSettings::read(&one).is_ok();
+                // A pasted Dockerfile is secret, and sealed for this app alone.
+                let fits = !["base_images", "submodules", "dockerfile"].contains(&&**name)
+                    && AppSettings::read(&one).is_ok();
                 fits.then(|| (name.clone(), value.clone()))
             };
             let settings: Value =
@@ -381,6 +382,11 @@ fn read_service(service: FileService) -> Result<FoundService> {
             let connected = source.as_ref().is_some_and(|source| source.connection_id.is_some());
             if private_source && !connected {
                 let text = "Its source is private. Choose a connection for it before you deploy.";
+                notes.push(text.to_owned());
+            }
+            if source.as_ref().is_some_and(|source| source.kind == SourceKind::Inline) {
+                let text = "Its pasted Dockerfile is not in the file, because it can hold \
+                            passwords. Paste it in its settings before you deploy.";
                 notes.push(text.to_owned());
             }
             What::App { source, settings: changed(&settings), auto_deploy }

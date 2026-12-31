@@ -30,7 +30,8 @@ use podnest_actions::{
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
         services::{
-            AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, SourceSpec,
+            AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
+            ShownDockerfile, SourceSpec,
         },
         templates::{DeleteTemplateService, RenameTemplateService},
     },
@@ -42,7 +43,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
@@ -96,7 +97,7 @@ pub enum PausedWhy {
     FromTheStart,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct NewService {
     pub environment_id: String,
     /// Empty means the server Podnest runs on
@@ -110,15 +111,22 @@ pub struct NewService {
     /// left out has its default.
     #[schema(value_type = Option<AppSettings>)]
     pub settings: Option<BTreeMap<String, Value>>,
+    /// The text of a Dockerfile, only for an app. It takes the place of a source: there are no
+    /// files beside it. It is saved as a secret
+    #[schema(value_type = Option<String>)]
+    pub dockerfile: Option<Secret>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct EditService {
     pub name: Option<String>,
     pub source: Option<SourceSpec>,
     /// Only the ones to change. `null` puts one back to its default.
     #[schema(value_type = Option<Object>)]
     pub settings: Option<BTreeMap<String, Value>>,
+    /// The text of a Dockerfile, only for an app. It takes the place of the source
+    #[schema(value_type = Option<String>)]
+    pub dockerfile: Option<Secret>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -127,6 +135,12 @@ pub struct MoveService {
     /// How long the old server also serves the app, until its addresses lead to the new one. 24 if
     /// left out
     pub old_server_hours: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct WhichDockerfile {
+    /// The version whose text to show. Empty means the one that the next deploy uses
+    pub deploy_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -189,6 +203,7 @@ pub fn routes() -> Routes {
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<ShowDockerfile>(routes!(show_dockerfile))
         .change::<Move>(routes!(move_service))
         .read(routes!(read_move))
         .change::<RestartDatabase>(routes!(restart))
@@ -224,7 +239,7 @@ impl Service {
         // Those that are no app keep it in their settings.
         let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
-            ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
+            ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| all.shown()),
             // Without the sealed file.
             ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
             ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
@@ -334,6 +349,11 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewService>,
 ) -> Result<ChangeAnswer<MadeService>, ApiError> {
+    if new.dockerfile.is_some() && new.kind != ServiceKind::App {
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
+    }
     if new.kind == ServiceKind::Database {
         return databases::create(&state, &caller, plan, new).await;
     }
@@ -344,6 +364,7 @@ async fn create(
     let mut action = CreateService::new(new.environment_id, new.kind, new.name);
     action.source = new.source;
     action.settings = new.settings.unwrap_or_default();
+    action.dockerfile = new.dockerfile;
     if let Some(server_id) = new.server_id {
         action.server_id = server_id;
     }
@@ -369,10 +390,15 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditService>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let kind = kind_of(&state, &caller, &id).await?;
+    if edit.dockerfile.is_some() && kind != ServiceKind::App {
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
+    }
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
     }
-    let kind = kind_of(&state, &caller, &id).await?;
     if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
         if edit.source.is_some() || edit.settings.is_some() {
             let message = "Only the name of this service can be changed here.";
@@ -390,7 +416,24 @@ async fn change(
     action.name = edit.name;
     action.source = edit.source;
     action.settings = edit.settings.unwrap_or_default();
+    action.dockerfile = edit.dockerfile;
     caller.change(&state, plan, action).await
+}
+
+/// Show the pasted Dockerfile of an app, or the one that a version of it was made from
+///
+/// It may hold passwords, so this is no plain read: it is written to the audit log.
+#[utoipa::path(post, path = "/services/{id}/dockerfile/show", operation_id = "show_dockerfile",
+    params(("id" = String, Path)), request_body = WhichDockerfile,
+    responses((status = 200, body = Changed<ShownDockerfile>)))]
+async fn show_dockerfile(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(which): Body<WhichDockerfile>,
+) -> Result<ChangeAnswer<ShownDockerfile>, ApiError> {
+    caller.change(&state, plan, ShowDockerfile { id, deploy_id: which.deploy_id }).await
 }
 
 /// Move a service to the bin

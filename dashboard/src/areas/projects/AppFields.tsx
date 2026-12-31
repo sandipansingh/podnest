@@ -4,6 +4,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { PastedBuild } from './PastedDockerfile'
 import { PrivateSubmodules } from './PrivateSubmodules'
 import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
@@ -37,33 +38,41 @@ type Props = {
   settings?: Partial<AppSettings>
   error: unknown
   builds: boolean
+  /** From a pasted Dockerfile, so there is no other way to build it. */
+  pasted?: boolean
   teamId: string
   /** Only once it is saved. */
   app?: SavedApp
 }
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
+export function AppFields({ settings = {}, error, builds, pasted, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
   const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
-          <Build settings={settings} error={error} />
+          {pasted ? (
+            <PastedBuild settings={settings} error={error} />
+          ) : (
+            <Build settings={settings} error={error} />
+          )}
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
-            <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />
+            {!pasted && <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />}
           </div>
-          <div className="@xl:col-span-2">
-            <TextArea
-              label="Patch"
-              name="patch"
-              defaultValue={settings.patch ?? ''}
-              hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
-              error={error}
-            />
-          </div>
+          {!pasted && (
+            <div className="@xl:col-span-2">
+              <TextArea
+                label="Patch"
+                name="patch"
+                defaultValue={settings.patch ?? ''}
+                hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+                error={error}
+              />
+            </div>
+          )}
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
@@ -338,19 +347,12 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
       <Field
         label="Branch"
         name="branch"
-        list="branches"
+        suggestions={branches}
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
-      <datalist id="branches">
-        {branches.map((branch) => (
-          <option key={branch} value={branch}>
-            {branch}
-          </option>
-        ))}
-      </datalist>
       <Field
         label={`Folder of the ${noun}`}
         name="root_dir"
