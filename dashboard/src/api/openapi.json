@@ -15024,6 +15024,244 @@
         ],
         "type": "object"
       },
+      "Timeline": {
+        "properties": {
+          "alerts": {
+            "description": "Whether the caller may see alerts",
+            "type": "boolean"
+          },
+          "changes": {
+            "description": "Whose changes are here: `all`, or `own` for people who may not read the audit log",
+            "type": "string"
+          },
+          "deploys": {
+            "description": "Whether the caller may see deploys",
+            "type": "boolean"
+          },
+          "from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "description": "The newest first",
+            "items": {
+              "$ref": "#/components/schemas/TimelineItem"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether something in this time was left out, because it was too much",
+            "type": "boolean"
+          },
+          "to": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "items",
+          "more",
+          "deploys",
+          "alerts",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "TimelineAlert": {
+        "properties": {
+          "about_server": {
+            "description": "Whether it is about the server that the app runs on",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rule": {
+            "description": "`site.down`, `disk.full` or `server.lost`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "about_server"
+        ],
+        "type": "object"
+      },
+      "TimelineChange": {
+        "description": "A change that somebody made. It says what was changed, and never the values",
+        "properties": {
+          "action": {
+            "description": "The name of the action, such as `services.change`",
+            "type": "string"
+          },
+          "actor_name": {
+            "description": "The name of the person or the key today. Empty once they are gone",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_type": {
+            "description": "`person`, `api_key`, `mcp` or `system`",
+            "type": "string"
+          },
+          "fields": {
+            "description": "What is different, such as `settings.memory_mb`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The name of what was changed, if it is something in the app",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "description": "For an env var: `service`, `environment`, `project` or `team`",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_type": {
+            "description": "What kind of thing was changed, such as `service` or `env var`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "actor_type",
+          "target_type",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "TimelineDeploy": {
+        "properties": {
+          "commit_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed_step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "live": {
+            "description": "Whether visitors see this one now",
+            "type": "boolean"
+          },
+          "live_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeployState"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/DeployTrigger"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "live",
+          "trigger",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TimelineItem": {
+        "description": "One thing that happened. Exactly one of `deploy`, `change` and `alert` is there",
+        "properties": {
+          "alert": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineAlert"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "description": "When visitors first got a deploy, or when it was made if they never did. When a change was\nmade, or an alert began",
+            "format": "int64",
+            "type": "integer"
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimelineDeploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at"
+        ],
+        "type": "object"
+      },
       "Tunnel": {
         "properties": {
           "on": {
@@ -34716,6 +34954,43 @@
           }
         },
         "summary": "A terminal in a container of a service, as a WebSocket"
+      }
+    },
+    "/services/{id}/timeline": {
+      "get": {
+        "operationId": "read_service_timeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many hours back, from 1 to 720, which are 30 days. Without it, 24",
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What happened to a service: deploys, changes and alerts"
       }
     },
     "/services/{id}/update": {
