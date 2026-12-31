@@ -25,11 +25,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, projects::move_services, teams::limits},
+    areas::{environments::Place, gate, projects::move_services, spread::copies_of, teams::limits},
     register_action,
 };
 
-pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace};
+pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, Reach};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -229,7 +229,7 @@ impl Action for ChangeService {
         if let Some(source) = &self.source {
             source.check(tx, &found.place.project.team_id).await?;
         }
-        let mut after = json!({});
+        let (mut after, mut warnings) = (json!({}), Vec::new());
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }
@@ -243,12 +243,13 @@ impl Action for ChangeService {
                 settings.check_connections(tx, &found.place.project.team_id).await?;
             }
             after["settings"] = json!(self.settings);
+            warnings.extend(self.check_reach(tx, &found, settings.reach).await?);
         }
         let before = self.current(tx, &found).await?;
-        Ok(Change { before, after, warnings: Vec::new() })
+        Ok(Change { before, after, warnings })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let found = Found::find_active(&**tx, &self.id).await?;
         let before = self.current(tx, &found).await?;
         let args = json!({
@@ -266,7 +267,10 @@ impl Action for ChangeService {
         let settings = merge(&found.service.settings.0, &self.settings);
         let grows = limits::grows(&found.service.settings.0, &settings);
         row.settings = Set(Json(settings));
-        row.update(&**tx).await?;
+        let changed = row.update(&**tx).await?;
+        if Reach::of(&changed) != Reach::of(&found.service) {
+            gate::apply_routes(cx, tx, &self.id).await?;
+        }
         if grows {
             limits::hold(tx, &found.service.environment_id, Some(&self.id)).await?;
         }
@@ -281,6 +285,30 @@ impl Action for ChangeService {
 }
 
 impl ChangeService {
+    /// What to say before other people can open the app, or no longer can.
+    async fn check_reach(&self, tx: &WriteTx, found: &Found, new: Reach) -> Result<Option<String>> {
+        let old = Reach::of(&found.service);
+        if old == new {
+            return Ok(None);
+        }
+        if new != Reach::Public && !copies_of(&**tx, &self.id).await?.is_empty() {
+            return Err(Error::conflict(
+                "This app runs on several servers, which share its visitors. Choose only its own \
+                 server first.",
+            ));
+        }
+        let warning = match (old, new) {
+            (Reach::Public, _) => "Its addresses and own domains stop answering at once.",
+            (Reach::Private, Reach::Public) => "Everyone on the internet can open it at once.",
+            (_, Reach::Public) => {
+                "Everyone on the internet can open it after its next deploy, which must answer \
+                 over HTTP."
+            }
+            _ => "This counts from its next deploy.",
+        };
+        Ok(Some(warning.to_owned()))
+    }
+
     /// What the service has now, only for the parts that this changes.
     async fn current(&self, tx: &WriteTx, found: &Found) -> Result<Value> {
         let mut now = json!({});

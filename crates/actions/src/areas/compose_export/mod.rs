@@ -42,7 +42,7 @@ use super::{
     deploys::scopes,
     env_vars::open,
     environments::Place,
-    services::{AppSettings, Found, SourceSpec},
+    services::{AppSettings, Found, Reach, SourceSpec},
 };
 use crate::Cx;
 
@@ -270,9 +270,19 @@ impl<'a> Writer<'a> {
         let settings = AppSettings::read(&live.settings.0)?;
         // The engine saves the real port with each deploy.
         let inside = settings.port.unwrap_or(APP_PORT);
-        let outside = self.next_port();
+        let outside = (settings.reach == Reach::Public).then(|| self.next_port());
 
-        let _ = writeln!(self.about, "- `{}` answers on http://127.0.0.1:{outside}", service.slug);
+        let _ = match (outside, settings.reach) {
+            (Some(outside), _) => {
+                writeln!(self.about, "- `{}` answers on http://127.0.0.1:{outside}", service.slug)
+            }
+            (None, Reach::Nobody) => writeln!(self.about, "- `{}` opens no port", service.slug),
+            _ => writeln!(
+                self.about,
+                "- `{0}` answers only the other services here, on http://{0}:{inside}",
+                service.slug
+            ),
+        };
         let mut entries = vec![("image".to_owned(), Yaml::text(plain(&image)))];
         if image.starts_with(OWN_IMAGES) {
             self.own_image(&mut entries, &image, &service.slug);
@@ -309,10 +319,14 @@ impl<'a> Writer<'a> {
         }
         let mut env = self.env_of(&service).await?;
         env.retain(|(name, _)| name != "PORT");
-        env.push(("PORT".to_owned(), Yaml::text(inside.to_string())));
+        if settings.reach != Reach::Nobody {
+            env.push(("PORT".to_owned(), Yaml::text(inside.to_string())));
+        }
         entries.push(("environment".to_owned(), Yaml::Map(env)));
-        let port = format!("127.0.0.1:{outside}:{inside}");
-        entries.push(("ports".to_owned(), Yaml::texts([port])));
+        if let Some(outside) = outside {
+            let port = format!("127.0.0.1:{outside}:{inside}");
+            entries.push(("ports".to_owned(), Yaml::texts([port])));
+        }
         entries.extend(limits(settings.memory_mb, settings.cpu_milli));
         entries.extend(protection(&[]));
         entries.push(restart());

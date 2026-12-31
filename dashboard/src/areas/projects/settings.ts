@@ -41,7 +41,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
 
 /**
  * Empty fields are `null`, which means the default. Without their fields, private base images are
- * left out, because naming them would delete the saved ones.
+ * left out, because naming them would delete the saved ones. So is who can open the app, which would
+ * open a private one to everyone.
  */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
@@ -49,6 +50,7 @@ export function settingsOf(form: Form) {
   const base_images = baseImagesOf(form)
   return {
     ...(base_images && { base_images }),
+    ...(form.reach && { reach: form.reach }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     patch: form.patch || null,
@@ -61,7 +63,7 @@ export function settingsOf(form: Form) {
     save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images'>]: unknown }
+  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'reach'>]: unknown }
 }
 
 /** Each connection has its own field, with one image on each line. */

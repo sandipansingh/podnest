@@ -27,7 +27,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found, site_rules::certificates},
+    areas::{
+        gate::APPLY,
+        services::{Found, Reach},
+        site_rules::certificates,
+    },
     register_action,
 };
 
@@ -114,6 +118,12 @@ impl Action for CreateDomain {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         has_visitors(found.service.kind)?;
+        if Reach::of(&found.service) != Reach::Public {
+            return Err(Error::conflict(
+                "This app has no address on the internet, so it cannot have a domain. Its settings \
+                 say who can open it.",
+            ));
+        }
         let wanted = self.checked(tx, &found).await?;
         let there = domains::Entity::find().filter(domains::Column::Host.eq(&*wanted.host));
         for there in there.all(&**tx).await? {

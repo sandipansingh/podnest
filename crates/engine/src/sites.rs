@@ -7,6 +7,7 @@ use podnest_actions::{
     areas::{
         deploys::{Addresses, stopped_apps},
         gate, request_logs,
+        services::Reach,
         site_rules::{self, Rules},
     },
 };
@@ -28,7 +29,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
-    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    live.retain(|(service, deploy)| Reach::lets_visitors_in(service, deploy));
     let stopped = stopped_apps(engine.cx.db.read()).await?;
     let app = |service: &services::Model, deploy, port| {
         if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }

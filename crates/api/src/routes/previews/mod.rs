@@ -12,7 +12,7 @@ use podnest_actions::{
         previews::{
             ApprovePreview, ClosePreview, Details, PreviewsState, SetPreviews, all_details, is_on,
         },
-        services::Found,
+        services::{Found, Reach},
     },
 };
 use podnest_core::created_at_ms;
@@ -125,7 +125,9 @@ impl Preview {
         copy: &services::Model,
         domain: Option<&str>,
     ) -> Self {
-        let live = copy.live_deploy_id.is_some() && copy.deleted_at.is_none();
+        let live = copy.live_deploy_id.is_some()
+            && copy.deleted_at.is_none()
+            && Reach::of(copy) == Reach::Public;
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             needs_approval: row.closed_at.is_none() && details.needs_approval(),

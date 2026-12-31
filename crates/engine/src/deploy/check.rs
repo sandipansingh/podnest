@@ -1,9 +1,10 @@
-//! Waits until a new container answers like a website, and explains why if it does not.
+//! Waits until a new container works, and explains why if it does not. A website has to answer. An
+//! app that opens no port has to keep running.
 
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
-use podnest_actions::areas::services::AppSettings;
+use podnest_actions::areas::services::{AppSettings, Reach};
 use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep, timeout};
@@ -14,10 +15,12 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
 const CRASHES_ALLOWED: u32 = 3;
 const LAST_LINES: usize = 10;
+/// An app without a port works if it ran for this long without a break.
+const STEADY: Duration = Duration::from_secs(10);
 
 /// Asks for a page again and again until the answer is below 500 or the time is over. Prints the
 /// last status, then what the container listens on. The address is not 127.0.0.1, because visitors
-/// do not come from there.
+/// do not come from there. With a fourth value, an open port is enough if it does not speak HTTP.
 pub(crate) const SCRIPT: &str = r#"
 port=$1 path=$2 end=$(($(date +%s) + $3)) status=
 ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
@@ -26,6 +29,7 @@ while :; do
     sed -n 's|^ *HTTP/[0-9.]* \([0-9][0-9]*\).*|\1|p' | head -n 1)
   [ -z "$answer" ] || status=$answer
   if [ -n "$answer" ] && [ "$answer" -lt 500 ]; then break; fi
+  if [ -z "$status" ] && [ -n "$4" ] && nc -z -w 5 "$ip" "$port"; then break; fi
   [ "$(date +%s)" -lt "$end" ] || break
   sleep 0.3
 done
@@ -36,6 +40,9 @@ cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 /// Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     let settings = AppSettings::read(&row.settings.0)?;
+    if settings.reach == Reach::Nobody {
+        return keeps_running(host, &row.id, &settings).await;
+    }
     let port = super::port(row);
     let end = Instant::now() + Duration::from_secs(settings.health_timeout_seconds.into());
     let mut problem = None;
@@ -59,6 +66,9 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
         let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), &settings.health_path];
         let mut command = command.map(str::to_owned).to_vec();
         command.push(left.to_string());
+        if settings.reach == Reach::Private {
+            command.push("open".to_owned());
+        }
         // The app may crash at any time, and then its network is gone.
         let crashes = async {
             loop {
@@ -86,6 +96,39 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
                 sleep(LOOK_EVERY).await;
             }
         }
+    }
+}
+
+async fn keeps_running(host: &dyn Host, id: &str, settings: &AppSettings) -> Result<()> {
+    let wanted = Duration::from_secs(settings.health_timeout_seconds.into());
+    let end = Instant::now() + wanted.max(STEADY * 2);
+    // Since when, and how often it had crashed by then.
+    let mut steady: Option<(Instant, u32)> = None;
+    loop {
+        let gone = || Error::conflict("The container of the new version is gone.");
+        let state = host.state(id).await?.ok_or_else(gone)?;
+        let runs = state.running && !state.restarting;
+        steady = steady.filter(|(_, crashes)| runs && *crashes == state.restarts);
+        if runs {
+            let (since, _) = steady.get_or_insert((Instant::now(), state.restarts));
+            if since.elapsed() >= STEADY {
+                return Ok(());
+            }
+        }
+        if state.out_of_memory || state.restarts >= CRASHES_ALLOWED || Instant::now() >= end {
+            let error = explain_crash(host, &state, settings.memory_mb).await;
+            let ended = host.state(id).await?.is_some_and(|now| now.exit_code == Some(0));
+            return Err(if ended && !state.out_of_memory {
+                Error::conflict(format!(
+                    "{} An app without a port must keep running. Use a scheduled job for something \
+                     that ends.",
+                    error.public_message()
+                ))
+            } else {
+                error
+            });
+        }
+        sleep(LOOK_EVERY).await;
     }
 }
 
@@ -182,6 +225,9 @@ impl Seen {
     fn problem(&self, port: u16, settings: &AppSettings) -> Option<String> {
         let path = &settings.health_path;
         let seconds = settings.health_timeout_seconds;
+        if settings.reach == Reach::Private && self.status.is_none() && self.open.contains(&port) {
+            return None;
+        }
         if let Some(status) = self.status {
             return (status >= 500).then(|| {
                 format!("The app answered {path} with the error {status} for {seconds} seconds.")
@@ -239,5 +285,14 @@ mod tests {
         assert!(problem(open(8080)).unwrap().contains("did not answer"));
         assert!(problem(open(9999)).unwrap().contains("9999, but PORT was 8080"));
         assert!(problem(Seen::default()).unwrap().contains("did not open"));
+    }
+
+    #[test]
+    fn an_app_for_other_apps_needs_no_http() {
+        let settings = AppSettings { reach: Reach::Private, ..AppSettings::default() };
+        let open = Seen { open: vec![8080], ..Default::default() };
+        assert_eq!(open.problem(8080, &settings), None);
+        assert!(Seen { status: Some(500), ..open }.problem(8080, &settings).is_some());
+        assert!(Seen::read(TABLE).problem(8080, &settings).unwrap().contains("0.0.0.0"));
     }
 }
