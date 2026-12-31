@@ -75,8 +75,8 @@ function Details({ app }: { app: HolesOfApp }) {
       <Facts
         facts={[
           { title: 'Project', value: `${app.project}, ${app.environment}` },
-          { title: 'Closed in a newer version', value: fixOf(app) },
-          { title: 'Checked', value: <Time at={app.at} /> },
+          { title: 'Fix ready', value: fixOf(app) },
+          { title: 'Checked', value: app.problem ? '–' : <Time at={app.at} /> },
         ]}
       />
       <p className="text-muted">{adviceOf(app)}</p>

@@ -37,8 +37,20 @@ const columns: Column<CheckedApp>[] = [
       return <Status look={look}>{word}</Status>
     },
   },
-  { title: 'Closed in a newer version', wideOnly: true, right: true, cell: fixOf },
-  { title: 'Checked', wideOnly: true, right: true, cell: ({ at }) => <Time at={at} /> },
+  {
+    title: 'Fix ready',
+    wideOnly: true,
+    right: true,
+    cell: (app) => <span className="text-muted">{fixOf(app)}</span>,
+  },
+  {
+    title: 'Checked',
+    wideOnly: true,
+    right: true,
+    cell: ({ at, problem }) => (
+      <span className="text-muted">{problem ? '–' : <Time at={at} />}</span>
+    ),
+  },
 ]
 
 export function Time({ at }: { at: number }) {

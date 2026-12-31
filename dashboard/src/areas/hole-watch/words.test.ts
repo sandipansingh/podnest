@@ -12,7 +12,7 @@ test('an app is called clean only if somebody could look inside', () => {
 test('the worst holes give the label', () => {
   expect(stateOf({ ...app, critical: 2, high: 9 })).toEqual({ look: 'failed', word: '2 critical' })
   expect(stateOf({ ...app, high: 9 })).toEqual({ look: 'building', word: '9 high' })
-  expect(stateOf({ ...app, medium: 4 }).word).toBe('Small ones')
+  expect(stateOf({ ...app, medium: 3, other: 1 })).toEqual({ look: 'asleep', word: '4 small' })
 })
 
 test('says how many a newer version closes', () => {

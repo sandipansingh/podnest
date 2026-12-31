@@ -9,7 +9,8 @@ export function stateOf(app: Counts): { look: Look; word: string } {
   if (app.critical > 0) return { look: 'failed', word: `${app.critical} critical` }
   if (app.high > 0) return { look: 'building', word: `${app.high} high` }
   if (!app.known) return { look: 'asleep', word: 'Cannot tell' }
-  if (app.medium + app.other > 0) return { look: 'live', word: 'Small ones' }
+  const small = app.medium + app.other
+  if (small > 0) return { look: 'asleep', word: `${small} small` }
   return { look: 'live', word: 'None known' }
 }
 
