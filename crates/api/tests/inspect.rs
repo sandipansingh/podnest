@@ -160,7 +160,7 @@ fn finish_next_job(web: &Web, error: Option<&str>) {
             let job =
                 queue::claim(&cx.db, &*cx.clock, "test", LOCAL_SERVER, JobKind::Check, 9).await;
             if let Some(job) = job.unwrap() {
-                queue::finish(&cx.db, &*cx.clock, &job.id, "test", error).await.unwrap();
+                queue::finish(&cx.db, &*cx.clock, &job.id, "test", job.tries, error).await.unwrap();
                 return;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;

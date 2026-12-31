@@ -2,7 +2,7 @@
 @import '../../../dashboard/design/tokens.css';
 
 :root {
-  --sl-font: 'Inter Tight Variable', var(--font);
+  --sl-font: 'Inter Variable', var(--font);
   --sl-font-mono: 'JetBrains Mono Variable', var(--font-mono);
 
   --sl-color-white: var(--text);
@@ -65,6 +65,413 @@
 
 .feature-list td:last-child {
   width: 8rem;
+}
+
+/* The frame, with the sizes of the website (site.css). */
+:root {
+  --sl-nav-height: 3.5rem;
+  --sl-sidebar-width: 16.75rem;
+  --sl-content-width: 52.5rem;
+  --sl-content-pad-x: 1.25rem;
+  --sl-text-h1: 2.25rem;
+  --sl-text-h2: 1.375rem;
+  --sl-text-h3: 1.125rem;
+  --sl-text-h4: 1rem;
+  --sl-text-body: 0.9375rem;
+  --sl-line-height: 1.75;
+  --soft: color-mix(in srgb, var(--text) 78%, var(--page));
+  --hair: color-mix(in srgb, var(--text) 12%, var(--page));
+  --sl-color-hairline-shade: var(--hair);
+  --sl-color-bg-sidebar: var(--page);
+}
+body {
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.page > header.header {
+  padding: 0;
+  border-color: var(--hair);
+}
+.docs-top {
+  height: 3.5rem;
+  padding: 0 1rem 0 1.75rem;
+}
+.docs-tabs {
+  display: none;
+}
+.docs-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.docs-brand a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.docs-brand img {
+  display: block;
+  margin-top: 0.15rem;
+}
+.docs-brand i {
+  color: var(--line-strong);
+  font-style: normal;
+}
+.docs-brand .mono,
+.docs-title button,
+.sidebar-content .large,
+.right-sidebar h2 {
+  font-family: var(--sl-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.docs-link {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+.docs-link:hover {
+  color: var(--text);
+}
+.docs-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+.docs-button:hover {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+site-search button[data-open-modal] {
+  height: 2.125rem;
+  border-color: var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 0.875rem;
+}
+
+/* The menu at the left */
+.sidebar-content {
+  padding-top: 2.4rem;
+}
+.sidebar-content .top-level > li + li {
+  margin-top: 1.75rem;
+}
+.sidebar-content summary {
+  padding-block: 0.25rem;
+}
+.sidebar-content .large {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--soft);
+}
+.sidebar-content .large::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: var(--line-strong);
+}
+.sidebar-content .caret {
+  width: 1rem;
+  height: 1rem;
+  color: var(--text-muted);
+}
+.sidebar-content ul ul li {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sidebar-content a {
+  padding: 0.375rem 0.5rem;
+  border-radius: 6px;
+  color: var(--soft);
+  font-size: 0.84375rem;
+}
+.sidebar-content a:hover {
+  background: var(--panel);
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* The page */
+.docs-title > div {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+.docs-title h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--sl-text-h1);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 2.5rem;
+  text-wrap: balance;
+}
+.docs-title p {
+  margin-top: 0.75rem;
+  color: var(--text-muted);
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+}
+.docs-title button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.5rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.docs-title button:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.main-pane .content-panel:first-of-type {
+  position: relative;
+  padding-block: 3rem 1.5rem;
+}
+.main-pane .content-panel:first-of-type::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -6rem;
+  background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 6%, transparent) 0 1px, transparent 1px 7px);
+  mask-image: radial-gradient(60% 90% at 25% 0, black, transparent);
+  pointer-events: none;
+}
+.main-pane .content-panel:first-of-type > * {
+  position: relative;
+}
+.main-pane .content-panel + .content-panel {
+  border-top: 0;
+}
+.main-pane .content-panel + .content-panel > .sl-container {
+  padding-top: 1.5rem;
+  border-top: 1px dashed var(--hair);
+}
+.main-pane .content-panel + .content-panel {
+  padding-top: 0;
+}
+.sl-markdown-content :is(p, li, dd):not(.not-content *) {
+  color: var(--text-muted);
+}
+.sl-markdown-content :is(strong, h1, h2, h3, h4, h5):not(.not-content *) {
+  color: var(--text);
+}
+.sl-markdown-content strong:not(.not-content *) {
+  font-weight: 500;
+}
+.sl-markdown-content :is(h2, h3, h4):not(.not-content *) {
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.sl-markdown-content h2:not(.not-content *) {
+  margin-top: 2.5rem;
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  margin-top: 2.5rem;
+  padding-top: 1.75rem;
+  border-top: 1px dashed var(--hair);
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.sl-markdown-content a:not(.not-content *) {
+  color: var(--text);
+  font-weight: 450;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+}
+.sl-markdown-content a:not(.not-content *):hover {
+  text-decoration-color: var(--text);
+}
+.sl-markdown-content li::marker {
+  color: var(--line-strong);
+}
+.sl-markdown-content code:not(.not-content *) {
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.8em;
+}
+.sl-markdown-content table:not(.not-content *) {
+  display: table;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--panel);
+  font-size: 0.875rem;
+  overflow: hidden;
+}
+.sl-markdown-content :is(th, td):not(.not-content *) {
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.sl-markdown-content :is(th, td):not(.not-content *):first-child {
+  padding-inline-start: 1rem;
+}
+.sl-markdown-content tr:last-child td {
+  border-bottom: 0;
+}
+.sl-markdown-content th:not(.not-content *) {
+  background: var(--raised);
+  color: var(--text-muted);
+  font-family: var(--sl-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.expressive-code .frame {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.expressive-code .frame pre,
+.expressive-code .frame .header {
+  border: 0 !important;
+}
+.starlight-aside {
+  border: 1px solid var(--line);
+  border-inline-start: 2px solid var(--aside, var(--line-strong));
+  border-radius: 8px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--aside, var(--text)) 7%, var(--panel)), var(--panel));
+}
+.starlight-aside--tip {
+  --aside: var(--live);
+}
+.starlight-aside--caution {
+  --aside: var(--building);
+}
+.starlight-aside--danger {
+  --aside: var(--failed);
+}
+.starlight-aside__title {
+  color: var(--aside, var(--text));
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.sl-link-card,
+.pagination-links a,
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: none;
+  transition: border-color 0.2s, background 0.2s;
+}
+.sl-link-card:hover,
+.pagination-links a:hover {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+.sl-link-card .title,
+.pagination-links .link-title {
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+.sl-link-card .description {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+/* On this page */
+.right-sidebar {
+  border: 0;
+}
+.right-sidebar h2 {
+  margin-bottom: 0.75rem;
+  color: var(--text-muted);
+}
+.right-sidebar ul {
+  border-inline-start: 1px solid var(--line);
+}
+.right-sidebar ul ul {
+  border: 0;
+}
+.right-sidebar a {
+  margin-inline-start: -1px;
+  border-inline-start: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.right-sidebar a[aria-current='true'] {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+@media (min-width: 50rem) {
+  :root[data-has-sidebar] {
+    --sl-nav-height: 6rem;
+  }
+  .docs-top {
+    border-bottom: 1px solid var(--hair);
+  }
+  .docs-tabs {
+    display: flex;
+    gap: 1.75rem;
+    height: 2.5rem;
+    padding: 0 1.5rem;
+    font-size: 0.8125rem;
+  }
+  .docs-tabs a {
+    display: flex;
+    align-items: center;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    text-decoration: none;
+  }
+  .docs-tabs a:hover {
+    color: var(--text);
+  }
+  .docs-tabs [aria-current] {
+    border-color: var(--text);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .sidebar-pane {
+    border-inline-end: 1px dashed var(--hair);
+  }
+}
+@media (max-width: 40rem) {
+  .docs-top {
+    padding: 0 1rem;
+  }
+  .docs-title button span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 /* The divider after the header icons separates them from the theme choice, which is gone. */

@@ -144,7 +144,8 @@ impl Work {
     /// Runs a claimed job to its end.
     async fn finish(self, job: Job) {
         let engine = &self.0.engine;
-        let (cx, id, stop) = (&engine.cx, job.id.clone(), CancellationToken::new());
+        let (cx, id, tries) = (&engine.cx, job.id.clone(), job.tries);
+        let stop = CancellationToken::new();
         let what = format!("{} ({:?} {})", job.id, job.kind, job.payload["handler"]);
         let mut running = JoinSet::new();
         match handler(&job) {
@@ -156,7 +157,7 @@ impl Work {
             tokio::select! {
                 result = running.join_next() => break result,
                 _ = heartbeat.tick() => {
-                    match queue::heartbeat(&cx.db, &*cx.clock, &id, &engine.worker).await {
+                    match queue::heartbeat(&cx.db, &*cx.clock, &id, &engine.worker, tries).await {
                         Ok(true) => {}
                         Ok(false) => stop.cancel(),
                         Err(error) => tracing::warn!("no heartbeat for {what}: {error}"),
@@ -175,7 +176,9 @@ impl Work {
                 Some("Something went wrong. The details are in Podnest's log.".to_owned())
             }
         };
-        if let Err(error) = queue::finish(&cx.db, &*cx.clock, &id, &engine.worker, error).await {
+        if let Err(error) =
+            queue::finish(&cx.db, &*cx.clock, &id, &engine.worker, tries, error).await
+        {
             tracing::error!("the end of {what} could not be saved: {error}");
         }
         // The next one of its group can start now.

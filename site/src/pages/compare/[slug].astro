@@ -1,0 +1,24 @@
+---
+import Site from '../../layouts/Site.astro';
+import PageTop from '../../components/site/PageTop.astro';
+import Head from '../../components/site/Head.astro';
+import Icon from '../../components/site/Icon.astro';
+import Cta from '../../components/site/Cta.astro';
+import { READ_ON, compare } from '../../data/compare';
+import { BETA, RELEASED } from '../../data/site';
+
+export const getStaticPaths = () => compare.map((one) => ({ params: { slug: one.slug }, props: { one } }));
+const { one } = Astro.props;
+---
+<Site title={`Podnest and ${one.name}`} description={one.short}>
+  <PageTop label="Compare" tone="orange" title={`Podnest and ${one.name}`} center>{one.lead}</PageTop>
+  <section class="part tight"><div class="wrap narrow">
+    <div class="sides" data-in>{[['Podnest', one.ours], [one.name, one.theirs]].map(([name, reasons]) => <div class="panel"><h2>Choose {name} if</h2><ul>{(reasons as string[]).map((reason) => <li><Icon name="check" size={14} />{reason}</li>)}</ul></div>)}</div>
+  </div></section>
+  <section class="part"><div class="wrap narrow">
+    <Head label="Side by side" tone="orange" title="The differences" center>{RELEASED ? 'Podnest is in beta.' : `Podnest is not out yet. The beta comes on ${BETA}.`}{' '}<a class="link" href="/docs/features/">How far each feature is</a></Head>
+    <div class="table" data-in><table><thead><tr><th scope="col">What</th><th scope="col">Podnest</th><th scope="col">{one.name}</th></tr></thead><tbody>{one.rows.map(([what, ours, theirs]) => <tr><th scope="row">{what}</th><td>{ours}</td><td>{theirs}</td></tr>)}</tbody></table></div>
+    <p class="credit">Read on {READ_ON} on {one.sources.map(([name, href], i) => <>{i > 0 && ', '}<a class="link" href={href}>{name}</a></>)}. {one.name} is a name of its owner, who has nothing to do with Podnest. Something wrong or old? <a class="link" href="https://github.com/sandipansingh/podnest/issues">Tell us</a>.</p>
+  </div></section>
+  <Cta />
+</Site>

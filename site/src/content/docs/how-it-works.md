@@ -1,9 +1,7 @@
 ---
 title: Deploys and rollback
-description: How Podnest is designed to build, switch and roll back.
+description: How Podnest builds, switches and rolls back.
 ---
-
-This page describes the design. It is not built yet.
 
 ## The parts
 
@@ -22,22 +20,22 @@ This page describes the design. It is not built yet.
 4. Podnest checks that it answers.
 5. Traffic moves to the new version. The old one finishes its open requests.
 
-If any step fails, the live site is meant to stay as it is, and you see the reason and the log.
+If any step fails, the live site stays as it is, and you see the reason and the log.
 
 ## Rollback
 
-You will pick an earlier deploy and it goes live again with the settings it was built with, without
-a rebuild while its image is kept. New pushes will wait until you resume automatic deploys, so the
-next push cannot bring the problem straight back.
+Pick an earlier deploy and it goes live again with the settings it was built with, without a new
+build. New pushes wait until you resume automatic deploys, so the next push cannot bring the problem
+straight back. See [Rollback](/docs/apps/rollback/).
 
-Moving your database back is never automatic, because that would delete newer data.
+Your database stays as it is, unless you choose to bring it back too.
 
 ## Restarts
 
-Sites should come back first, without waiting for Podnest. Interrupted builds should run again and
-waiting deploys should not be lost.
+Sites come back first, without waiting for Podnest. Interrupted builds run again and waiting deploys
+are not lost.
 
 ## Files your app writes
 
-Until volumes arrive, files an app writes to its own disk are lost on the next deploy. This includes
-uploads and SQLite files.
+Files an app writes to its own disk are lost on the next deploy, unless they are in a
+[volume](/docs/apps/volumes/).

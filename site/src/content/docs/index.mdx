@@ -1,39 +1,30 @@
 ---
-title: Podnest
-description: A free, open source, self-hosted deployment platform. In development, with nothing to install yet.
-template: splash
-hero:
-  tagline: A free, open source platform for deploying apps to your own server. It is being built now.
-  actions:
-    - text: What is planned
-      link: /features/
-      icon: right-arrow
-    - text: Current status
-      link: /status/
-      variant: minimal
+title: Welcome to Podnest
+description: Podnest is a free, open source platform for deploying apps and databases to your own server.
 ---
 
-import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-<Aside type="caution" title="Nothing to install yet">
-  Podnest is in development. A public beta is planned for 4 January 2027. Everything described on
-  this site is a plan until it is marked otherwise.
-</Aside>
+You push to Git. Podnest builds the app, gives it HTTPS, and moves visitors to the new version once it
+answers. It runs on a server you control, and every feature is free.
 
-## What we are building
+:::caution[Nothing to install yet]
+Podnest is being built. The public beta is planned for 4 January 2027. The [features page](/docs/features/)
+says how far each part is.
+:::
+
+## Start here
 
 <CardGrid>
-  <Card title="Push to deploy" icon="rocket">
-    You will push to Git, and Podnest will build the app, give it HTTPS and switch to the new
-    version without dropping a request.
-  </Card>
-  <Card title="Every feature free" icon="open-book">
-    No paid features, no license key and no telemetry. The code is licensed under Apache 2.0.
-  </Card>
-  <Card title="Made for small servers" icon="laptop">
-    The target is under 150 MB of memory for Podnest's always-on parts, not counting Docker.
-  </Card>
-  <Card title="Undo" icon="random">
-    Settings changes, deleted projects and bad deploys are meant to be reversible.
-  </Card>
+  <LinkCard title="Status" description="What works today, and what comes next." href="/docs/status/" />
+  <LinkCard title="All features" description="Every feature with its state: planned, experimental or stable." href="/docs/features/" />
+  <LinkCard title="Requirements" description="What your server needs." href="/docs/requirements/" />
+  <LinkCard title="Deploys and rollback" description="What happens between a push and a live site." href="/docs/how-it-works/" />
+</CardGrid>
+
+## Take part
+
+<CardGrid>
+  <LinkCard title="Security model" description="Which part may do what, and why." href="/docs/security/" />
+  <LinkCard title="Contributing" description="How to run the code and send a change." href="/docs/contributing/" />
 </CardGrid>
