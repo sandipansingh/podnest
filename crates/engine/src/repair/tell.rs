@@ -1,5 +1,6 @@
 //! Tells a team what repair found.
 
+use podnest_actions::areas::notifications as notify;
 use podnest_core::{Result, new_id};
 use podnest_db::{
     entities::{alerts, environments, projects, services},
@@ -10,7 +11,7 @@ use podnest_db::{
 };
 use podnest_integrations::notifications::{Level, Notice};
 
-use crate::{Engine, monitoring::notify};
+use crate::Engine;
 
 pub fn notice(engine: &Engine, event: &str, level: Level, title: String, text: String) -> Notice {
     let at_ms = engine.cx.clock.now_ms();

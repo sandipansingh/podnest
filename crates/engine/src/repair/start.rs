@@ -9,7 +9,11 @@ use std::{
 };
 
 use futures_util::{StreamExt, future::join_all, stream};
-use podnest_actions::{LOCAL_SERVER, areas::tunnel, instance_team};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{notifications as notify, tunnel},
+    instance_team,
+};
 use podnest_core::{Clock, OrInternal, Result, SystemClock, new_id};
 use podnest_db::{
     entities::{deploys, servers, services, settings},
@@ -22,7 +26,7 @@ use serde_json::json;
 use tokio::time::{Instant, sleep, timeout};
 
 use super::{away, tell};
-use crate::{Engine, deploy, monitoring::notify, sites, sites::live, work::Every};
+use crate::{Engine, deploy, sites, sites::live, work::Every};
 
 /// A site that is broken for good must not keep builds waiting, above all not the one with the fix.
 const PATIENCE: Duration = Duration::from_secs(2 * 60);
