@@ -1,15 +1,19 @@
-//! What an app and its build can know about their own deploy, as env vars.
+//! What an app and its build get from Podnest as env vars, next to those of the person.
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{deploys::DeployEnv, services::Found};
+use podnest_actions::areas::{
+    deploys::DeployEnv,
+    services::{AppSettings, BuildMethod, Found},
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 
-use crate::Engine;
+use super::log::Writer;
+use crate::{Engine, build::OUTPUT_DIR};
 
 /// Where visitors find the app, with `https://`.
 pub(crate) const URL: &str = "PODNEST_URL";
@@ -36,6 +40,56 @@ pub(crate) async fn of(
         .collect())
 }
 
+/// The commands and the folder from the settings, under the names that Railpack or Nixpacks know.
+/// An env var of the person with such a name goes before them, and the log says so.
+pub(crate) async fn commands(
+    settings: &AppSettings,
+    env: &DeployEnv,
+    log: &Writer,
+) -> BTreeMap<String, String> {
+    let (all, unused) = commands_among(settings, env);
+    for name in unused {
+        log.say(&format!("The env var {name} goes before the one in the settings")).await;
+    }
+    all
+}
+
+fn commands_among(
+    settings: &AppSettings,
+    env: &DeployEnv,
+) -> (BTreeMap<String, String>, Vec<&'static str>) {
+    let names: [(&Option<String>, &[&'static str]); 3] = match settings.build {
+        BuildMethod::Nixpacks => [
+            (&settings.install_command, &["NIXPACKS_INSTALL_CMD"]),
+            (&settings.build_command, &["NIXPACKS_BUILD_CMD"]),
+            (&settings.output_dir, &[OUTPUT_DIR]),
+        ],
+        _ => [
+            (&settings.install_command, &["RAILPACK_INSTALL_CMD"]),
+            (&settings.build_command, &["RAILPACK_BUILD_CMD"]),
+            // The second one is for a website without a `package.json`.
+            (&settings.output_dir, &["RAILPACK_SPA_OUTPUT_DIR", "RAILPACK_STATIC_FILE_ROOT"]),
+        ],
+    };
+    let (mut all, mut unused) = (BTreeMap::new(), vec![]);
+    for (value, names) in names {
+        let Some(value) = value else { continue };
+        for name in names {
+            if env.get(*name).is_some_and(|own| own.build_time) {
+                unused.push(*name);
+            } else {
+                // Railpack puts its commands between two of these as they are.
+                let value = match name.strip_prefix("RAILPACK_") {
+                    Some(rest) if rest.ends_with("_CMD") => value.replace('\'', r"'\''"),
+                    _ => value.clone(),
+                };
+                all.insert((*name).to_owned(), value);
+            }
+        }
+    }
+    (all, unused)
+}
+
 /// The app's oldest own domain, or else the address that every app has.
 async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
     let own = domains::Entity::find()
@@ -51,4 +105,46 @@ async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
     Ok(own
         .map(|domain| domain.host)
         .or_else(|| every.map(|domain| format!("{}.{domain}", found.service.slug))))
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_actions::areas::deploys::EnvValue;
+
+    use super::*;
+
+    #[test]
+    fn the_commands_get_the_names_of_the_builder() {
+        let with = |build, env: DeployEnv| {
+            let settings = AppSettings {
+                build,
+                build_command: Some("echo 'a'".into()),
+                output_dir: Some("out".into()),
+                ..AppSettings::default()
+            };
+            let (all, unused) = commands_among(&settings, &env);
+            let command =
+                all.iter().find(|(name, _)| name.ends_with("_CMD")).map(|(_, value)| value.clone());
+            (all.into_keys().collect::<Vec<_>>(), unused, command)
+        };
+        let railpack =
+            ["RAILPACK_BUILD_CMD", "RAILPACK_SPA_OUTPUT_DIR", "RAILPACK_STATIC_FILE_ROOT"];
+        for build in [BuildMethod::Auto, BuildMethod::Railpack] {
+            let (names, _, command) = with(build, DeployEnv::new());
+            assert_eq!(names, railpack);
+            assert_eq!(command.unwrap(), r"echo '\''a'\''");
+        }
+        let (names, _, command) = with(BuildMethod::Nixpacks, DeployEnv::new());
+        assert_eq!(names, ["NIXPACKS_BUILD_CMD", OUTPUT_DIR]);
+        assert_eq!(command.unwrap(), "echo 'a'");
+
+        let own = |build_time| {
+            let value = EnvValue { value: "x".into(), build_time, secret: false, store: None };
+            [("RAILPACK_BUILD_CMD".to_owned(), value)].into()
+        };
+        let (names, unused, _) = with(BuildMethod::Auto, own(true));
+        assert_eq!((&names[..], &unused[..]), (&railpack.map(String::from)[1..], &railpack[..1]));
+        // The build does not see this one.
+        assert_eq!(with(BuildMethod::Auto, own(false)).0, railpack);
+    }
 }

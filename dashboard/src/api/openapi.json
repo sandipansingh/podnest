@@ -208,6 +208,14 @@
               "method": "auto"
             }
           },
+          "build_command": {
+            "default": null,
+            "description": "Replaces the command that builds the app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "build_on": {
             "$ref": "#/components/schemas/BuildPlace",
             "default": "server"
@@ -237,11 +245,27 @@
             "minimum": 0,
             "type": "integer"
           },
+          "install_command": {
+            "default": null,
+            "description": "Replaces the command that installs what the app needs. This one, `build_command` and\n`output_dir` are for builds without a Dockerfile, with Railpack or Nixpacks.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "memory_mb": {
             "default": 512,
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "output_dir": {
+            "default": null,
+            "description": "The folder with the finished files of a website, such as `dist`. Only these files are then\nserved, and no program of the app runs.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "patch": {
             "default": null,

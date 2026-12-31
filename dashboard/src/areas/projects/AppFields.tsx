@@ -10,6 +10,9 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'install_command',
+  'build_command',
+  'output_dir',
   'patch',
   'start_command',
   'before_live_command',
@@ -39,7 +42,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
-          <Build build={settings.build ?? { method: 'auto' }} error={error} />
+          <Build settings={settings} error={error} />
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
           </div>
@@ -130,7 +133,8 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
   )
 }
 
-function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+function Build({ settings, error }: { settings: Partial<AppSettings>; error: unknown }) {
+  const build = settings.build ?? { method: 'auto' }
   const [method, setMethod] = useState<string>(build.method)
   const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
   return (
@@ -168,6 +172,34 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
           defaultValue={(build.method === method && path) || 'dist'}
           error={error}
         />
+      )}
+      {['auto', 'railpack', 'nixpacks'].includes(method) && (
+        <>
+          <Field
+            label="Install command"
+            name="install_command"
+            autoCapitalize="none"
+            defaultValue={settings.install_command ?? ''}
+            hint="Such as npm ci. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Build command"
+            name="build_command"
+            autoCapitalize="none"
+            defaultValue={settings.build_command ?? ''}
+            hint="Such as npm run build. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Output folder"
+            name="output_dir"
+            autoCapitalize="none"
+            defaultValue={settings.output_dir ?? ''}
+            hint="Only for a website, such as dist. Podnest then serves the files in it, and no program runs."
+            error={error}
+          />
+        </>
       )}
     </>
   )

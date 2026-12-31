@@ -22,6 +22,14 @@ pub struct AppSettings {
     /// The private images that the app's Dockerfile may use. A build gets no others from their
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     pub base_images: Vec<BaseImage>,
+    /// Replaces the command that installs what the app needs. This one, `build_command` and
+    /// `output_dir` are for builds without a Dockerfile, with Railpack or Nixpacks.
+    pub install_command: Option<String>,
+    /// Replaces the command that builds the app.
+    pub build_command: Option<String>,
+    /// The folder with the finished files of a website, such as `dist`. Only these files are then
+    /// served, and no program of the app runs.
+    pub output_dir: Option<String>,
     /// The text of a `git diff`, which changes the code before each build. It is not secret.
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
@@ -78,6 +86,7 @@ pub enum BuildPlace {
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
 const LONGEST_PATCH: usize = 64 * 1024;
+const LONGEST_COMMAND: usize = 4000;
 const MOST_BASE_IMAGES: usize = 20;
 
 /// How the code becomes an image.
@@ -103,6 +112,11 @@ pub enum BuildMethod {
 }
 
 impl BuildMethod {
+    /// Whether it finds out by itself which commands build the app, and takes others.
+    pub fn takes_commands(&self) -> bool {
+        matches!(self, Self::Auto | Self::Railpack | Self::Nixpacks)
+    }
+
     /// Whether only the server can build this way, and not GitHub.
     pub fn only_here(&self) -> bool {
         matches!(self, Self::Nixpacks | Self::Heroku | Self::Paketo)
@@ -115,6 +129,9 @@ impl Default for AppSettings {
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
             base_images: Vec::new(),
+            install_command: None,
+            build_command: None,
+            output_dir: None,
             patch: None,
             start_command: None,
             before_live_command: None,
@@ -178,6 +195,25 @@ impl AppSettings {
             return Err(wrong("patch", "It may have at most 64 KB."));
         }
         BaseImage::check(&self.base_images)?;
+        for (name, value) in [
+            ("install_command", &self.install_command),
+            ("build_command", &self.build_command),
+            ("output_dir", &self.output_dir),
+        ] {
+            let Some(value) = value else { continue };
+            if value.trim().is_empty() {
+                return Err(wrong(name, "It is empty. Remove it to use the default."));
+            }
+            if value.chars().any(char::is_control) || value.len() > LONGEST_COMMAND {
+                return Err(wrong(name, "It must be one line with at most 4,000 letters."));
+            }
+            if !self.build.takes_commands() {
+                return Err(wrong(name, "It works only with Railpack and Nixpacks."));
+            }
+        }
+        if let Some(dir) = &self.output_dir {
+            super::source::inside("output_dir", dir)?;
+        }
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
@@ -261,5 +297,22 @@ mod tests {
             assert!(on("github").unwrap_err().public_message().contains("only on this server"));
         }
         assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
+
+    #[test]
+    fn the_commands_of_a_build_fit_the_way_to_build() {
+        let read = |name: &str, value: &str, method: &str| {
+            AppSettings::read(&json!({ name: value, "build": { "method": method } }))
+        };
+        for name in ["install_command", "build_command", "output_dir"] {
+            for method in ["auto", "railpack", "nixpacks"] {
+                assert!(read(name, "dist", method).is_ok(), "{name} {method}");
+            }
+            for (value, method) in [(" ", "auto"), ("a\nb", "auto"), ("dist", "heroku")] {
+                let error = read(name, value, method).unwrap_err();
+                assert!(error.public_message().contains(name), "{error}");
+            }
+        }
+        assert!(read("output_dir", "../other", "auto").is_err());
     }
 }

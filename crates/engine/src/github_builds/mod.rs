@@ -27,7 +27,7 @@ use serde_json::json;
 
 use crate::{
     Engine,
-    build::{BUILDKIT_IMAGE, STATIC_CADDYFILE, STATIC_DOCKERFILE, check_env, newest},
+    build::{BUILDKIT_IMAGE, STATIC_DOCKERFILE, check_env, newest, static_caddyfile},
     deploy::source,
     git,
     host::Host,
@@ -238,7 +238,7 @@ fn script(
         ("railpack", railpack),
         ("buildkit", BUILDKIT_IMAGE),
         ("static_dockerfile", STATIC_DOCKERFILE),
-        ("static_caddyfile", STATIC_CADDYFILE),
+        ("static_caddyfile", &static_caddyfile(false)),
     ] {
         script += &format!("{name}={}\n", quote(value));
     }

@@ -809,6 +809,50 @@ fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, S
     }
 }
 
+/// Under the names that `deploy::facts` gives them. The app itself says nothing about a website.
+#[test]
+#[ignore = "downloads several GB from ghcr.io and cache.nixos.org"]
+fn a_website_is_built_with_the_commands_and_the_folder_of_the_settings() {
+    run(async {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join("package.json"), r#"{ "name": "a" }"#).unwrap();
+        let build = |request: &mut BuildRequest, names: [&str; 3]| {
+            let values = [
+                "echo from >word",
+                "mkdir out && cat word >out/index.html && ls -a >>out/index.html",
+                "out",
+            ];
+            for (name, value) in names.into_iter().zip(values) {
+                request.env.insert(name.into(), value.into());
+                request.facts.insert(name.into(), value.into());
+            }
+            request.env.insert("PODNEST_COMMIT".into(), "1234567".into());
+            request.facts.insert("PODNEST_COMMIT".into(), "1234567".into());
+        };
+        let (railpack, _registry) = railpack_bench(&[app.path().to_owned()]).await;
+        let (nixpacks, _other) = buildpacks_bench().await;
+        for (bench, method, start) in
+            [(&railpack, Method::Railpack, "RAILPACK"), (&nixpacks, Method::Nixpacks, "NIXPACKS")]
+        {
+            let folder = match start {
+                "RAILPACK" => "RAILPACK_SPA_OUTPUT_DIR",
+                _ => "PODNEST_OUTPUT_DIR",
+            };
+            let names =
+                [format!("{start}_INSTALL_CMD"), format!("{start}_BUILD_CMD"), folder.into()];
+            let mut request = bench.request(app.path(), method);
+            build(&mut request, names.each_ref().map(String::as_str));
+            let (built, log) = bench.build(&request).await;
+            built.unwrap_or_else(|error| panic!("{start}: {error}\n{}", text(&log)));
+            let site = Site::start(&request.image, 4321);
+            let page = site.answer().await.unwrap();
+            assert!(page.contains("from") && page.contains("package.json"), "{start}: {page}");
+            let other = site.get("/about/us").await.unwrap();
+            assert!(other.contains("package.json"), "{start}: {other}");
+        }
+    });
+}
+
 /// None of them builds the sample `vite`, because it names no command that starts it. Paketo keeps
 /// `node_modules` outside of the app, where Next.js does not find itself.
 /// `PODNEST_TEST_SAMPLES="go node"` builds only some. Behind a network with its own certificates,

@@ -346,7 +346,8 @@ async fn build(
         change.settings = Set(Json(json!(settings)));
         advance(engine, &row.id, DeployState::Building, change).await?;
         let row = find(engine, &row.id).await?;
-        let facts = facts::of(engine, found, &row, env).await?;
+        let mut facts = facts::of(engine, found, &row, env).await?;
+        facts.extend(facts::commands(settings, env, log).await);
         let ask = github_builds::ask(engine, found, &row, &source, settings, env, &facts, host);
         let url = until(stop, ask).await?;
         log.say(&format!("GitHub builds this version: {url}")).await;
@@ -357,7 +358,8 @@ async fn build(
         true => until(stop, source::bases(engine, found, &settings.base_images)).await?,
         false => vec![],
     };
-    let facts = facts::of(engine, found, &find(engine, &row.id).await?, env).await?;
+    let mut facts = facts::of(engine, found, &find(engine, &row.id).await?, env).await?;
+    facts.extend(facts::commands(settings, env, log).await);
     let public = facts.iter().map(|(name, value)| (name.clone(), value.as_str().into()));
     let request = BuildRequest {
         source: code.path().to_owned(),

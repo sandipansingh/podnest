@@ -469,6 +469,30 @@ fn github_builds_an_app_without_a_dockerfile() {
 }
 
 #[test]
+#[ignore = "downloads a lot"]
+fn github_builds_with_the_commands_of_the_settings() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        shop.app
+            .set("build_command", json!("mkdir out && echo \"it's $WORD\" >out/index.html"))
+            .await;
+        shop.app.set("output_dir", json!("out")).await;
+        shop.app.env("WORD", "built").await;
+        let commit = shop.app.push(&[("package.json", r#"{ "name": "a" }"#)]);
+        let deploy = pushed(&shop, &commit).await;
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+        world.finish().await;
+        let deploy = world.deploy(&deploy.id).await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{output}", deploy.reason);
+        shop.shows("/", "it's built\n").await;
+        shop.shows("/about", "it's built\n").await;
+    });
+}
+
+#[test]
 fn a_build_that_fails_on_github_says_where_to_look() {
     run(async {
         let world = world().await;

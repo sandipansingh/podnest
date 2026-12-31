@@ -17,6 +17,19 @@ Choose **How to build** in the app's settings.
 | **Paketo buildpacks** | Builds with Paketo's builders |
 | **Finished files, without a build** | Serves a folder of files, such as `dist` |
 
+Railpack and Nixpacks find the commands by themselves. To use others, fill in:
+
+| Field | Example | What it does |
+|---|---|---|
+| **Install command** | `npm ci` | Replaces the command that installs what the app needs |
+| **Build command** | `npm run build` | Replaces the command that builds the app |
+| **Output folder** | `dist` | For a website: after the build, only this folder is served. Pages without a file of their own, such as `/about`, open `index.html` |
+
+- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
+- With Railpack, the output folder is for apps with a `package.json`, or with only files.
+- The commands are shown in the build log, so do not write secrets in them. They can use env vars.
+- An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
+
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
 ## Nixpacks, Heroku and Paketo

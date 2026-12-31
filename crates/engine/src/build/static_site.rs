@@ -14,7 +14,7 @@ ENV PORT=8080
 ";
 
 /// Files such as `.env` and `.git` are never shown, but `.well-known` is a public folder.
-pub const CADDYFILE: &str = r#"
+const CADDYFILE: &str = r#"
 {
 	admin off
 	auto_https off
@@ -45,6 +45,13 @@ pub const CADDYFILE: &str = r#"
 }
 "#;
 
+/// With `single_page`, an address without a file shows `index.html`, whose program knows the page.
+pub fn caddyfile(single_page: bool) -> String {
+    let files = "try_files {path} {path}.html";
+    let all = format!("{files} {{path}}/index.html /index.html");
+    if single_page { CADDYFILE.replace(files, &all) } else { CADDYFILE.to_owned() }
+}
+
 pub fn recipe(root: &Path, dir: &str) -> Result<Recipe> {
     Ok(Recipe {
         context: source::folder(root, dir)?,
@@ -52,7 +59,7 @@ pub fn recipe(root: &Path, dir: &str) -> Result<Recipe> {
             ("Dockerfile".into(), DOCKERFILE.into()),
             // Takes the place of the app's own, which often leaves out the finished files.
             ("Dockerfile.dockerignore".into(), b".git\n.env*\n".to_vec()),
-            ("Caddyfile".into(), CADDYFILE.into()),
+            ("Caddyfile".into(), caddyfile(false).into_bytes()),
         ],
         args: vec![
             "--frontend=dockerfile.v0".into(),

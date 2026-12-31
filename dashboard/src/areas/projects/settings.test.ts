@@ -79,6 +79,17 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
 })
 
+test('the commands of a build can be changed and taken away', () => {
+  const commands = { build_command: 'npm run site', output_dir: 'out' }
+  expect(editOf(app, { ...form, ...commands })).toEqual({ settings: commands })
+  const saved = { ...app, settings: { ...(app.settings as object), ...commands } }
+  expect(editOf(saved, { ...form, ...commands })).toBeUndefined()
+  // Another way to build does not show the fields.
+  expect(editOf(saved, { ...form, method: 'heroku' })).toEqual({
+    settings: { build: { method: 'heroku' }, build_command: null, output_dir: null },
+  })
+})
+
 test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })

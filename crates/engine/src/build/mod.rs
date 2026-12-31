@@ -36,7 +36,7 @@ pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{Commit, Heads, commits, differ, fetch, heads, is_on, newest, tags};
 pub(crate) use source::{file, folder};
-pub(crate) use static_site::{CADDYFILE as STATIC_CADDYFILE, DOCKERFILE as STATIC_DOCKERFILE};
+pub(crate) use static_site::{DOCKERFILE as STATIC_DOCKERFILE, caddyfile as static_caddyfile};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
@@ -63,6 +63,10 @@ pub enum Method {
     /// Cloud Native Buildpacks of Paketo.
     Paketo,
 }
+
+/// The env var with the folder that a build with Nixpacks leaves its finished files in. Only when
+/// it is among the `facts`: Nixpacks itself serves such a folder for Vite and nothing else.
+pub(crate) const OUTPUT_DIR: &str = "PODNEST_OUTPUT_DIR";
 
 pub struct BuildRequest {
     pub source: PathBuf,
