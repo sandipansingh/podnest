@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **31 December 2026, 11:45 IST (06:15 UTC)**, at `main` 9a324c51.
+Last refreshed: **31 December 2026, 11:31 IST (06:01 UTC)**, at `main` 9a324c51.
 It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
