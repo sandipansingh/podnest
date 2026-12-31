@@ -1,65 +1,16 @@
 import { useState } from 'react'
-import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Connection } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
-import {
-  changedSettings,
-  type Group,
-  needsSecrets,
-  providerOf,
-  savedValues,
-  statusOf,
-} from './form'
+import { changedSettings, type Group, needsSecrets, providerOf, savedValues } from './form'
 import { ProviderFields } from './ProviderFields'
 
-type Props = {
-  connection: Connection
-  groups: Group[]
-  /** Only if the person is in several teams. */
-  team: string | undefined
-}
+type Props = { connection: Connection; close: () => void }
 
-export function ConnectionRow({ connection, groups, team }: Props) {
-  const [open, setOpen] = useState<'change' | 'delete'>()
-  const can = useCan()
-  const place = { team_id: connection.team_id }
-  const { name } = connection
-  const status = statusOf(connection.status)
-  const provider = providerOf(groups, connection.kind, connection.provider)
-  const close = () => setOpen(undefined)
-  if (open === 'change') {
-    return <ChangeForm connection={connection} groups={groups} close={close} />
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="mr-auto min-w-0">
-        <p className="break-words">{name}</p>
-        <p className="text-muted">
-          {[provider?.name ?? connection.provider, team].filter(Boolean).join(' · ')}
-          {' · '}
-          <span className={status.look}>{status.text}</span>
-        </p>
-      </div>
-      {can('connections.update', place) && (
-        <Button look="plain" aria-label={`Change ${name}`} onClick={() => setOpen('change')}>
-          Change
-        </Button>
-      )}
-      {can('connections.delete', place) && (
-        <Button look="plain" aria-label={`Delete ${name}`} onClick={() => setOpen('delete')}>
-          Delete
-        </Button>
-      )}
-      {open === 'delete' && <Delete connection={connection} close={close} />}
-    </div>
-  )
-}
-
-function ChangeForm({ connection, groups, close }: Omit<Props, 'team'> & { close: () => void }) {
+export function ChangeConnection({ connection, groups, close }: Props & { groups: Group[] }) {
   const [name, setName] = useState(connection.name)
   const [values, setValues] = useState(() => savedValues(connection))
   const refresh = useRefresh()
@@ -83,7 +34,7 @@ function ChangeForm({ connection, groups, close }: Omit<Props, 'team'> & { close
   return (
     <form
       aria-label={`Change ${connection.name}`}
-      className="flex max-w-lg flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         save.mutate({
@@ -110,19 +61,19 @@ function ChangeForm({ connection, groups, close }: Omit<Props, 'team'> & { close
         again={needsSecrets(fields, settings)}
       />
       <Problem error={error} fields={['name', ...fields.map((field) => field.id)]} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={nothing || save.isPending}>
-          Save
-        </Button>
+      <div className="flex justify-end gap-2">
         <Button look="plain" onClick={close}>
           Cancel
+        </Button>
+        <Button type="submit" disabled={nothing || save.isPending}>
+          Save
         </Button>
       </div>
     </form>
   )
 }
 
-function Delete({ connection, close }: { connection: Connection; close: () => void }) {
+export function DeleteConnection({ connection, close }: Props) {
   const refresh = useRefresh()
   const remove = api.useMutation('delete', '/connections/{id}', {
     onSuccess: async (answer) => {

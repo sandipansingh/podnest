@@ -1,20 +1,42 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { type ChangeEvent, useRef, useState } from 'react'
+import {
+  Download,
+  File as FileIcon,
+  FilePlus,
+  Folder as FolderIcon,
+  HardDrive,
+  Link2,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { type ChangeEvent, type ReactNode, useRef, useState } from 'react'
 import { ApiError, api } from '../../api/client'
 import type { Volume } from '../../api/schema'
-import { Button, Empty, Load, Problem } from '../../ui'
+import { Button, buttonLook, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
+import { useNow } from '../../ui/now'
+import { type Column, Table, Tools } from '../../ui/Table'
+import { ago } from '../deploys/words'
 import { clean } from '../logs/clean'
 import { Editor } from './Editor'
 import { contentUrl, type Entry, inside, size, steps } from './place'
 import { LARGEST_FILE, toBase64 } from './text'
 
-type Props = { serviceId: string; volume: Volume; mayChange: boolean; mayDelete: boolean }
+type Props = {
+  serviceId: string
+  volume: Volume
+  mayChange: boolean
+  mayDelete: boolean
+  /** The choice of the volume, next to the search. */
+  children?: ReactNode
+}
 
 const KINDS: Record<string, string> = { link: 'Link', other: 'Special file' }
 
-export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
+export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Props) {
   const [folder, setFolder] = useState('')
+  const [search, setSearch] = useState('')
+  const now = useNow()
   const [open, setOpen] = useState<{ path: string; isNew: boolean }>()
   const [doomed, setDoomed] = useState<Entry>()
   const [upload, setUpload] = useState<File>()
@@ -56,6 +78,7 @@ export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
 
   function go(path: string) {
     setFolder(path)
+    setSearch('')
     write.reset()
     setTooLarge(undefined)
   }
@@ -68,32 +91,81 @@ export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
     return <Editor {...open} serviceId={serviceId} volumeId={volume.id} close={close} />
   }
 
+  const columns: Column<Entry>[] = [
+    {
+      title: 'Name',
+      cell: (entry) => <Name entry={entry} open={opener(entry)} />,
+    },
+    {
+      title: 'Size',
+      right: true,
+      cell: ({ kind, size_bytes }) => (
+        <span className="whitespace-nowrap text-muted">
+          {kind === 'file' ? size(size_bytes) : (KINDS[kind] ?? '')}
+        </span>
+      ),
+    },
+    {
+      title: 'Changed',
+      wideOnly: true,
+      cell: ({ changed_at }) => (
+        <span
+          className="whitespace-nowrap text-muted"
+          title={new Date(changed_at).toLocaleString()}
+        >
+          {ago(changed_at, now)}
+        </span>
+      ),
+    },
+  ]
+  function opener(entry: Entry) {
+    const path = inside(folder, entry.name)
+    if (entry.kind === 'folder') return () => go(path)
+    if (entry.kind === 'file' && mayChange) return () => setOpen({ path, isNew: false })
+    return undefined
+  }
+  const wanted = search.trim().toLowerCase()
+  const actions = (entry: Entry) => {
+    const name = clean(entry.name)
+    return (
+      <>
+        {entry.kind === 'file' && mayChange && (
+          <a
+            href={contentUrl(serviceId, volume.id, inside(folder, entry.name))}
+            download={entry.name}
+            aria-label={`Download ${name}`}
+            title="Download"
+            className={buttonLook('plain')}
+          >
+            <Download size={16} />
+          </a>
+        )}
+        {mayDelete && (
+          <Button
+            look="plain"
+            aria-label={`Delete ${name}`}
+            title="Delete"
+            onClick={() => setDoomed(entry)}
+          >
+            <Trash2 size={16} />
+          </Button>
+        )}
+      </>
+    )
+  }
+
   return (
-    <section aria-label="Files" className="flex flex-col gap-3">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Folder">
-          <ol className="flex flex-wrap gap-x-2 font-mono">
-            {[{ name: volume.mount_path, path: '' }, ...steps(folder)].map(({ name, path }) => (
-              <li key={path} className="flex gap-2">
-                <button
-                  type="button"
-                  aria-current={path === folder ? 'location' : undefined}
-                  className="cursor-pointer text-left wrap-anywhere hover:underline"
-                  onClick={() => go(path)}
-                >
-                  {clean(name)}
-                </button>
-                {path !== folder && <span aria-hidden="true">/</span>}
-              </li>
-            ))}
-          </ol>
-        </nav>
+    <section aria-label="Files" className="flex flex-col gap-4">
+      <Tools label="Find in this folder" text={search} find={setSearch}>
+        {children}
         {mayChange && files.data && (
-          <div className="flex gap-2">
+          <div className="flex gap-2 md:ml-auto">
             <Button look="plain" onClick={() => setOpen({ path: folder, isNew: true })}>
+              <FilePlus size={16} />
               New file
             </Button>
-            <Button disabled={write.isPending} onClick={() => input.current?.click()}>
+            <Button look="plain" disabled={write.isPending} onClick={() => input.current?.click()}>
+              <Upload size={16} />
               {write.isPending ? 'Uploading…' : 'Upload'}
             </Button>
             <input
@@ -105,7 +177,29 @@ export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
             />
           </div>
         )}
-      </div>
+      </Tools>
+      <nav aria-label="Folder" className="flex items-start gap-2">
+        <HardDrive size={16} className="mt-0.5 text-muted" />
+        <ol className="flex flex-wrap gap-x-2 font-mono">
+          {[{ name: volume.mount_path, path: '' }, ...steps(folder)].map(({ name, path }) => (
+            <li key={path} className="flex gap-2">
+              <button
+                type="button"
+                aria-current={path === folder ? 'location' : undefined}
+                className={`cursor-pointer text-left transition-colors wrap-anywhere ${path === folder ? '' : 'text-muted hover:text-text'}`}
+                onClick={() => go(path)}
+              >
+                {clean(name)}
+              </button>
+              {path !== folder && (
+                <span aria-hidden="true" className="text-muted">
+                  /
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </nav>
       {tooLarge && (
         <Problem
           error={
@@ -115,30 +209,21 @@ export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
       )}
       {!upload && <Problem error={write.error} />}
       <Load query={files}>
-        {({ items, complete }) =>
-          items.length === 0 ? (
-            <Empty>This folder is empty.</Empty>
-          ) : (
-            <>
-              <ul className="divide-y divide-line rounded-md border border-line bg-panel contain-inline-size">
-                {items.map((entry) => (
-                  <Row
-                    key={entry.name}
-                    entry={entry}
-                    url={contentUrl(serviceId, volume.id, inside(folder, entry.name))}
-                    mayChange={mayChange}
-                    enter={() => go(inside(folder, entry.name))}
-                    edit={() => setOpen({ path: inside(folder, entry.name), isNew: false })}
-                    remove={mayDelete ? () => setDoomed(entry) : undefined}
-                  />
-                ))}
-              </ul>
-              {!complete && (
-                <p className="text-muted">This folder holds more files than can be shown.</p>
-              )}
-            </>
-          )
-        }
+        {({ items, complete }) => (
+          <>
+            <Table
+              label="Files"
+              rows={items.filter(({ name }) => name.toLowerCase().includes(wanted))}
+              id={({ name }) => name}
+              columns={columns}
+              actions={mayChange || mayDelete ? actions : undefined}
+              empty={items.length === 0 ? 'This folder is empty.' : 'Nothing here has this name.'}
+            />
+            {!complete && (
+              <p className="text-muted">This folder holds more files than can be shown.</p>
+            )}
+          </>
+        )}
       </Load>
       {doomed && (
         <Confirm
@@ -184,57 +269,27 @@ export function Folder({ serviceId, volume, mayChange, mayDelete }: Props) {
   )
 }
 
-type RowProps = {
-  entry: Entry
-  url: string
-  mayChange: boolean
-  enter: () => void
-  edit: () => void
-  remove?: () => void
-}
+const ICONS: Record<string, typeof FileIcon> = { folder: FolderIcon, link: Link2 }
 
-function Row({ entry, url, mayChange, enter, edit, remove }: RowProps) {
+function Name({ entry, open }: { entry: Entry; open?: () => void }) {
+  const Icon = ICONS[entry.kind] ?? FileIcon
   const name = clean(entry.name)
-  const { kind } = entry
+  const folder = entry.kind === 'folder'
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
-      {kind === 'folder' ? (
+    <span className="flex items-start gap-3">
+      <Icon size={16} className={`mt-0.5 shrink-0 ${folder ? '' : 'text-muted'}`} />
+      {open ? (
         <button
           type="button"
-          className="cursor-pointer text-left font-mono wrap-anywhere underline"
-          onClick={enter}
+          aria-label={folder ? undefined : `Open ${name}`}
+          className="cursor-pointer text-left font-mono wrap-anywhere hover:underline"
+          onClick={open}
         >
-          {name}/
+          {folder ? `${name}/` : name}
         </button>
       ) : (
         <span className="font-mono wrap-anywhere">{name}</span>
       )}
-      <span className="text-muted">
-        {kind === 'file' ? size(entry.size_bytes) : KINDS[kind]}
-        {kind === 'file' && ` · ${new Date(entry.changed_at).toLocaleString()}`}
-      </span>
-      <span className="ml-auto flex items-center gap-2">
-        {kind === 'file' && mayChange && (
-          <>
-            <Button look="plain" aria-label={`Open ${name}`} onClick={edit}>
-              Open
-            </Button>
-            <a
-              href={url}
-              download={entry.name}
-              aria-label={`Download ${name}`}
-              className="rounded-sm border border-line-strong px-3 py-1.5 font-medium"
-            >
-              Download
-            </a>
-          </>
-        )}
-        {remove && (
-          <Button look="plain" aria-label={`Delete ${name}`} onClick={remove}>
-            Delete
-          </Button>
-        )}
-      </span>
-    </li>
+    </span>
   )
 }
