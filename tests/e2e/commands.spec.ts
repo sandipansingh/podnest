@@ -25,7 +25,7 @@ test('a command needs an app that is live', async ({ page, podnest }) => {
   await openJobs(page, podnest.url)
   await expect(page.getByText('No command ran in a copy of this app yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Run a command' }).click()
-  await page.getByLabel('Command').fill('npm run migrate')
+  await page.getByRole('textbox', { name: 'Command' }).fill('npm run migrate')
   await page.getByRole('button', { name: 'Run command' }).click()
   await expect(page.getByRole('alert')).toContainText('No version of this app is live yet.')
   await page.getByRole('button', { name: 'Cancel' }).click()
@@ -67,7 +67,7 @@ test('a command shows what it writes, and a person stops it', async ({ page, pod
 
   await openJobs(page, podnest.url)
   await page.getByRole('button', { name: 'Run a command' }).click()
-  await page.getByLabel('Command').fill('npm run migrate')
+  await page.getByRole('textbox', { name: 'Command' }).fill('npm run migrate')
   await page.getByLabel('Stop it after (minutes)').fill('5')
   await page.getByRole('button', { name: 'Run command' }).click()
   const list = page.getByRole('list', { name: 'Commands that ran once' })
