@@ -207,25 +207,6 @@ pub struct EditCron {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct DeployHook {
-    pub id: String,
-    pub name: String,
-    pub last_used_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDeployHook {
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct MadeDeployHook {
-    pub id: String,
-    /// Shown only this once
-    pub url: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct FileEntry {
     pub path: String,
     pub folder: bool,
@@ -276,13 +257,6 @@ pub fn routes() -> Routes {
         .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
         .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([
-            later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),
-            later::change::<NewDeployHook, MadeDeployHook>(
-                Method::POST,
-                &at("/deploy-hooks"),
-                "Create a deploy hook",
-            ),
-            later::act::<Id>(Method::DELETE, &at("/deploy-hooks/{item}"), "Delete a deploy hook"),
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
             later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
