@@ -12,9 +12,9 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{environments, projects, services},
+    entities::{env_vars, environments, projects, services},
     kinds::{EnvironmentKind, ScopeType, ServiceKind},
-    sea_orm::{ActiveValue::Set, EntityTrait},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,8 +37,14 @@ pub use moving::{ChangeEnvironment, MOVED};
 
 /// Env vars and code of the original end up in the copy, where whoever made it can read them. So it
 /// takes someone who can change them in the original too.
-fn of_original(target: &Target) -> [(String, Target); 2] {
-    ["services.update", "env_vars.update"].map(|name| (name.to_owned(), target.clone()))
+/// The copy of a database has the password of its original.
+fn of_original(target: &Target, all: &[services::Model]) -> Vec<(String, Target)> {
+    let database = all.iter().any(|service| service.kind == ServiceKind::Database);
+    ["services.update", "env_vars.update"]
+        .into_iter()
+        .chain(database.then_some("databases.update"))
+        .map(|name| (name.to_owned(), target.clone()))
+        .collect()
 }
 
 /// What it takes to make these services one by one.
@@ -102,8 +108,10 @@ impl Action for DuplicateProject {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let mut needs = of_copy(&self.target(tx).await?, &self.services(tx).await?);
-        needs.extend(of_original(&projects_area::target(self.original(tx).await?)));
+        let services = self.services(tx).await?;
+        let mut needs = of_copy(&self.target(tx).await?, &services);
+        let original = projects_area::target(self.original(tx).await?);
+        needs.extend(of_original(&original, &services));
         Ok(needs)
     }
 
@@ -209,7 +217,8 @@ impl Action for DuplicateEnvironment {
         let services = services_of(tx, &self.environment_id).await?;
         let mut needs = of_copy(&self.target(tx).await?, &services);
         let original = self.original(tx).await?;
-        needs.extend(of_original(&original.target("environment", &self.environment_id)));
+        let original = original.target("environment", &self.environment_id);
+        needs.extend(of_original(&original, &services));
         Ok(needs)
     }
 
@@ -222,7 +231,9 @@ impl Action for DuplicateEnvironment {
             "copy_of": original.environment.name,
             "services": names(&services),
         });
-        Ok(Change { after, warnings: warnings(tx, &services).await?, ..Default::default() })
+        let mut warnings = warnings(tx, &services).await?;
+        warnings.extend(shared_vars(tx, &original.project.id).await?);
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -301,8 +312,9 @@ impl Action for DuplicateService {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let original = self.original(tx).await?;
-        let mut needs = of_original(&original.target()).to_vec();
-        needs.extend(of_copy(&self.target(tx).await?, &[original.service]));
+        let services = [original.service.clone()];
+        let mut needs = of_original(&original.target(), &services);
+        needs.extend(of_copy(&self.target(tx).await?, &services));
         Ok(needs)
     }
 
@@ -321,7 +333,11 @@ impl Action for DuplicateService {
             "project": place.project.name,
             "environment": place.environment.name,
         });
-        let warnings = warnings(tx, &[original.service]).await?;
+        let mut warnings = warnings(tx, &[original.service]).await?;
+        let other = place.environment.id != original.place.environment.id;
+        if other && place.project.id == original.place.project.id {
+            warnings.extend(shared_vars(tx, &place.project.id).await?);
+        }
         Ok(Change { after, warnings, ..Default::default() })
     }
 
@@ -362,4 +378,16 @@ fn same_team(from: &Place, to: &Place) -> Result<()> {
         return Err(Error::conflict("Both environments must belong to the same team."));
     }
     Ok(())
+}
+
+/// Env vars of a project are not copied inside it, so they cannot name what was copied.
+async fn shared_vars(tx: &WriteTx, project_id: &str) -> Result<Option<String>> {
+    let there = env_vars::Entity::find()
+        .filter(env_vars::Column::ScopeType.eq(ScopeType::Project))
+        .filter(env_vars::Column::ScopeId.eq(project_id))
+        .one(&**tx)
+        .await?;
+    let text = "Env vars of the project stay as they are. One that names a service of the original \
+                environment does not work in the copy.";
+    Ok(there.map(|_| text.to_owned()))
 }

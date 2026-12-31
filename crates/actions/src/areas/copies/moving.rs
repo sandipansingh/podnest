@@ -1,7 +1,7 @@
 use podnest_db::{
     entities::{deploys, previews, volumes},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ActiveModelTrait, ColumnTrait, IntoActiveModel, PaginatorTrait, QueryFilter},
+    sea_orm::{ActiveModelTrait, IntoActiveModel, PaginatorTrait},
 };
 
 use super::*;
@@ -40,13 +40,14 @@ impl Action for ChangeEnvironment {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
     }
 
-    /// The same as deleting it here and making it there.
+    /// The same as copying it there and deleting it here. It takes its secrets along.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let (found, to) = self.places(tx).await?;
-        Ok(vec![
-            ("services.delete".to_owned(), found.target()),
-            ("services.create".to_owned(), to.target("environment", &self.environment_id)),
-        ])
+        let services = [found.service.clone()];
+        let mut needs = of_original(&found.target(), &services);
+        needs.push(("services.delete".to_owned(), found.target()));
+        needs.extend(of_copy(&to.target("environment", &self.environment_id), &services));
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -95,7 +96,8 @@ impl Action for ChangeEnvironment {
             "It can no longer reach the databases and apps of the old environment.".to_owned(),
         );
         warnings.push(
-            "It gets the env vars of the new project and environment with its next deploy."
+            "Until its next deploy, it keeps the env vars of the old project and environment. Going \
+             back to an older version brings them back."
                 .to_owned(),
         );
         Ok(Change {

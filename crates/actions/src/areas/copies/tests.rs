@@ -20,7 +20,7 @@ use crate::{
         services::{CreateService, SourceSpec},
         teams::limits::{Amounts, CreateLimit},
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -553,6 +553,71 @@ async fn an_ai_waits_for_a_person() {
                 one.as_ref().is_some_and(|one| one.0.to_string().contains("correct-horse"))
             })
         }));
+    })
+    .await;
+}
+
+/// Makes someone Admin of staging, with a role of the team's own in production.
+async fn grant(shop: &Shop, actor: &Actor, staging: &str, permissions: &[&str]) {
+    shop.only(actor, ROLE_ADMIN, &shop.project, Some(staging)).await;
+    let id = new_id("role");
+    shop.insert(roles::ActiveModel {
+        id: Set(id.clone()),
+        team_id: Set(Some(shop.team.id.clone())),
+        name: Set(id.clone()),
+        permissions: Set(podnest_db::values::Json(json!(permissions))),
+        built_in: Set(false),
+    })
+    .await;
+    shop.insert(members::ActiveModel {
+        id: Set(new_id("mbr")),
+        team_id: Set(shop.team.id.clone()),
+        user_id: Set(actor.id.clone()),
+        role_id: Set(id),
+        project_id: Set(Some(shop.project.clone())),
+        environment_id: Set(Some(shop.production.clone())),
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn secrets_need_a_permission_of_their_own() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let staging = shop.staging().await;
+        let admin = &shop.team.admin;
+        let copy = |id: &str| {
+            let mut copy = DuplicateService::new(id, "mine");
+            copy.environment_id = Some(staging.clone());
+            copy
+        };
+        grant(&shop, admin, &staging, &["services.*"]).await;
+        assert_eq!(shop.refused(admin, copy(&shop.app)).await.0, "forbidden");
+        assert_eq!(shop.refused(admin, move_to(&shop.app, &staging)).await.0, "forbidden");
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        // The copy of a database has the password of its original.
+        assert_eq!(shop.refused(admin, copy(&shop.database)).await.0, "forbidden");
+        run(&shop.cx, admin, move_to(&shop.app, &staging)).await.unwrap();
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*", "databases.*"]).await;
+        run(&shop.cx, admin, copy(&shop.database)).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_look_names_the_env_vars_that_stay() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let staging = shop.staging().await;
+        let mut there = DuplicateService::new(&shop.app, "mine");
+        there.environment_id = Some(staging);
+        let here = DuplicateService::new(&shop.app, "mine");
+        let (cx, owner) = (&shop.cx, &shop.team.owner);
+        let warned = |change: Change| change.warnings.iter().any(|text| text.contains("stay as"));
+        let whole = DuplicateEnvironment::new(&shop.production, "two");
+        assert!(warned(preview(cx, owner, whole).await.unwrap()));
+        assert!(warned(preview(cx, owner, there).await.unwrap()));
+        assert!(!warned(preview(cx, owner, here).await.unwrap()));
     })
     .await;
 }
