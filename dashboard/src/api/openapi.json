@@ -810,54 +810,42 @@
       },
       "Connection": {
         "properties": {
-          "database_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "engine": {
+          "id": {
             "type": "string"
           },
-          "host": {
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKind"
+          },
+          "name": {
             "type": "string"
           },
-          "port": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "public_host": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "public_port": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "url_without_password": {
+          "provider": {
+            "description": "The `id` of its provider in `GET /providers`.",
             "type": "string"
           },
-          "username": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "settings": {
+            "description": "The fields that are filled in.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionField"
+            },
+            "type": "array"
           },
-          "version": {
+          "status": {
+            "description": "`unchecked` until it was used.",
+            "type": "string"
+          },
+          "team_id": {
             "type": "string"
           }
         },
         "required": [
-          "engine",
-          "version",
-          "host",
-          "port",
-          "url_without_password"
+          "id",
+          "team_id",
+          "kind",
+          "provider",
+          "name",
+          "status",
+          "settings"
         ],
         "type": "object"
       },
