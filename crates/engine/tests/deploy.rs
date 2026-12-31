@@ -182,6 +182,36 @@ fn a_first_version_is_ready_although_caddy_is_silent() {
 }
 
 #[test]
+fn a_first_version_stopped_in_the_last_moment_has_no_address() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        docker(&["pause", &world.caddy()]);
+        let id = app.queue().await;
+        let stop = async {
+            while world.deploy(&id).await.state != DeployState::Checking {
+                sleep(Duration::from_millis(50)).await;
+            }
+            // Now the app is healthy, and the deploy waits for Caddy.
+            sleep(Duration::from_secs(5)).await;
+            world.act(CancelDeploy { id: id.clone() }).await;
+            docker(&["unpause", &world.caddy()]);
+        };
+        tokio::join!(stop, world.finish());
+        // The worker takes it away a moment after a person stopped it.
+        let start = Instant::now();
+        while runs(&id).is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert!(app.visit_error().await);
+        assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+        assert_eq!(app.live().await, None);
+    });
+}
+
+#[test]
 fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
     run(async {
         let world = World::new().await;
