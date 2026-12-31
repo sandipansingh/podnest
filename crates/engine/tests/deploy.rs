@@ -4,13 +4,17 @@ mod world;
 
 use std::time::{Duration, Instant};
 
-use podnest_actions::areas::{
-    deploys::{CancelDeploy, ResumeDeploys, Rollback},
-    gate::SetLoginGate,
+use podnest_actions::{
+    areas::{
+        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        gate::SetLoginGate,
+        services::{CreateService, SourceSpec},
+    },
+    set_instance_team,
 };
 use podnest_db::{
-    entities::{deploys, domains, jobs},
-    kinds::DeployState,
+    entities::{deploys, domains, jobs, settings},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
@@ -73,16 +77,21 @@ fn a_broken_app_never_goes_live() {
         let command = |command: &str| format!("FROM busybox:1.37\nCMD {command}\n");
         let answers_500 = "while :; do printf 'HTTP/1.1 500 No\\r\\n\\r\\n' | nc -l -p $PORT; done";
         let cases = [
-            (command("echo no database; exit 3"), vec!["stopped", "3", "no database"]),
-            (command("sleep 300"), vec!["did not open", "8080"]),
-            (command(answers_500), vec!["500"]),
-            ("FROM busybox:1.37\nRUN exit 7\n".into(), vec!["7"]),
+            (
+                command("echo no database; exit 3"),
+                DeployState::Checking,
+                vec!["stopped", "3", "no database"],
+            ),
+            (command("sleep 300"), DeployState::Checking, vec!["did not open", "8080"]),
+            (command(answers_500), DeployState::Checking, vec!["500"]),
+            ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
-        for (dockerfile, words) in cases {
+        for (dockerfile, step, words) in cases {
             app.push(&[("Dockerfile", &dockerfile)]);
             let deploy = app.deploy().await;
             let reason = deploy.reason.unwrap_or_default();
             assert_eq!(deploy.state, DeployState::Failed, "{dockerfile}: {reason}");
+            assert_eq!(deploy.failed_step, Some(step), "{dockerfile}");
             for word in words {
                 assert!(reason.contains(word), "{dockerfile}: {reason}");
             }
@@ -289,6 +298,37 @@ fn an_interrupted_build_runs_again() {
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "one");
         assert!(!app_id.is_empty());
         assert_eq!(deploys::Entity::find().count(world.cx.db.read()).await.unwrap(), 1);
+    });
+}
+
+#[test]
+fn only_the_first_team_deploys_from_a_private_network() {
+    run(async {
+        let world = World::new().await;
+        // This machine, as its containers see it. Nobody listens there.
+        let gateway = "{{(index .IPAM.Config 0).Gateway}}";
+        let gateway = docker(&["network", "inspect", "bridge", "-f", gateway]);
+        let mut new = CreateService::new(&world.environment, ServiceKind::App, "shop");
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(format!("http://{gateway}:1/a.git"));
+        new.source = Some(source);
+        let id = world.act(new).await.id;
+        let reason = async || {
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            world.deploy(&deploy).await.reason.unwrap()
+        };
+        assert!(reason().await.contains("could not be reached"), "{}", reason().await);
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        set_instance_team(&tx, "team_other").await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(reason().await.contains("private network"), "{}", reason().await);
     });
 }
 

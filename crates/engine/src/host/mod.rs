@@ -66,6 +66,14 @@ pub trait Host: Send + Sync {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
+    /// The newest lines that are there now, oldest first. It does not wait for more.
+    async fn last_logs(
+        &self,
+        _id: &str,
+        _lines: u32,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;

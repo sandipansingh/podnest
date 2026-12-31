@@ -5,7 +5,10 @@ use std::time::Duration;
 use podnest_core::{Error, Result};
 use serde_json::json;
 
-use super::link::{Link, quote};
+use super::{
+    gate,
+    link::{Link, quote},
+};
 
 /// The same version as in install/server/versions.env.
 const IMAGE: &str = "caddy:2.11.9-alpine";
@@ -22,6 +25,10 @@ pub struct Places {
     /// Holds the socket of Caddy's admin API.
     pub run: String,
     pub data: String,
+    /// Holds the socket that leads back to `web`, see `gate.rs`.
+    pub gate: String,
+    /// Where `web` answers, as seen from here. In a network that only Podnest's own parts are in.
+    pub web: String,
     /// How Docker opens Caddy's ports.
     pub ports: String,
     /// The ports that must be free before.
@@ -35,6 +42,8 @@ impl Default for Places {
             network: "podnest".into(),
             run: "/run/caddy".into(),
             data: "/var/lib/podnest/caddy".into(),
+            gate: "/run/podnest-gate".into(),
+            web: "podnest-web.podnest-system_database:3000".into(),
             ports: "-p 80:80 -p 443:443 -p 443:443/udp".into(),
             check_ports: "80 443".into(),
         }
@@ -56,6 +65,8 @@ pub async fn set_up(link: &Link, places: &Places) -> Result<()> {
         ("NETWORK", &places.network),
         ("RUN", &places.run),
         ("DATA", &places.data),
+        ("GATE", &places.gate),
+        ("GATE_INSIDE", gate::INSIDE),
         ("PORTS", &places.ports),
         ("CHECK_PORTS", &places.check_ports),
     ];
@@ -95,4 +106,19 @@ fn start_config() -> serde_json::Value {
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": { "http": { "grace_period": "30s", "servers": { "start": server } } },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_has_the_name_that_the_installer_gives_it() {
+        let file = include_str!("../../../../install/server/compose.yml");
+        let project = file.lines().find_map(|line| line.strip_prefix("name: ")).unwrap();
+        let project = project.split(' ').next().unwrap();
+        assert!(file.contains("container_name: podnest-web\n"));
+        assert!(file.contains("\n  database:\n    internal: true\n"));
+        assert_eq!(Places::default().web, format!("podnest-web.{project}_database:3000"));
+    }
 }

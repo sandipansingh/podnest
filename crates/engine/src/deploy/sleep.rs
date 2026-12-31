@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use podnest_actions::areas::deploys::{RUNNING, switch_group};
+use podnest_actions::areas::{
+    deploys::{RUNNING, switch_group},
+    services::Found,
+};
 use podnest_core::Result;
 use podnest_db::{
     WriteTx,
@@ -16,7 +19,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{deploy_id, find};
+use super::{deploy_id, find, start};
 use crate::{Engine, work::Handler};
 
 /// The time an old version gets to finish its open requests.
@@ -55,17 +58,28 @@ pub async fn sleep_later(
 
 async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     let row = find(engine, deploy_id).await?;
-    let service = services::Entity::find_by_id(&row.service_id).one(engine.cx.db.read()).await?;
+    let db = engine.cx.db.read();
+    let service = services::Entity::find_by_id(&row.service_id).one(db).await?;
     let Some(service) = service else { return Ok(()) };
-    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
-    if live || RUNNING.contains(&row.state) {
+    if is_live(&service, &row) || RUNNING.contains(&row.state) {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
     if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
         host.stop(&row.id, STOP).await?;
+        // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
+        // then still saw it running.
+        let now = services::Entity::find_by_id(&row.service_id).one(db).await?;
+        if now.is_some_and(|now| is_live(&now, &row)) {
+            let found = Found::find_active(db, &row.service_id).await?;
+            return start(engine, &found, &row).await;
+        }
     }
     remove_old(engine, &service).await
+}
+
+fn is_live(service: &services::Model, row: &deploys::Model) -> bool {
+    service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none()
 }
 
 /// Only the last versions can come back, because images are what fills a disk.

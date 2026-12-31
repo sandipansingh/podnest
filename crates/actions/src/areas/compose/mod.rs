@@ -614,7 +614,11 @@ pub async fn save_version(
     let env: DeployEnv = stack
         .env
         .iter()
-        .map(|(name, value)| (name.clone(), EnvValue { value: value.clone(), build_time: true }))
+        .map(|(name, value)| {
+            // Which of them are secret is not known, so none may show in a log.
+            let value = EnvValue { value: value.clone(), build_time: true, secret: true };
+            (name.clone(), value)
+        })
         .collect();
     let id = new_id("dep");
     deploys::Entity::insert(deploys::ActiveModel {

@@ -2,9 +2,13 @@
 
 use std::path::Path;
 
-use podnest_actions::areas::services::{Found, SourceSpec};
+use podnest_actions::{
+    areas::services::{Found, SourceSpec},
+    instance_team,
+};
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
+use podnest_integrations::network::Reach;
 
 use crate::{
     Engine,
@@ -46,12 +50,12 @@ pub async fn get(
     if commit.is_some_and(|commit| !matches!(commit.len(), 40 | 64)) {
         return Err(Error::invalid("commit_sha", "Please give the full ID of the commit."));
     }
-    let url = address(engine, found, source).await?;
+    let (url, reach) = (address(engine, found, source).await?, reach(engine, found).await?);
     let mut wanted = Commit::default();
     match commit {
         Some(commit) => {
             // It would run with the app's secrets.
-            if !trusted && !is_on(&url, source.branch.as_deref(), commit).await? {
+            if !trusted && !is_on(&url, source.branch.as_deref(), commit, reach).await? {
                 let branch = source.branch.as_deref().unwrap_or("main");
                 return Err(Error::invalid(
                     "commit_sha",
@@ -60,10 +64,17 @@ pub async fn get(
             }
             wanted.id = commit.to_owned();
         }
-        None => wanted = newest(&url, source.branch.as_deref()).await?,
+        None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
     }
-    let got = fetch(&url, &wanted.id, into).await?;
+    let got = fetch(&url, &wanted.id, into, reach).await?;
     Ok(Commit { branch: wanted.branch, ..got })
+}
+
+/// What Git may connect to for a service. Only the team that owns the install may use Git servers in
+/// the server's own network.
+pub(crate) async fn reach(engine: &Engine, found: &Found) -> Result<Reach> {
+    let owner = instance_team(engine.cx.db.read()).await?;
+    Ok(Reach::new(owner == found.place.project.team_id))
 }
 
 /// Where Git finds the code. For a private repository it holds a token, which may last only an

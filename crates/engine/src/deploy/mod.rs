@@ -207,7 +207,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let host = engine.host(&found.service.server_id).await?;
+    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
     Ok(built.port)
 }
 
@@ -310,8 +311,11 @@ pub(crate) async fn advance(
 ) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     let now = deploys::Entity::find_by_id(id).one(&*tx).await?;
-    if !now.is_some_and(|now| RUNNING.contains(&now.state)) {
+    let Some(now) = now.filter(|now| RUNNING.contains(&now.state)) else {
         return Err(stopped());
+    };
+    if state == DeployState::Failed {
+        change.failed_step = Set(Some(now.state));
     }
     change.state = Set(state);
     change.update(&*tx).await?;
