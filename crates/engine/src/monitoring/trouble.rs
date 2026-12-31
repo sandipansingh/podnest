@@ -63,6 +63,7 @@ impl Known {
             Subject::Service(id) => (Some(id), None),
             Subject::Server(id) => (None, Some(id)),
         };
+        let about = service_id.clone();
         let tx = watch.db.begin_write().await?;
         alerts::Entity::insert(alerts::ActiveModel {
             id: Set(new_id("alr")),
@@ -76,7 +77,7 @@ impl Known {
         })
         .exec_without_returning(&*tx)
         .await?;
-        notifications::send(&tx, watch.clock, team_id, &notice).await?;
+        notifications::send_about(&tx, watch.clock, team_id, about.as_deref(), &notice).await?;
         tx.commit().await
     }
 
@@ -108,7 +109,8 @@ async fn close(watch: &Watch<'_>, alert: &alerts::Model, notice: Option<&Notice>
     row.closed_at = Set(Some(watch.clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
-        notifications::send(&tx, watch.clock, &alert.team_id, notice).await?;
+        let about = alert.service_id.as_deref();
+        notifications::send_about(&tx, watch.clock, &alert.team_id, about, notice).await?;
     }
     tx.commit().await
 }
