@@ -30,7 +30,7 @@ mod static_site;
 mod upload;
 
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
-pub use source::{Commit, commits, differ, fetch, is_on, newest, tags};
+pub use source::{Commit, commits, differ, fetch, heads, is_on, newest, tags};
 pub(crate) use source::{file, folder};
 pub(crate) use static_site::{CADDYFILE as STATIC_CADDYFILE, DOCKERFILE as STATIC_DOCKERFILE};
 pub use upload::{LARGEST_UPLOAD, unpack};

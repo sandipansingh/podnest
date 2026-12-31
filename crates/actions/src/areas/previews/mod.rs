@@ -1,4 +1,4 @@
-//! A copy of an app for each pull request, in an environment of its own.
+//! A copy of an app for each pull request or branch, in an environment of its own.
 //!
 //! A pull request from the same repository gets the app's env vars and is deployed on every push,
 //! like the app itself. One from another repository, a fork, may be anybody's code. Its copy gets
@@ -7,6 +7,7 @@
 //! [`CreateDeploy`]: crate::areas::deploys::CreateDeploy
 
 mod actions;
+mod branches;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -22,17 +23,21 @@ use serde::{Deserialize, Serialize};
 use crate::{Actor, Cx, areas::services::Found, run};
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
-pub use state::{CLEAN, Details, all_details, clean_later, forget_lost, is_fork, is_on};
-pub(crate) use state::{check_commit, open_copies};
+pub use branches::{BRANCHES, BranchJob, look_later, open_of_branches, pushed, save_job};
+pub use state::{
+    Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, forget_lost, is_fork,
+};
+pub(crate) use state::{check_commit, is_of_branch, open_copies};
 
-/// How many previews one app may have at once, because each needs memory. As many more pull
-/// requests from other repositories can wait for an approval.
+/// How many previews one app may have at once, those of branches too, because each needs memory. As
+/// many more pull requests from other repositories can wait for an approval.
 pub const MOST_OPEN: usize = 10;
 
 /// A pull request that a Git host told about, with its signature checked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pull {
     pub repo: String,
+    /// 0 for a branch without a pull request. See [`OF_BRANCH`].
     pub number: u64,
     pub title: String,
     /// The branch with the change, and its newest commit.
@@ -59,27 +64,11 @@ pub async fn received(
     pull: &Pull,
 ) -> Result<usize> {
     let db = cx.db.read();
-    let mut wanted = Condition::any().add(sources::Column::ConnectionId.eq(&connection.id));
-    if connection.provider == "github" {
-        // A public repository needs no connection to be read.
-        let open = Condition::all()
-            .add(sources::Column::Kind.eq(SourceKind::Github))
-            .add(sources::Column::ConnectionId.is_null());
-        wanted = wanted.add(open);
+    if pull.number == 0 {
+        return Ok(0);
     }
     let mut count = 0;
-    for source in sources::Entity::find().filter(wanted).all(db).await? {
-        // The hosts do not care about upper and lower case in names.
-        if !source.repo.as_ref().is_some_and(|repo| repo.eq_ignore_ascii_case(&pull.repo)) {
-            continue;
-        }
-        let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };
-        if found.place.project.team_id != connection.team_id
-            || found.place.environment.kind == EnvironmentKind::Preview
-            || found.service.kind != ServiceKind::App
-        {
-            continue;
-        }
+    for (found, source) in apps_of(cx, connection, Some(&pull.repo)).await? {
         let service_id = found.service.id;
         let open =
             newest(cx, &service_id, pull.number).await?.filter(|row| row.closed_at.is_none());
@@ -91,7 +80,7 @@ pub async fn received(
             (None, false) => continue,
             (open, true) => {
                 let follows = source.branch.is_none_or(|branch| branch == pull.into);
-                if !is_on(db, &service_id).await? || (open.is_none() && !follows) {
+                if !Wanted::read(db, &service_id).await?.pulls || (open.is_none() && !follows) {
                     continue;
                 }
                 let update = UpdatePreview::new(service_id, &connection.provider, pull.clone());
@@ -108,6 +97,39 @@ pub async fn received(
         }
     }
     Ok(count)
+}
+
+/// The apps whose code comes from this repository of a connection, or from any of its repositories.
+async fn apps_of(
+    cx: &Cx,
+    connection: &connections::Model,
+    repo: Option<&str>,
+) -> Result<Vec<(Found, sources::Model)>> {
+    let db = cx.db.read();
+    let mut wanted = Condition::any().add(sources::Column::ConnectionId.eq(&connection.id));
+    if connection.provider == "github" {
+        // A public repository needs no connection to be read.
+        let open = Condition::all()
+            .add(sources::Column::Kind.eq(SourceKind::Github))
+            .add(sources::Column::ConnectionId.is_null());
+        wanted = wanted.add(open);
+    }
+    let mut apps = Vec::new();
+    for source in sources::Entity::find().filter(wanted).all(db).await? {
+        // The hosts do not care about upper and lower case in names.
+        let same = |own: &String| repo.is_none_or(|repo| own.eq_ignore_ascii_case(repo));
+        if !source.repo.as_ref().is_some_and(same) {
+            continue;
+        }
+        let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };
+        if found.place.project.team_id == connection.team_id
+            && found.place.environment.kind != EnvironmentKind::Preview
+            && found.service.kind == ServiceKind::App
+        {
+            apps.push((found, source));
+        }
+    }
+    Ok(apps)
 }
 
 async fn newest(cx: &Cx, service_id: &str, number: u64) -> Result<Option<previews::Model>> {

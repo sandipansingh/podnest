@@ -80,6 +80,29 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
     ))
 }
 
+/// Every branch with its newest commit, and which one is the main one.
+pub async fn heads(url: &Secret, reach: Reach) -> Result<(Option<String>, Vec<Commit>)> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let args = ["ls-remote", "--symref", "--", &remote.address, "HEAD", "refs/heads/*"];
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (mut main, mut heads) = (None, Vec::new());
+    for line in listed.lines() {
+        let Some((id, name)) = line.split_once('\t') else { continue };
+        if let Some(branch) = id.strip_prefix("ref: refs/heads/").filter(|_| name == "HEAD") {
+            main = Some(branch.to_owned());
+        } else if let Some(branch) = name.strip_prefix("refs/heads/") {
+            let (id, branch) = (id.to_owned(), branch.to_owned());
+            heads.push(Commit { id, branch, ..Default::default() });
+        }
+    }
+    Ok((main, heads))
+}
+
 /// The commits of all tags, the highest version first. `v2-rc1` comes after `v2`.
 pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
     let remote = Remote::parse(url)?;

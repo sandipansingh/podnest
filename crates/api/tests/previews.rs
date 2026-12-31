@@ -6,7 +6,8 @@ mod common;
 use common::Web;
 use podnest_actions::{
     Actor,
-    areas::previews::{self, Pull},
+    areas::previews::{self, Pull, UpdatePreview},
+    run,
     testing::Team,
 };
 use podnest_db::{
@@ -99,14 +100,14 @@ async fn previews_are_switched_on_listed_and_closed() {
         let read = format!("GET {settings}");
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
-            json!({ "on": false })
+            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 } })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
         let change = format!("PATCH {settings}");
         web.call(&shop.member, &change, json!({ "on": true })).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, json!({ "on": true })).await.is(200);
-        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200), json!({ "on": true }));
+        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["on"], json!(true));
         assert_eq!(shop.hear(7, ONE, false).await, 1);
         assert_eq!(shop.hear(8, ONE, false).await, 1);
 
@@ -175,6 +176,30 @@ async fn another_team_sees_nothing() {
             let line = format!("GET /services/{}/{line}", shop.app);
             shop.web.call(&cookie, &line, Value::Null).await.fails(404, "not_found");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn branches_have_settings_of_their_own() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, settings) = (&shop.web, format!("/services/{}/previews/settings", shop.app));
+        let (read, change) = (format!("GET {settings}"), format!("PATCH {settings}"));
+        let wanted = json!({ "on": true, "names": ["fix/*"], "most": 2 });
+        let body = json!({ "branches": wanted });
+        web.call(&shop.member, &change, body.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &change, body).await.is(200);
+        let now = web.call(&shop.member, &read, Value::Null).await.is(200);
+        assert_eq!(now, json!({ "on": false, "branches": wanted }));
+        let wrong = json!({ "branches": { "on": true, "most": 11 } });
+        web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
+
+        let new = UpdatePreview::of_branch(&shop.app, "acme/shop", "fix/a", ONE, "Fix it");
+        run(&web.cx, &Actor::system("git"), new).await.unwrap();
+        let [row] = shop.list().await.try_into().unwrap();
+        assert_eq!((&row["pull_request"], &row["branch"]), (&Value::Null, &json!("fix/a")));
+        assert_eq!((&row["title"], &row["needs_approval"]), (&json!("Fix it"), &json!(false)));
     })
     .await;
 }
