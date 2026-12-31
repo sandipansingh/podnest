@@ -92,7 +92,7 @@ pub(super) async fn lift(engine: &Engine, servers: &[String]) -> Result<()> {
     Ok(())
 }
 
-async fn shell(engine: &Engine, server_id: &str) -> Result<Shell> {
+pub(super) async fn shell(engine: &Engine, server_id: &str) -> Result<Shell> {
     Ok(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
         None => Shell::Here(engine.host(server_id).await?),

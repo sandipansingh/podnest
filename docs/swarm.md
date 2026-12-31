@@ -2,7 +2,7 @@
 
 A Compose project can run on all servers of a Docker Swarm. When a server is lost, its copies start on
 the others. **It is written, but switched off** (`READY` in `crates/actions/src/areas/swarm/mod.rs`)
-until a thread that did not write it has reviewed it.
+until it has worked on real servers.
 
 ## What you need
 
@@ -12,9 +12,13 @@ until a thread that did not write it has reviewed it.
   nothing from Podnest.
 - Between the servers: ports 2377 (TCP), 7946 (TCP and UDP) and 4789 (UDP), and the protocol ESP
   (number 50).
-  Podnest's own server firewall opens ports, but not ESP. Do not switch it on for these servers yet.
+  Podnest's own server firewall lets them in by itself, from the servers of the Swarm only. It learns
+  their addresses with a deploy. So make the Swarm and deploy first, then switch the firewall on. Before
+  another server joins, open port 2377 (TCP) there, and close it again a minute after. A server that
+  left stays on the list until you run `docker node rm`. Encrypted networks only: a stack of your
+  own with a plain overlay network does not work through this firewall.
+- A server behind an address that is not its own needs the right `--advertise-addr`.
 - **Three managers.** With one or two, a lost manager stops every change. What runs keeps running.
-
 - **Servers that you trust equally.** Whoever controls one manager controls every server of the Swarm,
   also the one Podnest runs on if it is in it, and can read the env vars of all projects there.
 - Docker's own runtime. A server whose `default-runtime` is NVIDIA's gets no containers.
@@ -71,5 +75,7 @@ rights, so `make check` does not run it. Run it only on a computer that you can 
 The encrypted network was tried by hand in a virtual machine with Ubuntu 24.04: Podnest deployed a
 project on three Docker hosts there, Caddy reached every copy, and nothing readable was on the wire.
 The two tests above run without encryption, because cloud machines often cannot do it.
+
+Podnest's server firewall was tried there too: the encrypted network works through its rules.
 
 Not tried: real servers in different places, and a real certificate for a name on several servers.

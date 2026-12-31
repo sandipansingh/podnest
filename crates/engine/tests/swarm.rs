@@ -246,6 +246,8 @@ fn a_project_runs_on_a_swarm() {
 
         // The Swarm may not use its own server any more, and is still stopping what writes there.
         lab.sh(1, "docker node update --availability drain s1");
+        // Server 2 cannot change its firewall now, and must do it later.
+        lab.sh(2, "mv /usr/local/bin/flock /away");
         // A container of another project that the Swarm could not end on this server.
         lab.sh(
             3,
@@ -268,7 +270,11 @@ fn a_project_runs_on_a_swarm() {
             let rules = lab.sh(number, "iptables -t mangle -S");
             assert_eq!(rules.contains("gwbridge"), number == 3, "server {number}: {rules}");
             assert!(rules.contains("-i podnest-+ -j PODNEST-OUT"));
+            let known = lab.sh(number, "ls /etc/podnest-safety/swarm.rules 2>/dev/null || true");
+            assert_eq!(known.is_empty(), number != 2, "server {number}");
         }
+        lab.sh(2, "mv /away /usr/local/bin/flock");
+        closes(&world, &lab, 2).await;
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         // Two never used the data at once.
         assert_eq!(lab.sh(1, &kept), "start\nend\nstart\nend\nstart");
@@ -282,6 +288,18 @@ impl Hosts for Servers {
     async fn host(&self, server_id: &str) -> podnest_core::Result<Arc<dyn Host>> {
         self.0.host(server_id).await
     }
+}
+
+/// The server lets nobody in any more. After a failure, that is not tried again at once.
+async fn closes(world: &World, lab: &Lab, number: usize) {
+    for _ in 0..100 {
+        swarm::repair(&world.engine).await.unwrap();
+        if lab.sh(number, "ls /etc/podnest-safety").is_empty() {
+            return;
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+    panic!("server {number} still lets the others in");
 }
 
 async fn web_sees_all_copies(shop: &Shop<'_>) {
@@ -355,6 +373,12 @@ async fn nothing_gets_around(shop: &Shop<'_>) {
     shop.inside("web", "nc -w 5 -z 1.1.1.1 443").unwrap();
 
     for number in 1..=3 {
+        // Each server's own firewall knows whom to let in, should somebody switch it on.
+        let let_in = lab.sh(number, "cat /etc/podnest-safety/swarm.rules");
+        for other in 1..=3 {
+            assert!(let_in.contains(&lab.address(other)), "server {number}: {let_in}");
+        }
+        assert!(!let_in.contains("0.0.0.0"), "{let_in}");
         // Nothing listens but SSH, Caddy and the Swarm itself.
         let ports = lab.sh(
             number,
@@ -529,12 +553,26 @@ fn a_lost_server_is_replaced() {
         swarm::repair(&world.engine).await.unwrap();
         shop.shows(1, "one", 30).await;
 
+        // A server that leaves the Swarm lets the others in no longer, although the project goes on.
+        assert!(!lab.sh(3, "cat /etc/podnest-safety/swarm.rules").is_empty());
+        lab.sh(3, "docker swarm leave --force");
+        closes(&world, &lab, 3).await;
+        assert!(!lab.sh(1, "cat /etc/podnest-safety/swarm.rules").is_empty());
+
         // With one of three managers, nobody can decide. What runs keeps running.
         lab.kill(2);
         lab.kill(3);
-        let deploy = shop.deploy().await;
-        assert_eq!(deploy.state, DeployState::Failed);
-        let reason = deploy.reason.unwrap();
+        let refused = async || {
+            let deploy = shop.deploy().await;
+            assert_eq!(deploy.state, DeployState::Failed);
+            deploy.reason.unwrap()
+        };
+        let mut reason = refused().await;
+        if reason.contains("Try again") {
+            // It asked in the moment in which the others went.
+            sleep(Duration::from_secs(20)).await;
+            reason = refused().await;
+        }
         assert!(reason.contains("too many of its managers"), "{reason}");
         assert_eq!(lab.containers(1, &store).len(), 1);
     });
