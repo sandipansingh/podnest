@@ -35,8 +35,9 @@ Usage: podnest-admin <command>
   reset-password [EMAIL]       Give someone a new password
   reset-two-factor [EMAIL]     Switch off someone's two-factor codes
   change-email OLD NEW         Change the address someone signs in with
-  change-domain [--domain NAME] [--apps-domain NAME] [--tls public|internal]
-                               Give the dashboard, or the free addresses of apps, another domain
+  change-domain [--domain NAME] [--apps-domain NAME] [--tls public|internal] [--without-certificates]
+                               Give the dashboard, or the free addresses of apps, another domain. It gets
+                               the new certificates first, and changes nothing if that fails
   change-domain --back         Use the domains from before again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
@@ -461,18 +462,63 @@ dashboard_answers() { # as a browser sees it: with a certificate that it trusts
   answers "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health"
 }
 
+caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
+  curl -fsS -m 20 --noproxy localhost --unix-socket "$data/run/caddy/admin.sock" -H 'Content-Type: application/json' \
+    -X "$1" --data-binary @- "http://localhost/config/apps/$2" 2>/dev/null
+}
+has_certificate() { # name, tls
+  local trust=()
+  [ "$2" != internal ] || trust=(-k)
+  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1/" 2>/dev/null
+}
+
+# Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the
+# certificates while the old names are still in use, and leaves its config as it was if one is missing.
+get_certificates() { # tls, names...
+  local tls=$1 issuer='{"module":"acme"}' names before='' part missing name until
+  shift
+  # Behind a tunnel this server needs no certificates.
+  caddy_api GET http/servers/main/listen </dev/null | grep ':443' >/dev/null || return 0
+  [ "$tls" != internal ] || issuer='{"module":"internal"}'
+  names=$(printf ',"%s"' "$@") names="[${names#,}]"
+  until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-120}))
+  while true; do
+    # engine may have put its own config back in the meantime. The old one can hold keys, so it is never shown.
+    if ! caddy_api GET tls/certificates/automate </dev/null | grep -F "$names" >/dev/null; then
+      before=$(caddy_api GET tls </dev/null) || before=null
+      part="{\"subjects\":$names,\"issuers\":[$issuer]}"
+      if [ "${before:-null}" = null ]; then
+        caddy_api PUT tls <<<"{\"automation\":{\"policies\":[$part]},\"certificates\":{\"automate\":$names}}" || true
+      else
+        caddy_api PUT tls/automation/policies/0 <<<"$part" || true
+        caddy_api PUT tls/certificates/automate <<<"$names" || caddy_api PUT tls/certificates <<<"{\"automate\":$names}" || true
+      fi
+    fi
+    missing=
+    for name in "$@"; do has_certificate "$name" "$tls" || missing+=" $name"; done
+    [ -n "$missing" ] || return 0
+    [ $SECONDS -lt $until ] || break
+    sleep 2
+  done
+  if [ "${before:-null}" = null ]; then caddy_api DELETE tls </dev/null; else caddy_api PATCH tls <<<"$before"; fi || true
+  say "No certificate for:$missing"
+  return 1
+}
+
 change_domain() {
-  local domain apps tls before wanted name until saved=$app/domains-before
+  local domain apps tls before wanted name names site until saved=$app/domains-before skip=0
   before=$(domains_of_now)
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
   if [ "${1:-}" = --back ]; then
     [ $# = 1 ] || fail "--back takes no other options."
+    skip=1 # whatever is wrong with the new ones, going back must work
     [ -s "$saved" ] || fail "The domains were not changed before."
     domain=$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved") apps=$(sed -n 's/^PODNEST_APPS_DOMAIN=//p' "$saved")
     tls=$(sed -n 's/^PODNEST_TLS=//p' "$saved")
   else
     [ $# -gt 0 ] || fail "Use: podnest-admin change-domain --domain deploy.example.com --apps-domain apps.example.com"
     while [ $# -gt 0 ]; do
+      if [ "$1" = --without-certificates ]; then skip=1; shift; continue; fi
       [ $# -ge 2 ] || fail "$1 needs a value."
       name=${2,,} name=${name#http*://} name=${name%/} name=${name#\*.}
       case $1 in
@@ -499,11 +545,25 @@ change_domain() {
   pass_on check-domains "$domain" "$apps" </dev/null || fail "Nothing was changed."
 
   say "The dashboard moves to https://$domain, and apps to addresses under $apps."
-  say "The old addresses stop working. Own domains of apps stay as they are."
+  say "The old addresses stop working at once, without leading to the new ones. So these need the new address:"
+  say "  links you gave to others, invitations that are still open, and services that call Podnest, such as GitHub"
+  say "  passkeys: sign in with your password afterwards, and add new ones"
+  say "Own domains of apps stay as they are."
   for name in "$domain" "podnest-check.$apps"; do
     getent ahosts "$name" >/dev/null || say "Warning: ${name/#podnest-check./*.} has no DNS record yet. Add one of the type A that points to this server."
   done
   confirm "Continue?"
+  if [ $skip = 0 ]; then
+    say "Getting the certificates for the new addresses. Until then everything stays as it is..."
+    name=$(setting PODNEST_APPS_DOMAIN) names=("$domain")
+    for site in $(caddy_api GET http/servers/main/routes </dev/null | grep -oE "\"[a-z0-9-]+\.${name//./\\.}\"" | tr -d '"' | cut -d . -f 1 | sort -u); do
+      names+=("$site.$apps")
+    done
+    if ! get_certificates "$tls" "${names[@]}"; then
+      say "Most often a DNS record is missing or new, or port 80 or 443 is closed."
+      fail "Nothing was changed. Try again later, or add --without-certificates to change the domains anyway."
+    fi
+  fi
   trap '' HUP INT TERM
   (umask 077; echo "$before" >"$saved.new") && mv "$saved.new" "$saved"
   use_domains "$wanted"
@@ -525,8 +585,6 @@ change_domain() {
     sleep 2
   done
   say "Podnest is now at https://$domain. To use the old domains again: podnest-admin change-domain --back"
-  say "Passkeys only work with the domain they were made for, so sign in with your password and add new ones."
-  say "Services that call Podnest, such as GitHub or a company login, need the new address too."
 }
 
 back() {

@@ -238,6 +238,15 @@ change_domain() {
   check "Podnest does not take that one" no admin change-domain --domain shop.example.com --yes
   check "and says which" grep shop.example.com "$work/out"
 
+  export PODNEST_CERTIFICATE_SECONDS=8
+  # Nobody makes real certificates for names that end in .test.
+  check "changes nothing without certificates" no admin change-domain --domain podnest.new.test --apps-domain apps.new.test --tls public --yes
+  check "and names what is missing" grep "podnest.new.test $slug.apps.new.test" "$work/out"
+  check "everything is as it was" is "$(code GET /system/health) $(app_page)" "200 open"
+  apps=apps.new.test
+  check "Caddy forgets the new names again" no app_says open 1
+  apps=apps.podnest.test
+  unset PODNEST_CERTIFICATE_SECONDS
   check "changes the domains" admin change-domain --domain podnest.new.test --apps-domain apps.new.test --yes
   domain=podnest.new.test apps=apps.new.test
   check "the dashboard is there, with the account" is "$(sign_in "$password")" 200
