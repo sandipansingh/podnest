@@ -233,7 +233,7 @@ async fn a_restore_warns_of_a_backup_that_failed_its_check() {
         shop.state(&id, BackupState::Done).await;
         let warnings = async || {
             let restore = RestoreData::new(&id, false);
-            let change = crate::preview(&shop.cx, &shop.team.admin, &restore).await.unwrap();
+            let change = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
             change.warnings.join(" ")
         };
         assert!(!warnings().await.contains("check"));
