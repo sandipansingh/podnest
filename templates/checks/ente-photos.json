@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-30T23:58:58.976Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for S3_STORAGE_KEY, S3_STORAGE_SECRET, S3_STORAGE_ENDPOINT, S3_STORAGE_BUCKET"
+}

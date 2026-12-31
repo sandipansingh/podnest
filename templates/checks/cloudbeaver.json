@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "26",
+  "checked_at": "2026-12-30T23:20:02.368Z",
+  "seconds": 2,
+  "reason": "an image could not be pulled: Error response from daemon: failed to resolve reference \"docker.io/dbeaver/cloudbeaver:26\": docker.io/dbeaver/cloudbeaver:26: not found"
+}
