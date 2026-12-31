@@ -129,7 +129,8 @@ async function standIn(
         json: { plan_id: null, change: { before: null, after: {}, warnings } },
       })
     }
-    changes.push({ request: `${request.method()} ${path}${search}`, body })
+    // Has a test of its own.
+    if (!path.endsWith('/check')) changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -150,7 +151,8 @@ async function standIn(
     if (path.endsWith('/verify')) {
       lists[name] = items.map((item) => ({ ...item, check: { state: 'running' } }))
     }
-    return route.fulfill({ json: { id: id ?? 'new', audit_event_id: 'evt_1' } })
+    const made = path === '/backup-stores' ? 'sto_2' : 'new'
+    return route.fulfill({ json: { id: id ?? made, finished: true, audit_event_id: 'evt_1' } })
   })
   return changes
 }
@@ -351,6 +353,55 @@ test('a place keeps its saved password secret, and asks for it after a move', as
       }),
     },
   ])
+})
+
+test('a place is tried when it is new, when it changed, and when somebody asks', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await standIn(page, {})
+  const refused = 'This place does not work yet. The bucket "backups" does not exist.'
+  let answer: { status?: number; json: unknown } = {
+    status: 409,
+    json: { error: { code: 'conflict', message: refused } },
+  }
+  const asked: string[] = []
+  await page.route(/\/backup-stores\/[^/]+\/check$/, (route) => {
+    asked.push(new URL(route.request().url()).pathname.replace('/api/v1/backup-stores/', ''))
+    return route.fulfill(answer)
+  })
+  await page.goto(`${podnest.url}/backups/stores`)
+
+  await page.getByRole('button', { name: 'Add a place' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Second')
+  await page.getByLabel('Server').fill('c.example.com')
+  await page.getByLabel('Private key').fill('a key')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  const second = page.getByRole('row').filter({ hasText: 'Second' })
+  await expect(second.getByRole('status')).toHaveText(refused)
+
+  answer = { json: { id: 'sto_2', finished: false, audit_event_id: 'evt_1' } }
+  await second.getByRole('button', { name: 'Check Second' }).click()
+  await expect(second.getByRole('status')).toContainText('No answer after 15 seconds')
+  answer = { json: { id: 'sto_2', finished: true, audit_event_id: 'evt_1' } }
+  await second.getByRole('button', { name: 'Check Second' }).click()
+  await expect(second.getByRole('status')).toHaveText('It works.')
+  expect(asked).toEqual(['sto_2/check', 'sto_2/check', 'sto_2/check'])
+
+  // A new name changes nothing about the place, a new address does.
+  const box = page.getByRole('row').filter({ hasText: 'example.com' }).first()
+  await box.getByRole('button', { name: 'Change Box' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Attic')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(box).toContainText('Attic')
+  expect(asked).toHaveLength(3)
+  await box.getByRole('button', { name: 'Change Attic' }).click()
+  await page.getByLabel('Server').fill('b.example.com')
+  await page.getByLabel('Password', { exact: true }).fill('again')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(box.getByRole('status')).toHaveText('It works.')
+  expect(asked.at(-1)).toBe('sto_1/check')
 })
 
 test('the backup pages fit on a phone', async ({ page, podnest }) => {
