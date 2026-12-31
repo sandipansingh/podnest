@@ -20,7 +20,7 @@ use crate::{
     areas::{
         backups::{is_going_back, is_held_back},
         domains::wildcard,
-        services::Found,
+        services::{Found, Reach},
         site_rules,
     },
 };
@@ -70,6 +70,7 @@ impl Addresses {
     pub fn of(&self, service: &services::Model, deploy: &deploys::Model) -> Option<String> {
         let open = service.kind == ServiceKind::App
             && can_open(deploy)
+            && Reach::lets_visitors_in(service, deploy)
             && !self.closed.contains(&service.id);
         let domain = self.domain(&service.server_id).filter(|_| open)?;
         Some(format!("{}-{}.{domain}", service.slug, deploy.url_id))
@@ -96,6 +97,7 @@ impl Addresses {
         // The others are made of several containers, and have no version that could run beside.
         let here = found.service.slug == slug
             && found.service.kind == ServiceKind::App
+            && Reach::lets_visitors_in(&found.service, &row)
             && self.domain(&found.service.server_id).is_some()
             && !keeps_out(db, &found.service.id).await?;
         Ok(here.then_some((found, row)))

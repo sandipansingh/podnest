@@ -1,22 +1,45 @@
 //! A command that runs inside a container.
 
-use std::{collections::VecDeque, io, pin::Pin};
+use std::{collections::VecDeque, io, pin::Pin, time::Duration};
 
 use anyhow::Context;
 use bollard::{Docker, container::LogOutput, errors::Error as DockerError};
 use bytes::Bytes;
-use futures_util::{TryStreamExt, stream, stream::BoxStream};
+use futures_util::{Stream, TryStreamExt, stream, stream::BoxStream};
 use podnest_core::Result;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::oneshot,
+    time::sleep,
 };
 use tokio_util::{io::StreamReader, task::AbortOnDropHandle};
 
-use super::{BoxRead, local::container_error};
+use super::{
+    BoxRead,
+    local::{MOST_OUTPUT, container_error},
+};
 
 /// How much of the error output is kept for the reason of a failure. The end says the most.
 const KEPT_ERRORS: usize = 8 * 1024;
+
+/// How long a command gets to start before its input ends, if there is none. Docker can lose an end
+/// that comes earlier, in about 1 of 200 cases, and then the command waits for it forever.
+const UNTIL_STARTED: Duration = Duration::from_secs(1);
+
+/// All of an output that is known to be short. The server may be another one, so it is given up when it
+/// is not.
+pub(crate) async fn whole(
+    mut output: impl Stream<Item = Result<LogOutput, DockerError>> + Unpin,
+) -> Result<Vec<u8>, DockerError> {
+    let mut all = Vec::new();
+    while let Some(part) = output.try_next().await? {
+        all.extend_from_slice(&part.into_bytes());
+        if all.len() > MOST_OUTPUT {
+            return Err(io::Error::other("the output is too large").into());
+        }
+    }
+    Ok(all)
+}
 
 pub struct Running {
     pub docker: Docker,
@@ -103,10 +126,12 @@ async fn copy(
     tell: oneshot::Sender<io::Error>,
 ) {
     let mut buffer = vec![0; 64 * 1024];
+    let mut empty = true;
     loop {
         match from.read(&mut buffer).await {
             Ok(0) => break,
             Ok(count) => {
+                empty = false;
                 if to.write_all(&buffer[..count]).await.is_err() {
                     break;
                 }
@@ -118,5 +143,40 @@ async fn copy(
             }
         }
     }
+    if empty {
+        sleep(UNTIL_STARTED).await;
+    }
     to.shutdown().await.ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::Instant;
+
+    use super::*;
+
+    async fn closed_after(input: &'static [u8]) -> Duration {
+        let (to, mut command) = tokio::io::duplex(1024);
+        let start = Instant::now();
+        let copying = tokio::spawn(copy(Box::pin(input), Box::pin(to), oneshot::channel().0));
+        let mut read = Vec::new();
+        command.read_to_end(&mut read).await.unwrap();
+        assert_eq!(read, input);
+        copying.await.unwrap();
+        start.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_empty_input_ends_only_after_the_command_has_started() {
+        assert_eq!(closed_after(b"").await, UNTIL_STARTED);
+        assert_eq!(closed_after(b"data").await, Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn an_output_that_never_ends_is_given_up() {
+        let part = |size| Ok(LogOutput::StdOut { message: vec![b'a'; size].into() });
+        let short = whole(stream::iter([part(2), part(3)])).await;
+        assert_eq!(short.unwrap(), b"aaaaa");
+        assert!(whole(stream::repeat_with(|| part(1024 * 1024))).await.is_err());
+    }
 }
