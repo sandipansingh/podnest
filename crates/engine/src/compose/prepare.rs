@@ -22,6 +22,7 @@ use super::{count, remove_images, save, version::Version};
 use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
+    build_servers::{self, Place, Turn},
     deploy::{advance, build_memory_mb, find, log, ran_before, source, until, values},
     engine::BUILDS,
 };
@@ -33,15 +34,17 @@ const USUAL_NAMES: [&str; 4] =
 const MOST_FILES: usize = 1000;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Gets the files and images of a version, and saves with it what is needed to run it again.
+/// Gets the files and images of a version, and saves with it what is needed to run it again. `None`
+/// means that another job goes on, when a build server has a place.
 pub(super) async fn prepare(
     engine: &Engine,
     found: &Found,
     row: deploys::Model,
     env: &DeployEnv,
+    turn: Turn<'_>,
     log: &log::Writer,
     stop: &CancellationToken,
-) -> Result<deploys::Model> {
+) -> Result<Option<deploys::Model>> {
     let service_id = &found.service.id;
     let disk = engine.host(&found.service.server_id).await?.disk().await?;
     disk.check_room_for_build()?;
@@ -122,7 +125,15 @@ pub(super) async fn prepare(
     }
     let row = find(engine, &row.id).await?;
     let mut version = Version { settings, ..version };
-    match images(engine, found, &version, &base, log, stop).await {
+    let mut place = Place::Here;
+    if version.project.services.values().any(|service| service.build.is_some()) {
+        let host = engine.host(&found.service.server_id).await?;
+        match build_servers::place(engine, found, &row, false, &*host, turn, log).await? {
+            Some(found) => place = found,
+            None => return Ok(None),
+        }
+    }
+    match images(engine, found, &version, &base, &place, log, stop).await {
         Ok(ids) => version.settings.image_ids = ids,
         Err(error) => {
             remove_images(engine, found, &row).await;
@@ -133,7 +144,7 @@ pub(super) async fn prepare(
     let id = version.id;
     change.settings = Set(Json(version.settings.to_json()));
     save(engine, change).await?;
-    find(engine, &id).await
+    find(engine, &id).await.map(Some)
 }
 
 /// The name of the image of one service in one version. Nothing else uses it, so a later download
@@ -148,6 +159,7 @@ async fn images(
     found: &Found,
     version: &Version,
     base: &Path,
+    place: &Place,
     log: &log::Writer,
     stop: &CancellationToken,
 ) -> Result<BTreeMap<String, String>> {
@@ -187,7 +199,7 @@ async fn images(
             image: own,
             memory_mb: build_memory_mb(),
         };
-        let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await;
+        let built = place.build(engine, &*host, request, log, stop).await;
         built.map_err(|error| match error {
             Error::Invalid { field, message } => {
                 Error::Invalid { field, message: format!("{name}: {message}") }

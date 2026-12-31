@@ -2,6 +2,7 @@ import type {
   AppSettings,
   BaseImage,
   BuildMethod,
+  BuildPlace,
   EditService,
   Service,
   SourceSpec,
@@ -57,7 +58,7 @@ export function settingsOf(form: Form) {
     ...(form.reach && { reach: form.reach }),
     ...(form.copies && { copies: Number(form.copies) }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
-    build_on: form.build_on === 'github' ? 'github' : 'server',
+    build_on: placeOf(form.build_on),
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
@@ -73,6 +74,9 @@ export function settingsOf(form: Form) {
     [name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'reach' | 'docker'>]: unknown
   }
 }
+
+const placeOf = (text?: string): BuildPlace =>
+  text === 'github' || text === 'build_server' ? text : 'server'
 
 /** Each connection has its own field, with one image on each line. */
 export const BASE_IMAGES = 'base_images:'

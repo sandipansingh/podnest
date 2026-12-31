@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use bollard::Docker;
 use podnest_core::{Error, LogLine, Result, Secret};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -44,7 +45,7 @@ pub use upload::{LARGEST_UPLOAD, unpack};
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);
 
-const CONTAINER: &str = "podnest-buildkit";
+pub(crate) const CONTAINER: &str = "podnest-buildkit";
 /// Linux takes at most 128 KB in one environment variable, name included.
 const LONGEST_VALUE: usize = 100 * 1024;
 
@@ -170,6 +171,18 @@ impl Builder {
         })
     }
 
+    /// The same builder in the Docker of another server.
+    pub(crate) fn away(&self, docker: Docker, name: &str) -> Self {
+        Self {
+            kit: BuildKit::away(docker, name, IDLE),
+            railpack_image: self.railpack_image.clone(),
+            heroku: self.heroku.clone(),
+            paketo: self.paketo.clone(),
+            last_values: Mutex::default(),
+            awake: OnceLock::new(),
+        }
+    }
+
     pub async fn stop_leftovers(&self) -> Result<()> {
         self.kit.stop_leftovers().await
     }
@@ -213,7 +226,7 @@ impl Builder {
         let mut one = None;
         if !req.bases.is_empty() {
             log.say("With private base images, a build starts without a cache").await;
-            one = Some(self.kit.for_one_build()?);
+            one = Some(self.kit.for_one_build());
         }
         let work = one.as_ref().and_then(OneBuild::work).unwrap_or_else(|| self.kit.work());
         let result = tokio::select! {
