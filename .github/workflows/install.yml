@@ -30,6 +30,8 @@ jobs:
           sudo rm -rf /var/lib/docker /var/lib/containerd /etc/docker /etc/apt/sources.list.d/docker* "$HOME/.docker"
           hash -r
           ! command -v docker
+      - name: What already listens here
+        run: sudo ss -ltnp
       - name: Install with one line
         env:
           FROM: ${{ matrix.from }}
