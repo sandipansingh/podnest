@@ -20,7 +20,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Format {
+pub enum ProjectFormat {
     #[default]
     Podnest,
     Compose,
@@ -32,7 +32,7 @@ pub struct ExportQuery {
     /// `podnest` for another Podnest, which is the default.
     #[serde(default)]
     #[param(inline)]
-    format: Format,
+    format: ProjectFormat,
 }
 
 /// Export a project
@@ -53,8 +53,8 @@ pub async fn export(
         .ok_or_else(|| Error::not_found("project"))?;
     caller.require("projects.read", &super::target(&project))?;
     match query.format {
-        Format::Podnest => Ok(Json(podnest_file::write(&state, &caller, project).await?)),
-        Format::Compose => Err(Error::NotBuiltYet.into()),
+        ProjectFormat::Podnest => Ok(Json(podnest_file::write(&state, &caller, project).await?)),
+        ProjectFormat::Compose => Err(Error::NotBuiltYet.into()),
     }
 }
 
