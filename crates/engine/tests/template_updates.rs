@@ -523,6 +523,24 @@ fn a_copy_that_fails_is_removed() {
     });
 }
 
+/// As Linux does when the memory runs out: only the program inside is ended.
+#[test]
+fn a_copy_without_enough_memory_says_so() {
+    run(async {
+        let _alone = MUCH_DATA.lock().await;
+        let world = World::new().await;
+        let blog = with_much_data(&world).await;
+        let end = "until killall -9 cp 2>/dev/null; do :; done";
+        docker(&["exec", &format!("copy-{}", blog.id), "sh", "-c", end]);
+        world.finish().await;
+        let last = blog.last().await;
+        assert_eq!(last.state, DeployState::Failed);
+        let reason = last.reason.unwrap();
+        assert!(reason.contains("may be short of memory"), "{reason}");
+        blog.is_tidy().await;
+    });
+}
+
 #[test]
 fn an_update_canceled_while_it_copies_leaves_nothing() {
     run(async {

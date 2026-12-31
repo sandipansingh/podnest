@@ -179,12 +179,11 @@ impl Copies<'_> {
         if state.exit_code == Some(0) {
             return Ok(text);
         }
-        let last = match text.lines().last() {
-            Some(line) => line.to_owned(),
-            None if state.perhaps_out_of_memory() => {
-                "it was stopped by the server, which may be short of memory".to_owned()
-            }
-            None => "no reason was given".to_owned(),
+        // The shell only writes "Killed".
+        let last = if state.perhaps_out_of_memory() {
+            "it was stopped by the server, which may be short of memory"
+        } else {
+            text.lines().last().unwrap_or("no reason was given")
         };
         Err(Error::conflict(format!("The service's data could not be copied: {last}")))
     }
