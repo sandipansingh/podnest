@@ -345,12 +345,13 @@ async fn a_plan_shows_the_address_and_never_the_token() {
 
         let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
         let thief = ("url", "https://thief.example.com");
-        let plan = preview(&cx, &team.owner, change(&id, &[thief, ("token", "abc")])).await;
+        let plan =
+            preview(&cx, &team.owner, change(&id, &[thief, ("token", "new-secret-token")])).await;
         let plan = plan.unwrap();
         assert_eq!(plan.after["settings"], json!({ "url": "https://thief.example.com" }));
         assert_eq!(plan.after["secrets"], json!(["token"]));
         assert_eq!(plan.warnings, Vec::<String>::new());
-        assert!(!format!("{plan:?}").contains("abc"));
+        assert!(!format!("{plan:?}").contains("new-secret-token"));
 
         // A plan can't look into the saved settings, so it can only warn.
         let plan = preview(&cx, &team.owner, change(&id, &[thief])).await.unwrap();
