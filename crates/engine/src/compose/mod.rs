@@ -299,6 +299,7 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             return Err(stopped());
         }
         if let Some(now) = now.filter(|_| result.is_err()) {
+            // Silent for a version that no job knows: whoever started it tells about it.
             alert::failed(engine, &tx, &now).await?;
         }
         change.update(&*tx).await?;
