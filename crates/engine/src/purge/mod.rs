@@ -12,7 +12,7 @@ use anyhow::Context;
 use podnest_actions::{
     Action,
     areas::{
-        audit::{PurgeItem, Removed, RemovedVolume},
+        audit::{PurgeItem, Removed},
         servers::{OFFLINE, WAITING},
     },
 };
@@ -97,9 +97,9 @@ impl Purge<'_> {
             self.note(id, result);
         }
         // After the containers, because Docker keeps a volume or network that one of them uses.
-        for volume in &removed.volumes {
-            let result = self.volume(volume).await;
-            self.note(&volume.id, result);
+        for id in &removed.volumes {
+            let result = self.volume(id).await;
+            self.note(id, result);
         }
         for id in &removed.environments {
             let result = self.network(id).await;
@@ -162,23 +162,19 @@ impl Purge<'_> {
         Ok(())
     }
 
-    async fn volume(&self, volume: &RemovedVolume) -> Result<()> {
-        // A crash can leave this one behind, and it would keep the volume in use.
-        let check = format!("check-{}", volume.id);
-        let helper = self.host.state(&check).await?;
-        if helper.is_some_and(|it| it.labels.get(ENVIRONMENT) == Some(&volume.environment_id)) {
-            self.go_on()?;
-            if !gone!(self, volumes, &volume.id) {
-                return Ok(());
-            }
-            self.host.remove(&check).await?;
-        }
-        if !self.host.volumes(&volume.environment_id).await?.contains(&volume.id) {
+    /// Found by its ID, which is its name in Docker and never used twice. Its environment label is no
+    /// help, because it keeps naming the old one after the app moved. The host only removes what
+    /// Podnest made.
+    async fn volume(&self, id: &str) -> Result<()> {
+        self.go_on()?;
+        if !gone!(self, volumes, id) {
             return Ok(());
         }
+        // A crash can leave this one behind, and it would keep the volume in use.
+        self.host.remove(&format!("check-{id}")).await?;
         self.go_on()?;
-        if gone!(self, volumes, &volume.id) {
-            self.host.remove_volume(&volume.id).await?;
+        if gone!(self, volumes, id) {
+            self.host.remove_volume(id).await?;
         }
         Ok(())
     }

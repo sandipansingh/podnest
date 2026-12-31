@@ -118,7 +118,7 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
                 "removed": {
                     "environments": [environment],
                     "services": ["svc_gone"],
-                    "volumes": [{ "id": "vol_gone", "environment_id": environment }],
+                    "volumes": ["vol_gone"],
                 },
             })
         );
@@ -251,10 +251,7 @@ async fn a_single_service_or_volume_goes_alone() {
             .map(|job| serde_json::from_value::<Removed>(job.payload.0["removed"].clone()).unwrap())
             .collect();
         assert!(removed.iter().all(|removed| removed.environments.is_empty()), "{removed:?}");
-        let of = |removed: &Removed| {
-            let volumes = removed.volumes.iter().map(|volume| volume.id.clone()).collect();
-            (removed.services.clone(), volumes)
-        };
+        let of = |removed: &Removed| (removed.services.clone(), removed.volumes.clone());
         let [service, volume] = &removed[..] else { panic!("{removed:?}") };
         let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
         assert_eq!(of(service), (ids(&["svc_a"]), ids(&["vol_a"])));
@@ -323,7 +320,7 @@ async fn every_server_cleans_up_but_never_a_folder_of_its_owner() {
         assert_eq!(servers, ["srv_2", "srv_local"]);
         for job in &jobs {
             let volumes = job.payload.0["removed"]["volumes"].as_array().unwrap();
-            assert!(volumes.len() == 1 && volumes[0]["id"] == "vol_a", "{volumes:?}");
+            assert!(volumes.len() == 1 && volumes[0] == "vol_a", "{volumes:?}");
         }
     })
     .await;

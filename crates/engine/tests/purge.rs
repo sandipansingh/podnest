@@ -8,7 +8,7 @@ use std::{process::Command, time::Duration};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        audit::{KEPT_MS, Removed, RemovedVolume, empty_bin},
+        audit::{KEPT_MS, Removed, empty_bin},
         projects::{CreateProject, DeleteProject},
         services::{DeleteService, RestoreService},
     },
@@ -61,10 +61,7 @@ impl Traces {
         Removed {
             environments: vec![self.environment.clone()],
             services: vec![self.service.clone()],
-            volumes: vec![RemovedVolume {
-                id: self.volume.clone(),
-                environment_id: self.environment.clone(),
-            }],
+            volumes: vec![self.volume.clone()],
         }
     }
 }
@@ -309,13 +306,6 @@ fn what_is_in_the_database_stays() {
             tx.commit().await.unwrap();
         };
         delete(&format!("DELETE FROM volumes WHERE id = '{}'", app.volume)).await;
-        let mut wrong = removed.clone();
-        wrong.volumes[0].environment_id = new_id("env");
-        wrong.services.clear();
-        wrong.environments.clear();
-        // The volume's label names another environment, so it is not the one that was meant.
-        go(&wrong).await;
-        assert_eq!(app.left(), ALL);
 
         // Another service runs from the same image, such as a copy of this one.
         let other = world.app("copy").await;
@@ -371,5 +361,14 @@ fn an_app_that_moved_to_another_environment_stays() {
         assert_eq!(runs(&app.containers[0]), Some(true));
         // Caddy still reaches it.
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap(), (200, "shop".into()));
+
+        // Later it is removed for good, from the environment it moved to.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        services::Entity::delete_by_id(&app.service).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut removed = app.removed();
+        removed.environments.clear();
+        purge(&world.engine, LOCAL_SERVER, &removed, &stop).await.unwrap();
+        assert_eq!(app.left(), (0, false, false, true));
     });
 }

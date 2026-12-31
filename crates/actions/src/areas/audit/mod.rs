@@ -68,14 +68,8 @@ pub struct Removed {
     pub environments: Vec<String>,
     pub services: Vec<String>,
     /// Without folders of the server, because those belong to its owner and stay.
-    pub volumes: Vec<RemovedVolume>,
-}
-
-/// Its name in Docker is its ID.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemovedVolume {
-    pub id: String,
-    pub environment_id: String,
+    /// The name of a volume in Docker is its ID.
+    pub volumes: Vec<String>,
 }
 
 #[async_trait]
@@ -266,21 +260,10 @@ impl Item {
 
     fn removed(&self) -> Removed {
         let in_docker = self.volumes.iter().filter(|row| row.kind == VolumeKind::Volume);
-        // Everything in here is in the target's environment, or in one of `environments`.
-        let environment_of = |service_id: &str| {
-            let service = self.services.iter().find(|row| row.id == service_id);
-            let id = service.map(|row| row.environment_id.clone());
-            id.or_else(|| self.target.environment_id.clone()).unwrap_or_default()
-        };
         Removed {
             environments: self.environments.iter().map(|row| row.id.clone()).collect(),
             services: self.services.iter().map(|row| row.id.clone()).collect(),
-            volumes: in_docker
-                .map(|row| RemovedVolume {
-                    id: row.id.clone(),
-                    environment_id: environment_of(&row.service_id),
-                })
-                .collect(),
+            volumes: in_docker.map(|row| row.id.clone()).collect(),
         }
     }
 }
