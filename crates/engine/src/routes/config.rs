@@ -528,8 +528,9 @@ mod tests {
         });
         assert_eq!(servers["main"]["logs"], logs);
         assert!(servers["plain"]["logs"].is_null());
-        assert!(!servers["main"]["routes"][0].to_string().contains("log_append"));
-        assert!(servers["main"]["routes"][1].to_string().contains("svc_1"));
+        // The first one is Podnest's own answer.
+        assert!(!servers["main"]["routes"][1].to_string().contains("log_append"));
+        assert!(servers["main"]["routes"][2].to_string().contains("svc_1"));
         let odd = Site { log: Some("{env.HOME}".into()), ..logged };
         assert!(config(&[odd], &Tls::Off).is_err());
     }
