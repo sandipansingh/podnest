@@ -25,6 +25,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -224,6 +225,13 @@ struct PullRequestAnswer {
     state: String,
     head: End,
     base: End,
+    user: Option<User>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -313,13 +321,14 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     if !matches!(message.action.as_str(), "opened" | "reopened" | "synchronize" | "closed") {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base } = message.pull_request;
+    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
     let repo = message.repository.full_name;
+    let from_repo = head.repo.map(|head| head.full_name);
     Ok(Some(HookEvent::PullRequest(PullRequest {
-        from_fork: head.repo.is_none_or(|head| head.full_name != repo),
+        from_fork: from_repo.as_ref() != Some(&repo),
         repo,
         number: message.number,
         title,
@@ -327,6 +336,9 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         commit: head.sha,
         into: base.r#ref,
         open: state == "open",
+        author: user.map(|user| user.login),
+        from_repo,
+        changed_at: moment(updated_at.as_deref()),
     })))
 }
 
@@ -756,6 +768,7 @@ mod tests {
             "action": action, "number": 7,
             "pull_request": {
                 "title": "Add search", "state": state,
+                "user": { "login": "ada" }, "updated_at": "2026-12-31T00:00:01Z",
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
@@ -766,7 +779,7 @@ mod tests {
     #[tokio::test]
     async fn a_pull_request_is_read() {
         let own = json!({ "full_name": "acme/shop" });
-        let expected = |from_fork, open| {
+        let expected = |from_repo: Option<&str>, open| {
             Some(HookEvent::PullRequest(PullRequest {
                 repo: "acme/shop".into(),
                 number: 7,
@@ -774,17 +787,20 @@ mod tests {
                 branch: "search".into(),
                 commit: NEXT.into(),
                 into: "main".into(),
-                from_fork,
+                from_fork: from_repo != Some("acme/shop"),
                 open,
+                author: Some("ada".into()),
+                from_repo: from_repo.map(str::to_owned),
+                changed_at: Some(1_798_675_201_000),
             }))
         };
         // A deleted fork has no repository any more.
         let fork = json!({ "full_name": "eve/shop" });
         for (action, state, head, read) in [
-            ("synchronize", "open", own.clone(), expected(false, true)),
-            ("closed", "closed", own, expected(false, false)),
-            ("opened", "open", fork, expected(true, true)),
-            ("opened", "open", json!(null), expected(true, true)),
+            ("synchronize", "open", own.clone(), expected(Some("acme/shop"), true)),
+            ("closed", "closed", own, expected(Some("acme/shop"), false)),
+            ("opened", "open", fork, expected(Some("eve/shop"), true)),
+            ("opened", "open", json!(null), expected(None, true)),
             ("labeled", "open", json!(null), None),
         ] {
             let body = pull_request(action, state, head);

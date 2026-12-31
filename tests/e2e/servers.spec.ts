@@ -120,3 +120,23 @@ test('someone who may only look sees no buttons that change something', async ({
   await expect(page.getByRole('link', { name: /Berlin/ })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Add server' })).toHaveCount(0)
 })
+
+test('a server shows what it uses, or where to switch that on', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const [server] = (await (await page.request.get(`${podnest.url}/api/v1/servers`)).json()).items
+  await page.goto(`${podnest.url}/servers/${server.id}`)
+  const usage = page.getByRole('region', { name: 'Usage' })
+  await expect(usage.getByText('Nothing was measured yet.')).toBeVisible()
+  await expect(usage.getByRole('link', { name: 'site checks and usage' })).toBeVisible()
+
+  // Only `engine` measures, and it does not run here.
+  const sample = { memory_bytes: 2 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3, net_in: 0, net_out: 0 }
+  const items = [
+    { ...sample, at: Date.now(), cpu_milli: 350 },
+    { ...sample, at: Date.now() - 60_000, cpu_milli: 1800 },
+  ]
+  await page.route('**/usage', (route) => route.fulfill({ json: { items, next: null } }))
+  await page.reload()
+  await expect(usage.getByRole('row', { name: 'CPU 0.35 cores 1.8 cores' })).toBeVisible()
+  await expect(usage.getByRole('row', { name: 'Memory 2 GB 2 GB' })).toBeVisible()
+})

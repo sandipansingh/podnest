@@ -1,0 +1,186 @@
+//! The networks between Caddy and the apps. Somebody may have removed one by hand.
+//!
+//! Repair starts what is missing or stopped, but an app that runs without its network looks fine
+//! to it.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use anyhow::Context;
+use bollard::{
+    Docker,
+    errors::Error as DockerError,
+    models::{EndpointSettings, NetworkConnectRequest},
+    query_parameters::ListContainersOptionsBuilder,
+};
+use podnest_actions::LOCAL_SERVER;
+use podnest_core::{OrInternal, Result};
+use podnest_db::{
+    entities::services,
+    kinds::ServiceKind,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
+
+use super::{Finding, bad, good, inspect};
+use crate::{
+    Engine,
+    deploy::{DEPLOY, SERVICE},
+    network::{self, network_name},
+    sites::live,
+};
+
+const NAME: &str = "networks";
+const DATABASES: &str = "databases";
+
+/// What is not connected.
+#[derive(Default)]
+struct Broken {
+    /// The environments that Caddy cannot reach.
+    caddy: BTreeSet<String>,
+    /// Apps that run outside of their network.
+    apps: Vec<App>,
+}
+
+struct App {
+    /// The name of its container.
+    deploy: String,
+    slug: String,
+    environment: String,
+}
+
+pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
+    let broken = find(engine, docker).await?;
+    let environments: BTreeSet<&str> = broken
+        .caddy
+        .iter()
+        .map(String::as_str)
+        .chain(broken.apps.iter().map(|app| &*app.environment))
+        .collect();
+    Ok(match environments.len() {
+        0 => good(NAME, "Caddy and the apps are connected."),
+        count => bad(
+            NAME,
+            format!(
+                "Apps that nobody can reach, because their network is gone or not connected. \
+                 Environments with this problem: {count}."
+            ),
+            "Deploy the apps that do not answer again.",
+            true,
+        ),
+    })
+}
+
+pub async fn fix(engine: &Engine, docker: &Docker) -> Result<()> {
+    let broken = find(engine, docker).await?;
+    let (host, caddy) = (engine.host(LOCAL_SERVER).await?, engine.caddy(LOCAL_SERVER).await?);
+    let of_apps = broken.apps.iter().map(|app| &app.environment);
+    for environment in broken.caddy.iter().chain(of_apps).collect::<BTreeSet<_>>() {
+        network::ensure(&engine.cx.db, &*host, environment).await?;
+        caddy.join(environment).await?;
+    }
+    for app in &broken.apps {
+        let network = network_name(&app.environment);
+        let request = NetworkConnectRequest {
+            container: app.deploy.clone(),
+            endpoint_config: Some(EndpointSettings {
+                aliases: Some(vec![app.slug.clone()]),
+                ..Default::default()
+            }),
+        };
+        match docker.connect_network(&network, request).await {
+            // A deploy or a person replaced the container meanwhile. The check afterwards tells.
+            Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => {}
+            result => result
+                .with_context(|| format!("connecting {} to {network}", app.deploy))
+                .internal()?,
+        }
+    }
+    Ok(())
+}
+
+/// Databases outside of their network. No fix touches a database, so a person must connect them.
+pub async fn look_databases(engine: &Engine, docker: &Docker) -> Result<Finding> {
+    let running = running(docker, SERVICE).await?;
+    // Those of another install in the same Docker are not in the database.
+    let ids = running.iter().map(|one| one.service.as_str());
+    let known: HashMap<String, String> = services::Entity::find()
+        .filter(services::Column::Id.is_in(ids))
+        .filter(services::Column::Kind.eq(ServiceKind::Database))
+        .all(engine.cx.db.read())
+        .await?
+        .into_iter()
+        .map(|service| (service.id, network_name(&service.environment_id)))
+        .collect();
+    let commands: Vec<String> = running
+        .iter()
+        .filter_map(|one| Some((one, known.get(&one.service)?)))
+        .filter(|(one, network)| !one.is_in(network))
+        .map(|(one, network)| format!("\"docker network connect {network} {}\"", one.name))
+        .collect();
+    if commands.is_empty() {
+        return Ok(good(DATABASES, "The databases are connected to their networks."));
+    }
+    let message = format!(
+        "Databases that no app can reach, because they are not in their network: {}.",
+        commands.len()
+    );
+    let by_hand = format!("On the server, run {}.", commands.join(" and "));
+    Ok(bad(DATABASES, message, &by_hand, false))
+}
+
+struct Running {
+    name: String,
+    /// The ID of its service.
+    service: String,
+    networks: HashSet<String>,
+}
+
+impl Running {
+    fn is_in(&self, network: &str) -> bool {
+        self.networks.contains(network)
+    }
+}
+
+/// The containers with this label that run.
+async fn running(docker: &Docker, label: &str) -> Result<Vec<Running>> {
+    let filters = HashMap::from([("label", vec![label])]);
+    let options = ListContainersOptionsBuilder::default().filters(&filters).build();
+    let found = docker.list_containers(Some(options)).await.internal()?;
+    let found = found.into_iter().filter_map(|container| {
+        let networks = container.network_settings.and_then(|settings| settings.networks);
+        Some(Running {
+            name: container.names?.first()?.trim_start_matches('/').to_owned(),
+            service: container.labels?.remove(SERVICE)?,
+            networks: networks.unwrap_or_default().into_keys().collect(),
+        })
+    });
+    Ok(found.collect())
+}
+
+async fn find(engine: &Engine, docker: &Docker) -> Result<Broken> {
+    let live = live(engine, LOCAL_SERVER).await?;
+    let mut broken = Broken::default();
+    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
+    // Without Caddy, there is another finding.
+    if let Some(caddy) = inspect(docker, &container).await? {
+        let networks = caddy.network_settings.and_then(|settings| settings.networks);
+        let networks = networks.unwrap_or_default();
+        let missing = |id: &&String| !networks.contains_key(&network_name(id));
+        broken.caddy =
+            live.iter().map(|(s, _)| &s.environment_id).filter(missing).cloned().collect();
+    }
+
+    let running = running(docker, DEPLOY).await?;
+    broken.apps = live
+        .into_iter()
+        .filter(|(service, deploy)| {
+            let app = running.iter().find(|one| one.name == deploy.id);
+            app.is_some_and(|app| !app.is_in(&network_name(&service.environment_id)))
+        })
+        .map(|(service, deploy)| App {
+            deploy: deploy.id,
+            slug: service.slug,
+            environment: service.environment_id,
+        })
+        .collect();
+    Ok(broken)
+}

@@ -4,13 +4,13 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{linked_accounts, passkeys, sso_connections},
+    entities::passkeys,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::password::{account, find_user};
+use super::password::{account, ways_in};
 use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
 
 #[derive(Debug, Serialize)]
@@ -100,10 +100,7 @@ impl Action for RemovePasskey {
         let own = own.all(&**tx).await?;
         let passkey = own.iter().find(|passkey| passkey.id == self.id);
         let passkey = passkey.ok_or_else(|| Error::not_found("passkey"))?;
-        if own.len() == 1
-            && find_user(tx, &self.user_id).await?.password_hash.is_none()
-            && !has_linked_account(tx, &self.user_id).await?
-        {
+        if ways_in(tx, &self.user_id).await? == [&*self.id] {
             let message = "This passkey is your only way to sign in. Add another one first.";
             return Err(Error::conflict(message));
         }
@@ -117,22 +114,4 @@ impl Action for RemovePasskey {
         let reason = "A removed passkey does not come back. Add it again instead.".to_owned();
         Ok((PasskeyRef { id: self.id.clone() }, Undo::Impossible { reason }))
     }
-}
-
-/// Whether the person can sign in with an account somewhere else. One of a company login, which has
-/// `sso:<ID>` in its name, counts only while that company login is on.
-async fn has_linked_account(tx: &WriteTx, user_id: &str) -> Result<bool> {
-    let linked = linked_accounts::Entity::find()
-        .filter(linked_accounts::Column::UserId.eq(user_id))
-        .all(&**tx)
-        .await?;
-    for account in linked {
-        let mut parts = account.provider.split(':');
-        let (Some("sso"), Some(id)) = (parts.next(), parts.next()) else { return Ok(true) };
-        let company = sso_connections::Entity::find_by_id(id).one(&**tx).await?;
-        if company.is_some_and(|company| company.enabled) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

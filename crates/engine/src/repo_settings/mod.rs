@@ -1,0 +1,223 @@
+//! Settings of an app as a file in its repository, so that they change together with the code.
+//!
+//! The file is called `podnest.toml` and lies in the app's root folder. It has the names of the
+//! app's settings, such as:
+//!
+//! ```toml
+//! start_command = "node server.js"
+//! before_live_command = "npm run migrate"
+//! health_path = "/health"
+//! memory_mb = 256
+//! build = { method = "dockerfile", path = "Dockerfile.web" }
+//! ```
+//!
+//! What it says goes before the settings saved in Podnest, and only for the deploys of that commit.
+//! Whoever can push writes this file, and may have no account here. So it can only name what is in
+//! `ALLOWED`, and never give an app more memory or processor than its saved settings do.
+
+use std::{io::Read, path::Path};
+
+use podnest_actions::areas::services::AppSettings;
+use podnest_core::{Error, Result};
+use serde_json::{Map, Value, json};
+
+pub const FILE: &str = "podnest.toml";
+const LARGEST: u64 = 64 * 1024;
+
+/// A new setting is not allowed by itself. Before you add one, think of a stranger's pull request.
+const ALLOWED: [&str; 8] = [
+    "build",
+    "start_command",
+    "before_live_command",
+    "port",
+    "health_path",
+    "health_timeout_seconds",
+    "memory_mb",
+    "cpu_milli",
+];
+
+/// Changes the settings to what the file says, and returns the names of those it sets. Without a
+/// file, nothing changes.
+pub fn apply(code: &Path, root_dir: &str, settings: &mut AppSettings) -> Result<Vec<String>> {
+    let Some(text) = read(code, root_dir)? else { return Ok(vec![]) };
+    let file: Map<String, Value> = toml::from_str(&text).map_err(|error| {
+        let before = error.span().and_then(|span| text.get(..span.start)).unwrap_or_default();
+        let line = before.matches('\n').count() + 1;
+        wrong(&format!("line {line} is not valid TOML: {}", error.message()))
+    })?;
+    for name in file.keys() {
+        if ["env", "env_vars", "environment", "secrets", "variables"].contains(&name.as_str()) {
+            return Err(wrong(
+                "env vars cannot be set here, because everyone who sees the code could read them. \
+                 Set them in Podnest.",
+            ));
+        }
+        if !ALLOWED.contains(&name.as_str()) {
+            return Err(wrong(&format!("\"{name}\" cannot be set here.")));
+        }
+    }
+    let names = file.keys().cloned().collect();
+    let mut all = json!(settings);
+    for (name, value) in file {
+        all[name] = value;
+    }
+    let new = AppSettings::read(&all).map_err(|error| wrong(&error.public_message()))?;
+
+    // The limits of a team count the saved settings.
+    if new.memory_mb > settings.memory_mb {
+        return Err(wrong(&format!(
+            "memory_mb is {}, but the app may use {} MB. Raise it in Podnest first.",
+            new.memory_mb, settings.memory_mb
+        )));
+    }
+    if let (Some(new), Some(saved)) = (new.cpu_milli, settings.cpu_milli)
+        && new > saved
+    {
+        return Err(wrong(&format!(
+            "cpu_milli is {new}, but the app may use {saved}. Raise it in Podnest first."
+        )));
+    }
+    *settings = new;
+    Ok(names)
+}
+
+fn read(code: &Path, root_dir: &str) -> Result<Option<String>> {
+    let code = code.canonicalize()?;
+    // The builder explains what is wrong with a root folder that does not exist.
+    let path = code.join(root_dir.trim_start_matches('/')).join(FILE);
+    if path.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    // A link could lead to Podnest's own files.
+    let path = path.canonicalize().map_err(|_| wrong("it is a link that leads nowhere."))?;
+    if !path.starts_with(&code) {
+        return Err(wrong("it is outside the repository."));
+    }
+    if !path.is_file() {
+        return Err(wrong("it is not a file."));
+    }
+    let mut text = Vec::new();
+    std::fs::File::open(path)?.take(LARGEST + 1).read_to_end(&mut text)?;
+    if text.len() as u64 > LARGEST {
+        return Err(wrong("it is larger than 64 KB."));
+    }
+    String::from_utf8(text).map(Some).map_err(|_| wrong("it is not text in UTF-8."))
+}
+
+fn wrong(why: &str) -> Error {
+    Error::invalid(FILE, format!("{FILE}: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use podnest_actions::areas::services::BuildMethod;
+
+    use super::*;
+
+    fn with(text: &str, saved: AppSettings) -> Result<(AppSettings, Vec<String>)> {
+        let code = tempfile::tempdir().unwrap();
+        fs::write(code.path().join(FILE), text).unwrap();
+        let mut settings = saved;
+        apply(code.path(), "", &mut settings).map(|names| (settings, names))
+    }
+
+    fn refused(text: &str) -> String {
+        with(text, AppSettings::default()).expect_err(text).public_message()
+    }
+
+    #[test]
+    fn the_file_goes_before_the_saved_settings() {
+        let saved = AppSettings {
+            port: Some(3000),
+            health_path: "/old".into(),
+            cpu_milli: Some(1000),
+            ..AppSettings::default()
+        };
+        let text = "health_path = \"/health\"\nmemory_mb = 256\ncpu_milli = 500\n\
+                    before_live_command = \"npm run migrate\"\n\
+                    [build]\nmethod = \"dockerfile\"\npath = \"Dockerfile.web\"\n";
+        let (new, mut names) = with(text, saved.clone()).unwrap();
+        let expected = AppSettings {
+            health_path: "/health".into(),
+            memory_mb: 256,
+            cpu_milli: Some(500),
+            before_live_command: Some("npm run migrate".into()),
+            build: BuildMethod::Dockerfile { path: "Dockerfile.web".into() },
+            ..saved
+        };
+        assert_eq!(new, expected);
+        names.sort();
+        let all = ["before_live_command", "build", "cpu_milli", "health_path", "memory_mb"];
+        assert_eq!(names, all);
+        // Again, as after a crash of engine.
+        assert_eq!(with(text, new.clone()).unwrap().0, new);
+        assert_eq!(with("", new.clone()).unwrap(), (new, vec![]));
+    }
+
+    #[test]
+    fn it_lies_in_the_root_folder_of_the_app() {
+        let code = tempfile::tempdir().unwrap();
+        fs::create_dir_all(code.path().join("apps/web")).unwrap();
+        fs::write(code.path().join(FILE), "port = 1").unwrap();
+        fs::write(code.path().join("apps/web").join(FILE), "port = 2").unwrap();
+        for (root, port) in
+            [("", Some(1)), ("/apps/web", Some(2)), ("apps", None), ("missing", None)]
+        {
+            let mut settings = AppSettings::default();
+            apply(code.path(), root, &mut settings).unwrap();
+            assert_eq!(settings.port, port, "{root}");
+        }
+    }
+
+    #[test]
+    fn it_cannot_raise_the_limits() {
+        assert!(refused("memory_mb = 513").contains("may use 512 MB"));
+        let small = AppSettings { cpu_milli: Some(500), ..AppSettings::default() };
+        let error = with("cpu_milli = 501", small).unwrap_err().public_message();
+        assert!(error.contains("may use 500"), "{error}");
+        // No limit is saved, so this one is lower.
+        assert_eq!(with("cpu_milli = 501", AppSettings::default()).unwrap().0.cpu_milli, Some(501));
+    }
+
+    #[test]
+    fn it_says_what_is_wrong() {
+        for (text, words) in [
+            ("port = 80\nport = = 3", "line 2"),
+            ("port = \"many\"", "port"),
+            ("port = 0", "port"),
+            ("[build]\nmethod = \"static\"\ndir = \"../..\"", "inside the repo"),
+            ("[env]\nKEY = \"hunter2\"", "env vars cannot be set here"),
+            ("patch = \"x\"", "\"patch\" cannot be set here"),
+            ("login_gate = false", "\"login_gate\" cannot be set here"),
+            ("server_folders = [\"/\"]", "\"server_folders\" cannot be set here"),
+        ] {
+            let error = refused(text);
+            assert!(error.starts_with(FILE) && error.contains(words), "{text}: {error}");
+            assert!(!error.contains("hunter2"), "{error}");
+        }
+        let long = format!("# {}", "x".repeat(LARGEST as usize));
+        assert!(refused(&long).contains("64 KB"));
+        // Not a crash of engine.
+        refused(&format!("port = {}", "[".repeat(60_000)));
+        refused(&format!("{}port = 1", "a.".repeat(30_000)));
+    }
+
+    #[test]
+    fn a_link_cannot_read_other_files() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.key"), "port = 9").unwrap();
+        let code = tempfile::tempdir().unwrap();
+        let link = code.path().join(FILE);
+        std::os::unix::fs::symlink(outside.path().join("secret.key"), &link).unwrap();
+        std::os::unix::fs::symlink(outside.path(), code.path().join("folder")).unwrap();
+        fs::write(outside.path().join(FILE), "port = 9").unwrap();
+        for root in ["", "folder", "../"] {
+            let mut settings = AppSettings::default();
+            let error = apply(code.path(), root, &mut settings);
+            assert!(error.is_err() || root == "../", "{root}");
+            assert_eq!(settings.port, None, "{root}");
+        }
+    }
+}

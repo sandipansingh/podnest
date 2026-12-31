@@ -1,17 +1,21 @@
 //! Removing things for good, 7 days after they went into the bin.
 //!
-//! Only [`empty_bin`] does this by itself. Nothing calls it yet: the engine first has to clean up
-//! in Docker what [`Removed`] names, because no row says so any more afterwards.
+//! Only [`empty_bin`] does this by itself. The rows go first, because from then on nobody can
+//! restore them. In the same step every server gets a job with what may be left in its Docker
+//! ([`Removed`]), because no row says so any more afterwards.
+
+use std::collections::HashSet;
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{
-        audit_events, env_vars, environments, limits, projects, service_servers, services,
-        undo_steps, volumes,
+        audit_events, domains, env_vars, environments, limits, projects, servers, services,
+        settings, undo_steps, volumes,
     },
     kinds::VolumeKind,
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, sea_query::Expr,
     },
@@ -57,29 +61,21 @@ pub struct PurgeItem {
 
 register_action!(PurgeItem);
 
-/// What is left in Docker. Everything the engine needs to know is in here.
-///
-/// A volume of the kind `folder` is a folder of the server's owner, so its files must stay.
-#[derive(Debug, Default, Serialize)]
+/// What may be left in Docker, for the engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removed {
-    pub services: Vec<RemovedService>,
+    /// Only environments that are gone too.
+    pub environments: Vec<String>,
+    pub services: Vec<String>,
+    /// Without folders of the server, because those belong to its owner and stay.
     pub volumes: Vec<RemovedVolume>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct RemovedService {
-    pub id: String,
-    pub slug: String,
-    pub server_ids: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
+/// Its name in Docker is its ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedVolume {
     pub id: String,
-    pub service_id: String,
-    pub name: String,
-    pub kind: VolumeKind,
-    pub server_ids: Vec<String>,
+    pub environment_id: String,
 }
 
 #[async_trait]
@@ -118,7 +114,7 @@ impl Action for PurgeItem {
                 self.kind.as_str()
             )));
         }
-        let removed = item.removed(tx).await?;
+        let removed = item.removed();
         let ids = item.ids(&self.id);
 
         // These name what they belong to without a link, so the database does not remove them.
@@ -130,6 +126,7 @@ impl Action for PurgeItem {
             .filter(limits::Column::ScopeId.is_in(&ids))
             .exec(&**tx)
             .await?;
+        delete_settings(tx, &item, &ids).await?;
         // The history stays, but nothing in it can be taken back now.
         let events = audit_events::Entity::find()
             .select_only()
@@ -153,6 +150,7 @@ impl Action for PurgeItem {
             BinKind::Service => services::Entity::delete_by_id(&self.id).exec(&**tx).await?,
             BinKind::Volume => volumes::Entity::delete_by_id(&self.id).exec(&**tx).await?,
         };
+        clean_up_later(cx, tx, &removed).await?;
         Ok((removed, Undo::Impossible { reason: GONE.to_owned() }))
     }
 }
@@ -266,48 +264,63 @@ impl Item {
         ids
     }
 
-    async fn removed(&self, tx: &WriteTx) -> Result<Removed> {
-        let mut service_ids: Vec<_> = self.volumes.iter().map(|row| &row.service_id).collect();
-        service_ids.extend(self.services.iter().map(|row| &row.id));
-        let services = services::Entity::find()
-            .filter(services::Column::Id.is_in(service_ids.iter().copied()))
-            .all(&**tx)
-            .await?;
-        let more = service_servers::Entity::find()
-            .filter(service_servers::Column::ServiceId.is_in(service_ids))
-            .all(&**tx)
-            .await?;
-        let servers = |service_id: &str| {
-            let first = services.iter().filter(|row| row.id == service_id).map(|r| &r.server_id);
-            let more = more.iter().filter(|row| row.service_id == service_id).map(|r| &r.server_id);
-            let mut ids: Vec<_> = first.chain(more).cloned().collect();
-            ids.sort();
-            ids.dedup();
-            ids
+    fn removed(&self) -> Removed {
+        let in_docker = self.volumes.iter().filter(|row| row.kind == VolumeKind::Volume);
+        // Everything in here is in the target's environment, or in one of `environments`.
+        let environment_of = |service_id: &str| {
+            let service = self.services.iter().find(|row| row.id == service_id);
+            let id = service.map(|row| row.environment_id.clone());
+            id.or_else(|| self.target.environment_id.clone()).unwrap_or_default()
         };
-        Ok(Removed {
-            services: self
-                .services
-                .iter()
-                .map(|row| RemovedService {
-                    id: row.id.clone(),
-                    slug: row.slug.clone(),
-                    server_ids: servers(&row.id),
-                })
-                .collect(),
-            volumes: self
-                .volumes
-                .iter()
+        Removed {
+            environments: self.environments.iter().map(|row| row.id.clone()).collect(),
+            services: self.services.iter().map(|row| row.id.clone()).collect(),
+            volumes: in_docker
                 .map(|row| RemovedVolume {
                     id: row.id.clone(),
-                    service_id: row.service_id.clone(),
-                    name: row.name.clone(),
-                    kind: row.kind,
-                    server_ids: servers(&row.service_id),
+                    environment_id: environment_of(&row.service_id),
                 })
                 .collect(),
-        })
+        }
     }
+}
+
+/// The areas keep some settings of one thing under a name that ends in `:` and its ID, such as
+/// `login_gate:svc_…`. The database does not know that they belong together.
+async fn delete_settings(tx: &WriteTx, item: &Item, ids: &[String]) -> Result<()> {
+    let services = item.services.iter().map(|row| &row.id);
+    let domains = domains::Entity::find().filter(domains::Column::ServiceId.is_in(services));
+    let domains = domains.all(&**tx).await?;
+    let ids: HashSet<&str> =
+        ids.iter().map(String::as_str).chain(domains.iter().map(|row| row.id.as_str())).collect();
+    let keys: Vec<String> = settings::Entity::find()
+        .select_only()
+        .column(settings::Column::Key)
+        .into_tuple()
+        .all(&**tx)
+        .await?;
+    let gone =
+        keys.into_iter().filter(|key| key.rsplit_once(':').is_some_and(|(_, id)| ids.contains(id)));
+    settings::Entity::delete_many().filter(settings::Column::Key.is_in(gone)).exec(&**tx).await?;
+    Ok(())
+}
+
+/// Saves a job for every server, because an app may have been on another one before.
+async fn clean_up_later(cx: &Cx, tx: &WriteTx, removed: &Removed) -> Result<()> {
+    if *removed == Removed::default() {
+        return Ok(());
+    }
+    for server in servers::Entity::find().all(&**tx).await? {
+        let job = NewJob {
+            kind: JobKind::Purge,
+            payload: json!({ "handler": PurgeItem::NAME, "removed": removed }),
+            server_id: server.id,
+            group_key: None,
+            run_at_ms: cx.clock.now_ms(),
+        };
+        queue::enqueue(tx, job).await?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default)]
