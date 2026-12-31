@@ -29,8 +29,8 @@ use podnest_actions::{
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{api_keys, backups, environments},
-    kinds::BackupState,
+    entities::{api_keys, backups, environments, jobs},
+    kinds::{BackupState, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -267,6 +267,30 @@ async fn a_file_is_saved_for_engine_and_becomes_a_backup() {
         // One at a time. What was sent for nothing does not stay.
         shop.send(&shop.owner, &line, "x").await.fails(409, "conflict");
         assert_eq!(shop.saved().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_fit_says_why() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let made = shop.send(&shop.owner, &shop.load(&shop.service), "not a dump").await.is(200);
+        let id = made["id"].as_str().unwrap().to_owned();
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        let all = jobs::Entity::find().all(&*tx).await.unwrap();
+        let job = all.into_iter().find(|job| job.payload.0["backup_id"] == *id).unwrap();
+        let mut job = job.into_active_model();
+        job.state = Set(JobState::Failed);
+        job.error = Set(Some("The file could not be read.".to_owned()));
+        job.update(&*tx).await.unwrap();
+        let row = backups::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(BackupState::Failed);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let shown = shop.web.call(&shop.owner, &format!("GET /backups/{id}"), Value::Null).await;
+        assert_eq!(shown.is(200)["error"], "The file could not be read.");
     })
     .await;
 }

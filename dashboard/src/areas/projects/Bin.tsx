@@ -95,6 +95,7 @@ function Items({ items }: { items: BinItem[] }) {
         empty="The bin is empty."
         columns={COLUMNS}
         actions={buttons}
+        actionsStay
       />
     </>
   )

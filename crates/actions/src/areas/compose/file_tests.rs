@@ -148,6 +148,33 @@ fn variables_are_filled_like_docker_compose_does() {
 }
 
 #[test]
+fn variables_without_a_value_are_known() {
+    let text = r#"
+services:
+  web:
+    image: "wordpress:${TAG:-6}"
+    environment:
+      PASSWORD: ${DB_PASSWORD}
+      NAME: ${NAME-shop}
+      EMPTY: ${EMPTY}
+      EXTRA: ${EXTRA:+yes}
+      PRICE: $$COST
+      ADDRESS: mysql://$USER_NAME:${DB_PASSWORD}@db
+    # Podnest leaves labels out.
+    labels: ["traefik.http.routers.web.rule=Host(`${DOMAIN}`)"]
+  tool:
+    image: ${TOOL}
+    profiles: [tools]
+"#;
+    let missing = |env: &[(&str, &str)]| {
+        let missing = read_with(text, env).unwrap().missing;
+        missing.into_iter().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(missing(&[("EMPTY", "")]), "DB_PASSWORD USER_NAME");
+    assert_eq!(missing(&[("EMPTY", ""), ("DB_PASSWORD", "a"), ("USER_NAME", "b")]), "");
+}
+
+#[test]
 fn control_over_the_server_is_refused() {
     for (lines, word) in [
         ("privileged: true", "privileged"),

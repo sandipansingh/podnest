@@ -1,4 +1,4 @@
-import type { Deploy, DeployState } from '../../api/schema'
+import type { Deploy, DeployState, Service } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 export type { Look }
@@ -82,6 +82,16 @@ export function troubleOf(deploy: Deploy): string | undefined {
   // Somebody chose a version that was undone before.
   return wasUndone(deploy) ? undefined : 'Visitors get errors'
 }
+
+/** It is newer than what visitors see, and only waits because someone went back. IDs go up with time. */
+export const isHeld = (
+  { id, state, live }: Deploy,
+  app: Pick<Service, 'auto_deploy_paused_at' | 'live_deploy_id'>,
+) =>
+  Boolean(app.auto_deploy_paused_at) &&
+  state === 'ready' &&
+  !live &&
+  id > (app.live_deploy_id ?? '')
 
 const STARTERS: Record<Deploy['trigger'], string> = {
   push: 'A push',

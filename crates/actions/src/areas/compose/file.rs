@@ -11,7 +11,10 @@ use std::{
 use podnest_core::{Error, Result, Secret};
 use serde_json::{Map, Value};
 
-use super::{fill::fill, stack::Web};
+use super::{
+    fill::{add_missing, fill},
+    stack::Web,
+};
 
 pub const MOST_BYTES: usize = 1024 * 1024;
 /// All values together that are filled in, counted each time.
@@ -98,6 +101,8 @@ pub struct Project {
     pub files: BTreeMap<String, Secret>,
     /// What was left out, in words for a person.
     pub notes: Vec<String>,
+    /// The variables that have no value, and are empty now.
+    pub missing: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +233,23 @@ impl Service {
     }
 }
 
+/// Looks for variables without a value in all texts of a service.
+fn note_missing(
+    raw: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    missing: &RefCell<BTreeSet<String>>,
+) {
+    match raw {
+        // Only whether there is a value matters, so a long one is not copied many times.
+        Value::String(text) => {
+            add_missing(text, &|name| Some(env(name)?.chars().take(1).collect()), missing);
+        }
+        Value::Array(all) => all.iter().for_each(|one| note_missing(one, env, missing)),
+        Value::Object(all) => all.values().for_each(|one| note_missing(one, env, missing)),
+        _ => {}
+    }
+}
+
 impl Project {
     /// `env` has the values for `${NAME}`.
     pub fn read(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
@@ -242,14 +264,19 @@ impl Project {
             used.borrow_mut().insert(value.clone());
             Some(value)
         };
-        let project = Self::read_all(text, &counted);
+        let project = Self::read_all(text, &counted, env);
         if left.get().is_none() {
             return Err(wrong("The file is too large with its env vars filled in."));
         }
         project.map_err(|error| wrong(without(error.public_message(), &used.borrow())))
     }
 
-    fn read_all(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+    /// `uncounted` is `env` without the limit.
+    fn read_all(
+        text: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+        uncounted: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         let raw = parse(text)?;
         let raw = raw.as_object().ok_or_else(|| wrong("This is not a Compose file."))?;
         for name in raw.keys() {
@@ -260,6 +287,7 @@ impl Project {
             }
         }
         let mut project = Self::default();
+        let missing = RefCell::new(BTreeSet::new());
         let services = raw.get("services").and_then(Value::as_object);
         let services = services.filter(|all| !all.is_empty());
         let services = services.ok_or_else(|| wrong("The file has no services."))?;
@@ -276,6 +304,9 @@ impl Project {
                 continue;
             }
             if let Some(service) = reader.service(raw)? {
+                let used = raw.as_object().into_iter().flatten();
+                used.filter(|(key, _)| !LEFT_OUT.contains(&key.as_str()))
+                    .for_each(|(_, value)| note_missing(value, uncounted, &missing));
                 project.services.insert(name.clone(), service);
             }
         }
@@ -284,6 +315,7 @@ impl Project {
         }
         project.check_order(services)?;
         project.mark_tasks();
+        project.missing = missing.into_inner();
         Ok(project)
     }
 

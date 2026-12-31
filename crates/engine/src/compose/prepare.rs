@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Content, From, MOST_BYTES, StackSettings, check_file},
+    compose::{Content, From, MOST_BYTES, StackSettings, check_file, missing_warning},
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
     services::{Found, SourceSpec},
@@ -85,7 +85,7 @@ pub(super) async fn prepare(
     let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
     let web = &settings.web;
     let checked = check_file(content.compose.expose(), web, &settings.server_folders, &get)?;
-    for warning in checked.warnings {
+    for warning in checked.warnings.into_iter().chain(missing_warning(&checked.missing)) {
         log.say(&warning).await;
     }
     settings.count(Some(&version.project));

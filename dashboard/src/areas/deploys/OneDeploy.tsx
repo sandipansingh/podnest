@@ -24,9 +24,19 @@ import { useRefresh } from '../projects/data'
 import { VersionDockerfile } from '../projects/PastedDockerfile'
 import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
+import { Paused } from './AppDeploys'
 import { GoBack } from './GoBack'
 import { Answer, Commit, grounds, Took, useStartDeploy, When } from './parts'
-import { isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf, troubleOf } from './words'
+import {
+  isHeld,
+  isRunning,
+  reasonOf,
+  startedBy,
+  statusOf,
+  stepsOf,
+  summaryOf,
+  troubleOf,
+} from './words'
 
 export default function OneDeploy() {
   const { deployId = '' } = useParams({ strict: false }) as { deployId?: string }
@@ -48,6 +58,7 @@ function Page({ id }: { id: string }) {
     { enabled: Boolean(app) },
   )
   const inside = project.data
+  const can = useCan()
   const up = app && `/projects/${app.project_id}`
   return (
     // As high as the window, so that the log gets what is left.
@@ -93,6 +104,12 @@ function Page({ id }: { id: string }) {
                 />
               )}
               <Strip deploy={deploy} liveId={app?.live_deploy_id} team={inside?.team_id} />
+              {app && inside && !goingBack && isHeld(deploy, app) && (
+                <Paused
+                  app={app}
+                  may={can('deploys.rollback', { ...app, team_id: inside.team_id })}
+                />
+              )}
               {goingBack ? (
                 <GoingBack key={askedBack} withDatabase={withDatabase} />
               ) : (

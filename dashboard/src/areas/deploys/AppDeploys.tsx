@@ -33,7 +33,7 @@ function whyPaused({ auto_deploy_paused_why, live_deploy_id }: Service): string 
 }
 
 /** After someone went back to an earlier deploy, or from the start for an imported app. */
-function Paused({ app, may }: { app: Service; may: boolean }) {
+export function Paused({ app, may }: { app: Service; may: boolean }) {
   const refresh = useRefresh()
   const resume = api.useMutation('post', '/services/{id}/resume', {
     onSuccess: refresh,

@@ -3,6 +3,7 @@ import type { Deploy } from '../../api/schema'
 import {
   ago,
   troubleOf,
+  isHeld,
   isRunning,
   lasted,
   reasonOf,
@@ -29,6 +30,14 @@ test('only the deploy that visitors see is called live', () => {
   expect(statusOf(deploy())).toEqual({ word: 'Ready', look: 'asleep' })
   expect(statusOf(deploy({ state: 'failed' }))).toEqual({ word: 'Failed', look: 'failed' })
   expect(statusOf(deploy({ state: 'canceled' })).word).toBe('Stopped')
+})
+
+test('a newer version is held back after someone went back', () => {
+  const app = { auto_deploy_paused_at: 5, live_deploy_id: 'dep_3' }
+  expect(isHeld(deploy({ id: 'dep_4' }), app)).toBe(true)
+  expect(isHeld(deploy({ id: 'dep_2' }), app)).toBe(false)
+  expect(isHeld(deploy({ id: 'dep_4', state: 'failed' }), app)).toBe(false)
+  expect(isHeld(deploy({ id: 'dep_4' }), { ...app, auto_deploy_paused_at: null })).toBe(false)
 })
 
 test('a deploy runs until it is ready, failed or stopped', () => {

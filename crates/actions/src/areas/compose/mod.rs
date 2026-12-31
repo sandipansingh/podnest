@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, servers, services},
+    entities::{deploys, env_vars, servers, services},
     kinds::{ConnectionKind, DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -50,7 +50,7 @@ pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
     Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
-    folders_warning, for_sealing_map,
+    folders_warning, for_sealing_map, missing_warning,
 };
 pub use state::{PartNow, PartState};
 
@@ -173,16 +173,24 @@ impl Action for CreateCompose {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let place = Place::find(&**tx, &self.environment_id).await?;
+        let team_id = place.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         check_place(server, &team_id)?;
-        let checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
+        let mut checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
         check_registries(tx, &team_id, &self.stack.registries).await?;
         BaseImage::check_connections(&self.stack.base_images, tx, &team_id).await?;
         let name = clean_name(&self.name)?;
         for var in self.env_vars() {
             var.check()?;
         }
+        // Its environment, project and team can have them too.
+        let around = [&self.environment_id, &place.project.id, &team_id];
+        let vars = env_vars::Entity::find().filter(env_vars::Column::ScopeId.is_in(around));
+        for var in vars.all(&**tx).await? {
+            checked.missing.remove(&var.name);
+        }
+        checked.warnings.extend(missing_warning(&checked.missing));
         let after = json!({
             "name": name,
             "slug": free_slug(tx, &name).await?,
@@ -292,7 +300,7 @@ async fn check_origin(
     let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
     settings.check()?;
     let warnings = folders_warning("project", &stack.server_folders).into_iter().collect();
-    Ok(Checked { images: Default::default(), warnings })
+    Ok(Checked { images: Default::default(), warnings, missing: Default::default() })
 }
 
 /// Changes a Compose project. The next deploy uses it.
