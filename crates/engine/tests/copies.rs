@@ -25,13 +25,13 @@ use podnest_actions::{
     },
 };
 use podnest_db::{
-    entities::environments,
-    kinds::DeployState,
+    entities::{alerts, environments},
+    kinds::{AlertState, DeployState},
     queue::{JobKind, NewJob, enqueue},
-    sea_orm::EntityTrait,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait},
     testing::both,
 };
-use podnest_engine::repair::repair;
+use podnest_engine::repair::{look_for_crashes, repair};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, World, docker, run, runs};
@@ -241,6 +241,25 @@ fn an_app_with_a_volume_never_starts_twice() {
         assert_eq!(all(&one.id), [YES, None, None, None]);
         repair(&world.engine).await.unwrap();
         assert_eq!(all(&one.id), [YES, None, None, None]);
+        // An alert about crashes does not wait for a copy that never comes.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let alert = alerts::ActiveModel {
+            id: Set("alr_1".into()),
+            team_id: Set(world.team.id.clone()),
+            service_id: Set(Some(app.id.clone())),
+            server_id: Set(None),
+            rule: Set("app.crashing".into()),
+            state: Set(AlertState::Open),
+            opened_at: Set(1),
+            closed_at: Set(None),
+        };
+        alert.insert(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        look_for_crashes(&world.engine).await.unwrap();
+        world.team.clock.advance(Duration::from_secs(301));
+        look_for_crashes(&world.engine).await.unwrap();
+        let alert = alerts::Entity::find_by_id("alr_1").one(world.cx.db.read()).await;
+        assert_eq!(alert.unwrap().unwrap().state, AlertState::Closed);
         assert_eq!(answers(&app).await, ["200 hello".to_owned()].into());
     });
 }
