@@ -55,7 +55,7 @@ async fn the_bin_shows_what_was_deleted_and_when_it_is_gone() {
             bin(&web, &owner).await,
             [json!({
                 "id": id, "kind": "project", "name": "shop",
-                "deleted_at": now, "purged_at": now + 7 * DAY_MS,
+                "deleted_at": now, "purged_at": now + 7 * DAY_MS, "first": null,
             })]
         );
         web.call("", "GET /bin", Value::Null).await.fails(401, "signed_out");
@@ -86,11 +86,11 @@ async fn every_kind_is_listed_newest_first_and_page_by_page() {
         .await;
         let all = bin(&web, &owner).await;
         let kinds: Vec<_> = all.iter().map(|item| item["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["project", "service", "environment", "volume"]);
-        assert_eq!(ids(&all)[1..], ["svc_b", "env_c", "vol_a"]);
+        assert_eq!(kinds, ["project", "service", "environment", "volume", "service"]);
+        assert_eq!(ids(&all)[1..], ["svc_b", "env_c", "vol_a", "svc_d"]);
 
         let (mut seen, mut line) = (Vec::new(), "GET /bin?limit=1".to_owned());
-        for _ in 0..4 {
+        for _ in 0..5 {
             let page = web.call(&owner, &line, Value::Null).await.is(200);
             seen.extend(page["items"].as_array().unwrap().clone());
             match page["next"].as_str() {
@@ -218,6 +218,71 @@ async fn only_what_was_in_the_bin_comes_back_from_it() {
         web.call(&owner, &restore, Value::Null).await.fails(404, "not_found");
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
         web.call(&owner, &undo, Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_was_deleted_before_its_project_is_listed_with_what_comes_back_first() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let id = project(&web, &owner, &team, "shop").await;
+        let delete = async |what: String| {
+            // Each at its own time, as when a person does it.
+            let service = "UPDATE volumes SET deleted_at = deleted_at - 1; \
+                           UPDATE services SET deleted_at = deleted_at - 1; \
+                           UPDATE environments SET deleted_at = deleted_at - 1";
+            sql(&db, service).await;
+            web.call(&owner, &format!("DELETE {what}"), Value::Null).await.is(200);
+        };
+        delete("/services/svc_shop".into()).await;
+        assert_eq!(bin(&web, &owner).await[0]["first"], Value::Null);
+        delete("/environments/env_shop".into()).await;
+        let environment = json!({ "id": "env_shop", "kind": "environment", "name": "staging" });
+        let all = bin(&web, &owner).await;
+        assert_eq!(ids(&all), ["env_shop", "svc_shop"]);
+        assert_eq!(all[1]["first"], environment);
+        // The volume went with its app, and is not listed.
+        delete(format!("/projects/{id}")).await;
+        let all = bin(&web, &owner).await;
+        assert_eq!(ids(&all), [&*id, "env_shop", "svc_shop"]);
+        let first = json!({ "id": id, "kind": "project", "name": "shop" });
+        assert_eq!([&all[0]["first"], &all[1]["first"]], [&Value::Null, &first]);
+        assert_eq!(all[2]["first"], first);
+
+        // One after the other, each can come back.
+        web.call(&owner, "POST /bin/svc_shop/restore", Value::Null).await.fails(409, "conflict");
+        for (item, next) in [(&*id, environment), ("env_shop", Value::Null)] {
+            web.call(&owner, &format!("POST /bin/{item}/restore"), Value::Null).await.is(200);
+            assert_eq!(bin(&web, &owner).await.last().unwrap()["first"], next);
+        }
+        web.call(&owner, "POST /bin/svc_shop/restore", Value::Null).await.is(200);
+        assert!(bin(&web, &owner).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_may_not_see_the_project_does_not_learn_its_name() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let id = project(&web, &owner, &team, "secret").await;
+        sql(
+            &db,
+            &format!(
+                "UPDATE services SET deleted_at = 5; UPDATE environments SET deleted_at = 9; \
+                 UPDATE projects SET deleted_at = 9; \
+                 UPDATE members SET environment_id = 'env_secret' WHERE user_id = '{}'",
+                team.member.id
+            ),
+        )
+        .await;
+        let member = web.session(&team.member).await;
+        let all = bin(&web, &member).await;
+        assert_eq!(ids(&all), ["svc_secret"]);
+        assert_eq!(all[0]["first"], json!({ "id": id, "kind": "project", "name": null }));
     })
     .await;
 }

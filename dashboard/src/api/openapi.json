@@ -972,6 +972,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "first": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BinParent",
+                "description": "It is inside something that was deleted after it, and that has to come back first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -994,6 +1005,30 @@
           "name",
           "deleted_at",
           "purged_at"
+        ],
+        "type": "object"
+      },
+      "BinParent": {
+        "description": "What something in the bin is inside of.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "`project`, `environment` or `service`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Empty if the caller may not see it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
         ],
         "type": "object"
       },
@@ -9451,6 +9486,17 @@
                 "deleted_at": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "first": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BinParent",
+                      "description": "It is inside something that was deleted after it, and that has to come back first."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "type": "string"
@@ -20032,7 +20078,7 @@
     },
     "/bin": {
       "get": {
-        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it.",
+        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it. What was deleted before that is listed, and\n`first` says what has to come back before it.",
         "operationId": "list_bin",
         "parameters": [
           {
