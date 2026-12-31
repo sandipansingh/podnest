@@ -5,7 +5,7 @@ use std::time::Duration;
 use podnest_actions::{
     Cx, Outcome,
     areas::{
-        audit::{BinKind, KEPT_MS, PurgeItem, empty_bin},
+        audit::{BinKind, KEPT_MS, PurgeItem, Removed, empty_bin},
         projects::{CreateProject, DeleteProject, RestoreProject},
     },
     run,
@@ -15,7 +15,8 @@ use podnest_actions::{
 use podnest_db::{
     Db,
     entities::*,
-    sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait, QueryOrder},
+    kinds::JobKind,
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder},
     testing::both,
 };
 use serde_json::json;
@@ -64,6 +65,11 @@ async fn delete(cx: &Cx, team: &Team, id: &str) -> String {
     }
 }
 
+async fn jobs_of(db: &Db) -> Vec<jobs::Model> {
+    let jobs = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Purge));
+    jobs.order_by_asc(jobs::Column::Id).all(db.read()).await.unwrap()
+}
+
 async fn project_ids(db: &Db) -> Vec<String> {
     let rows = projects::Entity::find().order_by_asc(projects::Column::Id).all(db.read());
     rows.await.unwrap().into_iter().map(|row| row.id).collect()
@@ -75,6 +81,13 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
         let (cx, team) = Team::new(db.clone()).await;
         let gone = project(&cx, &team, "gone").await;
         let kept = project(&cx, &team, "kept").await;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(&gone))
+            .one(db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
         let event = delete(&cx, &team, &gone).await;
         team.clock.advance(KEPT);
         let emptied = empty_bin(&cx).await.unwrap();
@@ -94,16 +107,19 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
         let vars = env_vars::Entity::find().all(db.read()).await.unwrap();
         assert!(vars.iter().all(|var| var.id.ends_with("kept")) && vars.len() == 2, "{vars:?}");
 
-        // What the engine has to clean up in Docker, because the rows are gone.
-        let removed = serde_json::to_value(&emptied.removed[0]).unwrap();
+        // The engine cleans up in Docker with this, because the rows are gone.
+        let jobs = jobs_of(&db).await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].kind, &*jobs[0].server_id), (JobKind::Purge, "srv_local"));
         assert_eq!(
-            removed,
+            jobs[0].payload.0,
             json!({
-                "services": [{ "id": "svc_gone", "slug": "gone", "server_ids": ["srv_local"] }],
-                "volumes": [{
-                    "id": "vol_gone", "service_id": "svc_gone", "name": "data", "kind": "volume",
-                    "server_ids": ["srv_local"],
-                }],
+                "handler": "bin.purge",
+                "removed": {
+                    "environments": [environment],
+                    "services": ["svc_gone"],
+                    "volumes": [{ "id": "vol_gone", "environment_id": environment }],
+                },
             })
         );
 
@@ -143,6 +159,7 @@ async fn nothing_goes_before_its_7_days_are_over() {
         assert_eq!(run(&cx, &team.owner, purge).await.err().unwrap().code(), "conflict");
         assert_eq!(project_ids(&db).await, std::slice::from_ref(&id));
         assert_eq!(volumes::Entity::find().count(db.read()).await.unwrap(), 1);
+        assert!(jobs_of(&db).await.is_empty());
         team.clock.advance(MOMENT);
         assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
         assert!(project_ids(&db).await.is_empty());
@@ -226,6 +243,88 @@ async fn a_single_service_or_volume_goes_alone() {
             .map(|event| event.target_id.as_deref().unwrap())
             .collect();
         assert_eq!(ids, ["svc_a", "vol_b"]);
+
+        // Their environments are still there, so nothing asks to remove those.
+        let removed: Vec<_> = jobs_of(&db)
+            .await
+            .into_iter()
+            .map(|job| serde_json::from_value::<Removed>(job.payload.0["removed"].clone()).unwrap())
+            .collect();
+        assert!(removed.iter().all(|removed| removed.environments.is_empty()), "{removed:?}");
+        let of = |removed: &Removed| {
+            let volumes = removed.volumes.iter().map(|volume| volume.id.clone()).collect();
+            (removed.services.clone(), volumes)
+        };
+        let [service, volume] = &removed[..] else { panic!("{removed:?}") };
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        assert_eq!(of(service), (ids(&["svc_a"]), ids(&["vol_a"])));
+        assert_eq!(of(volume), (ids(&[]), ids(&["vol_b"])));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn settings_with_its_id_in_the_name_go_too() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let gone = project(&cx, &team, "gone").await;
+        project(&cx, &team, "kept").await;
+        // The areas save these: `<what>:<ID>`. In SQL, `_` would fit any letter.
+        let names = |id: &str| {
+            ["login_gate:svc_", "log_export:svc_", "domain_check:dom_"].map(|k| format!("{k}{id}"))
+        };
+        for id in ["gone", "kept"] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO domains (id, service_id, host, path, headers, access_rules, status) \
+                     VALUES ('dom_{id}', 'svc_{id}', '{id}.test', '/', '{{}}', '{{}}', 'active')"
+                ),
+            )
+            .await;
+        }
+        let mut kept = names("kept").to_vec();
+        kept.extend(["login_gate:svcXgone", "login_gate:svc_gone2", "svc_gone"].map(String::from));
+        for key in kept.iter().chain(&names("gone")) {
+            sql(&db, &format!("INSERT INTO settings (id, key, value) VALUES ('{key}', '{key}', '1')")).await;
+        }
+        let before = settings::Entity::find().count(db.read()).await.unwrap();
+        delete(&cx, &team, &gone).await;
+        team.clock.advance(KEPT);
+        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        let left = settings::Entity::find().all(db.read()).await.unwrap();
+        let left: Vec<_> = left.into_iter().map(|row| row.key).collect();
+        assert_eq!(left.len() as u64, before - 3, "{left:?}");
+        assert!(kept.iter().all(|key| left.contains(key)), "{left:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn every_server_cleans_up_but_never_a_folder_of_its_owner() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = project(&cx, &team, "a").await;
+        // The app may have been on any of them before.
+        sql(
+            &db,
+            "INSERT INTO servers (id, name, kind, status) \
+             VALUES ('srv_2', 'second', 'ssh', 'offline'); \
+             INSERT INTO volumes (id, service_id, name, mount_path, kind) \
+             VALUES ('vol_folder', 'svc_a', 'photos', '/photos', 'folder')",
+        )
+        .await;
+        delete(&cx, &team, &id).await;
+        team.clock.advance(KEPT);
+        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        let jobs = jobs_of(&db).await;
+        let mut servers: Vec<_> = jobs.iter().map(|job| &*job.server_id).collect();
+        servers.sort_unstable();
+        assert_eq!(servers, ["srv_2", "srv_local"]);
+        for job in &jobs {
+            let volumes = job.payload.0["removed"]["volumes"].as_array().unwrap();
+            assert!(volumes.len() == 1 && volumes[0]["id"] == "vol_a", "{volumes:?}");
+        }
     })
     .await;
 }
