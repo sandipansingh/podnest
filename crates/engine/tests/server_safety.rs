@@ -90,6 +90,22 @@ impl Server {
         server
     }
 
+    /// Plays systemd for a server that has none: it runs a change at once, sets no timer, and says
+    /// that a unit is `/load-state`. apt only writes down that it was called.
+    fn pretend_systemd(&self) {
+        let script = r#"mkdir -p /run/systemd/system && cd /usr/local/sbin && echo loaded >/load-state
+            printf '#!/bin/sh\ncase "$*" in *LoadState*) cat /load-state ;; *is-active*) exit 3 ;; esac\n' >systemctl
+            printf '#!/bin/sh\ncase "$*" in *--on-active*) exit 0 ;; esac\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n' >systemd-run
+            printf '#!/bin/sh\necho "$*" >>/apt.log\n' >apt-get
+            chmod +x systemctl systemd-run apt-get"#;
+        docker(&["exec", &self.0, "sh", "-c", script]);
+    }
+
+    fn has(&self, path: &str) -> bool {
+        let test = ["exec", &self.0, "test", "-e", path];
+        Command::new("docker").args(test).status().unwrap().success()
+    }
+
     async fn restart(&self) {
         docker(&["restart", &self.0]);
         self.wait().await;
@@ -371,6 +387,65 @@ async fn looks_and_changes_go_through_the_queue() {
         assert!(!now.can_change);
     })
     .await;
+}
+
+/// While apt works or hangs, the change could not take itself back.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_long_starts_while_a_change_waits_to_be_kept() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    let safety = server.over_ssh().await;
+    let pending = "/var/lib/podnest-safety/pending";
+    let wait = format!("mkdir -p ${{0%/*}}; echo passwords 100 9999999999 >{pending}");
+    docker(&["exec", &server.0, "sh", "-c", &wait, pending]);
+    for step in [
+        firewall(&[]),
+        Step::Firewall { on: false, ports: vec![] },
+        Step::Passwords { on: false },
+        Step::Passwords { on: true },
+        Step::Guard { on: true },
+        Step::Guard { on: false },
+        Step::AutomaticUpdates { on: true },
+        Step::AutomaticUpdates { on: false },
+        Step::InstallUpdates { docker: false },
+    ] {
+        let why = reason(change(&safety, step.clone()).await);
+        assert!(why.contains("still waits for you"), "{step:?}: {why}");
+    }
+    // A look goes on, but does not ask for new versions.
+    safety.refresh(&new_id("job")).await.unwrap();
+    assert!(!server.has("/apt.log") && server.has(pending));
+
+    docker(&["exec", &server.0, "rm", "-f", pending]);
+    safety.refresh(&new_id("job")).await.unwrap();
+    assert!(server.has("/apt.log"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_could_not_take_a_change_back_is_not_changed() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    server.owner_signs_in().await;
+    let safety = server.over_ssh().await;
+    docker(&["exec", &server.0, "sh", "-c", "echo bad-setting >/load-state"]);
+    let why = reason(change(&safety, Step::Passwords { on: false }).await);
+    assert!(why.contains("too old"), "{why}");
+    let ssh = "/etc/ssh/sshd_config.d/00-podnest-safety.conf";
+    assert!(!server.has(ssh) && !server.has("/var/lib/podnest-safety/pending"));
+    docker(&["exec", &server.0, "sh", "-c", "echo loaded >/load-state"]);
+    change(&safety, Step::Passwords { on: false }).await.unwrap();
+    assert!(server.has(ssh) && server.has("/var/lib/podnest-safety/pending"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn docker_never_updates_itself() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    change(&server.over_ssh().await, Step::AutomaticUpdates { on: true }).await.unwrap();
+    let all = docker(&["exec", &server.0, "apt-config", "dump", "Unattended-Upgrade"]);
+    for name in ["docker", "containerd", "runc"] {
+        assert!(all.contains(&format!("Package-Blacklist:: \"{name}\"")), "{all}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

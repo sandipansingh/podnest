@@ -270,6 +270,12 @@ impl Step {
         if apt && !report.can_update {
             return no("This works only on Ubuntu and Debian.");
         }
+        // While updates run, the change that waits could not take itself back.
+        if report.pending.is_some()
+            && !matches!(self, Self::Keep | Self::TakeBack | Self::Unblock { .. })
+        {
+            return no("Another change still waits for you to keep it or take it back.");
+        }
         let takes_itself_back = format!(
             "It takes itself back after {KEEP_WITHIN_MINUTES} minutes unless you keep it. When it is \
              done, sign in over SSH in a new terminal, to be sure that you can still get in. Then \
@@ -314,6 +320,11 @@ impl Step {
             Self::Guard { on: true } => vec![
                 "Podnest installs Fail2ban if it is missing. It uses some memory all the time. \
                  Whoever fails to sign in 5 times in 10 minutes is blocked for an hour, also you."
+                    .to_owned(),
+            ],
+            Self::AutomaticUpdates { on: true } => vec![
+                "Docker is left out, because a new version restarts every app. Install its updates \
+                 here when it suits you."
                     .to_owned(),
             ],
             Self::InstallUpdates { docker } => {

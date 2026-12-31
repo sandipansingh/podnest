@@ -36,8 +36,15 @@ reload_ssh() {
 
 undo() { LOCKED=yes sh "$LIB/undo.sh"; }
 
+# undo.sh waits for the lock that this script holds. So while a change waits to be kept, nothing may
+# run here that could take long, or the owner could be locked out for longer.
 none_waits() {
-  [ ! -f "$STATE/pending" ] || fail "Another change still waits for you to keep it or take it back."
+  [ -f "$STATE/pending" ] || return 0
+  case $DO in
+    keep | take_back | unban) ;;
+    refresh_updates) exit 0 ;; # the report is still worth making
+    *) fail "Another change still waits for you to keep it or take it back." ;;
+  esac
 }
 
 # From here on the change takes itself back.
@@ -60,6 +67,12 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
+  # Older ones than 244 refuse "Restart" here, and then nothing would take the change back.
+  if [ "$(systemctl show -p LoadState --value podnest-safety-undo.service)" != loaded ]; then
+    rm -f "$UNITS/podnest-safety-undo.service"
+    systemctl daemon-reload
+    fail "The systemd on this server is too old to take a change back by itself, so nothing was changed."
+  fi
   systemctl -q enable podnest-safety-undo.service
   systemctl stop podnest-safety-timer.timer 2>/dev/null || true
   now=$(date +%s)
@@ -100,7 +113,6 @@ firewall_rules() { # SSH's ports
 }
 
 firewall_on() {
-  none_waits
   other=$(other_firewall | head -1)
   [ -z "$other" ] || fail "The firewall $other already runs on this server. Two would get in each other's way, so change $other instead, or switch it off first."
   has nft || install_package nftables
@@ -117,7 +129,6 @@ firewall_on() {
 }
 
 firewall_off() {
-  none_waits
   systemctl -q disable podnest-safety-firewall.service 2>/dev/null || true
   rm -f "$SETTINGS/firewall.nft" "$UNITS/podnest-safety-firewall.service"
   systemctl daemon-reload
@@ -125,7 +136,6 @@ firewall_off() {
 }
 
 passwords_off() {
-  none_waits
   has sshd || fail "This server has no OpenSSH server."
   passwords_allowed || fail "SSH on this server already refuses passwords."
   [ -n "$(working_keys "-90 days")" ] || fail "No administrator has signed in to this server with an SSH key yet, so without passwords you could be locked out. Podnest's own key does not count. Sign in once with your key, then try again."
@@ -147,7 +157,6 @@ EOF
 }
 
 passwords_on() {
-  none_waits
   [ -f "$SSH_FILE" ] || fail "Podnest did not switch passwords off on this server."
   rm -f "$SSH_FILE"
   reload_ssh
@@ -240,6 +249,8 @@ automatic_updates() { # 1 or 0
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "$1";
 Unattended-Upgrade::Automatic-Reboot "false";
+// A new version of these restarts every app, so a person has to ask for it.
+Unattended-Upgrade::Package-Blacklist { "docker"; "containerd"; "runc"; };
 EOF
 }
 
@@ -291,9 +302,10 @@ guard_off() {
 unban() {
   has fail2ban-client || fail "Fail2ban does not run on this server."
   # It says how many addresses it let in again.
-  [ "$(fail2ban-client set sshd unbanip "$ADDRESS")" != 0 ] || fail "This address is not blocked."
+  [ "$(timeout 30 fail2ban-client set sshd unbanip "$ADDRESS")" != 0 ] || fail "This address is not blocked."
 }
 
 exec 9>"$STATE/lock"
 flock -w 60 9 || fail "Another change is still running on this server."
+none_waits
 $DO

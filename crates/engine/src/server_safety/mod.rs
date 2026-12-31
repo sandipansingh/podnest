@@ -128,7 +128,9 @@ async fn safety(engine: &Engine, server_id: &str) -> Result<Safety> {
     area::check_server(server_id)?;
     Safety::new(match engine.servers.ssh(server_id).await? {
         Some(host) => Shell::There(host),
-        None => Shell::Here(Here::from_env()),
+        // Whatever its ID is, a server without SSH is Podnest's own.
+        None if area::OWN_SERVER => Shell::Here(Here::from_env()),
+        None => return Err(Error::conflict("This server has no SSH connection to work over.")),
     })
 }
 

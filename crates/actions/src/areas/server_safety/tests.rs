@@ -243,3 +243,32 @@ async fn updates_cannot_be_undone_and_docker_is_warned_about() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_change_that_waits_comes_first() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let pending = Some(Pending { kind: PendingKind::Firewall, since: 1, until: 2 });
+        found(&cx, &Report { pending, ..report() }).await;
+        for step in [Step::InstallUpdates { docker: false }, Step::Guard { on: true }] {
+            assert!(refused(preview(&cx, &team.owner, change(step)).await).contains("still waits"));
+        }
+        let unblock = Step::Unblock { address: [192, 0, 2, 1].into() };
+        for step in [Step::Keep, Step::TakeBack, unblock] {
+            preview(&cx, &team.owner, change(step)).await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn automatic_updates_leave_docker_out_and_say_so() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let on = change(Step::AutomaticUpdates { on: true });
+        let shown = preview(&cx, &team.owner, on).await.unwrap();
+        assert!(shown.warnings[0].contains("Docker is left out"), "{:?}", shown.warnings);
+    })
+    .await;
+}
