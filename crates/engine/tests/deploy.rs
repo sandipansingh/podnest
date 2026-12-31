@@ -569,3 +569,65 @@ fn old_uploads_are_removed() {
         assert!(!folder.join("svc_gone").exists());
     });
 }
+
+#[test]
+fn a_clean_up_does_not_follow_a_link() {
+    run(async {
+        let world = World::new().await;
+        let other = world.config.data_dir.join("elsewhere");
+        std::fs::create_dir_all(other.join("caddy")).unwrap();
+        std::fs::write(other.join("caddy/admin.sock"), "x").unwrap();
+        std::os::unix::fs::symlink(&other, uploads(&world.config.data_dir)).unwrap();
+        podnest_engine::deploy::remove_old_uploads(&world.engine).await.ok();
+        assert!(other.join("caddy/admin.sock").exists(), "deleted through the link");
+    });
+}
+
+#[test]
+fn files_of_a_canceled_upload_do_not_come_back() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        app.upload(&packed("version one")).await;
+        let action = UploadDeploy::new(&app.id);
+        let file = upload_file(&world.config.data_dir, &app.id, action.id());
+        std::fs::write(file, packed("canceled")).unwrap();
+        let id = world.act(action).await.id;
+        world.act(CancelDeploy { id: id.clone() }).await;
+        assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "version one");
+    });
+}
+
+#[test]
+fn a_pipe_in_place_of_an_upload_does_not_hang_engine() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        let action = UploadDeploy::new(&app.id);
+        let file = upload_file(&world.config.data_dir, &app.id, action.id());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
+        let id = world.act(action).await.id;
+        world.work.look().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let state = world.deploy(&id).await.state;
+        // Lets the blocked thread go.
+        let _ = std::fs::OpenOptions::new().write(true).read(true).open(&file);
+        assert_eq!(state, DeployState::Failed);
+    });
+}
+#[test]
+fn an_upload_without_its_files_does_not_take_older_ones() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        app.upload(&packed("version one")).await;
+        let id = world.act(UploadDeploy::new(&app.id)).await.id;
+        world.finish().await;
+        let lost = world.deploy(&id).await;
+        assert_eq!(lost.state, DeployState::Failed);
+        assert!(lost.reason.unwrap().contains("gone"));
+    });
+}

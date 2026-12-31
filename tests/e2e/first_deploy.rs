@@ -83,7 +83,9 @@ async fn from_git_to_live_and_back() {
 
         // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
         // and both deploys go on by themselves.
-        let slow = SITE.replacen('\n', "\nRUN sleep 6\n", 1);
+        // The folder's name is new each time, so the step does not come from the cache.
+        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
+        let slow = SITE.replacen('\n', &step, 1);
         commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
         let other = json!({
             "environment_id": environments["items"][0]["id"],

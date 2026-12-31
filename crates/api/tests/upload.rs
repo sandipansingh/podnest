@@ -182,6 +182,13 @@ async fn files_from_an_ai_wait_for_a_person() {
         let deploy = list.is(200)["items"][0]["id"].as_str().unwrap().to_owned();
         let file = uploads(web.folder.path()).join(&id).join(format!("{deploy}.tgz"));
         assert_eq!(std::fs::read(file).unwrap(), gzip("from an AI"));
+
+        // One waits. No more than five may, because each one keeps its files.
+        for _ in 0..4 {
+            send(&web, &token, &path, gzip("more")).await.is(202);
+        }
+        let said = send(&web, &token, &path, gzip("more")).await.fails(409, "conflict");
+        assert!(said.contains("wait for approval"));
     })
     .await;
 }

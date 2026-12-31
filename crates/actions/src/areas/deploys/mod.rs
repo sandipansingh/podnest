@@ -174,6 +174,13 @@ impl Action for CreateDeploy {
 /// The biggest upload that is accepted, gzipped.
 pub const LARGEST_UPLOAD: u64 = 500 * 1024 * 1024;
 
+/// What the server's disk keeps free: uploads and builds end before it. Then Podnest and the sites
+/// go on.
+pub const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// What a deploy of files shows in place of a commit's message.
+pub const UPLOADED: &str = "Files from a computer";
+
 /// The folder with everything that was uploaded. There is one folder in it for each service.
 pub fn uploads(data_dir: &Path) -> PathBuf {
     data_dir.join("uploads")
@@ -197,7 +204,7 @@ pub struct UploadDeploy {
 impl UploadDeploy {
     pub fn new(service_id: impl Into<String>) -> Self {
         let mut deploy = CreateDeploy::new(service_id, None);
-        deploy.commit_message = Some("Files from a computer".to_owned());
+        deploy.commit_message = Some(UPLOADED.to_owned());
         Self { deploy, size_bytes: 0, sha256: String::new() }
     }
 

@@ -1,8 +1,10 @@
 //! Receives the files of an app from a computer, for `podnest up`.
 
 use std::{
+    collections::HashMap,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path as FilePath, PathBuf},
+    sync::{LazyLock, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -13,18 +15,36 @@ use axum::{
 };
 use futures_util::StreamExt;
 use podnest_actions::{
-    ActorKind, Ref,
-    areas::deploys::{LARGEST_UPLOAD, UploadDeploy, upload_file},
+    Action, ActorKind, Ref,
+    areas::{
+        deploys::{KEEP_FREE, LARGEST_UPLOAD, UploadDeploy, upload_file},
+        services::Found,
+    },
 };
 use podnest_core::{Error, OrInternal, Result};
-use podnest_db::kinds::DeployTrigger;
+use podnest_db::{
+    entities::plans,
+    kinds::{DeployTrigger, PlanState},
+    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+};
 use sha2::{Digest, Sha256};
-use tokio::{fs, io::AsyncWriteExt, sync::Semaphore, time::timeout};
+use tokio::{
+    fs,
+    io::AsyncWriteExt,
+    sync::Semaphore,
+    time::{Instant, timeout},
+};
 
 use crate::{ApiError, AppState, Caller, ChangeAnswer, Changed, PlanOnly, Query, later::Id};
 
 /// Uploads that are received at the same time. More would only make each of them slower.
 static ROOM: Semaphore = Semaphore::const_new(4);
+/// Of these, so that one team cannot keep out the others.
+const ROOM_OF_A_TEAM: usize = 2;
+/// Uploads of a team that wait for a person's approval. Each one keeps its files until then.
+const WAITING_OF_A_TEAM: u64 = 5;
+/// How long an upload may take. The largest one needs 300 KB a second.
+const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// How long the sender may be silent.
 const SILENCE: Duration = Duration::from_secs(60);
 
@@ -64,14 +84,23 @@ pub async fn upload(
     }
     let busy = || Error::conflict("Other uploads are running. Please try again in a moment.");
     let _room = ROOM.try_acquire().map_err(|_| busy())?;
-    // Builds would be refused too. If engine is only restarting, it asks again before the build.
-    let health = state.engine.health().await;
-    if health.status == "disk_full" {
-        return Err(Error::conflict(health.message.unwrap_or_default()).into());
+    let db = state.cx.db.read();
+    let team_id = Found::find_active(db, &id).await?.place.project.team_id;
+    let _place = TeamPlace::take(&team_id).ok_or_else(busy)?;
+    let waiting = plans::Entity::find()
+        .filter(plans::Column::TeamId.eq(&team_id))
+        .filter(plans::Column::Action.eq(UploadDeploy::NAME))
+        .filter(plans::Column::State.eq(PlanState::Waiting))
+        .filter(plans::Column::ExpiresAt.gt(state.cx.clock.now_ms()));
+    if waiting.count(db).await? >= WAITING_OF_A_TEAM {
+        return Err(Error::conflict(
+            "Too many uploads wait for approval. Approve or reject them first.",
+        )
+        .into());
     }
 
     let file = upload_file(&state.config.data_dir, &id, action.id());
-    (action.size_bytes, action.sha256) = receive(body, &file).await?;
+    (action.size_bytes, action.sha256) = receive(body, size.unwrap_or(0), &file).await?;
     let answer = caller.change(&state, PlanOnly::default(), action).await;
     if answer.is_err() {
         fs::remove_file(&file).await.ok();
@@ -84,6 +113,44 @@ fn too_big() -> Error {
     Error::invalid("source", format!("The upload is too big. It may have up to {most} MB."))
 }
 
+/// Whether this many bytes more leave enough of the disk free.
+fn check_room(folder: &FilePath, more: u64) -> Result<()> {
+    let disk = rustix::fs::statvfs(folder).internal()?;
+    if disk.f_bavail * disk.f_frsize >= KEEP_FREE + more {
+        return Ok(());
+    }
+    Err(Error::conflict("The server's disk is almost full. Free some space and try again."))
+}
+
+static UPLOADING: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
+
+/// One of the uploads that a team may send at the same time.
+struct TeamPlace(String);
+
+impl TeamPlace {
+    fn take(team_id: &str) -> Option<Self> {
+        let mut all = UPLOADING.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = all.entry(team_id.to_owned()).or_default();
+        if *count >= ROOM_OF_A_TEAM {
+            return None;
+        }
+        *count += 1;
+        Some(Self(team_id.to_owned()))
+    }
+}
+
+impl Drop for TeamPlace {
+    fn drop(&mut self) {
+        let mut all = UPLOADING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = all.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
 /// Removes a file that was not received to its end, also when the sender goes away.
 struct Unfinished(PathBuf);
 
@@ -93,10 +160,11 @@ impl Drop for Unfinished {
     }
 }
 
-/// Saves the body, and returns its size and SHA-256.
-async fn receive(body: Body, file: &FilePath) -> Result<(u64, String)> {
+/// Saves the body, and returns its size and SHA-256. `said` is the size that the sender told.
+async fn receive(body: Body, said: u64, file: &FilePath) -> Result<(u64, String)> {
     let folder = file.parent().unwrap_or(file);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    check_room(folder, said)?;
     let part = Unfinished(file.with_extension("part"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -105,11 +173,20 @@ async fn receive(body: Body, file: &FilePath) -> Result<(u64, String)> {
     let broke_off = || Error::invalid("source", "The upload broke off. Please send it again.");
     let (mut size, mut hash, mut start) = (0, Sha256::new(), Vec::new());
     let mut chunks = body.into_data_stream();
+    let (end, mut looked) = (Instant::now() + LONGEST, 0);
     while let Some(chunk) = timeout(SILENCE, chunks.next()).await.map_err(|_| broke_off())? {
+        if Instant::now() > end {
+            return Err(Error::invalid("source", "The upload took too long."));
+        }
         let chunk = chunk.map_err(|_| broke_off())?;
         size += chunk.len() as u64;
         if size > LARGEST_UPLOAD {
             return Err(too_big());
+        }
+        // Others fill the disk as well.
+        if size - looked > 8 * 1024 * 1024 {
+            check_room(folder, 0)?;
+            looked = size;
         }
         if start.len() < 2 {
             start.extend(chunk.iter().take(2));
@@ -124,4 +201,30 @@ async fn receive(body: Body, file: &FilePath) -> Result<(u64, String)> {
     fs::rename(&part.0, file).await.internal()?;
     let hash = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     Ok((size, hash))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_team_gets_only_its_part_of_the_places() {
+        let first = TeamPlace::take("a").unwrap();
+        let _second = TeamPlace::take("a").unwrap();
+        assert!(TeamPlace::take("a").is_none());
+        assert!(TeamPlace::take("b").is_some());
+        drop(first);
+        assert!(TeamPlace::take("a").is_some());
+    }
+
+    #[test]
+    fn the_reserve_of_the_disk_stays_free() {
+        let folder = std::env::temp_dir();
+        let disk = rustix::fs::statvfs(&folder).unwrap();
+        let free = disk.f_bavail * disk.f_frsize;
+        assert!(free > KEEP_FREE, "this test needs more than 2 GB of free disk");
+        assert!(check_room(&folder, 0).is_ok());
+        let error = check_room(&folder, free - KEEP_FREE / 2).unwrap_err();
+        assert!(error.public_message().contains("disk"));
+    }
 }

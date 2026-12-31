@@ -10,17 +10,19 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use podnest_actions::areas::deploys::{LARGEST_UPLOAD, upload_file, uploads};
+use podnest_actions::areas::deploys::{KEEP_FREE, LARGEST_UPLOAD, UPLOADED, upload_file, uploads};
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, services},
+    kinds::DeployState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use rustix::fs::OFlags;
 
-use crate::{Engine, build, work::Every};
+use crate::{Engine, build, host::RESERVED_BYTES, work::Every};
 
 const _: () = assert!(LARGEST_UPLOAD == build::LARGEST_UPLOAD);
+const _: () = assert!(KEEP_FREE == RESERVED_BYTES);
 
 /// A plan waits for approval for a day. After that, nobody can deploy its files any more.
 const KEEP_WITHOUT_DEPLOY: Duration = Duration::from_secs(25 * 60 * 60);
@@ -42,6 +44,12 @@ pub fn has_own(engine: &Engine, row: &deploys::Model) -> bool {
 /// before it. Returns what to show instead of a commit's message.
 pub async fn get(engine: &Engine, row: &deploys::Model, into: &Path) -> Result<String> {
     let file = |id: &str| upload_file(&engine.config.data_dir, &row.service_id, id);
+    let there = |id: &str| file(id).symlink_metadata().is_ok();
+    if row.commit_message.as_deref() == Some(UPLOADED) && !there(&row.id) {
+        return Err(Error::conflict(
+            "The files of this deploy are gone. Please run \"podnest up\" again.",
+        ));
+    }
     let with_files: Vec<deploys::Model> = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&row.service_id))
         .filter(deploys::Column::Number.lte(row.number))
@@ -49,29 +57,36 @@ pub async fn get(engine: &Engine, row: &deploys::Model, into: &Path) -> Result<S
         .all(engine.cx.db.read())
         .await?
         .into_iter()
-        .filter(|deploy| file(&deploy.id).symlink_metadata().is_ok())
+        .filter(|deploy| there(&deploy.id))
         .collect();
-    let Some((newest, older)) = with_files.split_first() else {
+    // Somebody decided against the files of a canceled deploy.
+    let newest = with_files.iter().find(|deploy| deploy.state != DeployState::Canceled);
+    let Some(newest) = newest else {
         return Err(Error::conflict(
             "No files were sent to this app yet. Run \"podnest up\" in its folder.",
         ));
     };
-    build::unpack(open(&file(&newest.id))?, into).await?;
-    for old in older {
+    build::unpack(open(&uploads(&engine.config.data_dir), &file(&newest.id))?, into).await?;
+    for old in with_files.iter().filter(|deploy| deploy.id != newest.id) {
         fs::remove_file(file(&old.id))?;
+    }
+    if newest.id == row.id {
+        return Ok(UPLOADED.to_owned());
     }
     Ok(format!("The files of deploy {}", newest.number))
 }
 
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|path| path.is_dir())
+}
+
 /// `web` faces the internet and can write here, so a link must not make `engine` open another file.
-fn open(file: &Path) -> Result<fs::File> {
-    let no_links = OFlags::NOFOLLOW.bits() as i32;
-    let folder_is_real = file
-        .parent()
-        .is_some_and(|folder| folder.symlink_metadata().is_ok_and(|folder| folder.is_dir()));
-    let opened = fs::OpenOptions::new().read(true).custom_flags(no_links).open(file);
-    match opened {
-        Ok(opened) if folder_is_real && opened.metadata()?.is_file() => Ok(opened),
+/// Opening a pipe must not wait for somebody to write into it.
+fn open(uploads: &Path, file: &Path) -> Result<fs::File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    let real = is_folder(uploads) && file.parent().is_some_and(is_folder);
+    match fs::OpenOptions::new().read(true).custom_flags(flags).open(file) {
+        Ok(opened) if real && opened.metadata()?.is_file() => Ok(opened),
         _ => Err(Error::conflict("The uploaded files cannot be read. Please send them again.")),
     }
 }
@@ -80,7 +95,11 @@ fn open(file: &Path) -> Result<fs::File> {
 /// approved, and what belongs to services that are gone.
 pub async fn remove_old(engine: &Engine) -> Result<()> {
     let db = engine.cx.db.read();
-    let Ok(folders) = fs::read_dir(uploads(&engine.config.data_dir)) else { return Ok(()) };
+    let uploads = uploads(&engine.config.data_dir);
+    if !is_folder(&uploads) {
+        return Ok(());
+    }
+    let folders = fs::read_dir(uploads)?;
     for folder in folders {
         let folder = folder?;
         if !folder.file_type()?.is_dir() {

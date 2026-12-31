@@ -29,7 +29,7 @@ use tokio::{
     task::JoinHandle,
     time::{interval, sleep},
 };
-use world::{World, git, run, runs};
+use world::{SITE, World, git, run, runs};
 
 /// People who open a site 50 times a second.
 struct Visitors {
@@ -81,11 +81,16 @@ fn twenty_deploys_in_a_row_lose_no_visit() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("version 0");
+        // The web server in it does not listen to a normal stop, which would take 10 seconds.
+        let site = format!("{SITE}STOPSIGNAL SIGKILL\n");
+        let push = |number: usize| {
+            app.push(&[("Dockerfile", &site), ("www/index.html", &format!("version {number}"))])
+        };
+        push(0);
         app.deploy().await;
         let visitors = Visitors::start(&world, "shop.apps.test");
         for number in 1..=20 {
-            app.push_text(&format!("version {number}"));
+            push(number);
             let deploy = app.deploy().await;
             assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
             // The one before it goes to sleep, also while people are there.
