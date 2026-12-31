@@ -401,7 +401,11 @@ fn prefix(slug: &str) -> String {
 /// The address of a repo without what may be a password or token. The user of `ssh://` stays,
 /// because it does not work without one.
 fn without_password(repo: &str) -> String {
-    let Ok(mut url) = Url::parse(repo) else { return repo.to_owned() };
+    let Ok(mut url) = Url::parse(repo) else {
+        // `git@host:shop.git` has no password. In anything else it could be anywhere.
+        let known = !repo.contains("://");
+        return if known { repo } else { "left out, its address cannot be read" }.to_owned();
+    };
     let is_ssh = url.scheme() == "ssh";
     if url.password().is_none() && url.query().is_none() && (is_ssh || url.username().is_empty()) {
         return repo.to_owned();

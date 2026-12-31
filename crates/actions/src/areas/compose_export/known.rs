@@ -34,10 +34,13 @@ impl Known {
         }
         let vars = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeId.is_in(scopes))
-            .filter(env_vars::Column::Secret.eq(true))
             .all(db)
             .await?;
-        let mut known = vars.iter().map(|var| open(cx, var)).collect::<Result<Vec<Secret>>>()?;
+        let mut known = vars
+            .iter()
+            .filter(|var| var.secret)
+            .map(|var| open(cx, var))
+            .collect::<Result<Vec<Secret>>>()?;
 
         let ids = services.iter().map(|service| &service.id);
         let rows = databases::Entity::find()
@@ -56,7 +59,12 @@ impl Known {
         let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(live)).all(db).await?;
         for deploy in live {
             let env = open_env(cx, &deploy)?;
-            let env = env.into_iter().filter(|(name, _)| vars.iter().any(|var| var.name == *name));
+            // One that was deleted since then counts as secret, because nothing says it was not.
+            let is_open = |name: &str| {
+                let mut same = vars.iter().filter(|var| var.name == name).peekable();
+                same.peek().is_some() && same.all(|var| !var.secret)
+            };
+            let env = env.into_iter().filter(|(name, _)| !is_open(name));
             known.extend(env.map(|(_, var)| var.value));
         }
         Ok(Self::new(known))

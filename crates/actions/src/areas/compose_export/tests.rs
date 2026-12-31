@@ -289,6 +289,20 @@ async fn a_secret_in_another_text_stays_out() {
         let api = shop.app("API", Some("nginx:1"), json!({ "start_command": "serve" })).await;
         shop.var(ScopeType::Service, &api, "TOKEN", "hidden+1", true).await;
 
+        // The live version was made with an env var that is deleted by now.
+        let deploy = deploys::Entity::find().one(shop.cx.db.read()).await.unwrap().unwrap();
+        let old = json!({ "OLD": { "value": "old-hidden", "build_time": false } }).to_string();
+        let sealed = shop.cx.secrets.seal(old.as_bytes(), &format!("deploys:{}", deploy.id));
+        let old =
+            shop.app("Old", Some("nginx:1"), json!({ "start_command": "x old-hidden" })).await;
+        let old = services::Entity::find_by_id(old).one(shop.cx.db.read()).await.unwrap().unwrap();
+        let mut row = deploy.into_active_model();
+        row.env_sealed = Set(Some(sealed.unwrap().into()));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(old.live_deploy_id.is_some());
+
         let files = shop.export().await;
         let everything = format!("{files:?}");
         assert!(!everything.contains("hidden") && !everything.contains(&password), "{everything}");
@@ -311,6 +325,9 @@ fn the_address_of_a_repo_has_no_password() {
         ("https://host.test/a.git?token=1", "https://host.test/a.git"),
         ("ssh://git@host.test/a.git", "ssh://git@host.test/a.git"),
         ("git@host.test:a/b.git", "git@host.test:a/b.git"),
+        ("ssh://git:secret@host.test:team/a.git", "left out, its address cannot be read"),
+        ("ssh://git:tok3n#secret@host.test/a.git", "left out, its address cannot be read"),
+        ("ssh://git:tok3n/secret@host.test/a.git", "left out, its address cannot be read"),
     ] {
         assert_eq!(without_password(repo), shown);
     }
