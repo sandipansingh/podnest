@@ -411,6 +411,8 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         timeout(Duration::from_secs(30), world.finish()).await.expect("it waits for the copy");
         assert_eq!(runs(&one), Some(false));
         drop(copying);
+        // The same job tries again after 5 seconds.
+        world.team.clock.advance(Duration::from_secs(5));
         assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Soon);
         world.finish().await;
         assert_eq!(runs(&one), Some(true));
