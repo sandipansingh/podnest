@@ -16,22 +16,20 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Error, Result as CoreResult};
 use podnest_db::{
-    entities::{servers, services, volumes},
-    kinds::VolumeKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    entities::{servers, services},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Caller, Page, Places, Query, Routes};
+use crate::{Answer, AppState, Caller, Page, Places, Routes};
 
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(server_containers))
         .read(routes!(server_images))
         .read(routes!(service_containers))
-        .read(routes!(service_volumes))
         .read(routes!(files::list))
         .read(routes!(files::content))
         .change::<WriteFile>(files::write_route())
@@ -105,24 +103,6 @@ pub struct Image {
     /// Whether one of your containers uses it
     pub in_use: bool,
     pub created_at: i64,
-}
-
-#[derive(Deserialize)]
-struct SeenVolume {
-    name: String,
-    environment_id: String,
-    size_bytes: Option<i64>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Volume {
-    pub id: String,
-    pub name: String,
-    /// Where the app finds it
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    /// Only with `?sizes=true`, and only if it is known
-    pub size_bytes: Option<i64>,
 }
 
 /// Every team may ask about a server that it can use. What it sees is only its own.
@@ -229,48 +209,5 @@ async fn service_containers(
             && container.environment_id == service.environment_id
     });
     let items = all.into_iter().map(|seen| Container::new(seen, Some(service.name.clone())));
-    Ok(Json(Page { items: items.collect(), next: None }))
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-struct Sizes {
-    /// Also count how much each one holds. It can take a while
-    #[serde(default)]
-    sizes: bool,
-}
-
-/// The volumes of a service
-#[utoipa::path(get, path = "/services/{id}/volumes", operation_id = "list_volumes",
-    params(("id" = String, Path), Sizes), responses((status = 200, body = Page<Volume>)))]
-async fn service_volumes(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(id): Path<String>,
-    Query(Sizes { sizes }): Query<Sizes>,
-) -> Answer<Page<Volume>> {
-    let db = state.cx.db.read();
-    let service = Found::find_active(db, &id).await?;
-    caller.require("volumes.read", &service.target())?;
-    let rows = volumes::Entity::find()
-        .filter(volumes::Column::ServiceId.eq(&id))
-        .filter(volumes::Column::DeletedAt.is_null())
-        .order_by_asc(volumes::Column::Id)
-        .all(db)
-        .await?;
-    let mut known = HashMap::new();
-    if sizes && !rows.is_empty() {
-        let address = engine::address(&service.service.server_id, "volumes", &[])?;
-        let all: Vec<SeenVolume> = engine::read(&state.config.engine_socket, &address).await?;
-        let own = all.into_iter().filter(|it| it.environment_id == service.service.environment_id);
-        known = own.filter_map(|it| Some((it.name, it.size_bytes?))).collect();
-    }
-    let items = rows.into_iter().map(|row| Volume {
-        size_bytes: known.get(&row.id).copied(),
-        id: row.id,
-        name: row.name,
-        mount_path: row.mount_path,
-        kind: row.kind,
-    });
     Ok(Json(Page { items: items.collect(), next: None }))
 }

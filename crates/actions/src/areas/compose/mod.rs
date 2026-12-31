@@ -6,6 +6,7 @@ mod file;
 mod fill;
 mod power;
 mod stack;
+mod state;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,7 @@ use utoipa::ToSchema;
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
+        crons,
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
@@ -45,6 +47,7 @@ pub use stack::{
     Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
     for_sealing_map,
 };
+pub use state::{PartNow, PartState};
 
 /// The handler in `engine` that makes the containers of a project what the database says.
 pub const APPLY: &str = "compose.apply";
@@ -149,6 +152,9 @@ impl Action for CreateCompose {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
         let mut needs: Vec<_> = source.collect();
+        if !self.stack.env.is_empty() {
+            needs.push(("env_vars.create".to_owned(), self.target(tx).await?));
+        }
         if !self.stack.server_folders.is_empty() {
             needs.extend(mount_needed(&**tx).await?);
         }
@@ -258,6 +264,9 @@ pub struct ChangeCompose {
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
     back_to: Option<Value>,
+    /// Only for undo: the scheduled jobs that were on.
+    #[serde(default)]
+    crons_on: Vec<String>,
 }
 
 impl ChangeCompose {
@@ -276,6 +285,7 @@ impl ChangeCompose {
             memory_mb: None,
             timeout_seconds: None,
             back_to: None,
+            crons_on: Vec::new(),
         }
     }
 
@@ -316,6 +326,14 @@ impl ChangeCompose {
         Ok(settings)
     }
 
+    /// Whether the project gets folders of the server that it does not have now. What was set up in
+    /// it before then sees them too.
+    fn adds_folders(&self, service: &services::Model) -> Result<bool> {
+        let now = StackSettings::read(&service.settings.0)?.server_folders;
+        let new = self.settings(service)?.server_folders;
+        Ok(new.iter().any(|folder| !now.contains(folder)))
+    }
+
     async fn state(&self, tx: &WriteTx) -> Result<Value> {
         let found = Found::find(&**tx, &self.id).await?;
         let mut now = describe(&found);
@@ -348,6 +366,9 @@ impl Action for ChangeCompose {
         // Whoever changes what runs with the server's folders has these folders too.
         if !self.only_name() && !self.settings(&found.service)?.server_folders.is_empty() {
             needs.extend(mount_needed(&**tx).await?);
+        } else if !self.crons_on.is_empty() {
+            // What runs now still has the folders.
+            needs.extend(needs_inside(&**tx, &found.service).await?);
         }
         Ok(needs)
     }
@@ -384,6 +405,17 @@ impl Action for ChangeCompose {
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
         } else if self.server_folders.is_some() {
             warnings.extend(folders_warning(&settings.server_folders));
+        }
+        if self.adds_folders(&found.service)? {
+            let on = crons::on(tx, &self.id).await?;
+            if !on.is_empty() {
+                let names: Vec<_> = on.into_iter().map(|cron| cron.name).collect();
+                warnings.push(format!(
+                    "These scheduled jobs are switched off, because they could then use the \
+                     folders too: {}. Look at them before you switch them on again.",
+                    names.join(", ")
+                ));
+            }
         }
         if let Some(files) = &self.files {
             Stack { files: files.clone(), ..Stack::new("services: { web: { image: x } }") }
@@ -434,6 +466,10 @@ impl Action for ChangeCompose {
         }
         row.settings = Set(Json(settings.to_json()));
         row.update(&**tx).await?;
+        crons::switch_on(cx, tx, &self.id, &self.crons_on).await?;
+        if self.adds_folders(&found.service)? {
+            args["crons_on"] = json!(crons::switch_all_off(tx, &self.id).await?);
+        }
         if let Some(source) = &self.source {
             source.save(tx, &self.source_id, &self.id).await?;
         } else if self.compose.is_some() {

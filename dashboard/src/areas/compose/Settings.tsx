@@ -1,0 +1,186 @@
+import { useNavigate } from '@tanstack/react-router'
+import { type SubmitEvent, useState } from 'react'
+import { useCan } from '../../api/access'
+import { api } from '../../api/client'
+import type { Project, Service } from '../../api/schema'
+import { Button, Field, Problem } from '../../ui'
+import { Confirm, offerUndo } from '../../ui/changes'
+import { TextArea } from '../../ui/fields'
+import { GitFields } from '../projects/AppFields'
+import { useRefresh } from '../projects/data'
+import { formOf } from '../projects/settings'
+import { editOf, type FileRow, filesOf, type Pasted, pageRows, settingsOf, textOf } from './form'
+import { Files, Pages, PathField, StackFields, useShownSettings } from './StackFields'
+
+type Props = { service: Service; project: Project }
+
+export default function Settings({ service, project }: Props) {
+  const can = useCan()
+  const place = {
+    team_id: project.team_id,
+    project_id: project.id,
+    environment_id: service.environment_id,
+  }
+  const { path, web, open_ports, server_folders, memory_mb, timeout_seconds } = settingsOf(service)
+  const chosen = { path, web, open_ports, server_folders, memory_mb, timeout_seconds }
+  // New values from the server, for example after an undo, start the form again.
+  const saved = JSON.stringify([service.name, service.source, chosen])
+  return (
+    <>
+      <SettingsForm key={saved} service={service} mayEdit={can('services.update', place)} />
+      {can('services.delete', place) && <Delete service={service} />}
+    </>
+  )
+}
+
+function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean }) {
+  const settings = settingsOf(service)
+  const [pages, setPages] = useState(() => pageRows(settings.web))
+  const [pasted, setPasted] = useState<Pasted['shown']>()
+  const [files, setFiles] = useState<FileRow[]>([])
+  const [problem, setProblem] = useState<string>()
+  const refresh = useRefresh()
+  const shownSettings = useShownSettings()
+  const save = api.useMutation('patch', '/compose/{id}', {
+    // It can hold passwords, like the file that is shown.
+    gcTime: 0,
+    onSuccess: async (answer) => {
+      offerUndo('Saved. The next deploy uses it.', answer)
+      // An undo changes the file too, so it is read again before the next change.
+      setPasted(undefined)
+      await refresh()
+    },
+  })
+  const show = api.useMutation('post', '/compose/{id}/show', {
+    gcTime: 0,
+    onSuccess: (answer) => {
+      if (!('compose' in answer)) return
+      setPasted({ compose: answer.compose, files: answer.files })
+      setFiles(Object.entries(answer.files).map(([path, text]) => ({ path, text })))
+      // The answer is only needed here.
+      show.reset()
+    },
+  })
+  const { error } = save
+  const { source } = service
+  const git = source?.kind === 'git' || source?.kind === 'github'
+
+  const send = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const next = filesOf(files)
+    setProblem(next.problem)
+    if (next.problem) return
+    const text = pasted && {
+      compose: textOf(form, 'compose'),
+      files: next.files,
+      shown: pasted,
+    }
+    const body = editOf(service, formOf(form), pages, text)
+    if (body) save.mutate({ params: { path: { id: service.id } }, body })
+  }
+
+  const own = git ? ['repo', 'branch', 'root_dir', 'path'] : pasted ? ['compose'] : []
+  return (
+    <form onSubmit={send}>
+      <fieldset disabled={!mayEdit} className="flex max-w-2xl flex-col gap-4">
+        <Field label="Name" name="name" required defaultValue={service.name} error={error} />
+        {git && (
+          <>
+            <Field
+              label="Repository"
+              name="repo"
+              required
+              autoCapitalize="none"
+              defaultValue={source.repo ?? ''}
+              error={error}
+            />
+            <GitFields source={source} error={error} />
+            <PathField path={settings.path} error={error} />
+          </>
+        )}
+        {!git && mayEdit && !pasted && (
+          <div className="flex flex-col items-start gap-2">
+            <p>Compose file</p>
+            <p className="text-muted">
+              It can hold passwords, so it is written to the history who opens it.
+            </p>
+            <Button
+              look="plain"
+              disabled={show.isPending}
+              onClick={() => show.mutate({ params: { path: { id: service.id } } })}
+            >
+              Open the Compose file
+            </Button>
+            <Problem error={show.error} />
+          </div>
+        )}
+        {pasted && (
+          <>
+            <TextArea
+              label="Compose file"
+              name="compose"
+              required
+              rows={16}
+              defaultValue={pasted.compose}
+              error={error}
+            />
+            <Files rows={files} change={setFiles} />
+          </>
+        )}
+        <Pages rows={pages} change={setPages} />
+        <StackFields settings={settings} error={error} />
+        <Problem error={problem ? new Error(problem) : undefined} />
+        <Problem error={error} fields={['name', ...own, ...shownSettings]} />
+        {mayEdit && (
+          <Button type="submit" disabled={save.isPending} className="self-start">
+            Save settings
+          </Button>
+        )}
+      </fieldset>
+    </form>
+  )
+}
+
+function Delete({ service }: { service: Service }) {
+  const [asking, setAsking] = useState(false)
+  const navigate = useNavigate()
+  const refresh = useRefresh()
+  const remove = api.useMutation('delete', '/compose/{id}', {
+    onSuccess: async (answer) => {
+      offerUndo(`${service.name} was deleted.`, answer)
+      // First away from here, because this page is gone when it is read again.
+      await navigate({ to: `/projects/${service.project_id}` })
+      await refresh()
+    },
+  })
+  return (
+    <section aria-labelledby="delete" className="flex flex-col items-start gap-3">
+      <h2 id="delete" className="font-medium">
+        Delete this Compose project
+      </h2>
+      <p className="text-muted">All its services stop, and its addresses no longer answer.</p>
+      <Button look="plain" onClick={() => setAsking(true)}>
+        Delete Compose project
+      </Button>
+      {asking && (
+        <Confirm
+          title={`Delete the Compose project ${service.name}?`}
+          action="Delete Compose project"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate({ params: { path: { id: service.id } } })}
+          close={() => {
+            remove.reset()
+            setAsking(false)
+          }}
+        >
+          <p>
+            All its services stop, and its addresses no longer answer. Its data stays, and you can
+            bring it back for 7 days.
+          </p>
+        </Confirm>
+      )}
+    </section>
+  )
+}

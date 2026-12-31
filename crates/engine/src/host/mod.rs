@@ -1,23 +1,26 @@
 //! The one way to a server's Docker. `LocalHost` is the server Podnest runs on. Stage 4 adds
 //! servers reached over SSH.
 
+mod apart;
 mod beside;
 mod check;
 pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
+pub mod registry;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{ContainerSpec, Error, LogLine, Result};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
 use crate::inspect::Inside;
 
+pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
@@ -27,6 +30,9 @@ pub(crate) use usage::of_server;
 pub const MANAGED: &str = "dev.podnest.managed";
 /// Holds the ID of the environment a container or network belongs to.
 pub const ENVIRONMENT: &str = "dev.podnest.environment";
+/// On the container that checks a backup, with the ID of the backup. A volume that is made for a
+/// container with this label gets it too.
+pub const CHECK: &str = "dev.podnest.check";
 
 /// Builds stop before this much space is left, so that Podnest can always save its own data.
 pub const RESERVED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -41,7 +47,7 @@ pub trait Host: Send + Sync {
     /// Makes the network of an environment if it is missing. `subnet` comes from `next_subnet`.
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
     /// Creates and starts a container and returns its ID. The image must already be on the server,
-    /// and the environment's network must exist. Named volumes are made if they are missing. After
+    /// and the environment's network must exist, except for an `offline` one. Named volumes are made if they are missing. After
     /// a failure, no container is left behind.
     ///
     /// `Error::Invalid` for a specification that would endanger others. Most of all, a name or an
@@ -80,10 +86,19 @@ pub trait Host: Send + Sync {
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
+    /// Like `exec`, for a command that needs a secret.
+    async fn exec_with(&self, _id: &str, _command: &ContainerCommand) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command in a small container of its own that shares the network of a running one, and
     /// waits for it. The command sees the ports of that container and has the programs of busybox.
     /// It must end by itself. Many images have no shell, so `exec` cannot do this.
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
+    /// by itself.
+    async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
     /// Runs a command inside a running container and returns what it writes while it runs, such as
@@ -103,6 +118,15 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Like `exec_stream`, for a command that needs a secret.
+    async fn exec_stream_with(
+        &self,
+        _id: &str,
+        _command: &ContainerCommand,
+        _input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command on the server itself, outside of every container and as its most powerful
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
@@ -135,6 +159,10 @@ pub trait Host: Send + Sync {
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
     /// one is fine. `Error::Conflict` while a container uses it, even a stopped one.
     async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// The volumes that were made for the checks of backups, by name, with their labels.
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// The names of the volumes Podnest made for an environment.
     async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)
@@ -148,6 +176,10 @@ pub trait Host: Send + Sync {
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
+    }
+    /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
+    async fn platform(&self) -> Result<Option<String>> {
+        Ok(None)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;

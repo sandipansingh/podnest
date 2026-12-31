@@ -17,7 +17,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{Host, LocalHost},
-    inspect::{self, ContainerInfo, Entry, Files, ImageInfo, VolumeInfo},
+    inspect::{self, ContainerInfo, Entry, Files, ImageInfo},
     monitoring::Hosts,
 };
 use reqwest::{Client, StatusCode, Upgraded};
@@ -236,10 +236,8 @@ async fn soon(what: &str, done: impl Fn() -> bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_what_podnest_made_for_apps_is_listed() {
     let shop = Shop::new().await;
-    shop.sh("head -c 300000 /dev/urandom > /data/big");
-    let (other, foreign) = (new_id("other"), new_id("foreign"));
+    let other = new_id("other");
     docker(&["run", "-d", "--name", &other, "--stop-timeout", "0", IMAGE, "sleep", "600"]);
-    docker(&["volume", "create", &foreign]);
     let part = new_id("part");
     let label = ["--label", "dev.podnest.compose=db", IMAGE];
     shop.start(&part, &shop.service, &label, &["sleep", "600"]);
@@ -262,14 +260,7 @@ async fn only_what_podnest_made_for_apps_is_listed() {
     assert_eq!(used[0].environments[&shop.environment], [IMAGE.to_owned()].into());
     assert!(used[0].names.contains(&IMAGE.to_owned()) && used[0].size_bytes > 1_000_000);
 
-    let volumes: Vec<VolumeInfo> = shop.all("volumes").await;
-    let own = volumes.iter().find(|it| it.name == shop.volume).unwrap();
-    assert_eq!(own.environment_id, shop.environment);
-    assert!(own.size_bytes.unwrap() >= 300_000, "{own:?}");
-    assert!(!volumes.iter().any(|it| it.name == foreign));
-
     docker(&["rm", "-f", &other, &part]);
-    docker(&["volume", "rm", &foreign]);
     let elsewhere = shop.at.replace("srv_a", "srv_b");
     let client = Client::builder().no_proxy().build().unwrap();
     assert_eq!(client.get(elsewhere + "/containers").send().await.unwrap().status(), 404);
@@ -613,8 +604,6 @@ async fn all_of_it_works_over_ssh() {
     shop.sh("echo hello > /data/file; ln -s /etc/passwd /data/link");
     let containers: Vec<ContainerInfo> = shop.all("containers").await;
     assert!(containers.iter().any(|it| it.name == shop.app));
-    let volumes: Vec<VolumeInfo> = shop.all("volumes").await;
-    assert!(volumes.iter().any(|it| it.name == shop.volume));
     assert_eq!(shop.list("").await.len(), 2);
     assert_eq!(shop.read("file").await, b"hello\n");
     assert_eq!(shop.no_file("link").await, 409);

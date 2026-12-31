@@ -270,32 +270,6 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
 }
 
 #[tokio::test]
-async fn volumes_are_listed_with_their_sizes() {
-    both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
-        let app = App::new(&web, &team, ServiceKind::App).await;
-        let usage = json!([
-            { "name": app.volume, "environment_id": app.environment, "size_bytes": 42 },
-            { "name": "vol_x", "environment_id": app.environment, "size_bytes": null },
-        ]);
-        let stand = stand_in(&web, 200, vec![("/volumes", usage)]);
-        let member = web.session(&team.member).await;
-        let line = format!("GET /services/{}/volumes", app.id);
-        let list = web.call(&member, &line, Value::Null).await.is(200);
-        let mut expected = json!({
-            "id": app.volume, "name": "data", "mount_path": "/data", "kind": "volume",
-            "size_bytes": null,
-        });
-        assert_eq!(list, json!({ "items": [expected], "next": null }));
-        assert!(stand.asked().is_empty());
-        let list = web.call(&member, &format!("{line}?sizes=true"), Value::Null).await.is(200);
-        expected["size_bytes"] = json!(42);
-        assert_eq!(list["items"], json!([expected]));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn files_are_listed_for_members_and_read_by_admins() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

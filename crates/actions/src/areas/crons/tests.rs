@@ -358,11 +358,12 @@ async fn a_command_beside_folders_of_the_server_needs_the_owner_of_the_install()
         let with = async |folders: &[&str], live: &[&str]| {
             let tx = cx.db.begin_write().await.unwrap();
             let row = services::Entity::find_by_id(&service).one(&*tx).await.unwrap().unwrap();
+            let number = 1 + deploys::Entity::find().all(&*tx).await.unwrap().len() as i64;
             let id = podnest_core::new_id("dep");
             deploys::Entity::insert(deploys::ActiveModel {
                 id: Set(id.clone()),
                 service_id: Set(service.clone()),
-                number: Set(cx.clock.now_ms() + i64::from(id.as_bytes()[id.len() - 1])),
+                number: Set(number),
                 state: Set(DeployState::Ready),
                 url_id: Set(id.clone()),
                 settings: Set(Json(json!({ "server_folders": live }))),
@@ -398,8 +399,17 @@ async fn a_command_beside_folders_of_the_server_needs_the_owner_of_the_install()
             change.command = Some("cat /server/etc/shadow".into());
             refused(run(&cx, &team.admin, change).await.map(drop));
             refused(run(&cx, &team.admin, RunCron::new(&made.id)).await.map(drop));
+            // Stopping it is fine, but undo starts it again.
+            let mut stop = ChangeCron::new(&made.id);
+            stop.enabled = Some(false);
+            let (_, event) = done(run(&cx, &team.admin, stop).await);
+            refused(undo(&cx, &team.admin, &event).await.map(drop));
+            undo(&cx, &team.owner, &event).await.unwrap();
             done(run(&cx, &team.owner, CreateCron::new(&service, spec())).await);
         }
+        let (_, event) = done(run(&cx, &team.admin, DeleteCron::new(&made.id)).await);
+        let error = undo(&cx, &team.admin, &event).await.map(drop).unwrap_err();
+        assert_eq!(error.code(), "forbidden");
     })
     .await;
 }

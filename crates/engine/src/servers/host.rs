@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
     pin::Pin,
@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
+        Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, of_server,
     },
     inspect::Inside,
@@ -208,8 +208,12 @@ impl Host for SshHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec(id, command)).await;
+        let output = self.there(host.exec_with(id, command)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
@@ -219,14 +223,29 @@ impl Host for SshHost {
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
+    async fn run_apart(&self, apart: &Apart) -> Result<ExecOutput> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_apart(apart)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
     async fn exec_stream(
         &self,
         id: &str,
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec_stream(id, command, input)).await?;
+        let output = self.there(host.exec_stream_with(id, command, input)).await?;
         Ok(Box::pin(Whole { output, door }))
     }
 
@@ -250,6 +269,10 @@ impl Host for SshHost {
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
+    }
+
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        self.there(self.calls.check_volumes()).await
     }
 
     async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
@@ -287,6 +310,10 @@ impl Host for SshHost {
 
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.there(self.calls.remove_image(image)).await
+    }
+
+    async fn platform(&self) -> Result<Option<String>> {
+        self.there(self.calls.platform()).await
     }
 
     async fn disk(&self) -> Result<DiskSpace> {

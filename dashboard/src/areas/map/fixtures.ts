@@ -8,6 +8,7 @@ export const service = (id: string, more: Partial<MapService> = {}): MapService 
   environment_id: 'production',
   kind: 'app',
   live: false,
+  servers: [{ id: 'srv_local', name: 'Main' }],
   ...more,
 })
 

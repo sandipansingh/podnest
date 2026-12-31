@@ -3,6 +3,8 @@
 mod cloud;
 mod tunnel;
 
+use std::collections::{BTreeSet, HashMap};
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -19,7 +21,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{jobs, servers, usage_samples},
     kinds::{JobState, ServerKind},
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -122,6 +124,23 @@ fn may_use(caller: &Caller, server: &servers::Model) -> bool {
 
 fn without_address(server: Server) -> Server {
     Server { host: None, port: None, username: None, ..server }
+}
+
+/// The names of those servers that the caller may see, by ID.
+pub(super) async fn names(
+    db: &impl ConnectionTrait,
+    caller: &Caller,
+    ids: BTreeSet<&str>,
+) -> podnest_core::Result<HashMap<String, String>> {
+    let first = instance_team(db).await?;
+    let rows = servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            caller.access.allows("servers.read", &target(row, &first)) || may_use(caller, row)
+        })
+        .map(|row| (row.id, row.name))
+        .collect())
 }
 
 /// Servers you can use

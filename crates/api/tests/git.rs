@@ -496,7 +496,7 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
         let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null });
         assert_eq!(list.is(200)["items"], json!([hook]));
 
-        // Two calls at once are one deploy, because the first has not started.
+        // Of two calls only the last one deploys, because it has the newest settings.
         let call = format!("POST /hooks/deploy/{token}");
         for _ in 0..2 {
             let answer = web.call("", &call, Value::Null).await.is(200);
@@ -504,7 +504,8 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
         }
         let deploys = format!("GET /deploys?service_id={service}");
         let all = web.call(&owner, &deploys, Value::Null).await.is(200)["items"].clone();
-        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+        let states: Vec<_> = all.as_array().unwrap().iter().map(|one| &one["state"]).collect();
+        assert_eq!(states, ["queued", "canceled"], "{all}");
         assert_eq!((&all[0]["trigger"], &all[0]["commit_sha"]), (&json!("api"), &Value::Null));
         let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await.is(200);
         assert!(list["items"][0]["last_used_at"].is_i64());

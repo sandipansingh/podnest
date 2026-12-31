@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
@@ -31,6 +34,9 @@ pub struct Engine {
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
+    /// The image that scans others. Only tests set it, before the first scan.
+    #[doc(hidden)]
+    pub scanner: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -58,6 +64,7 @@ impl Engine {
             servers,
             tunnel,
             memory: Memory::default(),
+            scanner: OnceLock::new(),
             routing: Mutex::default(),
         }
     }
@@ -91,7 +98,9 @@ impl Engine {
         let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
-        self.caddy(server_id).await?.apply(&sites, &tls).await
+        let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
+        let caddy = self.caddy(server_id).await?;
+        caddy.with_cloudflare(domains::cloudflare(), behind).apply(&sites, &tls).await
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
@@ -105,7 +114,6 @@ impl Engine {
         if tunnel::status(db).await?.is_used {
             return Ok(self.tunnel.tls());
         }
-        let is_on = tunnel::describe(db).await?["on"] == true;
-        Ok(if is_on { Tls::TunnelAway(Box::new(direct)) } else { direct })
+        Ok(direct)
     }
 }

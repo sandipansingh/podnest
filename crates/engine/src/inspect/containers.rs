@@ -9,9 +9,8 @@ use axum::{
 };
 use bollard::query_parameters::{ListContainersOptionsBuilder, ListImagesOptions};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Inside, Inspect, Refusal, docker_error, raw};
+use super::{Inside, Inspect, Refusal, docker_error};
 use crate::{
     compose::COMPOSE,
     deploy::SERVICE,
@@ -48,14 +47,6 @@ pub struct ImageInfo {
     pub environments: BTreeMap<String, BTreeSet<String>>,
     /// The services it was built for.
     pub service_ids: BTreeSet<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VolumeInfo {
-    pub name: String,
-    pub environment_id: String,
-    /// Empty if Docker does not know.
-    pub size_bytes: Option<i64>,
 }
 
 impl Inside {
@@ -121,58 +112,9 @@ fn service_of(image: &str) -> Option<String> {
     Some(image.strip_prefix(APP_IMAGE)?.split_once(':')?.0.to_owned())
 }
 
-/// Takes a while on a server with many files, because Docker counts them all.
-pub async fn volumes(
-    State(inspect): State<Inspect>,
-    Path(server): Path<String>,
-) -> Result<Json<Vec<VolumeInfo>>, Refusal> {
-    let host = inspect.servers.host(&server).await?;
-    let inside = host.inside().await?;
-    let usage = raw::get(&inside.socket, "/system/df?type=volume&verbose=1").await?;
-    Ok(Json(read_usage(&usage)))
-}
-
-fn read_usage(usage: &Value) -> Vec<VolumeInfo> {
-    // Docker 29 moved the list.
-    let lists = [&usage["VolumeUsage"]["Items"], &usage["Volumes"]];
-    let list = lists.into_iter().find_map(Value::as_array);
-    let info = |volume: &Value| {
-        let label = |name: &str| volume["Labels"][name].as_str();
-        (label(MANAGED)? == "true").then_some(())?;
-        Some(VolumeInfo {
-            name: volume["Name"].as_str()?.to_owned(),
-            environment_id: label(ENVIRONMENT)?.to_owned(),
-            // -1 means unknown.
-            size_bytes: volume["UsageData"]["Size"].as_i64().filter(|size| *size >= 0),
-        })
-    };
-    list.into_iter().flatten().filter_map(info).collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-
-    #[test]
-    fn sizes_are_read_from_old_and_new_versions_of_docker() {
-        let volume = |managed: &str, size: i64| {
-            json!({
-                "Name": "vol_1",
-                "Labels": { MANAGED: managed, ENVIRONMENT: "env_1" },
-                "UsageData": { "Size": size },
-            })
-        };
-        let items = json!([volume("true", 5), volume("no", 6), { "Name": "x", "Labels": null }]);
-        for usage in [json!({ "Volumes": items }), json!({ "VolumeUsage": { "Items": items } })] {
-            let read = read_usage(&usage);
-            assert_eq!(read.len(), 1);
-            assert_eq!((&*read[0].name, read[0].size_bytes), ("vol_1", Some(5)));
-        }
-        assert_eq!(read_usage(&json!({ "Volumes": [volume("true", -1)] }))[0].size_bytes, None);
-        assert!(read_usage(&json!({ "VolumeUsage": {} })).is_empty());
-    }
 
     #[test]
     fn an_app_image_names_its_service() {

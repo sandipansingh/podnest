@@ -254,9 +254,16 @@ impl Owner {
     async fn needs(&self, tx: &WriteTx, cron_id: &str) -> Result<Vec<(String, Target)>> {
         let Self::Service(found) = self else { return Ok(Vec::new()) };
         if found.service.kind == ServiceKind::Database {
-            return Ok(vec![(IN_DATABASE.to_owned(), self.target(cron_id))]);
+            return Ok(self.needs_to_stop(cron_id));
         }
         Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+    }
+
+    /// To delete a job or switch it off. That gives nobody a folder.
+    fn needs_to_stop(&self, cron_id: &str) -> Vec<(String, Target)> {
+        let database = matches!(self, Self::Service(found)
+            if found.service.kind == ServiceKind::Database);
+        database.then(|| (IN_DATABASE.to_owned(), self.target(cron_id))).into_iter().collect()
     }
 
     /// Several containers are one service, so somebody has to choose.
@@ -386,6 +393,18 @@ impl<P: Place> ChangeAt<P> {
         }
     }
 
+    fn only_stops(&self) -> bool {
+        self.enabled == Some(false)
+            && self.name.is_none()
+            && self.schedule.is_none()
+            && self.time_zone.is_none()
+            && self.command.is_none()
+            && self.part.is_none()
+            && self.overlap.is_none()
+            && self.run_if_missed.is_none()
+            && self.limit_minutes.is_none()
+    }
+
     fn new_spec(&self, old: CronSpec) -> CronSpec {
         CronSpec {
             name: self.name.clone().unwrap_or(old.name),
@@ -416,7 +435,12 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        find::<P>(tx, &self.id).await?.1.needs(tx, &self.id).await
+        let owner = find::<P>(tx, &self.id).await?.1;
+        if self.only_stops() {
+            Ok(owner.needs_to_stop(&self.id))
+        } else {
+            owner.needs(tx, &self.id).await
+        }
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -490,7 +514,7 @@ impl<P: Place> Action for DeleteAt<P> {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        find::<P>(tx, &self.id).await?.1.needs(tx, &self.id).await
+        Ok(find::<P>(tx, &self.id).await?.1.needs_to_stop(&self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -642,6 +666,49 @@ async fn find<P: Place>(tx: &WriteTx, id: &str) -> Result<(crons::Model, Owner)>
     let row = row.ok_or_else(|| Error::not_found(KIND))?;
     let owner = Owner::of(&**tx, &row).await?;
     if P::has(&owner) { Ok((row, owner)) } else { Err(Error::not_found(KIND)) }
+}
+
+/// Switches all jobs of a service off, and returns the IDs of those that were on.
+pub(super) async fn switch_all_off(tx: &WriteTx, service_id: &str) -> Result<Vec<String>> {
+    let on = on(tx, service_id).await?;
+    for row in &on {
+        let mut row = row.clone().into_active_model();
+        row.enabled = Set(false);
+        row.next_at = Set(None);
+        row.update(&**tx).await?;
+    }
+    Ok(on.into_iter().map(|row| row.id).collect())
+}
+
+/// Takes `switch_all_off` back. A job that was deleted since stays away.
+pub(super) async fn switch_on(
+    cx: &Cx,
+    tx: &WriteTx,
+    service_id: &str,
+    ids: &[String],
+) -> Result<()> {
+    let rows = crons::Entity::find()
+        .filter(crons::Column::ServiceId.eq(service_id))
+        .filter(crons::Column::Enabled.eq(false))
+        .filter(crons::Column::Id.is_in(ids))
+        .all(&**tx)
+        .await?;
+    for row in rows {
+        let spec = CronSpec { enabled: true, ..CronSpec::of(&row) };
+        let mut row = row.into_active_model();
+        row.enabled = Set(true);
+        row.next_at = Set(spec.next(cx.clock.now_ms())?);
+        row.update(&**tx).await?;
+    }
+    Ok(())
+}
+
+/// The jobs of a service that are switched on.
+pub(super) async fn on(tx: &WriteTx, service_id: &str) -> Result<Vec<crons::Model>> {
+    let on = crons::Entity::find()
+        .filter(crons::Column::ServiceId.eq(service_id))
+        .filter(crons::Column::Enabled.eq(true));
+    Ok(on.all(&**tx).await?)
 }
 
 fn on_server(owner: &Owner) -> Vec<String> {

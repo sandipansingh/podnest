@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::monitoring::Hosts;
 
-pub use containers::{ContainerInfo, ImageInfo, VolumeInfo};
+pub use containers::{ContainerInfo, ImageInfo};
 pub use files::{Entry, Files};
 
 /// Docker itself, on one server. Keep the `Host` that gave it, which holds the way there open.
@@ -93,7 +93,6 @@ pub fn routes(servers: Arc<dyn Hosts>, stop: CancellationToken) -> Router {
     Router::new()
         .route("/inspect/{server}/containers", get(containers::containers))
         .route("/inspect/{server}/images", get(containers::images))
-        .route("/inspect/{server}/volumes", get(containers::volumes))
         .route("/inspect/{server}/files", get(files::list))
         .route("/inspect/{server}/files/content", get(files::read))
         .route("/inspect/{server}/terminal", get(terminal::open))
