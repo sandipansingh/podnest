@@ -1,0 +1,51 @@
+---
+title: What a Compose file can use
+description: What Podnest accepts, leaves out and refuses in a Compose file.
+---
+
+Podnest reads your file and runs the containers itself. It refuses anything that would give a project
+control over the server. A key it does not know is refused too, and the message names it.
+
+## Accepted
+
+`image`, `build` (from the project's own folder), `command`, `entrypoint`, `environment`,
+`env_file`, `volumes`, `tmpfs`, `secrets`, `configs`, `ports`, `expose`, `depends_on`, `healthcheck`,
+`restart`, `networks`, `links`, `container_name`, `hostname`, `user`, `working_dir`, `deploy`,
+`mem_limit`, `cpus`, `shm_size`, `ulimits`, `sysctls`, `extra_hosts`, `init`, `tty`, `stdin_open`,
+`read_only`, `stop_signal`, `stop_grace_period`, `cap_drop` and `profiles`. Some of them accept only
+safe values.
+
+A service in a profile is left out.
+
+Some keys are left out with a note, because Podnest decides them or they make no difference. Examples
+are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`. Each service runs as one
+container.
+
+## Refused
+
+- `privileged`, `network_mode` (other than `bridge`), `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`,
+  `cgroup_parent`, `devices` and `device_cgroup_rules`.
+- `cap_add` with a right beyond those every container already has.
+- `security_opt`, other than `no-new-privileges`.
+- Volume drivers other than `local`, and external volumes.
+- A dot in a service or container name.
+- A build from a remote address.
+
+## Folders of the server
+
+A file cannot use a folder of the server, apart from reading `/etc/localtime` and `/etc/timezone`.
+The owner of the install can allow folders in the settings of the project, one on each line, with
+`:ro` at the end to allow reading only. A new or changed folder needs a new yes.
+
+:::caution
+Once a folder is allowed, everyone who can deploy this project, push to its repository or change its
+environment variables can use it. A value for `${NAME}` can change which folder is used.
+:::
+
+## Sizes and limits
+
+- The file can be up to 1 MB, with up to 100 services.
+- Files next to the file, such as `./nginx.conf`, can be up to 4 MB together per version.
+- **Memory in MB for each service** applies to services without a limit of their own in the file.
+- **Seconds until everything must work**: a version that takes longer does not go live.
+- A team's limits for memory and CPU count the sum of the whole file.

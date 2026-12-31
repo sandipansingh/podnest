@@ -1,0 +1,14 @@
+---
+import Site from '../../layouts/Site.astro';
+import PageTop from '../../components/site/PageTop.astro';
+import Icon from '../../components/site/Icon.astro';
+import Cta from '../../components/site/Cta.astro';
+import { features } from '../../data/features';
+---
+<Site title="Features of Podnest" description="Deploys, databases, backups, domains, monitoring, teams, AI with approval and several servers. All in one free edition.">
+  <PageTop label="Features" title={['Everything it takes', 'to run an app.']}>One edition, with every feature in it. Each page says how far its parts are.</PageTop>
+  <section class="part tight"><div class="wrap"><ul class="tiles" data-in>
+    {features.map((feature) => <li style={`--a: var(--tone-${feature.tone})`}><a href={`/features/${feature.slug}/`}><span class="tile"><Icon name={feature.icon} size={18} /></span><h2>{feature.name}</h2><p>{feature.lead}</p><span class="go">Read more<Icon name="arrow-right" size={14} /></span></a></li>)}
+  </ul></div></section>
+  <Cta />
+</Site>

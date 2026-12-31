@@ -1,0 +1,38 @@
+---
+title: Troubleshooting
+description: What to check when something does not work.
+sidebar:
+  order: 4
+---
+
+## Start here
+
+```sh
+sudo podnest-admin status
+podnest doctor
+```
+
+`podnest doctor` is part of the command line tool, signed in to your dashboard with `podnest login`. With
+`--fix` it repairs what Podnest can repair by itself. It never removes app data.
+
+## Look at the logs
+
+```sh
+docker logs --tail 50 podnest-web
+docker logs --tail 50 podnest-engine
+docker logs --tail 50 podnest-caddy
+```
+
+## A domain does not work
+
+Check the DNS record, that ports 80 and 443 are open, and see [your own domain](/docs/domains/own-domain/).
+
+## A deploy fails
+
+Open the deploy and read its build log. Check that the app listens on `0.0.0.0` at `PORT`, and that
+the health check path answers.
+
+## The disk is full
+
+Hosted sites keep running, but nothing can be saved. Podnest keeps 256 MB back and frees it when the
+disk is full. Run `docker system df` to see what Docker uses, then free some space.

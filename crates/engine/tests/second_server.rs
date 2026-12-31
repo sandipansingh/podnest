@@ -34,8 +34,13 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, databases::tunnel, host::Host, monitoring::Hosts, repair::repair,
-    server_moves::end_old, servers::Places,
+    Engine,
+    databases::tunnel,
+    host::Host,
+    monitoring::Hosts,
+    repair::{repair, repair_server},
+    server_moves::end_old,
+    servers::Places,
 };
 use serde_json::json;
 use tokio::{
@@ -183,7 +188,8 @@ fn an_app_deploys_to_a_second_server() {
 
         // A crash, or somebody who removes it by hand.
         there(&["rm", "-f", &one.id]).unwrap();
-        let started = repair(&world.engine).await.unwrap().started;
+        // Not Podnest's own server: with one Docker for both, it would remove the app as a lost one.
+        let started = repair_server(&world.engine, &second.id).await.unwrap().started;
         assert_eq!(started, std::slice::from_ref(&one.id));
         assert_eq!(second.visit("shop.example.com"), "version one");
 
@@ -195,7 +201,7 @@ fn an_app_deploys_to_a_second_server() {
         let start = Instant::now();
         while second.try_visit("shop.example.com", "") != Ok("version one".to_owned()) {
             assert!(start.elapsed() < Duration::from_secs(30), "the sites stay away");
-            repair(&world.engine).await.ok();
+            repair_server(&world.engine, &second.id).await.ok();
             sleep(Duration::from_millis(200)).await;
         }
 
