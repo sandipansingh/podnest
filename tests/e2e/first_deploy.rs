@@ -26,7 +26,7 @@ use podnest_db::{
 use repository::{SITE, commit, git, serve_git};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{interval, sleep};
+use tokio::time::{interval, sleep, timeout};
 
 const CADDY: &str = "podnest-caddy";
 const SITE_HOST: &str = "my-shop.apps.test";
@@ -71,6 +71,10 @@ async fn from_git_to_live_and_back() {
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
+        let built = podnest.live_log(&format!("/deploys/{one}/logs"), "This version is live").await;
+        assert!(built.contains("COPY . /app") && built.contains("event: end"), "{built}");
+        docker(&["exec", &one, "sh", "-c", "echo hello from the shop > /proc/1/fd/1"]);
+        podnest.live_log(&format!("/services/{app}/logs"), "hello from the shop").await;
 
         // A new version, while visitors use the site.
         push("version two");
@@ -269,6 +273,20 @@ impl Podnest {
         assert!(status.is_success(), "{url}: {status} {text}\n{}", self.log());
         assert!(!text.contains(SECRET), "{url}: {text}");
         serde_json::from_str(&text).unwrap()
+    }
+
+    /// Reads a live log until this text comes, and what follows at once.
+    async fn live_log(&self, path: &str, wanted: &str) -> String {
+        let request = self.browser.get(format!("{}{path}", self.api));
+        let mut answer = request.header("cookie", &self.cookie).send().await.unwrap();
+        assert_eq!(answer.headers()["content-type"], "text/event-stream", "{path}");
+        let mut seen = String::new();
+        let wait = |seen: &str| Duration::from_secs(if seen.contains(wanted) { 2 } else { 10 });
+        while let Ok(Ok(Some(part))) = timeout(wait(&seen), answer.chunk()).await {
+            seen.push_str(std::str::from_utf8(&part).unwrap());
+        }
+        assert!(seen.contains(wanted), "{path}: {seen}\n{}", self.log());
+        seen
     }
 
     /// Deploys the newest commit and waits until it is live.

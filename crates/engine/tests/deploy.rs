@@ -73,16 +73,21 @@ fn a_broken_app_never_goes_live() {
         let command = |command: &str| format!("FROM busybox:1.37\nCMD {command}\n");
         let answers_500 = "while :; do printf 'HTTP/1.1 500 No\\r\\n\\r\\n' | nc -l -p $PORT; done";
         let cases = [
-            (command("echo no database; exit 3"), vec!["stopped", "3", "no database"]),
-            (command("sleep 300"), vec!["did not open", "8080"]),
-            (command(answers_500), vec!["500"]),
-            ("FROM busybox:1.37\nRUN exit 7\n".into(), vec!["7"]),
+            (
+                command("echo no database; exit 3"),
+                DeployState::Checking,
+                vec!["stopped", "3", "no database"],
+            ),
+            (command("sleep 300"), DeployState::Checking, vec!["did not open", "8080"]),
+            (command(answers_500), DeployState::Checking, vec!["500"]),
+            ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
-        for (dockerfile, words) in cases {
+        for (dockerfile, step, words) in cases {
             app.push(&[("Dockerfile", &dockerfile)]);
             let deploy = app.deploy().await;
             let reason = deploy.reason.unwrap_or_default();
             assert_eq!(deploy.state, DeployState::Failed, "{dockerfile}: {reason}");
+            assert_eq!(deploy.failed_step, Some(step), "{dockerfile}");
             for word in words {
                 assert!(reason.contains(word), "{dockerfile}: {reason}");
             }

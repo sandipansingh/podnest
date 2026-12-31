@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 use crate::{
     build::Builder,
     host::Host,
+    repair::Memory,
     routes::{Caddy, Tls},
     servers::{Places, Servers},
     sites,
@@ -24,6 +25,7 @@ pub struct Engine {
     pub worker: String,
     /// Podnest's own server and all others.
     pub servers: Servers,
+    pub(crate) memory: Memory,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -41,7 +43,15 @@ impl Engine {
         // Source code that a crash left behind.
         std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
         let servers = Servers::new(cx.clone(), config.clone(), host, caddy);
-        Self { cx, config, builder, worker, servers, routing: Mutex::default() }
+        Self {
+            cx,
+            config,
+            builder,
+            worker,
+            servers,
+            memory: Memory::default(),
+            routing: Mutex::default(),
+        }
     }
 
     /// Where Podnest puts its files on other servers. For tests.
@@ -64,6 +74,8 @@ impl Engine {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
+        let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
+        self.servers.let_ask(server_id, gated).await?;
         self.caddy(server_id).await?.apply(&sites, &self.tls()).await
     }
 

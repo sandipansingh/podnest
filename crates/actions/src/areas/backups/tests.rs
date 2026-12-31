@@ -1,0 +1,485 @@
+use podnest_core::Secret;
+use podnest_db::{
+    Db,
+    entities::*,
+    kinds::StoreKind,
+    sea_orm::{ActiveModelTrait, IntoActiveModel, QueryOrder},
+    testing::both,
+    values::Json,
+};
+
+use super::*;
+use crate::{
+    Action, Actor, Outcome,
+    areas::{
+        databases::{CreateDatabase, NewDatabase},
+        projects::CreateProject,
+    },
+    run,
+    testing::Team,
+    undo,
+};
+
+const PASSWORD: &str = "store-password";
+
+/// A team with a database, and a place for backups.
+struct Shop {
+    cx: Cx,
+    team: Team,
+    service: String,
+    store: String,
+}
+
+fn webdav(url: &str, password: Option<&str>) -> Fields {
+    let mut fields = Fields::from([("url".into(), Some(Secret::from(url)))]);
+    if let Some(password) = password {
+        fields.insert("username".into(), Some(Secret::from("me")));
+        fields.insert("password".into(), Some(Secret::from(password)));
+    }
+    fields
+}
+
+fn local(team: &str) -> CreateStore {
+    let settings = Fields::from([("folder".into(), Some(Secret::from("/mnt/backups")))]);
+    CreateStore::new(team.into(), StoreKind::Local, "Disk".into(), settings)
+}
+
+impl Shop {
+    async fn new(db: Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let project = CreateProject::new(&team.id, "Shop");
+        done(run(&cx, &team.owner, project).await);
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        let database = CreateDatabase::new(NewDatabase {
+            environment_id: environment.id,
+            server_id: LOCAL_SERVER.into(),
+            name: "Shop DB".into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let service = done(run(&cx, &team.admin, database).await).0.id;
+        let settings = webdav("https://nas.example.com/backups", Some(PASSWORD));
+        let store = CreateStore::new(team.id.clone(), StoreKind::Webdav, "NAS".into(), settings);
+        let store = done(run(&cx, &team.admin, store).await).0.id;
+        Self { cx, team, service, store }
+    }
+
+    async fn run<A: Action>(&self, action: A) -> (A::Output, String) {
+        done(run(&self.cx, &self.team.admin, action).await)
+    }
+
+    async fn fails<A: Action>(&self, action: A) -> Error {
+        run(&self.cx, &self.team.admin, action).await.err().expect("an error")
+    }
+
+    async fn undo(&self, event: &str) {
+        done(undo(&self.cx, &self.team.admin, event).await);
+    }
+
+    async fn plan(&self) -> String {
+        self.run(self.new_plan("0 3 * * *", None)).await.0.id
+    }
+
+    fn new_plan(&self, schedule: &str, time_zone: Option<&str>) -> CreatePlan {
+        CreatePlan::new(
+            self.service.clone(),
+            self.store.clone(),
+            schedule.into(),
+            time_zone.map(str::to_owned),
+            Some(7),
+            None,
+        )
+    }
+
+    async fn backup(&self) -> String {
+        self.run(CreateBackup::new(&self.service, &self.store)).await.0.id
+    }
+
+    async fn state(&self, id: &str, state: BackupState) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let mut row = find_backup(&tx, id).await.unwrap().into_active_model();
+        row.state = Set(state);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Lets engine finish every job.
+    async fn finish_jobs(&self) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The newest job.
+    async fn job(&self) -> jobs::Model {
+        let jobs = jobs::Entity::find().order_by_desc(jobs::Column::Id);
+        jobs.one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    async fn plan_row(&self, id: &str) -> Option<backup_plans::Model> {
+        backup_plans::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap()
+    }
+
+    async fn store_row(&self) -> backup_stores::Model {
+        let row = backup_stores::Entity::find_by_id(&self.store);
+        row.one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    async fn saved(&self, field: &str) -> Option<String> {
+        let settings = settings(&self.cx.secrets, &self.store_row().await).unwrap();
+        settings.get(field).map(|value| value.expose().to_owned())
+    }
+
+    async fn rows(&self) -> Vec<backups::Model> {
+        let rows = backups::Entity::find().order_by_asc(backups::Column::Id);
+        rows.all(self.cx.db.read()).await.unwrap()
+    }
+}
+
+fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
+    match outcome.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn field(error: Error) -> String {
+    match error {
+        Error::Invalid { field, .. } => field,
+        error => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_backup_is_saved_together_with_its_job() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.finish_jobs().await;
+        let id = shop.backup().await;
+        let row = shop.rows().await.remove(0);
+        assert_eq!(
+            (&row.id, row.state, row.reason),
+            (&id, BackupState::Queued, BackupReason::Manual)
+        );
+        assert_eq!((row.expires_at, row.location), (None, None));
+        let job = shop.job().await;
+        assert_eq!(job.payload.0, json!({ "handler": MAKE, "backup_id": id }));
+        assert_eq!((job.kind, job.server_id.as_str()), (JobKind::Backup, LOCAL_SERVER));
+        // So it never runs together with an update or a restore of the same database.
+        assert_eq!(job.group_key, Some(shop.service.clone()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restore_saves_the_data_of_now_first_and_can_be_undone() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        assert_eq!(shop.fails(RestoreData::new(&id, false)).await.code(), "conflict");
+        shop.state(&id, BackupState::Done).await;
+        shop.finish_jobs().await;
+        let member = run(&shop.cx, &shop.team.member, RestoreData::new(&id, false)).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+
+        let (_, event) = shop.run(RestoreData::new(&id, false)).await;
+        let before = shop.rows().await.remove(1);
+        assert_eq!(
+            (before.state, before.reason),
+            (BackupState::Queued, BackupReason::BeforeRestore)
+        );
+        assert_eq!(before.expires_at, Some(shop.cx.clock.now_ms() + 7 * DAY_MS));
+        let job = shop.job().await;
+        assert_eq!((job.kind, &job.group_key), (JobKind::Restore, &Some(shop.service.clone())));
+        let names = json!({ "handler": RESTORE, "backup_id": id, "before_id": before.id });
+        assert_eq!(job.payload.0, names);
+
+        // Nobody can take either of them away meanwhile, or start it twice.
+        for used in [&id, &before.id] {
+            let delete = DeleteBackup { id: used.clone() };
+            assert_eq!(shop.fails(delete).await.code(), "conflict");
+        }
+        assert_eq!(shop.fails(RestoreData::new(&id, false)).await.code(), "conflict");
+
+        shop.finish_jobs().await;
+        shop.state(&before.id, BackupState::Done).await;
+        shop.undo(&event).await;
+        assert_eq!(shop.job().await.payload.0["backup_id"], *before.id);
+        assert_eq!(shop.rows().await.len(), 3, "the undo can be undone too");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restore_without_a_copy_says_that_it_is_final() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        let (_, event) = shop.run(RestoreData::new(&id, true)).await;
+        assert_eq!(shop.job().await.payload.0["before_id"], Value::Null);
+        assert_eq!(shop.rows().await.len(), 1);
+        undo(&shop.cx, &shop.team.admin, &event).await.unwrap_err();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restore_warns_of_a_backup_that_failed_its_check() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        let warnings = async || {
+            let restore = RestoreData::new(&id, false);
+            let change = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+            change.warnings.join(" ")
+        };
+        assert!(!warnings().await.contains("check"));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
+        row.verify_result = Set(Some("A table is missing.".into()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(warnings().await.contains("failed its last check: A table is missing."));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_backup_is_deleted_only_when_nothing_uses_it() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        assert_eq!(shop.fails(DeleteBackup { id: id.clone() }).await.code(), "conflict");
+        shop.finish_jobs().await;
+        shop.state(&id, BackupState::Done).await;
+        shop.run(DeleteBackup { id: id.clone() }).await;
+        // The row stays until the file is gone.
+        assert_eq!(shop.rows().await.len(), 1);
+        assert_eq!(shop.job().await.payload.0, json!({ "handler": REMOVE, "backup_id": id }));
+        assert_eq!(shop.fails(RestoreData::new(&id, false)).await.code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopped_database_or_one_in_the_bin_is_refused() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        shop.finish_jobs().await;
+        let change = async |settings: Value, deleted_at| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+            let mut row = row.into_active_model();
+            row.settings = Set(Json(settings));
+            row.deleted_at = Set(deleted_at);
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        change(json!({ "memory_mb": 512, "stopped": true }), None).await;
+        let make = || CreateBackup::new(&shop.service, &shop.store);
+        assert_eq!(shop.fails(make()).await.code(), "conflict");
+        assert_eq!(shop.fails(RestoreData::new(&id, false)).await.code(), "conflict");
+        change(json!({ "memory_mb": 512 }), Some(1)).await;
+        assert_eq!(shop.fails(make()).await.code(), "not_found");
+        assert_eq!(shop.fails(RestoreData::new(&id, false)).await.code(), "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_plan_is_checked_changed_and_brought_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for (schedule, zone, wrong) in [
+            ("every day", None, "schedule"),
+            ("* * * * * *", None, "schedule"),
+            ("0 3 * * *", Some("Mars/Base"), "time_zone"),
+        ] {
+            assert_eq!(field(shop.fails(shop.new_plan(schedule, zone)).await), wrong);
+        }
+        let id = shop.plan().await;
+        let first = shop.plan_row(&id).await.unwrap();
+        assert_eq!(
+            (first.time_zone.as_str(), first.keep_count, first.enabled),
+            ("UTC", Some(7), true)
+        );
+
+        // A new limit counts for the backups that are already there.
+        let new = NewBackup {
+            service_id: shop.service.clone(),
+            store_id: shop.store.clone(),
+            plan_id: Some(id.clone()),
+            reason: BackupReason::Schedule,
+            expires_at: None,
+        };
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let backup = enqueue(&shop.cx, &tx, new).await.unwrap();
+        tx.commit().await.unwrap();
+        let edit = PlanEdit { keep_count: Some(0), keep_days: Some(2), ..Default::default() };
+        let (_, event) = shop.run(ChangePlan { id: id.clone(), edit }).await;
+        let row = shop.plan_row(&id).await.unwrap();
+        assert_eq!((row.keep_count, row.keep_days), (None, Some(2)));
+        let made_at = podnest_core::created_at_ms(&backup).unwrap();
+        assert_eq!(shop.rows().await[0].expires_at, Some(made_at + 2 * DAY_MS));
+        shop.undo(&event).await;
+        assert_eq!(shop.plan_row(&id).await.unwrap(), first);
+        assert_eq!(shop.rows().await[0].expires_at, None);
+
+        let edit = PlanEdit { keep_count: Some(-1), ..Default::default() };
+        assert_eq!(field(shop.fails(ChangePlan { id: id.clone(), edit }).await), "keep_count");
+
+        let (_, event) = shop.run(DeletePlan { id: id.clone() }).await;
+        assert_eq!(shop.plan_row(&id).await, None);
+        assert_eq!(shop.rows().await.len(), 1, "what it made stays");
+        shop.undo(&event).await;
+        assert_eq!(shop.plan_row(&id).await.unwrap(), first);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_password_of_a_store_cannot_be_sent_elsewhere() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let change = |settings| ChangeStore { id: shop.store.clone(), name: None, settings };
+        let elsewhere = "https://thief.example.com/";
+        assert_eq!(field(shop.fails(change(webdav(elsewhere, None))).await), "password");
+        assert_eq!(shop.saved("url").await.unwrap(), "https://nas.example.com/backups");
+
+        // With the password filled in again, or only a new password, it is fine.
+        let (_, event) = shop.run(change(webdav(elsewhere, Some("new")))).await;
+        assert_eq!(shop.saved("url").await.unwrap(), elsewhere);
+        assert_eq!(shop.saved("password").await.unwrap(), "new");
+        shop.undo(&event).await;
+        assert_eq!(shop.saved("password").await.unwrap(), PASSWORD);
+        let only = Fields::from([("password".into(), Some(Secret::from("newer")))]);
+        shop.run(change(only)).await;
+        assert_eq!(shop.saved("password").await.unwrap(), "newer");
+
+        let mut unknown = webdav(elsewhere, Some("x"));
+        unknown.insert("folder".into(), Some(Secret::from("/etc")));
+        assert_eq!(field(shop.fails(change(unknown)).await), "folder");
+
+        // Nothing that people can read holds a password, not even what waits to be undone.
+        let events = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(events.len() > 5);
+        for text in [PASSWORD, "newer"] {
+            assert!(!format!("{events:?}").contains(text), "{text} is in the audit log");
+            assert!(!format!("{:?}", shop.store_row().await).contains(text));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_store_in_use_stays_and_an_unused_one_can_come_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let delete = || DeleteStore { id: shop.store.clone() };
+        let plan = shop.plan().await;
+        assert_eq!(shop.fails(delete()).await.code(), "conflict");
+        shop.run(DeletePlan { id: plan }).await;
+        let before = shop.store_row().await;
+        let (_, event) = shop.run(delete()).await;
+        shop.undo(&event).await;
+        let after = shop.store_row().await;
+        assert_eq!((after.name, after.kind), (before.name, before.kind));
+        assert_eq!(shop.saved("password").await.unwrap(), PASSWORD);
+
+        shop.backup().await;
+        assert_eq!(shop.fails(delete()).await.code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_folder_of_the_server_is_only_for_its_owner() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let other = Team::add(&shop.cx, "other").await;
+        let refused = async |actor: &Actor, team: &str| {
+            run(&shop.cx, actor, local(team)).await.unwrap_err().code()
+        };
+        assert_eq!(refused(&shop.team.admin, &shop.team.id).await, "forbidden");
+        // Another team does not even see the server.
+        assert_eq!(refused(&other.owner, &other.id).await, "not_found");
+        done(run(&shop.cx, &shop.team.owner, local(&shop.team.id)).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_team_sees_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let other = Team::add(&shop.cx, "other").await;
+        let id = shop.backup().await;
+        shop.state(&id, BackupState::Done).await;
+        shop.finish_jobs().await;
+        let plan = shop.plan().await;
+        macro_rules! hidden {
+            ($($action:expr),* $(,)?) => {$(
+                let error = run(&shop.cx, &other.owner, $action).await.err().expect("an error");
+                assert_eq!(error.code(), "not_found", "{error}");
+            )*};
+        }
+        hidden!(
+            CreateBackup::new(&shop.service, &shop.store),
+            RestoreData::new(&id, false),
+            DeleteBackup { id: id.clone() },
+            shop.new_plan("0 3 * * *", None),
+            ChangePlan { id: plan.clone(), edit: PlanEdit::default() },
+            DeletePlan { id: plan.clone() },
+            ChangeStore { id: shop.store.clone(), name: None, settings: Fields::new() },
+            DeleteStore { id: shop.store.clone() },
+        );
+
+        // Nor can a team save its data in the place of another one.
+        let settings = webdav("https://other.example.com/", None);
+        let store =
+            CreateStore::new(other.id.clone(), StoreKind::Webdav, "Theirs".into(), settings);
+        let store = done(run(&shop.cx, &other.owner, store).await).0.id;
+        let backup = CreateBackup::new(&shop.service, &store);
+        assert_eq!(field(shop.fails(backup).await), "store_id");
+        let edit = PlanEdit { store_id: Some(store), ..Default::default() };
+        assert_eq!(field(shop.fails(ChangePlan { id: plan, edit }).await), "store_id");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn backups_of_a_removed_service_get_an_end() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let plan = shop.plan().await;
+        let by_hand = shop.backup().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let new = NewBackup {
+            service_id: shop.service.clone(),
+            store_id: shop.store.clone(),
+            plan_id: Some(plan),
+            reason: BackupReason::Schedule,
+            expires_at: None,
+        };
+        let planned = enqueue(&shop.cx, &tx, new).await.unwrap();
+        service_removed(&shop.cx, &tx, std::slice::from_ref(&shop.service)).await.unwrap();
+        services::Entity::delete_by_id(&shop.service).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.finish_jobs().await;
+        for row in shop.rows().await {
+            assert_eq!((&row.service_id, &row.plan_id), (&None, &None));
+            let end = (row.id == planned).then(|| shop.cx.clock.now_ms() + 30 * DAY_MS);
+            assert_eq!(row.expires_at, end);
+        }
+        // Only the team is left to say who may touch it.
+        shop.state(&by_hand, BackupState::Done).await;
+        assert_eq!(shop.fails(RestoreData::new(&by_hand, false)).await.code(), "conflict");
+        shop.run(DeleteBackup { id: by_hand }).await;
+    })
+    .await;
+}

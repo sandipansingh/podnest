@@ -1,5 +1,6 @@
 //! Docker, builds, deploy steps, routing and repair.
 
+pub mod backups;
 pub mod build;
 pub mod databases;
 pub mod deploy;
@@ -13,6 +14,7 @@ pub mod saml;
 pub mod servers;
 pub mod sites;
 pub mod start;
+pub mod templates;
 pub mod tunnel;
 pub mod work;
 
