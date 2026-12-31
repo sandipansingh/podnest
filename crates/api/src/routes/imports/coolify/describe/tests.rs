@@ -149,14 +149,31 @@ fn builds_become_what_podnest_has() {
 
     let service = app_with(json!({
         "build_pack": "nixpacks", "ports_exposes": "8080, 9000", "start_command": "node x.js",
-        "install_command": "npm ci",
+        "install_command": "npm ci", "build_command": "npm run x",
+        "envs": [
+            { "key": "NIXPACKS_NODE_VERSION", "value": "22" },
+            { "key": "NIXPACKS_BUILD_CMD", "value": "npm run old" },
+        ],
     }));
     let expected = json!({
-        "build": { "method": "railpack" }, "port": 8080, "start_command": "node x.js",
+        "build": { "method": "nixpacks" }, "port": 8080, "start_command": "node x.js",
     });
     assert_eq!(settings_of(&service), expected);
-    assert_eq!(service.env[0].name, "RAILPACK_INSTALL_CMD");
-    assert!(noted(&service, "several ports") && noted(&service, "Nixpacks"));
+    let names = |service: &FoundService| -> Vec<String> {
+        service.env.iter().map(|var| var.name.clone()).collect()
+    };
+    let all = ["NIXPACKS_INSTALL_CMD", "NIXPACKS_BUILD_CMD", "NIXPACKS_NODE_VERSION"];
+    assert_eq!(names(&service), all);
+    assert_eq!(service.env[1].value.expose(), "npm run x");
+    assert!(noted(&service, "several ports") && !noted(&service, "Railpack"));
+
+    let service = app_with(json!({
+        "build_pack": "railpack", "install_command": "npm ci",
+        "envs": [{ "key": "NIXPACKS_NODE_VERSION", "value": "22" }],
+    }));
+    assert_eq!(settings_of(&service)["build"], json!({ "method": "railpack" }));
+    assert_eq!(names(&service), ["RAILPACK_INSTALL_CMD"]);
+    assert!(noted(&service, "NIXPACKS_NODE_VERSION is left out"));
 
     let service = app_with(json!({
         "build_pack": "dockerfile", "dockerfile": "FROM scratch",

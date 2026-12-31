@@ -464,15 +464,9 @@ fn build(row: &Row, source: Option<&mut SourceSpec>, notes: &mut Vec<String>) ->
             Some(json!({ "method": "static", "dir": folder }))
         }
         "railpack" => Some(json!({ "method": "railpack" })),
-        other => {
-            let name = match other {
-                "heroku_buildpacks" => "Heroku buildpacks",
-                "paketo_buildpacks" => "Paketo buildpacks",
-                _ => "Nixpacks",
-            };
-            notes.push(format!("It was built with {name}. Here Railpack builds it."));
-            Some(json!({ "method": "railpack" }))
-        }
+        "heroku_buildpacks" => Some(json!({ "method": "heroku" })),
+        "paketo_buildpacks" => Some(json!({ "method": "paketo" })),
+        _ => Some(json!({ "method": "nixpacks" })),
     }
 }
 
