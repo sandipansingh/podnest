@@ -22,7 +22,9 @@ static OTHER: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// One can name another that names a third. More than this is a circle.
 const DEEPEST: usize = 5;
+/// What filling in may add to one env var, and to all of one service.
 const LONGEST: usize = 64 * 1024;
+const MOST_ADDED: usize = 256 * 1024;
 
 #[derive(Default)]
 pub struct Env {
@@ -114,11 +116,13 @@ fn fill(all: &[Raw]) -> Vec<String> {
     let mut values: Vec<_> = all.iter().map(|raw| raw.value.clone()).collect();
     for _ in 0..DEEPEST {
         let known: HashMap<_, _> = all.iter().map(|raw| &*raw.name).zip(&values).collect();
+        let mut left = MOST_ADDED;
         let next = all.iter().map(|raw| {
             if raw.literal {
                 return raw.value.clone();
             }
-            let mut room = LONGEST;
+            let start = LONGEST.min(left);
+            let mut room = start;
             let filled = OTHER.replace_all(&raw.value, |found: &Captures| {
                 let Some(name) = found.get(1).or(found.get(2)) else { return "$".to_owned() };
                 match known.get(name.as_str()) {
@@ -129,7 +133,9 @@ fn fill(all: &[Raw]) -> Vec<String> {
                     _ => found[0].to_owned(),
                 }
             });
-            filled.into_owned()
+            let filled = filled.into_owned();
+            left -= start - room;
+            filled
         });
         values = next.collect();
     }
@@ -167,8 +173,8 @@ mod tests {
     use super::*;
 
     fn read_all(rows: Value) -> Env {
-        let rows: Vec<_> = rows.as_array().unwrap().iter().cloned().collect();
-        read(&rows.into_iter().map(|row| Row(row.as_object().unwrap().clone())).collect::<Vec<_>>())
+        let rows = rows.as_array().unwrap().iter().map(|row| Row(row.as_object().unwrap().clone()));
+        read(&rows.collect::<Vec<_>>())
     }
 
     fn values(env: &Env) -> Vec<(&str, &str)> {
@@ -204,6 +210,13 @@ mod tests {
         let many = "$A".repeat(50);
         let env = read_all(json!([{ "key": "A", "value": many }, { "key": "B", "value": "$A" }]));
         assert!(env.vars.iter().all(|var| var.value.expose().len() <= 2 * LONGEST));
+
+        let long = "x".repeat(LONGEST);
+        let mut rows = vec![json!({ "key": "LONG", "value": long })];
+        rows.extend((0..100).map(|n| json!({ "key": format!("N{n}"), "value": "$LONG" })));
+        let env = read_all(rows.into());
+        let all: usize = env.vars.iter().map(|var| var.value.expose().len()).sum();
+        assert!(all < LONGEST + MOST_ADDED + 1000, "{all}");
     }
 
     #[test]
