@@ -87,6 +87,8 @@ unset PODNEST_TLS_CERT PODNEST_TLS_KEY
             echo "hostnossl all all $((0x$a)).$((0x$b)).$((0x$c)).$((0x$d))/32 reject"
         fi
     done < /proc/net/route
+    # The networks have no IPv6. If they get it one day, its gateway is not known here.
+    echo 'hostnossl all all ::/0 reject'
     echo 'hostnossl all all samenet scram-sha-256'
 } > "$folder/pg_hba.conf"
 exec docker-entrypoint.sh postgres -c ssl=on \

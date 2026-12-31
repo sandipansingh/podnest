@@ -14,20 +14,21 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         backups::GO_BACK,
+        databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
             UploadDeploy, Waking, upload_file, uploads, wake,
         },
         gate::SetLoginGate,
-        services::{CreateService, SourceSpec},
+        services::{ChangeService, CreateService, SourceSpec},
         volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, domains, jobs, services, settings},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    entities::{connections, deploys, domains, jobs, services, settings},
+    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -37,9 +38,18 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{deploy::take_with_builder, repair::repair};
+use podnest_integrations::registries::Login;
 use serde_json::json;
-use tokio::{net::TcpListener, time::sleep};
-use world::{SITE, World, docker, git, registry::Registry, run, runs};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::sleep,
+};
+use world::{
+    Bench, SITE, World, docker, git,
+    registry::{PASSWORD, Registry, USERNAME},
+    run, runs,
+};
 
 #[test]
 fn a_good_app_goes_live() {
@@ -477,6 +487,58 @@ fn the_files_in_a_volume_stay() {
 }
 
 #[test]
+fn an_app_gets_the_file_of_a_database() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "sqlite".into(),
+            ..Default::default()
+        });
+        let database = world.act(new.unwrap()).await.id;
+        world.act(ConnectApp::new(&database, &app.id, Some("/srv/db".into()))).await;
+        world.finish().await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        // With the folders of the app, but as another user.
+        let ask = |id: &str, script: &str| {
+            let open = "import sqlite3; db = sqlite3.connect('/srv/db/app.db', autocommit=True)";
+            let script = format!("{open}\n{script}");
+            let folders = ["run", "--rm", "--user", "1234", "--volumes-from", id];
+            let program = ["python:3.14-alpine", "python3", "-c", &script];
+            docker(&[&folders[..], &program].concat())
+        };
+        ask(&one, "db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO t VALUES (7)')");
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        let read = "print(db.execute('SELECT v FROM t').fetchone()[0])";
+        assert_eq!(ask(&two, read).trim(), "7");
+
+        // Without the database, a new version must not start and write into itself.
+        let mut lost = services::Entity::find_by_id(&database)
+            .one(world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        lost.deleted_at = Set(Some(1));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        lost.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        app.push_text("version three");
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Failed);
+        assert!(three.reason.unwrap().contains("Orders"));
+        assert_eq!(app.live().await, Some(two));
+    }));
+}
+
+#[test]
 fn going_back_does_not_build_and_new_pushes_wait() {
     run(async {
         let world = World::new().await;
@@ -831,7 +893,7 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         let name = format!("podnest-app/{}:one", world.environment);
         // A normal image arrives whole. This also wakes the builder.
         let hub = "docker.io/library/caddy:2.11.9-alpine";
-        let port = take_with_builder(builder, &*host, hub, &name).await.unwrap();
+        let port = take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
         assert_eq!(port, None, "Caddy names more than one");
         let of = |what: &str| docker(&["image", "inspect", "-f", what, &name]);
         assert!(of("{{json .Config.Cmd}}").contains("Caddyfile"));
@@ -840,7 +902,7 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         assert_eq!(of("{{.Os}}/{{.Architecture}}"), server);
         assert_eq!(host.platform().await.unwrap(), Some(server));
         docker(&["rmi", &name]);
-        let odd = take_with_builder(builder, &*host, "a.example/b\nRUN true", &name).await;
+        let odd = take_with_builder(builder, &*host, "a.example/b\nRUN true", None, &name).await;
         assert!(odd.unwrap_err().public_message().contains("not a valid name"));
 
         // Something that only this server can reach.
@@ -857,14 +919,203 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         let image = format!("127.0.0.1:{free}/a:1");
         let realm = format!("http://{address}/token");
         let registry = hostile_registry(&format!("container:{}", world.buildkit()), free, &realm);
-        let failed = take_with_builder(builder, &*host, &image, &name).await.unwrap_err();
+        let failed = take_with_builder(builder, &*host, &image, None, &name).await.unwrap_err();
         assert!(registry.was_asked(), "{failed}");
         assert!(!asked.load(Ordering::SeqCst));
 
         // Docker itself does follow it. If this ever changes, it can download all images again.
         let registry = hostile_registry("host", free, &realm);
-        assert!(host.take_image(&image, &name).await.is_err());
+        assert!(host.take_image(&image, None, &name).await.is_err());
         assert!(registry.was_asked() && asked.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn a_private_image_needs_the_login_of_its_connection() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let image = registry.publish("acme/shop:1", "private");
+        let app = world.image_app("shop", &image).await;
+        let reason = async || app.deploy().await.reason.unwrap();
+        let without = reason().await;
+        assert!(without.contains("connection"), "{without}");
+
+        // Not with the action, because that refuses the address of this machine.
+        let connection = async |address: &str, password: &str| {
+            let id = new_id("con");
+            let settings =
+                json!({ "address": address, "username": USERNAME, "password": password });
+            let settings = settings.to_string();
+            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+            let row = connections::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(world.team.id.clone()),
+                kind: Set(ConnectionKind::Registry),
+                provider: Set("plain".into()),
+                name: Set("Our registry".into()),
+                settings_sealed: Set(sealed.unwrap().into()),
+                status: Set("unchecked".into()),
+            };
+            let tx = world.cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let mut source = SourceSpec::of(SourceKind::Image);
+            source.repo = Some(image.clone());
+            source.connection_id = Some(id);
+            let mut change = ChangeService::new(&app.id);
+            change.source = Some(source);
+            world.act(change).await;
+        };
+        connection("registry.example.com", PASSWORD).await;
+        let other = reason().await;
+        assert!(other.contains("only for images from registry.example.com"), "{other}");
+        connection(&registry.address, "wrong-password").await;
+        let wrong = reason().await;
+        assert!(!wrong.contains("wrong-password"), "{wrong}");
+
+        connection(&registry.address, PASSWORD).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        assert!(app.visit("/").await.1.contains("private"));
+        assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
+
+        // What is on the server now is not for those without the login.
+        let thief = world.image_app("thief", &image).await;
+        assert_eq!(thief.deploy().await.state, DeployState::Failed);
+    });
+}
+
+#[test]
+fn the_builder_downloads_a_private_image_with_a_login() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        // Its own, because this test looks at what stays in it.
+        let bench = Bench::new();
+        let builder = &bench.1;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // It wakes the builder, whose network the registry gets.
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let outside = Registry::private().await;
+        outside.publish("acme/shop:1", "private");
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let registry = outside.private_inside(&bench.0, free);
+        let image = format!("{}/acme/shop:1", registry.address);
+        let login = |password: &str| Login {
+            registry: registry.address.clone(),
+            username: USERNAME.into(),
+            password: password.into(),
+        };
+        let take = async |login: Option<Login>| {
+            take_with_builder(builder, &*host, &image, login.as_ref(), &name).await
+        };
+        assert_eq!(take(Some(login(PASSWORD))).await.unwrap(), Some(3000));
+        // Also not from what the builder has kept.
+        assert!(take(None).await.is_err());
+        let wrong = take(Some(login("wrong-password"))).await.unwrap_err();
+        assert!(!format!("{wrong:?}").contains("wrong-password"), "{wrong:?}");
+
+        // However the name is written, BuildKit finds the image. This login fits no registry, so
+        // Docker Hub does not get it.
+        let digest =
+            docker(&["image", "inspect", "-f", "{{index .RepoDigests 0}}", "busybox:1.37"]);
+        let digest = digest.split_once('@').unwrap().1;
+        for image in [
+            "busybox:1.37".into(),
+            "index.docker.io/busybox:1.37".into(),
+            format!("docker.io/library/busybox@{digest}"),
+            format!("busybox:1.37@{digest}"),
+        ] {
+            let login = Login { registry: "registry.example.com".into(), ..login(PASSWORD) };
+            let taken = take_with_builder(builder, &*host, &image, Some(&login), &name).await;
+            assert!(taken.is_ok(), "{image}: {taken:?}");
+        }
+        let kept = || docker(&["exec", &bench.0, "buildctl", "du", "--verbose"]);
+        assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
+
+        // Its publisher knows the name of the private one, and has no login.
+        let of = |name: &str| format!("{}/{name}", registry.address);
+        let app = format!("podnest-app/{}:two", world.environment);
+        let take = async |name: &str| {
+            let login = login(PASSWORD);
+            take_with_builder(builder, &*host, &of(name), Some(&login), &app).await
+        };
+        let ways = [
+            format!("ONBUILD COPY --from={image} /www/index.html /stolen"),
+            format!("ONBUILD RUN --mount=from={image},target=/other cp -r /other/www /stolen"),
+        ];
+        for (index, way) in ways.iter().enumerate() {
+            let evil = format!("evil/app:{index}");
+            outside.publish_with(&evil, "evil", way);
+            let refused = take(&evil).await.unwrap_err().public_message().to_owned();
+            assert!(refused.contains("ONBUILD"), "{refused}");
+        }
+        // Lines that need nothing else still run.
+        outside.publish_with("fine/app:1", "fine", "ONBUILD RUN touch /ran");
+        assert_eq!(take("fine/app:1").await.unwrap(), Some(3000));
+
+        // The builder is for all teams, and gives out by digest what it has without asking the
+        // registry. So nothing private may stay in it, also not below what ONBUILD lines made.
+        for name in ["acme/shop:1", "fine/app:1"] {
+            take(name).await.unwrap();
+            let digest = outside.digest(name).await;
+            let image = of(&format!("{}@{digest}", name.split_once(':').unwrap().0));
+            let taken = take_with_builder(builder, &*host, &image, None, &app).await;
+            assert!(taken.is_err(), "{name}");
+        }
+        assert!(!kept().contains(&format!("pulled from {}", registry.address)), "{}", kept());
+
+        // Podnest was cut off after a download with a login. The next build makes up for it.
+        take_with_builder(builder, &*host, hub, None, &app).await.unwrap();
+        assert!(kept().contains("pulled from docker.io/library/busybox"));
+        let note = "echo docker.io/library/busybox > /var/lib/buildkit/podnest-private/build_cut";
+        docker(&["exec", &bench.0, "sh", "-c", note]);
+        take_with_builder(builder, &*host, &image, None, &app).await.unwrap_err();
+        assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
+        let notes = ["exec", &bench.0, "ls", "/var/lib/buildkit/podnest-private"];
+        assert_eq!(docker(&notes), "");
+    });
+}
+
+#[test]
+fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut asked = vec![0; 8192];
+                let size = stream.read(&mut asked).await.unwrap_or(0);
+                let asked = String::from_utf8_lossy(&asked[..size]).into_owned();
+                let login = asked.lines().find_map(|line| line.split_once("Basic "));
+                let (status, text) = match login {
+                    Some((_, login)) => ("403 Forbidden", format!("{login} and {PASSWORD}")),
+                    None => ("401 Unauthorized", "who?".into()),
+                };
+                let body = json!({ "errors": [{ "code": "DENIED", "message": text }] }).to_string();
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(answer.as_bytes()).await.ok();
+            }
+        });
+        let login = Login {
+            registry: address.clone(),
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+        };
+        let name = format!("podnest-app/{}:one", world.environment);
+        let failed = host.take_image(&format!("{address}/a:1"), Some(&login), &name).await;
+        let failed = failed.unwrap_err().to_string();
+        assert!(failed.contains("***"), "the registry did not repeat it: {failed}");
+        assert!(!failed.contains(PASSWORD) && !failed.contains("ZGFuYTpodW50ZXIy"), "{failed}");
     });
 }
 
