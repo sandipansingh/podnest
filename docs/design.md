@@ -234,6 +234,7 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
+   Podnest's access is only for the repository itself, so Git submodules must be public.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
    can also stop a running build.
@@ -464,6 +465,13 @@ Env vars, the GitHub key and DNS tokens are encrypted in the database (AES-256-G
 key is a root-only file on the server, outside the database, so a leaked database copy is
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
+
+Logs show `***` in place of the values of secret env vars and database passwords, also inside
+JSON or an address. This catches mistakes, not intent: an app can always write a secret in a
+form that nobody recognizes. These are not hidden: values that are very short or very common
+(like `true`, `3000` or `production`), a value that the app cuts in two over several lines or
+that lies across the cut of a line longer than 256 KB, and one that it encodes, shortens or
+changes, for example as Base64.
 
 ## Main data
 

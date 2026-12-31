@@ -169,7 +169,7 @@ async fn a_team_is_deleted_only_without_projects_and_servers() {
 async fn a_team_is_changed_by_its_owner_and_back() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
-        let logo = "data:image/png;base64,aGVsbG8=";
+        let logo = "data:image/png;base64,iVBORw0KGgo=";
         let edit = || ChangeTeam {
             name: Some("New name".to_owned()),
             logo: Some(Some(logo.to_owned())),
@@ -185,15 +185,21 @@ async fn a_team_is_changed_by_its_owner_and_back() {
         assert_eq!(now.colors.unwrap().0, json!({ "accent": "#0a0B0c" }));
         // The picture itself would only fill the audit log.
         let record = audit_events::Entity::find_by_id(&changed).one(db.read()).await.unwrap();
-        assert!(!record.unwrap().after.unwrap().0.to_string().contains("aGVsbG8"));
+        assert!(!record.unwrap().after.unwrap().0.to_string().contains("iVBORw0KGgo"));
 
         undo(&cx, &team.owner, &changed).await.unwrap();
         let now = row().await;
         assert_eq!((&*now.name, now.logo, now.colors), ("team", None, None));
 
-        for wrong in
-            ["https://example.com/a.png", "data:text/html;base64,aGk=", "data:image/png;base64,<"]
-        {
+        for wrong in [
+            "https://example.com/a.png",
+            "data:text/html;base64,aGk=",
+            "data:image/png;base64,<",
+            // Says that it is a picture, but is not.
+            "data:image/png;base64,aGVsbG8=",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        ] {
             let logo = Some(Some(wrong.to_owned()));
             let edit = ChangeTeam { logo, ..ChangeTeam::new(&team.id) };
             refused(run(&cx, &team.owner, edit).await, "invalid");

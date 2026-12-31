@@ -10,33 +10,21 @@ use podnest_core::{Clock, LogLine, Secret, Stream, SystemClock};
 use serde::Deserialize;
 
 use super::LogSender;
-
-/// Shorter values are not hidden in the log. Hiding every "1" or "true" would make it unreadable.
-const SHORTEST_HIDDEN: usize = 8;
+use crate::hide::Hidden;
 
 /// Sends lines to whoever follows the build, with the values of the env vars taken out.
 pub struct BuildLog {
     to: LogSender,
-    hidden: Vec<String>,
+    hidden: Hidden,
 }
 
 impl BuildLog {
     pub fn new(to: LogSender, env: &BTreeMap<String, Secret>) -> Self {
-        // A log line never holds a line break, so each line of a value is hidden by itself.
-        let mut hidden: Vec<String> = env
-            .values()
-            .flat_map(|value| value.expose().lines())
-            .map(str::trim)
-            .filter(|line| line.len() >= SHORTEST_HIDDEN)
-            .map(str::to_owned)
-            .collect();
-        // The longest first, in case one value is a part of another.
-        hidden.sort_by_key(|line| std::cmp::Reverse(line.len()));
-        Self { to, hidden }
+        Self { to, hidden: Hidden::new(env.values().cloned()) }
     }
 
     pub fn hide(&self, text: &str) -> String {
-        self.hidden.iter().fold(text.to_owned(), |text, secret| text.replace(secret, "***"))
+        self.hidden.hide(text)
     }
 
     /// A line from Podnest itself.
@@ -243,16 +231,6 @@ pub(crate) fn port_of<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn values_are_hidden_in_the_log() {
-        let env =
-            [("A", "hunter2-hunter2"), ("B", "first line\nx\nhunter2-hunter2-more"), ("C", "1")];
-        let env = env.map(|(name, value)| (name.to_owned(), Secret::from(value)));
-        let log = BuildLog::new(tokio::sync::mpsc::channel(1).0, &env.into());
-        assert_eq!(log.hide("a hunter2-hunter2-more b"), "a *** b");
-        assert_eq!(log.hide("hunter2-hunter2, first line, 1"), "***, ***, 1");
-    }
 
     #[test]
     fn lines_can_arrive_in_pieces() {
