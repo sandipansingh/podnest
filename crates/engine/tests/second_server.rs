@@ -25,12 +25,13 @@ use podnest_actions::{
         moves::{MoveService, is_moving, left},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE},
         services::{DeleteService, RestoreService},
+        templates::{Definition, InstallTemplate, template_id},
         volumes::CreateVolume,
     },
 };
 use podnest_core::{Result as Answer, Secret};
 use podnest_db::{
-    entities::{jobs, servers, service_servers, services},
+    entities::{jobs, servers, service_servers, services, templates},
     kinds::{DeployState, JobKind, JobState},
     queue::{NewJob, enqueue},
     sea_orm::{
@@ -886,6 +887,79 @@ fn a_compose_project_moves_with_its_volumes() {
         moved(&world, &id, LOCAL_SERVER).await.unwrap();
         assert_eq!(docker(&look), "hellox\nx\nx\n70:71");
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "hello");
+    });
+}
+
+/// It counts its starts in its volume and shows them, with the password it was given.
+fn blog() -> Definition {
+    let compose = "services:\n  app:\n    image: busybox:1.37\n    init: true\n    \
+         environment: [KEY]\n    volumes: [\"data:/data\"]\n    command:\n      - sh\n      - -c\n      \
+         - 'mkdir -p /www; echo \"$$KEY\" >> /data/starts; cp /data/starts /www/index.html; \
+         exec httpd -f -p 80 -h /www'\nvolumes: { data: {} }\n";
+    let definition = json!({
+        "slug": "blog", "name": "Blog", "version": "1",
+        "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+        "variables": [{ "name": "HOST", "make": "domain" }, { "name": "KEY", "make": "password" }],
+        "web": [{ "service": "app", "port": 80, "domain": "HOST" }],
+        "compose": compose,
+    });
+    Definition::read(&definition.to_string()).unwrap()
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn a_one_click_service_moves_with_its_data_and_back() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        // The first start of `engine` fills the list, so that is done before.
+        sleep(Duration::from_secs(1)).await;
+        let template = blog();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        templates::Entity::delete_many().exec(&*tx).await.unwrap();
+        let row = templates::ActiveModel {
+            id: Set(template_id(&template.slug)),
+            slug: Set(template.slug.clone()),
+            name: Set(template.name.clone()),
+            version: Set(template.version.clone()),
+            source: Set("https://example.com".into()),
+            license: Set("MIT".into()),
+            definition: Set(serde_json::to_string(&template).unwrap()),
+            ..Default::default()
+        };
+        templates::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut install = InstallTemplate::new(&world.cx, "blog", &world.environment, "Blog");
+        install.apps_domain = Some("apps.test".into());
+        let id = world.act(install).await.id;
+        world.remember_images(&id);
+        world.finish().await;
+        let web = format!("{id}-app");
+        // The password of each start. It must be the same one everywhere.
+        let starts = |text: String| {
+            let all: Vec<_> = text.split_whitespace().map(String::from).collect();
+            assert!(!all[0].is_empty() && all.iter().all(|one| *one == all[0]), "{all:?}");
+            all.len()
+        };
+        let here = async || starts(world.visit("blog.apps.test", "/").await.unwrap().1);
+        assert_eq!(here().await, 1);
+
+        moved(&world, &id, &second.id).await.unwrap();
+        assert_eq!(runs(&web), None);
+        assert_eq!(starts(second.visit("blog.apps.test")), 2);
+        // Only a copy of the data is left here, and nothing starts it.
+        assert_eq!(volumes_here(&world.environment).len(), 1);
+        repair(&world.engine).await.unwrap();
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&web), None);
+
+        moved(&world, &id, LOCAL_SERVER).await.unwrap();
+        assert!(!runs_there(&web));
+        assert_eq!(here().await, 3);
+        a_day_later(&world).await;
+        assert!(volumes_there(&world.environment).is_empty());
+        assert_eq!(here().await, 3);
     });
 }
 

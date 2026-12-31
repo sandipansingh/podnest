@@ -17,6 +17,7 @@ import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
 import { TabLinks, Trail } from '../projects/tabs'
+import { MoveServer } from '../servers/MoveServer'
 import { useInstalled, useTemplate } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
@@ -358,7 +359,7 @@ function Start(own: Props & { action: string; look?: Look }) {
 function Settings(props: Props) {
   const can = useCan()
   const place = placeOf(props)
-  const { service, project } = props
+  const { service, project, newest } = props
   const may = can('services.update', place)
   return (
     <>
@@ -370,6 +371,7 @@ function Settings(props: Props) {
         teamId={project.team_id}
         may={may}
       />
+      {!stateOf(service, newest).busy && <MoveServer service={service} team_id={project.team_id} />}
       {can('services.delete', place) && <Delete service={service} />}
     </>
   )
