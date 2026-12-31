@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCan } from '../../api/access'
-import { api, client } from '../../api/client'
+import { client } from '../../api/client'
 import type { Backup, BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
 import { readAll } from '../projects/data'
 import { hasOpenWork } from './words'
@@ -71,14 +71,6 @@ export const useSources = () =>
       )
     },
   })
-
-/** Teams of the person. `/me` has one entry for each role, so a team can be in it twice. */
-export function useTeams() {
-  const me = api.useQuery('get', '/me')
-  return [...new Map((me.data?.teams ?? []).map((team) => [team.id, team.name]))].map(
-    ([id, name]) => ({ id, name }),
-  )
-}
 
 export function useRefresh() {
   const queries = useQueryClient()

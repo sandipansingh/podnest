@@ -1,4 +1,7 @@
-import type { BackupStoreField, ProviderField } from '../../api/schema'
+import type { ProviderField } from '../../api/schema'
+
+/** A field that is filled in, as the API gives it. A secret one has no value. */
+export type SavedField = { name: string; secret: boolean; value?: string | null }
 
 /** What is in the form, by the ID of the field. */
 export type Values = Record<string, string>
@@ -11,7 +14,7 @@ export function newSettings(fields: ProviderField[], values: Values): Values {
 /** Only what changes. `null` empties a field. `removed` are the saved secrets to forget. */
 export function changedSettings(
   fields: ProviderField[],
-  saved: BackupStoreField[],
+  saved: SavedField[],
   values: Values,
   removed: string[],
 ): Record<string, string | null> | undefined {
@@ -28,11 +31,10 @@ export function changedSettings(
   return Object.keys(changes).length > 0 ? changes : undefined
 }
 
-export const savedValue = (saved: BackupStoreField[], id: string) =>
+export const savedValue = (saved: SavedField[], id: string) =>
   saved.find((field) => field.name === id)?.value ?? ''
 
-export const isSaved = (saved: BackupStoreField[], id: string) =>
-  saved.some((field) => field.name === id)
+export const isSaved = (saved: SavedField[], id: string) => saved.some((field) => field.name === id)
 
 /**
  * A saved secret stays when it is left empty. But after another field changed it must be filled in
@@ -41,7 +43,7 @@ export const isSaved = (saved: BackupStoreField[], id: string) =>
 export function mustFill(
   field: ProviderField,
   fields: ProviderField[],
-  saved: BackupStoreField[],
+  saved: SavedField[],
   values: Values,
   removed: string[],
 ): boolean {

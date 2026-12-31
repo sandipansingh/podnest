@@ -5,7 +5,8 @@ import type { BackupStore, Provider, ProviderField, StoreKind } from '../../api/
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { Check, Select, TextArea } from '../../ui/fields'
-import { useRefresh, useStoreKinds, useStores, useTeams } from './data'
+import { useRefresh, useStoreKinds, useStores } from './data'
+import { useTeams } from './teams'
 import { Form, Item, List, Tabs } from './parts'
 import {
   type Values,
