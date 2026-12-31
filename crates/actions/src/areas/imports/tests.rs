@@ -247,7 +247,9 @@ async fn what_an_app_had_around_it_is_kept_or_named() {
         }];
         let secret = "hunter2-file";
         web.mounts = vec![
-            FoundMount { path: "/data".into(), what: MountKind::Volume { name: "files".into() } },
+            FoundMount { path: "/data/".into(), what: MountKind::Volume { name: "files".into() } },
+            FoundMount { path: "/usr".into(), what: MountKind::Volume { name: "tools".into() } },
+            FoundMount { path: "/more".into(), what: MountKind::Volume { name: "files".into() } },
             FoundMount { path: "/app/x".into(), what: MountKind::File { content: secret.into() } },
             FoundMount {
                 path: "/logs".into(),
@@ -257,9 +259,14 @@ async fn what_an_app_had_around_it_is_kept_or_named() {
         let mut found = one(web);
         found.projects[0].env = vec![var("SHARED", "1")];
         found.projects[0].environments[0].env = vec![var("STAGE", "2")];
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
         let (made, event) = done(&cx, &team.admin, found, &team).await;
 
         let web = services::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let rows = crate::areas::volumes::of(db.read(), &web.id).await.unwrap();
+        let places: Vec<_> =
+            rows.iter().map(|row| (row.name.as_str(), row.mount_path.as_str())).collect();
+        assert_eq!(places, [("files", "/data")]);
         assert!(web.auto_deploy_paused_at.is_some());
         assert!(gate::is_on(db.read(), &web.id).await.unwrap());
         assert_eq!(deploys::Entity::find().count(db.read()).await.unwrap(), 0);
@@ -267,8 +274,17 @@ async fn what_an_app_had_around_it_is_kept_or_named() {
         assert_eq!(value_of(&db, &cx, &web.environment_id, "STAGE").await, "2");
 
         let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
-        let text = record.after.unwrap().0.to_string();
-        for part in ["shop.example.com", "/data", "/app/x", "/logs"] {
+        let after = record.after.unwrap().0;
+        assert_eq!(after["items"], shown.unwrap().after["items"]);
+        let text = after.to_string();
+        for part in [
+            "already has a volume named files",
+            "at /usr is not",
+            "shop.example.com",
+            "/data",
+            "/app/x",
+            "/logs",
+        ] {
             assert!(text.contains(part), "{part} is not in {text}");
         }
         assert!(!text.contains(secret));
