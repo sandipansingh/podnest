@@ -74,7 +74,8 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time. Unique per scope and name |
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`, `folder`, `file`), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
-| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled |
+| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
+| `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
 
 ## Deploys
 

@@ -452,6 +452,8 @@ their code as trusted. Pull requests from forks never build.
   and apart from the audit record, so secrets never appear in the log. Undo is a new change with its
   own permission check and record. It refuses, with a reason, if something newer depends on the
   change. Deleting moves an item to a bin for 7 days; its containers stop and its data is kept.
+  After that, its containers, images, networks and volumes are removed. Folders of the server and
+  volumes that Podnest did not name stay on the disk.
 - **Plans (foundation).** A change can be prepared without being made: the function returns what
   would happen. The dashboard, CLI and MCP server use this to ask for approval first.
 - Audit records store who, what, when, from where, and before/after values with secrets
