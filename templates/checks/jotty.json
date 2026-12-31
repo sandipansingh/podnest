@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.31.0",
+  "checked_at": "2026-12-31T00:00:17.704Z",
+  "seconds": 306,
+  "reason": "did not start:  Container pn-jotty-jotty-init-1 Waiting"
+}

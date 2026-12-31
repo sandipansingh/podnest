@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.0.18",
+  "checked_at": "2026-12-30T23:47:11.205Z",
+  "seconds": 305,
+  "reason": "did not start:  Container pn-instatic-instatic-init-1 Waiting"
+}
