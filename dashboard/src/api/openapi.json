@@ -796,6 +796,38 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_LogTargets": {
+        "allOf": [
+          {
+            "properties": {
+              "connection_ids": {
+                "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "connection_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_LoginGate": {
         "allOf": [
           {
@@ -1042,6 +1074,34 @@
             },
             "required": [
               "recovery_codes"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_RequestLogsState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
             ],
             "type": "object"
           },
@@ -1398,6 +1458,41 @@
           "name",
           "image",
           "running"
+        ],
+        "type": "object"
+      },
+      "CoolifyInstall": {
+        "properties": {
+          "projects": {
+            "description": "Names or UUIDs of the projects to bring over. Empty means all",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server_id": {
+            "description": "Where the services will run. Empty means the server Podnest is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "token": {
+            "description": "An API token of Coolify with the permission `read:sensitive`. It is used once and never saved",
+            "type": "string"
+          },
+          "url": {
+            "description": "Address of the Coolify dashboard, such as `https://coolify.example.com`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "url",
+          "token"
         ],
         "type": "object"
       },
@@ -1844,6 +1939,33 @@
         ],
         "type": "string"
       },
+      "DokployExport": {
+        "properties": {
+          "export": {
+            "description": "What is in the `.dokploy` file, as text or as JSON"
+          },
+          "passphrase": {
+            "description": "The one that was chosen when the file was made",
+            "type": "string"
+          },
+          "server_id": {
+            "description": "Where the services will run. Empty means the server Podnest is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "export",
+          "passphrase"
+        ],
+        "type": "object"
+      },
       "Domain": {
         "properties": {
           "access_rules": {},
@@ -1854,13 +1976,22 @@
             ]
           },
           "dns_record": {
-            "description": "What to add at the DNS provider",
+            "description": "What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is\nneeded, or until Podnest knows the address of the server",
             "type": [
               "string",
               "null"
             ]
           },
-          "headers": {},
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Added to every answer",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "host": {
             "type": "string"
           },
@@ -1868,22 +1999,40 @@
             "type": "string"
           },
           "path": {
+            "description": "Only this part of the domain leads to the app. `/` means all of it",
             "type": "string"
           },
           "port": {
+            "description": "Empty means the port of the app",
             "format": "int64",
             "type": [
               "integer",
               "null"
             ]
           },
+          "problem": {
+            "description": "What is wrong and what helps. Also there if a live domain stops leading here",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof_record": {
+            "description": "A second record to add, which shows that the name is yours, such as\n`TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several\nteams use this Podnest. The domain is removed after 7 days without it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "redirect_to": {
+            "description": "Another domain that visitors are led to",
             "type": [
               "string",
               "null"
             ]
           },
           "status": {
+            "description": "`waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`",
             "type": "string"
           }
         },
@@ -2157,7 +2306,19 @@
               "null"
             ]
           },
-          "headers": {},
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Replaces all of them",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "path": {
             "type": [
               "string",
@@ -2165,6 +2326,7 @@
             ]
           },
           "port": {
+            "description": "`null` goes back to the port of the app",
             "format": "int64",
             "type": [
               "integer",
@@ -2172,6 +2334,7 @@
             ]
           },
           "redirect_to": {
+            "description": "`null` shows the app again",
             "type": [
               "string",
               "null"
@@ -2317,6 +2480,17 @@
         ],
         "type": "object"
       },
+      "EditRequestLogs": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EditRole": {
         "properties": {
           "name": {
@@ -2426,6 +2600,71 @@
         "required": [
           "values"
         ],
+        "type": "object"
+      },
+      "EditSiteRules": {
+        "description": "What is left out stays. A list replaces the whole list",
+        "properties": {
+          "allow_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "block_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "login": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewSiteLogin",
+                "description": "`null` lets people in without a password"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maintenance": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "EditSsoConnection": {
@@ -2967,48 +3206,83 @@
       },
       "Import": {
         "properties": {
-          "found": {
+          "from": {
+            "description": "The platform, such as `Dokploy`",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"
             },
             "type": "array"
           },
-          "id": {
-            "type": "string"
-          },
           "state": {
+            "description": "`waiting` until a person approves it, `rejected`, `expired`, `failed`, `done` or `undone`",
             "type": "string"
           }
         },
         "required": [
           "id",
           "state",
-          "found"
+          "from",
+          "items"
         ],
         "type": "object"
       },
       "ImportItem": {
+        "description": "One thing that was found, with what is different here.",
         "properties": {
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "note": {
+          "address": {
+            "description": "Its host name for other services in the same environment",
             "type": [
               "string",
               "null"
             ]
           },
+          "env_vars": {
+            "description": "Only the names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`project`, `environment`, `app`, `database` or `compose`",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
           "state": {
+            "description": "`new` or `left_out`",
             "type": "string"
           }
         },
         "required": [
           "kind",
           "name",
-          "state"
+          "project",
+          "state",
+          "env_vars",
+          "notes"
         ],
         "type": "object"
       },
@@ -3147,6 +3421,27 @@
         ],
         "type": "string"
       },
+      "JoinWith": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Such as `google`",
+            "type": "string"
+          },
+          "token": {
+            "description": "The part of the invite link after `token=`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "provider",
+          "name"
+        ],
+        "type": "object"
+      },
       "LastDeploy": {
         "properties": {
           "id": {
@@ -3256,6 +3551,45 @@
           "source",
           "stream",
           "text"
+        ],
+        "type": "object"
+      },
+      "LogTarget": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "provider",
+          "status"
+        ],
+        "type": "object"
+      },
+      "LogTargets": {
+        "properties": {
+          "connection_ids": {
+            "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_ids"
         ],
         "type": "object"
       },
@@ -3589,6 +3923,23 @@
           "name",
           "role",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "NameCount": {
+        "properties": {
+          "name": {
+            "description": "`*` stands for all that were too many",
+            "type": "string"
+          },
+          "views": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "views"
         ],
         "type": "object"
       },
@@ -4111,33 +4462,6 @@
         ],
         "type": "object"
       },
-      "NewImport": {
-        "properties": {
-          "export": {
-            "description": "An exported file instead of an address"
-          },
-          "team_id": {
-            "type": "string"
-          },
-          "token": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "description": "Address of the old install",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "team_id"
-        ],
-        "type": "object"
-      },
       "NewInvite": {
         "properties": {
           "email": {
@@ -4539,6 +4863,21 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "NewSiteLogin": {
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
         ],
         "type": "object"
       },
@@ -5670,6 +6009,104 @@
         ],
         "type": "object"
       },
+      "Page_Domain": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "access_rules": {},
+                "certificate_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "dns_record": {
+                  "description": "What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is\nneeded, or until Podnest knows the address of the server",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Added to every answer",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Only this part of the domain leads to the app. `/` means all of it",
+                  "type": "string"
+                },
+                "port": {
+                  "description": "Empty means the port of the app",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "problem": {
+                  "description": "What is wrong and what helps. Also there if a live domain stops leading here",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "proof_record": {
+                  "description": "A second record to add, which shows that the name is yours, such as\n`TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several\nteams use this Podnest. The domain is removed after 7 days without it",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redirect_to": {
+                  "description": "Another domain that visitors are led to",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "description": "`waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "host",
+                "path",
+                "headers",
+                "access_rules",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_EngineChoice": {
         "properties": {
           "items": {
@@ -5987,6 +6424,48 @@
                 "id",
                 "name",
                 "works"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_LogTarget": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "connection_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "connection_id",
+                "name",
+                "provider",
+                "status"
               ],
               "type": "object"
             },
@@ -6522,6 +7001,79 @@
               },
               "required": [
                 "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_RequestEntry": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One request that a visitor sent",
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "country": {
+                  "description": "Two letters. Only behind Cloudflare",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "deploy_id": {
+                  "description": "The deploy that answered. Empty if none did",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Without what comes after the `?`. A part that looks like a token is `*`",
+                  "type": "string"
+                },
+                "status": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "method",
+                "path",
+                "status",
+                "duration_ms",
+                "bytes"
               ],
               "type": "object"
             },
@@ -7868,6 +8420,103 @@
         ],
         "type": "object"
       },
+      "RequestEntry": {
+        "description": "One request that a visitor sent",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "country": {
+            "description": "Two letters. Only behind Cloudflare",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy_id": {
+            "description": "The deploy that answered. Empty if none did",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Without what comes after the `?`. A part that looks like a token is `*`",
+            "type": "string"
+          },
+          "status": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "method",
+          "path",
+          "status",
+          "duration_ms",
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "RequestLogs": {
+        "properties": {
+          "keep_days": {
+            "description": "How long single requests stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keep_requests": {
+            "description": "How many requests stay at most. The oldest go first",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keep_visitors_days": {
+            "description": "How long the visitor numbers stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "keep_days",
+          "keep_requests",
+          "keep_visitors_days"
+        ],
+        "type": "object"
+      },
+      "RequestLogsState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "Resume": {
         "properties": {
           "publish_newest": {
@@ -9005,6 +9654,78 @@
         ],
         "type": "object"
       },
+      "SiteLogin": {
+        "properties": {
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "type": "object"
+      },
+      "SiteRules": {
+        "properties": {
+          "allow_ips": {
+            "description": "If there are any, nobody else gets in. Such as `203.0.113.7` or `203.0.113.0/24`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "block_ips": {
+            "description": "These never get in, also if they are allowed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Added to every answer. The same header of a domain wins",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "login": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteLogin",
+                "description": "Empty if visitors need no password"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maintenance": {
+            "description": "Everyone sees the maintenance page instead of the app",
+            "type": "boolean"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HTML that people see instead of an error, by its status such as `404`. `5xx` is for every\nother error from 500, and `maintenance` for the maintenance",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "maintenance",
+          "pages",
+          "allow_ips",
+          "block_ips",
+          "headers"
+        ],
+        "type": "object"
+      },
       "SourceKind": {
         "enum": [
           "github",
@@ -9599,6 +10320,88 @@
         "required": [
           "version",
           "engine"
+        ],
+        "type": "object"
+      },
+      "VisitorDay": {
+        "description": "The numbers of one day, from midnight to midnight UTC",
+        "properties": {
+          "at": {
+            "description": "When the day began",
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Answers with a status of 500 or more",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "views": {
+            "description": "Pages that a person opened",
+            "format": "int64",
+            "type": "integer"
+          },
+          "visitors": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "visitors",
+          "views",
+          "requests",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "Visitors": {
+        "description": "Who visited an app. The lists are by views, the most first",
+        "properties": {
+          "browsers": {
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "countries": {
+            "description": "Two letters each. Only behind Cloudflare",
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "days": {
+            "description": "Every day of the time, the oldest first",
+            "items": {
+              "$ref": "#/components/schemas/VisitorDay"
+            },
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "referrers": {
+            "description": "Other sites that led here",
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "pages",
+          "referrers",
+          "browsers",
+          "countries"
         ],
         "type": "object"
       },
@@ -13708,7 +14511,8 @@
     },
     "/imports/coolify": {
       "post": {
-        "operationId": "post_imports_coolify",
+        "description": "Reads an install through its API, and creates its projects with their environments, apps and\ndatabases. Nothing is deployed, and nothing changes in Coolify. With `plan=true` it only shows\nwhat it would create and what cannot come over.",
+        "operationId": "import_from_coolify",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -13724,7 +14528,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewImport"
+                "$ref": "#/components/schemas/CoolifyInstall"
               }
             }
           },
@@ -13735,26 +14539,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13802,12 +14590,14 @@
           }
         },
         "summary": "Move over from Coolify",
-        "x-podnest-planned": true
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/imports/dokploy": {
       "post": {
-        "operationId": "post_imports_dokploy",
+        "description": "Creates the project of an export with its environments, apps and databases. Nothing is deployed.\nWith `plan=true` it only shows what it would create and what cannot come over.",
+        "operationId": "import_from_dokploy",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -13823,7 +14613,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewImport"
+                "$ref": "#/components/schemas/DokployExport"
               }
             }
           },
@@ -13834,26 +14624,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13901,12 +14675,13 @@
           }
         },
         "summary": "Move over from Dokploy",
-        "x-podnest-planned": true
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/imports/{id}": {
       "get": {
-        "operationId": "get_imports_id",
+        "operationId": "read_import",
         "parameters": [
           {
             "in": "path",
@@ -13925,12 +14700,10 @@
                   "$ref": "#/components/schemas/Import"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "How far it is",
-        "x-podnest-planned": true
+        "summary": "What an import created and what it left out"
       }
     },
     "/invites": {
@@ -21590,7 +22363,7 @@
     },
     "/services/{id}/domains": {
       "get": {
-        "operationId": "get_services_id_domains",
+        "operationId": "list_domains",
         "parameters": [
           {
             "in": "path",
@@ -21601,14 +22374,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -21622,39 +22399,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Domain"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Domain"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: domains",
-        "x-podnest-planned": true
+        "summary": "Domains of a service, each with what is still missing"
       },
       "post": {
-        "operationId": "post_services_id_domains",
+        "operationId": "create_domain",
         "parameters": [
           {
             "in": "path",
@@ -21689,26 +22443,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -21755,13 +22493,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: domains",
-        "x-podnest-planned": true
+        "summary": "Add a domain. It goes live once its DNS leads to the server",
+        "x-podnest-action": "domains.create",
+        "x-podnest-permission": "domains.create"
       }
     },
     "/services/{id}/domains/{item}": {
       "delete": {
-        "operationId": "delete_services_id_domains_item",
+        "operationId": "delete_domain",
         "parameters": [
           {
             "in": "path",
@@ -21794,26 +22533,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -21860,11 +22583,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: domains",
-        "x-podnest-planned": true
+        "summary": "Remove a domain. Its visitors get nothing any more",
+        "x-podnest-action": "domains.delete",
+        "x-podnest-permission": "domains.delete"
       },
       "get": {
-        "operationId": "get_services_id_domains_item",
+        "operationId": "read_domain",
         "parameters": [
           {
             "in": "path",
@@ -21891,15 +22615,13 @@
                   "$ref": "#/components/schemas/Domain"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: domains",
-        "x-podnest-planned": true
+        "summary": "One domain"
       },
       "patch": {
-        "operationId": "patch_services_id_domains_item",
+        "operationId": "change_domain",
         "parameters": [
           {
             "in": "path",
@@ -21942,26 +22664,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -22008,8 +22714,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: domains",
-        "x-podnest-planned": true
+        "summary": "Change what visitors of a domain get",
+        "x-podnest-action": "domains.change",
+        "x-podnest-permission": "domains.update"
       }
     },
     "/services/{id}/duplicate": {
@@ -22709,6 +23416,123 @@
         "x-podnest-planned": true
       }
     },
+    "/services/{id}/log-targets": {
+      "get": {
+        "operationId": "list_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LogTarget"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Where the log of a service is copied to"
+      },
+      "put": {
+        "operationId": "change_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogTargets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_LogTargets"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Copy the log of a service to other places, or stop it",
+        "x-podnest-action": "log_export.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/login-gate": {
       "get": {
         "operationId": "read_login_gate",
@@ -23125,6 +23949,190 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/request-logs": {
+      "get": {
+        "operationId": "read_request_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLogs"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether requests are logged, and how long they stay"
+      },
+      "put": {
+        "description": "What was saved stays until it is too old.",
+        "operationId": "set_request_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequestLogs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_RequestLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch the request log and visitor counts of an app on or off",
+        "x-podnest-action": "request_logs.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/requests": {
+      "get": {
+        "operationId": "list_requests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first digit of the status, such as `5` for all errors of the app",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How the path begins",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RequestEntry"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Requests of an app, the newest first"
+      }
+    },
     "/services/{id}/restart": {
       "post": {
         "operationId": "restart_service",
@@ -23297,6 +24305,123 @@
         "summary": "Let new deploys go live by themselves again after going back",
         "x-podnest-action": "deploys.resume",
         "x-podnest-permission": "deploys.rollback"
+      }
+    },
+    "/services/{id}/site-rules": {
+      "get": {
+        "operationId": "read_site_rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteRules"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Who gets in at a service, and what visitors see instead of it"
+      },
+      "patch": {
+        "operationId": "change_site_rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditSiteRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change who gets in at a service, and what visitors see instead of it",
+        "x-podnest-action": "site_rules.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/start": {
@@ -23864,6 +24989,44 @@
         },
         "summary": "Memory, CPU, disk and network over time",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/visitors": {
+      "get": {
+        "description": "Visitors are counted without cookies: the same browser in the same network counts once a day.",
+        "operationId": "read_visitors",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Up to 90, with today. 30 if it is left out",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Visitors"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many visitors an app had, and what they looked at"
       }
     },
     "/services/{id}/volumes": {
@@ -24695,6 +25858,34 @@
           }
         },
         "summary": "What an invite is for"
+      }
+    },
+    "/sign-in/invite/with": {
+      "post": {
+        "description": "Only for someone without an account here. Go to the address in the answer. The new account gets\nthe email of the invite, whatever email the provider knows. It comes back signed in at `/`, or\nat `/sign-in?problem=…`.",
+        "operationId": "accept_invite_with",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinWith"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Join with an invite and an account from elsewhere, instead of a password"
       }
     },
     "/sign-in/passkey": {

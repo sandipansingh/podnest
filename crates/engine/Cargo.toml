@@ -17,6 +17,8 @@ bollard = "0.22"
 bytes = "1"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.4"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 inventory = "0.3"
@@ -38,7 +40,9 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process"
 tokio-util = { version = "0.7", features = ["io", "io-util", "rt"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tracing = "0.1"
+ulid = "3"
 url = "2"
+uuid = { version = "1", features = ["serde"] }
 aes-gcm = "0.11"
 
 [build-dependencies]
@@ -54,6 +58,7 @@ inventory = "0.3"
 podnest-api = { path = "../api" }
 podnest-integrations = { path = "../integrations", features = ["testing"] }
 rcgen = "0.14"
+regex = "1"
 reqwest = { version = "0.13", features = ["stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 tokio-rustls = "0.26"

@@ -13,7 +13,7 @@ use super::{
     Site, SiteTarget, StaticPage, Tls,
     targets::{Targets, file_name, placeholder},
 };
-use crate::network::network_name;
+use crate::{network::network_name, request_logs, site_rules};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -22,21 +22,40 @@ pub(super) const WEB: &str = "podnest-web.podnest:3000";
 /// Cloudflare always writes the visitor's address here, whatever the visitor sent.
 const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
-pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
+/// Answers with a word that is different for every server, so that `domains` can tell whether a name
+/// leads here, also through a proxy. It is no secret: a name proves nothing about its owner with it.
+pub(crate) const HERE: &str = "/.well-known/podnest";
+
+/// What differs between the Caddys of an install.
+pub(super) struct Places<'a> {
+    /// Where the login gate asks.
+    pub web: &'a str,
+    /// What it answers to the check whether a name leads here.
+    pub here: &'a str,
+    /// The addresses that hide who a visitor is, see `site_rules::addresses`.
+    pub unknown: &'a [String],
+}
+
+pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
+    let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
+    let logs = request_logs::server_logs(&sites);
     let mut routes =
-        sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
+        sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
     }
 
+    routes.insert(0, leads_here(places.here));
+
     let mut servers = json!({});
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
         "admin": { "listen": "unix//run/caddy/admin.sock" },
+        "logging": request_logs::logging(logs.is_some()),
         "apps": {}
     });
     let tls = match tls {
@@ -50,9 +69,15 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
             });
         }
         Tls::Public { .. } | Tls::Internal => {
-            servers["main"] = json!({ "listen": [":443"], "routes": routes });
-            // Caddy adds the way to HTTPS for each site by itself, before this route.
-            servers["plain"] = json!({ "listen": [":80"], "routes": [nothing_here()] });
+            // Caddy would put its own way to HTTPS before the check.
+            let automatic = json!({ "disable_redirects": true });
+            servers["main"] =
+                json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
+            let mut plain = vec![leads_here(places.here), nothing_here()];
+            if !hosts.is_empty() {
+                plain.insert(1, to_https(json!({ "host": hosts })));
+            }
+            servers["plain"] = json!({ "listen": [":80"], "routes": plain });
         }
     }
     match tls {
@@ -73,6 +98,10 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str) -> Result<Value> {
             config["apps"]["pki"] =
                 json!({ "certificate_authorities": { "local": { "install_trust": false } } });
         }
+    }
+    // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
+    if let Some(logs) = logs {
+        servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     Ok(config)
@@ -97,16 +126,28 @@ fn issuers(issuers: Value) -> Value {
 /// Leads everybody to HTTPS who did not come through the tunnel with it. So no app ever sees a
 /// request whose headers somebody else made up.
 fn only_https_through(from: Ipv4Addr) -> Value {
+    to_https(json!({ "not": [{
+        "remote_ip": { "ranges": [from] },
+        "header": { "X-Forwarded-Proto": ["https"] }
+    }]}))
+}
+
+fn to_https(matching: Value) -> Value {
     json!({
-        "match": [{ "not": [{
-            "remote_ip": { "ranges": [from] },
-            "header": { "X-Forwarded-Proto": ["https"] }
-        }]}],
+        "match": [matching],
         "handle": [{
             "handler": "static_response",
             "status_code": 308,
             "headers": { "Location": ["https://{http.request.host}{http.request.uri}"] }
         }],
+        "terminal": true
+    })
+}
+
+fn leads_here(here: &str) -> Value {
+    json!({
+        "match": [{ "path": [HERE] }],
+        "handle": [{ "handler": "static_response", "status_code": 200, "body": here }],
         "terminal": true
     })
 }
@@ -120,14 +161,23 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
+fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
-    // Before everything else, so that nothing about the site shows without a sign-in.
+    // Who may not visit is not logged either, or they could fill the log.
+    handle.extend(site.log.is_some().then(request_logs::skip));
+    // Before everything else that answers.
+    handle.extend(site_rules::addresses(&site.rules, places.unknown));
+    if let Some(service_id) = &site.log {
+        check_name(service_id)?;
+        handle.extend(request_logs::steps(service_id, GATE));
+    }
+    // So that nothing about the site shows without a sign-in.
     if let Some(service_id) = &site.gate {
         check_name(service_id)?;
-        handle.extend(gate(service_id, tls, web));
+        handle.extend(gate(service_id, tls, places.web));
     }
+    handle.extend(site_rules::login(&site.rules));
     if !site.headers.is_empty() {
         handle.push(json!({
             "handler": "headers",
@@ -138,6 +188,7 @@ fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
     if let SiteTarget::App { .. } = site.to {
         handle.push(keep_apart());
     }
+    let maintenance = site_rules::maintenance(&site.rules);
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;
@@ -145,7 +196,8 @@ fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            proxy(&placeholder(&site.host), tls)
+            let app = proxy(&placeholder(&site.host), tls);
+            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app))
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
@@ -162,9 +214,23 @@ fn route(site: &Site, tls: &Tls, web: &str) -> Result<Value> {
                 "headers": { "Location": [format!("{scheme}://{to}{{http.request.uri}}")] }
             })
         }
-        SiteTarget::Page(page) => static_page(page)?,
+        SiteTarget::Page(page) => {
+            StatusCode::from_u16(page.status).map_err(|_| {
+                Error::invalid("status", format!("{} is not a status.", page.status))
+            })?;
+            maintenance.unwrap_or_else(|| static_page(page))
+        }
     });
-    Ok(json!({ "match": [{ "host": [site.host] }], "handle": handle, "terminal": true }))
+    let mut matching = json!({ "host": [site.host] });
+    if let Some(path) = &site.path {
+        check_path(path)?;
+        let path = path.trim_end_matches('/');
+        let mut paths = vec![path.to_owned(), format!("{path}/*")];
+        // Visitors come back here from the sign-in.
+        paths.extend(site.gate.is_some().then(|| GATE.to_owned()));
+        matching["path"] = json!(paths);
+    }
+    Ok(json!({ "match": [matching], "handle": handle, "terminal": true }))
 }
 
 fn proxy(dial: &str, tls: &Tls) -> Value {
@@ -203,6 +269,9 @@ fn remove(proxy: &mut Value, header: &str) {
 /// The header in which the gate tells `web` which service a visitor wants.
 const SERVICE: &str = "X-Podnest-Service";
 
+/// On every site with a gate.
+const GATE: &str = "/.podnest/gate";
+
 /// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
 fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
@@ -228,22 +297,26 @@ fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
     }]);
     [
         json!({ "handler": "subroute", "routes": [{
-            "match": [{ "path": ["/.podnest/gate"] }],
+            "match": [{ "path": [GATE] }],
             "handle": [ask("enter?{http.request.uri.query}")],
             "terminal": true
         }]}),
         check,
-        // A CDN in front of Podnest must not show a copy to people who did not sign in. Cloudflare
-        // and Fastly look at a name of their own first.
-        json!({
-            "handler": "headers",
-            "response": { "deferred": true, "set": {
-                "CDN-Cache-Control": ["no-store"],
-                "Cloudflare-CDN-Cache-Control": ["no-store"],
-                "Surrogate-Control": ["no-store"]
-            } }
-        }),
+        not_in_a_cdn(),
     ]
+}
+
+/// A CDN in front of Podnest must not show a copy to people who may not see the site. Cloudflare
+/// and Fastly look at a name of their own first.
+pub(crate) fn not_in_a_cdn() -> Value {
+    json!({
+        "handler": "headers",
+        "response": { "deferred": true, "set": {
+            "CDN-Cache-Control": ["no-store"],
+            "Cloudflare-CDN-Cache-Control": ["no-store"],
+            "Surrogate-Control": ["no-store"]
+        } }
+    })
 }
 
 /// An app neither gets nor sets Podnest's own cookies, with or without a gate, and never gets a
@@ -267,9 +340,7 @@ fn keep_apart() -> Value {
     })
 }
 
-fn static_page(page: &StaticPage) -> Result<Value> {
-    StatusCode::from_u16(page.status)
-        .map_err(|_| Error::invalid("status", format!("{} is not a status.", page.status)))?;
+pub(crate) fn static_page(page: &StaticPage) -> Value {
     let refresh = page.refresh_seconds.map_or_else(String::new, |seconds| {
         format!("<meta http-equiv=\"refresh\" content=\"{seconds}\">")
     });
@@ -281,7 +352,7 @@ fn static_page(page: &StaticPage) -> Result<Value> {
          <body style=\"font:16px system-ui;max-width:32rem;margin:20vh auto;padding:0 1rem\">\
          <h1>{title}</h1><p>{message}</p></body></html>"
     );
-    Ok(json!({
+    json!({
         "handler": "static_response",
         "status_code": page.status,
         "headers": {
@@ -289,7 +360,7 @@ fn static_page(page: &StaticPage) -> Result<Value> {
             "Cache-Control": ["no-store"]
         },
         "body": body
-    }))
+    })
 }
 
 /// Safe inside a page. The braces are for Caddy, which fills in `{env.NAME}` and `{file.PATH}`.
@@ -311,15 +382,15 @@ fn headers(headers: &BTreeMap<String, String>) -> Result<Value> {
         {
             return Err(Error::invalid("headers", format!("The header \"{name}\" is not valid.")));
         }
-        // Caddy fills in {…} here too. It only looks at backslashes if there is a brace.
-        let value = if value.contains('{') {
-            value.replace('{', "\\{").replace('}', "\\}")
-        } else {
-            value.clone()
-        };
-        set[name] = json!([value]);
+        set[name] = json!([literal(value)]);
     }
     Ok(set)
+}
+
+/// Text that Caddy passes on as it is, instead of filling in `{env.NAME}` and `{file.PATH}`. It
+/// only looks at backslashes if there is a brace that opens.
+pub(crate) fn literal(text: &str) -> String {
+    if text.contains('{') { text.replace('{', "\\{").replace('}', "\\}") } else { text.to_owned() }
 }
 
 fn check_host(host: &str) -> Result<()> {
@@ -336,6 +407,15 @@ fn check_host(host: &str) -> Result<()> {
     Err(Error::invalid("host", format!("\"{host}\" is not a valid domain name.")))
 }
 
+/// Caddy gives `*` and braces a meaning here.
+fn check_path(path: &str) -> Result<()> {
+    let fine = |b: u8| b.is_ascii_alphanumeric() || b"/-._~".contains(&b);
+    if path.starts_with('/') && path.len() > 1 && path.bytes().all(fine) {
+        return Ok(());
+    }
+    Err(Error::invalid("path", format!("\"{path}\" is not a valid path.")))
+}
+
 /// Docker's own rule for names, without the dot that separates a container from its network.
 fn check_name(name: &str) -> Result<()> {
     if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
@@ -346,23 +426,53 @@ fn check_name(name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use podnest_actions::areas::site_rules::Rules;
+
     use super::*;
 
+    const HERE_WORD: &str = "abc123";
+
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(sites, tls, WEB)
+        super::config(sites, tls, &Places { web: WEB, here: HERE_WORD, unknown: &[] })
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {
-        Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
+        Site {
+            host: host.into(),
+            path: None,
+            to,
+            headers: BTreeMap::new(),
+            gate: None,
+            log: None,
+            rules: Rules::default(),
+        }
     }
 
     #[test]
     fn the_dashboard_is_only_looked_up_in_podnests_own_network() {
         let sites = [site("deploy.test", SiteTarget::Dashboard)];
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
-        let route = &config["apps"]["http"]["servers"]["main"]["routes"][0];
+        let route = &config["apps"]["http"]["servers"]["main"]["routes"][1];
         assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
         assert_eq!(route["handle"][0]["headers"]["request"]["delete"][0], SERVICE);
+    }
+
+    #[test]
+    fn a_path_leads_only_that_part_of_a_site() {
+        let made = |path: &str| {
+            let site = Site { path: Some(path.into()), ..site("a.test", SiteTarget::Dashboard) };
+            config(&[site], &Tls::Internal)
+        };
+        for path in ["/blog", "/blog/"] {
+            let route = made(path).unwrap()["apps"]["http"]["servers"]["main"]["routes"][1].take();
+            assert_eq!(
+                route["match"][0],
+                json!({ "host": ["a.test"], "path": ["/blog", "/blog/*"] })
+            );
+        }
+        for path in ["", "/", "blog", "/a*", "/{env.HOME}"] {
+            assert!(made(path).is_err(), "{path}");
+        }
     }
 
     #[test]
@@ -384,9 +494,9 @@ mod tests {
         let sites = [site("deploy.test", SiteTarget::Dashboard), gated];
         let made = config(&sites, &Tls::Tunnel { from: Ipv4Addr::LOCALHOST }).unwrap();
         let handle = |site: usize| made["apps"]["http"]["servers"]["main"]["routes"][site].clone();
-        // The first route leads to HTTPS.
-        let dashboard = handle(1)["handle"][0]["headers"]["request"].clone();
-        let check = handle(2)["handle"][1]["headers"]["request"].clone();
+        // The first routes are the check whether a name leads here, and the way to HTTPS.
+        let dashboard = handle(2)["handle"][0]["headers"]["request"].clone();
+        let check = handle(3)["handle"][1]["headers"]["request"].clone();
         for request in [&dashboard, &check] {
             assert_eq!(request["set"][VISITOR_ADDRESS][0], "{http.vars.client_ip}");
         }
@@ -400,7 +510,7 @@ mod tests {
         let gated = Site { gate: Some("svc_1".into()), ..site("www.test", SiteTarget::Dashboard) };
         let away = Tls::TunnelAway(Box::new(Tls::Internal));
         let made = config(&[gated], &away).unwrap();
-        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
         let deleted = |handler: &Value| handler["headers"]["request"]["delete"].clone();
         assert_eq!(deleted(&handle[1]), json!([VISITOR_ADDRESS, "Authorization"]));
         assert_eq!(
@@ -422,12 +532,41 @@ mod tests {
         site.headers.insert("X-Shop".into(), "1".into());
         site.gate = Some("svc_1".into());
         let made = config(std::slice::from_ref(&site), &Tls::Off).unwrap();
-        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
         assert_eq!(handle[0]["routes"][0]["match"][0]["path"][0], "/.podnest/gate");
         assert_eq!(handle[1]["rewrite"]["uri"], "/api/v1/gate/check");
         assert_eq!(handle[4]["handler"], "static_response");
+        site.path = Some("/blog".into());
+        let made = config(std::slice::from_ref(&site), &Tls::Off).unwrap();
+        let paths = &made["apps"]["http"]["servers"]["main"]["routes"][1]["match"][0]["path"];
+        assert_eq!(*paths, json!(["/blog", "/blog/*", "/.podnest/gate"]));
         site.gate = Some("{env.HOME}".into());
         assert!(config(&[site], &Tls::Off).is_err());
+    }
+
+    #[test]
+    fn only_a_site_with_a_log_is_logged_and_only_once() {
+        let plain = site("a.test", SiteTarget::Dashboard);
+        let off = config(std::slice::from_ref(&plain), &Tls::Internal).unwrap();
+        assert!(!off.to_string().contains("log_append"));
+        assert!(off["apps"]["http"]["servers"]["main"]["logs"].is_null());
+        // Caddy's own messages never name what comes after the `?`.
+        let own = &off["logging"]["logs"]["default"]["encoder"]["fields"];
+        assert_eq!(own["request>uri"]["filter"], "delete");
+
+        let logged = Site { log: Some("svc_1".into()), ..site("b.test", SiteTarget::Dashboard) };
+        let made = config(&[plain, logged.clone()], &Tls::Internal).unwrap();
+        let servers = &made["apps"]["http"]["servers"];
+        let logs = json!({
+            "logger_names": { "b.test": ["podnest_requests"] }, "skip_unmapped_hosts": true
+        });
+        assert_eq!(servers["main"]["logs"], logs);
+        assert!(servers["plain"]["logs"].is_null());
+        // The first one is Podnest's own answer.
+        assert!(!servers["main"]["routes"][1].to_string().contains("log_append"));
+        assert!(servers["main"]["routes"][2].to_string().contains("svc_1"));
+        let odd = Site { log: Some("{env.HOME}".into()), ..logged };
+        assert!(config(&[odd], &Tls::Off).is_err());
     }
 
     #[test]
@@ -437,6 +576,20 @@ mod tests {
         for tls in [Tls::Off, Tls::Internal, public, tunnel] {
             let config = config(&[], &tls).unwrap();
             assert_eq!(config["admin"]["listen"], "unix//run/caddy/admin.sock");
+        }
+    }
+
+    #[test]
+    fn caddys_messages_never_name_a_whole_address_or_a_header() {
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        let public = Tls::Public { email: None };
+        let away = Tls::TunnelAway(Box::new(Tls::Internal));
+        for tls in [Tls::Off, Tls::Internal, public, tunnel, away] {
+            let config = config(&[], &tls).unwrap();
+            let fields = &config["logging"]["logs"]["default"]["encoder"]["fields"];
+            for field in ["request>uri", "request>headers"] {
+                assert_eq!(fields[field]["filter"], "delete", "{field}");
+            }
         }
     }
 
@@ -455,6 +608,22 @@ mod tests {
             };
             assert!(config(&[site("ok.test", app("env", name))], &Tls::Off).is_err(), "{name}");
             assert!(config(&[site("ok.test", app(name, "app"))], &Tls::Off).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn whoever_asks_learns_that_a_name_leads_here_before_anything_else() {
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        for tls in [Tls::Off, Tls::Internal, Tls::Public { email: None }, tunnel] {
+            let sites = [site("shop.test", SiteTarget::Dashboard)];
+            let config = config(&sites, &tls).unwrap();
+            let servers = config["apps"]["http"]["servers"].as_object().unwrap();
+            assert!(servers.values().any(|server| server["listen"][0] == ":80"));
+            for server in servers.values() {
+                let first = &server["routes"][0];
+                assert_eq!(first["match"][0]["path"][0], "/.well-known/podnest", "{tls:?}");
+                assert_eq!(first["handle"][0]["body"], HERE_WORD);
+            }
         }
     }
 }
