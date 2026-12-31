@@ -4,6 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { CornerDownLeft, Search } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { areas } from '../areas'
+import { screenOf } from '../areas/map/facts'
 import { useProjects, useServices } from '../areas/projects/data'
 import { Tile } from './Tile'
 
@@ -34,8 +35,8 @@ export function Jump({ close }: { close: () => void }) {
       to: `/projects/${id}`,
     })),
     ...services.flatMap(({ id, name, kind, project_id, source, database }) => {
-      if (kind !== 'app' && kind !== 'database') return []
-      const to = kind === 'app' ? `/projects/${project_id}/apps/${id}` : `/databases/${id}`
+      const to = screenOf(project_id, { id, kind })
+      if (!to) return []
       const of = [database?.engine ?? source?.kind ?? kind]
       return [{ key: id, title: name, about: names.get(project_id) ?? '', to, of }]
     }),

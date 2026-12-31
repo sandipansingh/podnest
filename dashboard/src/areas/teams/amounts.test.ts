@@ -27,14 +27,13 @@ test('only what is different is sent, so a change by somebody else is not overwr
 })
 
 test('amounts are said in words', () => {
-  expect(amountsInWords({ cpu_milli: 500, memory_mb: 2048, services_max: 1 })).toEqual([
-    '0.5 processor cores',
-    '2 GB memory',
-    '1 service',
-  ])
-  expect(amountsInWords({ cpu_milli: 1000, memory_mb: 1500, services_max: 3 })).toEqual([
-    '1 processor core',
-    '1500 MB memory',
-    '3 services',
-  ])
+  expect(amountsInWords({ cpu_milli: 500, memory_mb: 2048, services_max: 1 })).toEqual({
+    cpu: '0.5 cores',
+    memory: '2 GB',
+    services: '1',
+  })
+  expect(amountsInWords({ cpu_milli: 1000, memory_mb: 1500, services_max: null })).toEqual({
+    cpu: '1 core',
+    memory: '1500 MB',
+  })
 })

@@ -69,7 +69,7 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
   await question.getByRole('button', { name: 'Delete Compose project' }).click()
   await expect(page.getByText('Nothing runs here yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await page.getByRole('link', { name: 'Stack', exact: true }).click()
+  await page.getByRole('row').getByRole('link', { name: 'Stack', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
