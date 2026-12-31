@@ -104,6 +104,9 @@ impl World {
             &format!("{}-base", world.id),
             "--user",
             &format!("{}:{}", owner.uid(), owner.gid()),
+            "--sysctl",
+            // As in install/server/compose.yml.
+            "net.ipv4.tcp_migrate_req=1",
             "-p",
             "127.0.0.1::80",
             "-p",
@@ -287,7 +290,14 @@ fn client() -> Client {
 }
 
 fn site(host: &str, to: SiteTarget) -> Site {
-    Site { host: host.into(), path: None, to, headers: BTreeMap::new(), gate: None }
+    Site {
+        host: host.into(),
+        path: None,
+        to,
+        headers: BTreeMap::new(),
+        gate: None,
+        rules: Default::default(),
+    }
 }
 
 fn page(message: &str) -> SiteTarget {
@@ -345,6 +355,57 @@ async fn a_hundred_switches_under_load_drop_no_request() {
         })
         .await;
     assert_eq!(seen, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
+}
+
+/// Asks again and again on one connection, and opens a new one only when an answer says so.
+/// Returns how often that was. Fails if the connection just ends.
+async fn visit_on_one_connection(
+    world: &World,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> u32 {
+    let address = ("127.0.0.1", world.port(80));
+    let mut socket = TcpStream::connect(address).await.unwrap();
+    let mut told_to_close = 0;
+    while stop.try_recv().is_err() {
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: site.test\r\n\r\n").await.unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\none") {
+            let size = socket.read_buf(&mut answer).await.unwrap();
+            assert_ne!(size, 0, "the connection ended without a word");
+        }
+        if String::from_utf8_lossy(&answer).to_lowercase().contains("connection: close") {
+            told_to_close += 1;
+            socket = TcpStream::connect(address).await.unwrap();
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    told_to_close
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_site_ends_busy_connections_only_with_an_answer() {
+    let world = world_with("one").await;
+    let old = [world.app("site.test", "prod", "one")];
+    let new = [world.app("site.test", "prod", "one"), site("new.test", page("Hello"))];
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (closed, ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        for sites in [&new[..], &old, &new] {
+            world.caddy.apply(sites, &Tls::Off).await.unwrap();
+        }
+        stop.send(()).unwrap();
+    });
+    assert!(closed >= 3, "only {closed} answers closed the connection");
+
+    // Nothing is closed or waited for when nothing changes, and afterwards.
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (closed, ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        let start = Instant::now();
+        world.caddy.apply(&new, &Tls::Off).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        sleep(Duration::from_millis(500)).await;
+        stop.send(()).unwrap();
+    });
+    assert_eq!(closed, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -417,6 +478,38 @@ async fn a_failed_change_leaves_visitors_where_they_were() {
     let sites = [world.app("site.test", "prod", "two")];
     unreachable.apply(&sites, &Tls::Off).await.unwrap_err();
     assert_eq!(world.get("site.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+/// Caddy writes a message when an app does not answer, and names the request in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn caddys_messages_hold_no_token_from_an_address_or_a_header() {
+    let world = world_with("one").await;
+    docker(&["stop", "-t", "0", &format!("{}-one", world.id)]);
+    let url = format!("http://127.0.0.1:{}/hook/path-token?token=query-token", world.port(80));
+    let request = client().get(url).header("Host", "site.test");
+    let request = request
+        .header("Referer", "http://site.test/?token=referrer-token")
+        .header("X-Api-Key", "header-token")
+        .header("Authorization", "Bearer login-token")
+        .header("Cookie", "session=cookie-token");
+    assert_eq!(request.send().await.unwrap().status(), StatusCode::BAD_GATEWAY);
+
+    let mut messages = String::new();
+    for _ in 0..50 {
+        let out = Command::new("docker").args(["logs", &world.caddy_name()]).output().unwrap();
+        messages = [out.stdout, out.stderr].map(|part| String::from_utf8(part).unwrap()).concat();
+        if messages.contains("http.log.error") {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // The message is still there, with what helps to find the fault.
+    let message = messages.lines().find(|line| line.contains("http.log.error"));
+    let message = message.unwrap_or_else(|| panic!("no message about the app: {messages}"));
+    assert!(message.contains("site.test") && message.contains("502"), "{message}");
+    for token in ["path", "query", "referrer", "header", "login", "cookie"] {
+        assert!(!messages.contains(&format!("{token}-token")), "{token}: {messages}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -531,8 +624,14 @@ async fn text_from_people_stays_text() {
     // Caddy would fill in {…}, and a browser would run <script>.
     let text = r#"<script> {env.PATH} {file./etc/passwd} \{env.PATH} & "é""#;
     let headers = BTreeMap::from([("X-Text".into(), r"{env.PATH} \{env.PATH} a\b".into())]);
-    let sites =
-        [Site { host: "site.test".into(), path: None, to: page(text), headers, gate: None }];
+    let sites = [Site {
+        host: "site.test".into(),
+        path: None,
+        to: page(text),
+        headers,
+        gate: None,
+        rules: Default::default(),
+    }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     let answer = world.answer("site.test", "/").await.unwrap();
     assert_eq!(answer.headers()["x-text"], r"{env.PATH} \{env.PATH} a\b");
@@ -757,9 +856,11 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     let real = told_with_https(&world, "direct.test", &[visitor]).await;
     let real = address_in(&real, "x-forwarded-for");
     assert_ne!(real, visitor.1);
-    // A program at Cloudflare, and a request without the header.
+    // A program at Cloudflare, a request without the header, and two that name more than one.
     let program = [visitor, ("Cf-Worker", "program.example")];
-    for headers in [&program[..], &[]] {
+    let twice = [visitor, ("Cf-Connecting-Ip", "203.0.113.8")];
+    let list = [("Cf-Connecting-Ip", "203.0.113.7, 203.0.113.8")];
+    for headers in [&program[..], &[], &twice, &list] {
         let told = told_with_https(&world, "behind.test", headers).await;
         assert_eq!(address_in(&told, "x-forwarded-for"), real);
         assert_eq!(address_in(&told, "cf-connecting-ip"), real);

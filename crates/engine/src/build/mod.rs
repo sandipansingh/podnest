@@ -23,6 +23,7 @@ mod buildkit;
 mod dockerfile;
 mod gate;
 pub(crate) mod output;
+mod private;
 mod railpack;
 mod source;
 mod static_site;
@@ -147,7 +148,7 @@ impl Builder {
 
     /// Deletes what BuildKit keeps to make the next builds quick, except what a running build uses.
     pub async fn clear_cache(&self) -> Result<()> {
-        self.kit.clear_cache().await
+        self.kit.clear_cache(&self.railpack_image).await
     }
 
     pub async fn build(
@@ -189,14 +190,15 @@ impl Builder {
             Method::Auto | Method::Railpack => None,
         };
         log.say("Preparing the build").await;
-        work.start(req.memory_mb).await?;
+        let key = work.start(req.memory_mb, &self.railpack_image).await?;
+        let caches = cache_name(&key, req.app());
         let mut recipe = match recipe {
             Some(recipe) => recipe,
-            None => railpack::recipe(work, &self.railpack_image, root, req, log).await?,
+            None => railpack::recipe(work, &self.railpack_image, root, req, &caches, log).await?,
         };
         // Cache folders, such as npm's, are never shared between apps.
         let app = req.app();
-        recipe.args.extend(build_args(app, &req.args)?);
+        recipe.args.extend(build_args(&caches, &req.args)?);
 
         // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
         // with the old one. The values are remembered only after a build that worked, because one
@@ -217,11 +219,11 @@ impl Builder {
 }
 
 /// An argument for BuildKit itself could open the cache of another app, so apps cannot give one.
-fn build_args(app: &str, args: &BTreeMap<String, String>) -> Result<Vec<String>> {
+fn build_args(caches: &str, args: &BTreeMap<String, String>) -> Result<Vec<String>> {
     if let Some(name) = args.keys().find(|n| n.to_ascii_uppercase().starts_with("BUILDKIT_")) {
         return Err(Error::invalid("args", format!("A build cannot have the argument {name}.")));
     }
-    let own = ("BUILDKIT_CACHE_MOUNT_NS", app);
+    let own = ("BUILDKIT_CACHE_MOUNT_NS", caches);
     let args = args.iter().map(|(name, value)| (&**name, &**value)).chain([own]);
     Ok(args.map(|(name, value)| format!("--opt=build-arg:{name}={value}")).collect())
 }
@@ -261,18 +263,26 @@ fn check(req: &BuildRequest) -> Result<()> {
     Ok(())
 }
 
+/// The start of the names of an app's cache folders. Whoever knows the full name of a cache folder
+/// can use it, so nobody can work out that of another app.
+fn cache_name(key: &str, app: &str) -> String {
+    hash([key, app])
+}
+
 /// Changes when any value changes, and does not give the values away.
 fn fingerprint(env: &BTreeMap<String, Secret>) -> String {
     // New for each start, so that nobody can find a short value by trying them all.
     static SALT: OnceLock<String> = OnceLock::new();
     let salt = SALT.get_or_init(|| podnest_core::new_id("salt"));
+    let values = env.iter().flat_map(|(name, value)| [name.as_str(), value.expose()]);
+    hash(std::iter::once(salt.as_str()).chain(values))
+}
+
+fn hash<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let mut hash = Sha256::new();
-    hash.update(salt);
-    for (name, value) in env {
-        for part in [name.as_str(), value.expose()] {
-            hash.update(part.len().to_le_bytes());
-            hash.update(part);
-        }
+    for part in parts {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
     }
     hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }

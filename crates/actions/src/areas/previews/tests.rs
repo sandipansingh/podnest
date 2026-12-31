@@ -17,6 +17,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, SourceSpec},
+        site_rules::{self, ChangeSiteRules},
     },
     preview,
     testing::Team,
@@ -168,6 +169,9 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         let tx = shop.cx.db.begin_write().await.unwrap();
         gate::save(&tx, &shop.app, true).await.unwrap();
         tx.commit().await.unwrap();
+        let mut rules = ChangeSiteRules::new(&shop.app);
+        rules.allow_ips = Some(vec!["203.0.113.7".into()]);
+        shop.act(rules).await;
 
         assert_eq!(shop.hear(&pull(ONE)).await, 1);
         let (row, details, copy) = shop.one().await;
@@ -175,6 +179,8 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         assert_eq!(copy.slug, "web-pr-12");
         assert_eq!(copy.environment_id, row.environment_id);
         assert!(gate::is_on(shop.cx.db.read(), &copy.id).await.unwrap(), "everyone could open it");
+        let rules = site_rules::read(shop.cx.db.read(), &copy.id).await.unwrap();
+        assert_eq!(rules.allow_ips, ["203.0.113.7"], "everyone could open it");
         let place = Found::find_active(shop.cx.db.read(), &copy.id).await.unwrap().place;
         assert_eq!(place.environment.kind, EnvironmentKind::Preview);
         assert_eq!(place.project.id, shop.project);
