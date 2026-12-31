@@ -24,7 +24,8 @@ impl Writer<'_> {
                     let wanted = format!("{} {}", service.slug, row.name);
                     let name = slug(&wanted, |name| self.volumes.iter().any(|(it, _)| it == name));
                     mounts.push(format!("{name}:{target}"));
-                    let _ = writeln!(self.about, "  - What it saves in `{shown}` starts empty here");
+                    let _ =
+                        writeln!(self.about, "  - What it saves in `{shown}` starts empty here");
                     self.volumes.push((name, Yaml::Map(Vec::new())));
                 }
                 VolumeKind::File => {

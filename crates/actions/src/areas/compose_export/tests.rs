@@ -264,7 +264,8 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
         let secret = Secret::from("hunter2-in-a-file");
         let file = done(cx, team, CreateFile::new(&app, "Rules", "/etc/rules", secret)).await;
         done(cx, team, AddServerFolder::new(&app, "Films", "/mnt/films", true, "/films")).await;
-        let port = |server, protocol| WantedPort { container: 7000, server: Some(server), protocol };
+        let port =
+            |server, protocol| WantedPort { container: 7000, server: Some(server), protocol };
         let ports = vec![port(7000, PortProtocol::Tcp), port(7001, PortProtocol::Udp)];
         done(cx, team, SetPorts { service_id: app, ports }).await;
 
@@ -273,9 +274,20 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
         assert!(!all.contains("hunter2"), "{all}");
         let file = format!("./game/{file}:/etc/rules:ro");
         for text in [
-            "7000:7000", "7001:7000/udp", "game-maps:/maps", &file, "/mnt/films:/films:ro",
-            "/cache:size=8m", "read_only: true", "stop_grace_period", "soft: 10", "192.0.2.9",
-            "cap_add", "ALL", "starts empty here", "opens port 7001/udp",
+            "7000:7000",
+            "7001:7000/udp",
+            "game-maps:/maps",
+            &file,
+            "/mnt/films:/films:ro",
+            "/cache:size=8m",
+            "read_only: true",
+            "stop_grace_period",
+            "soft: 10",
+            "192.0.2.9",
+            "cap_add",
+            "ALL",
+            "starts empty here",
+            "opens port 7001/udp",
         ] {
             assert!(all.contains(text), "{text} is not in\n{all}");
         }
