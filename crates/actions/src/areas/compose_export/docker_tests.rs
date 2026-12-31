@@ -18,18 +18,26 @@ use super::{super::databases as database_area, database_rows, services, tests::S
 /// It breaks careless quoting.
 const PASSWORD: &str = "p%41s \"$w/@:#?";
 
-const OWN_IMAGE: &str = "podnest-app/export-test:1";
-
 fn docker(args: &[&str]) {
     let out = Command::new("docker").args(args).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-struct Folder(PathBuf);
+struct Folder {
+    path: PathBuf,
+    project: &'static str,
+    /// Only on this server, like the ones Podnest builds.
+    image: String,
+}
 
 impl Folder {
     fn compose(&self, args: &[&str]) -> Output {
-        Command::new("docker").arg("compose").args(args).current_dir(&self.0).output().unwrap()
+        Command::new("docker")
+            .args(["compose", "-p", self.project])
+            .args(args)
+            .current_dir(&self.path)
+            .output()
+            .unwrap()
     }
 
     /// Tries for a minute and a half, because a new database needs time.
@@ -54,7 +62,7 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         self.compose(&["down", "-v", "--timeout=1"]);
-        Command::new("docker").args(["rmi", OWN_IMAGE]).output().unwrap();
+        Command::new("docker").args(["rmi", &self.image]).output().unwrap();
     }
 }
 
@@ -68,35 +76,36 @@ fn write(files: &super::Files, to: &Path) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_exported_project_runs_with_plain_docker_compose() {
+    let engines =
+        ["postgres", "mysql", "mariadb", "mongodb", "redis", "valkey", "keydb", "clickhouse"];
+    runs("export-test", &engines).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs ghcr.io and docker.dragonflydb.io, which Podnest's older cloud machines block"]
+async fn exported_databases_from_other_registries_run() {
+    runs("export-test-others", &["dragonfly", "libsql"]).await;
+}
+
+/// Exports an app and these databases, starts them under the name `project`, and uses them.
+async fn runs(project: &'static str, engines: &[&str]) {
     let folder = tempfile::tempdir().unwrap();
     let url = format!("sqlite://{}/podnest.db", folder.path().display());
     let shop = Shop::new(Db::connect(&url).await.unwrap()).await;
-    let engines = [
-        "postgres",
-        "mysql",
-        "mariadb",
-        "mongodb",
-        "redis",
-        "valkey",
-        "keydb",
-        "dragonfly",
-        "clickhouse",
-        "libsql",
-    ];
     for engine in engines {
         shop.database(&format!("db {engine}"), engine).await;
     }
     let command = "echo \"$TEXT\" > /tmp/index.html && exec httpd -f -p $PORT -h /tmp";
     let settings = json!({ "port": 3000, "start_command": command });
-    // An image that is only on this server, like the ones Podnest builds.
+    let image = format!("podnest-app/{project}:1");
     docker(&["pull", "-q", "busybox:1.37"]);
-    docker(&["tag", "busybox:1.37", OWN_IMAGE]);
-    let web = shop.app("Web", Some(OWN_IMAGE), settings).await;
+    docker(&["tag", "busybox:1.37", &image]);
+    let web = shop.app("Web", Some(&image), settings).await;
     shop.var(super::ScopeType::Service, &web, "TEXT", "one $PORT", true).await;
 
     let files = shop.export().await;
     write(&files, folder.path());
-    let folder = Folder(folder.path().join("production"));
+    let folder = Folder { path: folder.path().join("production"), project, image };
     // Without the values it says what is missing.
     let out = folder.compose(&["config"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("in .env"), "{out:?}");
@@ -110,9 +119,9 @@ async fn an_exported_project_runs_with_plain_docker_compose() {
             _ => format!("{line}\n"),
         })
         .collect();
-    fs::write(folder.0.join(".env"), env).unwrap();
+    fs::write(folder.path.join(".env"), env).unwrap();
     // The usual port may be taken on the computer of the test, so any free one is used.
-    let file = folder.0.join("compose.yaml");
+    let file = folder.path.join("compose.yaml");
     let text = fs::read_to_string(&file).unwrap();
     fs::write(&file, text.replace("127.0.0.1:8080:", "127.0.0.1::")).unwrap();
 
@@ -146,6 +155,6 @@ async fn an_exported_project_runs_with_plain_docker_compose() {
     };
     check_all();
     // Everything also starts a second time, on the same data.
-    assert!(folder.compose(&["restart", "--timeout=30"]).status.success());
+    assert!(folder.compose(&["restart", "--timeout=5"]).status.success());
     check_all();
 }
