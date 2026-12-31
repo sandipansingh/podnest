@@ -155,6 +155,8 @@ async fn serve(
 ) -> Result<(), Failure> {
     let (program, connection) = h2::client::handshake(tls.accept(stream).await?).await?;
     let connection = tokio::spawn(connection);
+    // The one before has ended, so no visitor may be sent over it while this one signs in.
+    *state.program.lock().unwrap() = None;
 
     let control = [(KIND, "control-stream")];
     let (answer, mut send) = ask(program.clone(), Method::GET, NAME, "/", &control, false).await?;

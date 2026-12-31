@@ -51,7 +51,11 @@ impl Provider {
             return Err(refused(error));
         }
         let body = json!({ "model": self.account.model, "messages": messages, "tools": tools });
-        let request = self.client.post(self.url.clone()).bearer_auth(self.account.key.expose());
+        let mut request = self.client.post(self.url.clone());
+        let key = self.account.key.expose();
+        if !key.is_empty() {
+            request = request.bearer_auth(key);
+        }
         let mut answer = request.json(&body).send().await.map_err(|error| failed(&error))?;
         let status = answer.status();
         let mut bytes = Vec::new();
@@ -103,7 +107,9 @@ impl Provider {
         let body: Value = serde_json::from_slice(body).ok()?;
         let places = ["/error/message", "/message", "/error"];
         let words = places.iter().find_map(|place| body.pointer(place)?.as_str())?;
-        Some(words.replace(self.account.key.expose(), "***").chars().take(300).collect())
+        let key = self.account.key.expose();
+        let words = if key.is_empty() { words.to_owned() } else { words.replace(key, "***") };
+        Some(words.chars().take(300).collect())
     }
 }
 

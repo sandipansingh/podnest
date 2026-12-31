@@ -33,11 +33,11 @@ Make a new one when you change the place for the backups. The **Backups** page s
 
 **Do not create an account on it.** A Podnest that is in use refuses to be restored over.
 
-No release is published yet, so install Podnest from its code as [before](/docs/get-started/install/),
-and add `--restore` to the last command:
+Install the early preview as [before](/docs/get-started/install/), and add `--restore`. Run this in
+the folder that holds the file, or give its full path:
 
 ```sh
-sudo bash install/install.sh --image localhost:5000/podnest --restore recovery-file.txt
+curl -fsSL https://podnest.dev/install.sh | sh -s -- --restore recovery-file.txt
 ```
 
 On a new Podnest that nobody has set up yet, you can also run
