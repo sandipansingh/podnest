@@ -8,7 +8,7 @@ sidebar:
 This guide puts a small guestbook online. It counts visits in PostgreSQL. You need a Podnest server
 and a Git repository.
 
-No release of Podnest is published yet. See [install](/docs/get-started/install/).
+Podnest is an early preview. See [install](/docs/get-started/install/).
 
 ## 1. Write the app
 
