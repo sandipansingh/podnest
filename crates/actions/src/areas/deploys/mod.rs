@@ -33,6 +33,7 @@ use crate::{
         env_vars::open,
         previews,
         services::{Found, SourceSpec},
+        teams::limits,
     },
     register_action,
 };
@@ -388,6 +389,7 @@ impl Action for Rollback {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (deploy, found) = find(tx, &self.deploy_id).await?;
+        limits::hold_version(tx, &found.service, &deploy).await?;
         queue::cancel_waiting(tx, &switch_group(&deploy.service_id)).await?;
         enqueue(cx, tx, &found, JobKind::Switch, "rollback", &deploy.id).await?;
         let mut service = found.service.into_active_model();
@@ -441,6 +443,7 @@ impl Action for ResumeDeploys {
         if self.publish_newest
             && let Some(newest) = self.newest(tx).await?
         {
+            limits::hold_version(tx, &found.service, &newest).await?;
             queue::cancel_waiting(tx, &switch_group(&self.service_id)).await?;
             enqueue(cx, tx, &found, JobKind::Switch, "switch", &newest.id).await?;
         }

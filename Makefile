@@ -45,6 +45,7 @@ check: quick
 quick: dashboard-format
 	$(RUST_FILES) | xargs rustfmt --edition 2024 --check
 	scripts/check-shared.test.sh
+	scripts/template-names.test.sh
 ifdef BASE
 	git diff --name-only "$(BASE)...HEAD" | scripts/check-shared.sh "$$PR_TITLE"
 endif
