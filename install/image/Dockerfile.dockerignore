@@ -1,0 +1,10 @@
+.git
+.github
+**/node_modules
+**/dist
+**/target
+**/.env
+data
+docs
+samples
+site

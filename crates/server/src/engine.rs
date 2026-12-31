@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use podnest_actions::{Cx, Registry};
-use podnest_core::{Config, Error, Result, SecretBox, SystemClock};
+use podnest_core::{Config, Error, Result};
 use podnest_db::Db;
 use podnest_engine::{
     Engine,
@@ -54,12 +53,7 @@ async fn ready(
     host: Arc<LocalHost>,
     known: &AllServers,
 ) -> Result<(Work, saml::Helper)> {
-    let cx = Cx {
-        db: db.clone(),
-        secrets: Arc::new(SecretBox::load_or_create(&config.key_file())?),
-        clock: Arc::new(SystemClock),
-        registry: Arc::new(Registry::collect()),
-    };
+    let cx = crate::cx(&config, db.clone())?;
     let builder = Builder::new(BUILDKIT, IDLE)?;
     if let Err(error) = builder.stop_leftovers().await {
         tracing::warn!("a build that a crash left behind may still run: {error}");

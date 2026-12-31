@@ -17,6 +17,7 @@ podnest-api = { path = "../api" }
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
 podnest-engine = { path = "../engine" }
+rpassword = "8"
 rust-embed = "8.14"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tokio-util = "0.7"
