@@ -1,16 +1,29 @@
 import { Link, useParams } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import {
+  Calendar,
+  Eye,
+  GitCommitHorizontal,
+  type LucideIcon,
+  Timer,
+  UserRound,
+  Zap,
+} from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Deploy, Project, Service } from '../../api/schema'
-import { Button, Load, Panel, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Load, Problem, Screen } from '../../ui'
+import { Facts } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
+import { StateIcon, StateLine } from '../../ui/State'
+import { Tile } from '../../ui/Tile'
+import { BarActions, Trail } from '../../ui/Trail'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
-import { Trail } from '../projects/tabs'
+import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
-import { Facts, Status, useStartDeploy } from './parts'
-import { isRunning, stepsOf, summaryOf } from './words'
+import { Commit, grounds, Took, useStartDeploy, When } from './parts'
+import { failedWhere, isRunning, startedBy, statusOf, stepsOf, summaryOf } from './words'
 
 export default function OneDeploy() {
   const { deployId = '' } = useParams({ strict: false }) as { deployId?: string }
@@ -33,7 +46,8 @@ function Page({ id }: { id: string }) {
   const inside = project.data
   const up = app && `/projects/${app.project_id}`
   return (
-    <div>
+    // As high as the window, so that the log gets what is left.
+    <div className="flex min-h-[calc(100dvh-6.5rem)] flex-col *:grow max-md:min-h-[calc(100dvh-5.5rem)]">
       {app && inside && (
         <Trail
           steps={[
@@ -48,50 +62,29 @@ function Page({ id }: { id: string }) {
           ]}
         />
       )}
-      <Screen title={query.data && app ? `${app.name}, deploy ${query.data.number}` : 'Deploy'}>
+      <Screen
+        title={query.data ? `Deploy ${query.data.number}` : 'Deploy'}
+        icon={app && <Tile size="large" of={[app.source?.kind, app.kind]} />}
+        about={query.data && summaryOf(query.data)}
+      >
         <Load query={query}>
           {(deploy) => (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex items-start gap-3">
-                    <Status deploy={deploy} announce />
-                    <p className="font-medium wrap-anywhere">{summaryOf(deploy)}</p>
-                  </div>
-                  <Facts deploy={deploy} />
-                </div>
-                {app && inside && (
-                  <Actions
-                    deploy={deploy}
-                    service={app}
-                    project={inside}
-                    goingBack={goingBack}
-                    onBack={() => setAskedBack(Date.now())}
-                  />
-                )}
-              </div>
-              {deploy.reason && (
-                <p
-                  className={`rounded-sm px-3 py-2 wrap-anywhere whitespace-pre-wrap ${
-                    deploy.state === 'failed'
-                      ? 'bg-failed-bg text-failed'
-                      : 'bg-asleep-bg text-asleep'
-                  }`}
-                >
-                  {deploy.reason}
-                </p>
+              {app && inside && (
+                <Actions
+                  deploy={deploy}
+                  service={app}
+                  project={inside}
+                  goingBack={goingBack}
+                  onBack={() => setAskedBack(Date.now())}
+                />
               )}
-              {goingBack && <GoingBack key={askedBack} />}
-              <Steps deploy={deploy} />
-              {!deploy.live && !goingBack && <LiveNow id={app?.live_deploy_id} />}
-              <section
-                aria-labelledby="build-log"
-                className="contain-inline-size flex flex-col gap-3"
-              >
-                <h2 id="build-log" className="font-medium">
-                  Build log
-                </h2>
-                <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
+              <Strip deploy={deploy} liveId={app?.live_deploy_id} team={inside?.team_id} />
+              {goingBack ? <GoingBack key={askedBack} /> : <Progress deploy={deploy} />}
+              <section aria-label="Build log" className="relative min-h-96 flex-1">
+                <div className="absolute inset-0">
+                  <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
+                </div>
               </section>
             </>
           )}
@@ -99,6 +92,77 @@ function Page({ id }: { id: string }) {
       </Screen>
     </div>
   )
+}
+
+/** What a person wants to know first, in one row. */
+function Strip(props: {
+  deploy: Deploy
+  liveId?: string | null | undefined
+  team?: string | undefined
+}) {
+  const { deploy } = props
+  const { word, look } = statusOf(deploy)
+  const facts = [
+    {
+      title: 'Status',
+      value: (
+        <output aria-label="State of the deploy">
+          <StateLine look={look} word={word} />
+        </output>
+      ),
+    },
+    {
+      title: 'Visitors see',
+      value: <Fact icon={Eye}>{deploy.live ? 'This deploy' : <LiveNow id={props.liveId} />}</Fact>,
+    },
+    {
+      title: 'Took',
+      value: (
+        <Fact icon={Timer}>
+          <Took deploy={deploy} or="–" />
+        </Fact>
+      ),
+    },
+    {
+      title: 'Started',
+      value: (
+        <Fact icon={Calendar}>
+          <When at={deploy.created_at} />
+        </Fact>
+      ),
+    },
+    {
+      title: 'Started by',
+      value: (
+        <Fact icon={deploy.trigger === 'manual' ? UserRound : Zap}>
+          {props.team ? <Starter deploy={deploy} team={props.team} /> : startedBy(deploy)}
+        </Fact>
+      ),
+    },
+    {
+      title: 'Commit',
+      value: (
+        <Fact icon={GitCommitHorizontal}>
+          {deploy.commit_sha || deploy.branch ? <Commit deploy={deploy} /> : 'Not known'}
+        </Fact>
+      ),
+    },
+  ]
+  return <Facts facts={facts} />
+}
+
+function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Icon size={16} className="shrink-0 text-muted" />
+      <span className="truncate">{children}</span>
+    </span>
+  )
+}
+
+function Starter({ deploy, team }: { deploy: Deploy; team: string }) {
+  const members = useMembers(team)
+  return startedBy(deploy, members.data?.find((one) => one.user_id === deploy.actor_id)?.name)
 }
 
 /** Its own page has the update. An old version could not read data that a newer one has changed. */
@@ -129,15 +193,14 @@ function Actions(props: {
       await refresh()
     },
   })
+  const mayGoBack =
+    !isTemplate(service) &&
+    deploy.state === 'ready' &&
+    !deploy.live &&
+    can('deploys.rollback', place)
   return (
-    <div className="flex flex-col items-end gap-2">
-      <div className="flex flex-wrap gap-2">
-        {!isTemplate(service) &&
-          deploy.state === 'ready' &&
-          !deploy.live &&
-          can('deploys.rollback', place) && (
-            <Button onClick={() => setAsking(true)}>Go back to this deploy</Button>
-          )}
+    <>
+      <BarActions>
         {isRunning(deploy) && can('deploys.create', place) && (
           <Button look="plain" disabled={stop.isPending} onClick={() => stop.mutate(path)}>
             Stop
@@ -145,7 +208,7 @@ function Actions(props: {
         )}
         {!isTemplate(service) && !isRunning(deploy) && can('deploys.create', place) && (
           <Button
-            look="plain"
+            look={deploy.state === 'ready' ? 'plain' : 'main'}
             disabled={again.isPending}
             onClick={() =>
               again.mutate({
@@ -157,7 +220,23 @@ function Actions(props: {
             Deploy again
           </Button>
         )}
-      </div>
+        {mayGoBack && (
+          <Button
+            aria-label="Go back to this deploy"
+            disabled={props.goingBack}
+            onClick={() => setAsking(true)}
+          >
+            <span>
+              Go back<span className="max-md:hidden"> to this deploy</span>
+            </span>
+          </Button>
+        )}
+        {deploy.live && service.url && (
+          <a href={service.url} target="_blank" rel="noreferrer" className={buttonLook()}>
+            Visit
+          </a>
+        )}
+      </BarActions>
       <Problem error={stop.error ?? again.error} />
       {asking && (
         <Confirm
@@ -177,7 +256,7 @@ function Actions(props: {
           </p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
 
@@ -192,17 +271,18 @@ function GoingBack() {
     return () => clearTimeout(timer)
   }, [])
   return (
-    <Panel>
-      <p className="font-medium">
-        {late ? 'This deploy is still not live' : 'Going back to this deploy'}
-      </p>
-      <p className="text-muted">
+    <div className={`rounded-lg border px-5 py-4 ${grounds.building}`}>
+      <StateLine
+        look="building"
+        word={late ? 'This deploy is still not live' : 'Going back to this deploy'}
+      />
+      <p className="mt-1 pl-6 text-muted">
         {late
           ? 'It probably could not start. The reason is then at the end of the log below.'
           : 'It starts and must answer first. If it cannot, the reason is at the end of the log below.'}{' '}
         Until it is live, visitors see what they saw before.
       </p>
-    </Panel>
+    </div>
   )
 }
 
@@ -220,22 +300,53 @@ function Log(props: { deploy: Deploy; name: string; goingBack: boolean }) {
   return <LiveLog key={round} of={{ deploy: deploy.id }} name={`${name}-deploy-${deploy.number}`} />
 }
 
-function Steps({ deploy }: { deploy: Deploy }) {
-  const steps = isRunning(deploy) ? stepsOf(deploy) : undefined
-  if (!steps) return null
-  const words = { done: 'done', now: 'now', next: 'to come' }
+const STEP_LOOKS = {
+  done: { look: 'live', word: 'done' },
+  now: { look: 'building', word: 'now' },
+  failed: { look: 'failed', word: 'failed here' },
+  next: { look: 'asleep', word: 'to come' },
+} as const
+
+/** How far it is, or at which step it failed and why. */
+function Progress({ deploy }: { deploy: Deploy }) {
+  const steps = deploy.state === 'ready' ? undefined : stepsOf(deploy)
+  if (!steps && !deploy.reason) return null
+  const { look } = statusOf(deploy)
+  const failed = failedWhere(deploy)
   return (
-    <ol className="flex flex-wrap gap-x-6 gap-y-1">
-      {steps.map(({ title, place }) => (
-        <li
-          key={title}
-          aria-current={place === 'now' ? 'step' : undefined}
-          className={place === 'now' ? 'text-building' : 'text-muted'}
+    <div
+      className={`contain-inline-size rounded-lg border ${grounds[isRunning(deploy) ? 'building' : look]}`}
+    >
+      {steps && (
+        <ol
+          aria-label="Steps"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-inherit px-5 py-3 not-last:border-b"
         >
-          {title} <span className="text-muted">({words[place]})</span>
-        </li>
-      ))}
-    </ol>
+          {steps.map(({ title, place }, at) => (
+            <li
+              key={title}
+              aria-current={place === 'now' ? 'step' : undefined}
+              className={`flex items-center gap-2 ${place === 'next' || place === 'done' ? 'text-muted' : 'font-medium'}`}
+            >
+              {at > 0 && (
+                <span aria-hidden="true" className="mr-1 h-px w-6 bg-line-strong max-md:hidden" />
+              )}
+              <StateIcon look={STEP_LOOKS[place].look} />
+              {title}
+              <span className="sr-only">({STEP_LOOKS[place].word})</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {deploy.reason && (
+        <div className="px-5 py-4">
+          {failed && <p className="font-medium text-failed">{failed}</p>}
+          <p className="max-h-60 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
+            {deploy.reason}
+          </p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -247,18 +358,11 @@ function LiveNow({ id }: { id: string | null | undefined }) {
     { params: { path: { id: id ?? '' } } },
     { enabled: Boolean(id) },
   )
-  if (!live.data) return null
+  if (!id) return 'Nothing yet'
+  if (!live.data) return '–'
   return (
-    <p className="text-muted">
-      Visitors see{' '}
-      <Link
-        to="/deploys/$deployId"
-        params={{ deployId: live.data.id }}
-        className="text-text underline"
-      >
-        deploy {live.data.number}
-      </Link>
-      .
-    </p>
+    <Link to="/deploys/$deployId" params={{ deployId: live.data.id }} className="underline">
+      Deploy {live.data.number}
+    </Link>
   )
 }

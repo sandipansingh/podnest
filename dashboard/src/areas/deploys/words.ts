@@ -1,6 +1,7 @@
 import type { Deploy, DeployState } from '../../api/schema'
+import type { Look } from '../../ui/Status'
 
-export type Look = 'live' | 'building' | 'failed' | 'asleep'
+export type { Look }
 
 const STATES: Record<DeployState, { word: string; look: Look }> = {
   queued: { word: 'Waiting', look: 'asleep' },
@@ -26,17 +27,41 @@ const STEPS: [DeployState, string][] = [
   ['ready', 'Ready'],
 ]
 
-export type Step = { title: string; place: 'done' | 'now' | 'next' }
+export type Step = { title: string; place: 'done' | 'now' | 'failed' | 'next' }
 
-/** Empty if the deploy failed or was stopped, because the API does not say at which step. */
-export function stepsOf({ state }: Deploy): Step[] | undefined {
-  const now = STEPS.findIndex(([name]) => name === state)
+/** Empty if it was stopped, or if the server does not say at which step it failed. */
+export function stepsOf({ state, failed_step }: Deploy): Step[] | undefined {
+  const failed = state === 'failed'
+  const now = STEPS.findIndex(([name]) => name === (failed ? failed_step : state))
   if (now < 0) return undefined
   return STEPS.map(([, title], at) => ({
     title,
-    place: at < now || state === 'ready' ? 'done' : at === now ? 'now' : 'next',
+    place: at < now || state === 'ready' ? 'done' : at > now ? 'next' : failed ? 'failed' : 'now',
   }))
 }
+
+const FAILED: Partial<Record<DeployState, string>> = {
+  queued: 'It failed before the build',
+  building: 'The build failed',
+  starting: 'It could not start',
+  checking: 'It did not answer',
+}
+
+/** The step at which it failed, in words. */
+export const failedWhere = ({ state, failed_step }: Deploy) =>
+  state === 'failed' ? ((failed_step && FAILED[failed_step]) ?? 'This deploy failed') : undefined
+
+const STARTERS: Record<Deploy['trigger'], string> = {
+  push: 'A push',
+  manual: 'A person',
+  rollback: 'Going back',
+  api: 'The API',
+  schedule: 'A schedule',
+}
+
+/** `person` is the name behind `actor_id`, if it is known. */
+export const startedBy = ({ trigger }: Deploy, person?: string) =>
+  trigger === 'manual' && person ? person : STARTERS[trigger]
 
 const BEGAN: Record<Deploy['trigger'], string> = {
   push: 'Started by a push',

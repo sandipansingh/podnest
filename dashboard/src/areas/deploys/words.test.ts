@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest'
 import type { Deploy } from '../../api/schema'
-import { ago, isRunning, lasted, statusOf, stepsOf, summaryOf } from './words'
+import {
+  ago,
+  failedWhere,
+  isRunning,
+  lasted,
+  startedBy,
+  statusOf,
+  stepsOf,
+  summaryOf,
+} from './words'
 
 const deploy = (change: Partial<Deploy> = {}): Deploy => ({
   id: 'dep_1',
@@ -37,7 +46,29 @@ test('the steps show what is done, what runs and what is still to come', () => {
   expect(places({ state: 'ready' })).toEqual(['done', 'done', 'done', 'done', 'done'])
 })
 
-test('no step is guessed for a deploy that failed or was stopped', () => {
+test('a failed deploy shows the step at which it failed', () => {
+  const failed = (failed_step: 'building' | 'checking') => deploy({ state: 'failed', failed_step })
+  expect(stepsOf(failed('building'))?.map((step) => step.place)).toEqual([
+    'done',
+    'failed',
+    'next',
+    'next',
+    'next',
+  ])
+  expect(failedWhere(failed('building'))).toBe('The build failed')
+  expect(failedWhere(failed('checking'))).toBe('It did not answer')
+  expect(failedWhere(deploy({ state: 'failed' }))).toBe('This deploy failed')
+  expect(failedWhere(deploy())).toBeUndefined()
+})
+
+test('it says who or what started a deploy', () => {
+  expect(startedBy(deploy(), 'Ada')).toBe('A push')
+  expect(startedBy(deploy({ trigger: 'manual' }), 'Ada')).toBe('Ada')
+  expect(startedBy(deploy({ trigger: 'manual' }))).toBe('A person')
+  expect(startedBy(deploy({ trigger: 'schedule' }))).toBe('A schedule')
+})
+
+test('no step is guessed when the server does not tell it', () => {
   expect(stepsOf(deploy({ state: 'failed' }))).toBeUndefined()
   expect(stepsOf(deploy({ state: 'canceled' }))).toBeUndefined()
 })
