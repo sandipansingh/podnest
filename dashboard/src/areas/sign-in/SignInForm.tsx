@@ -1,8 +1,8 @@
 import { useMutation } from '@tanstack/react-query'
-import { Building2, ChevronRight, Fingerprint } from 'lucide-react'
+import { Building2, Fingerprint } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api, codeOf } from '../../api/client'
-import { Button, buttonLook, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem, Submit } from '../../ui'
 import { focus } from '../../ui/fields'
 import { keepNext } from './next'
 import { hasPasskeys, signInWithPasskey } from './passkey'
@@ -46,6 +46,7 @@ function FirstStep({
     onSuccess: done,
   })
   const pending = signIn.isPending || passkey.isPending
+  const isIn = passkey.isSuccess || (signIn.isSuccess && 'user_id' in signIn.data)
   return (
     <form
       className="flex flex-col gap-4"
@@ -76,20 +77,16 @@ function FirstStep({
         required
       />
       <Problem error={signIn.error ?? passkey.error} />
-      <Button type="submit" disabled={pending} className="h-10">
+      <Submit pending={pending} done={isIn}>
         Sign in
-        <ChevronRight size={16} />
-      </Button>
-      <div className="flex items-center gap-4 text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-        or
-      </div>
+      </Submit>
       {company === undefined ? (
-        <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
+        <div className="grid grid-flow-col auto-cols-fr gap-2.5">
           {hasPasskeys() && (
             <Button
               look="plain"
               className="h-10"
-              disabled={pending}
+              disabled={pending || isIn}
               onClick={() => passkey.mutate()}
             >
               <Fingerprint size={16} />
@@ -99,7 +96,7 @@ function FirstStep({
           <Button
             look="plain"
             className="h-10 whitespace-nowrap"
-            disabled={pending}
+            disabled={pending || isIn}
             onClick={(event) => {
               const field = event.currentTarget.form?.elements.namedItem('email')
               if (field instanceof HTMLInputElement && field.reportValidity())
@@ -190,10 +187,10 @@ function Code(props: { ticket: string; done: (userId: string) => void; again: ()
         hint="From your authenticator app. Without your phone, use one of your recovery codes."
       />
       <Problem error={check.error} />
-      <Button type="submit" disabled={check.isPending}>
+      <Submit pending={check.isPending} done={check.isSuccess}>
         Continue
-      </Button>
-      <Button look="plain" onClick={props.again}>
+      </Submit>
+      <Button look="plain" disabled={check.isSuccess} onClick={props.again}>
         Start again
       </Button>
     </form>
