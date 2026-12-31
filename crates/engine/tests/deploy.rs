@@ -650,14 +650,23 @@ fn old_uploads_are_removed() {
         write(format!("{}/dep_now.part", app.id), 0);
         write(format!("{}/dep_broke_off.part", app.id), 26);
         write("svc_gone/dep_1.tgz".into(), 0);
+        // One that cannot be removed like a file does not keep the others.
+        let odd = folder.join(&app.id).join("odd");
+        std::fs::create_dir(&odd).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(100 * 60 * 60);
+        std::fs::File::open(&odd).unwrap().set_modified(old).unwrap();
         podnest_engine::deploy::remove_old_uploads(&world.engine).await.unwrap();
         let mut left: Vec<_> = std::fs::read_dir(folder.join(&app.id))
             .unwrap()
             .map(|file| file.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        let mut wanted =
-            [format!("{}.tgz", live.id), "dep_now.part".into(), "dep_waits.tgz".into()];
+        let mut wanted = [
+            format!("{}.tgz", live.id),
+            "dep_now.part".into(),
+            "dep_waits.tgz".into(),
+            "odd".into(),
+        ];
         wanted.sort();
         assert_eq!(left, wanted);
         assert!(!folder.join("svc_gone").exists());
