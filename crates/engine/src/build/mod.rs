@@ -24,8 +24,10 @@ pub(crate) mod output;
 mod railpack;
 mod source;
 mod static_site;
+mod upload;
 
 pub use source::{Commit, fetch, is_on, newest};
+pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);

@@ -51,7 +51,7 @@ pub enum Place {
 impl Place {
     /// The error is for the person who made the job.
     pub async fn find(engine: &Engine, owner: &Owner, part: Option<&str>) -> Result<Self> {
-        let host = engine.host(owner.server_id())?;
+        let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(Self::Server { host }) };
         let mut there = containers(&*host, found).await?;
         there.retain(|state| match found.service.kind {
@@ -71,7 +71,7 @@ impl Place {
 
     /// Every place where a command of this job can still go on.
     pub async fn all(engine: &Engine, owner: &Owner) -> Result<Vec<Self>> {
-        let host = engine.host(owner.server_id())?;
+        let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(vec![Self::Server { host }]) };
         let there = containers(&*host, found).await?;
         Ok(there

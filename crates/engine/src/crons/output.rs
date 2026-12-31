@@ -31,7 +31,7 @@ impl Output {
     pub fn push(&mut self, bytes: &[u8]) -> Option<i64> {
         let mut bytes = bytes;
         if self.skip_line {
-            let Some(line) = bytes.iter().position(|byte| *byte == b'\n') else { return None };
+            let line = bytes.iter().position(|byte| *byte == b'\n')?;
             bytes = &bytes[line..];
             self.skip_line = false;
         }

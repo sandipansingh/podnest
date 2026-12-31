@@ -17,6 +17,9 @@ pub struct Site {
     pub to: SiteTarget,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
+    /// The service whose login gate is in front of this address, whatever the target is. `web`
+    /// decides who gets in, and nobody does while `web` does not answer.
+    pub gate: Option<String>,
 }
 
 #[derive(Clone, Debug)]

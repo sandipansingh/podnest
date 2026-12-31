@@ -33,7 +33,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Mo
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
-    let host = engine.host(&found.service.server_id)?;
+    let host = engine.host(&found.service.server_id).await?;
     let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
     let result = async {
         if !awake {

@@ -396,7 +396,7 @@ fn a_job_runs_in_the_chosen_part_of_a_compose_project() {
         row.kind = Set(ServiceKind::Compose);
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        let host = world.engine.host(LOCAL_SERVER).unwrap();
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
         network::ensure(&world.cx.db, &*host, &world.environment).await.unwrap();
         for part in ["db", "web"] {
             let spec = ContainerSpec {
