@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server|change-domain]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server|change-domain|one-line]
 #
-# Without an argument it runs all five. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all six. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -54,7 +54,7 @@ prepare() { # the part that will run, or nothing for all
   # shellcheck disable=SC2086
   "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 || { tail -30 "$work/build"; exit 2; }
   case ${1:-} in
-    to-postgres | lost-server | change-domain) ;; # these never update
+    to-postgres | lost-server | change-domain | one-line) ;; # these never update
     *)
       # The same code with a higher version number is the update.
       mkdir "$work/next"
@@ -271,6 +271,24 @@ change_domain() {
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
+one_line() {
+  local domain=podnest.192-0-2-10.sslip.io
+  echo; echo "== one line, without any question"
+  newest "$first"
+  # This address belongs to nobody, so no real certificate can come.
+  check "installs through sh" bash -c "cat '$root/install/install.sh' | PODNEST_CERTIFICATE_SECONDS=8 sh -s -- --image $image --server-ip 192.0.2.10"
+  cp "$work/check" "$work/said"; cat "$work/said"
+  check "asks for no DNS records" no grep -q "Add these DNS" "$work/said"
+  check "opens anyway, and says why the browser warns" grep "change-domain --tls public" "$work/said"
+  check "shows where to sign up" grep "Ready: https://$domain/setup?token=" "$work/said"
+  check "the dashboard answers there" is "$(code GET /system/health)" 200
+  rm -f "$work/cookies"
+  check "that link makes the first account" is "$(code POST /setup "{\"token\":\"$(sed -n 's/.*setup?token=//p' "$work/said")\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}")" 201
+  check "a domain of your own gets real certificates" no admin change-domain --domain podnest.new.test --apps-domain apps.new.test --yes
+  check "running it again changes nothing" bash -c "sh '$root/install/install.sh' | grep 'already installed'"
+  check "uninstalls" admin uninstall --yes --remove-podnest-data
+}
+
 under_150_mb() { # the memory of their own processes, because "docker stats" says 0 on some machines
   local part pid kb sum=0
   : >"$work/memory"
@@ -291,8 +309,8 @@ cleanup() {
 }
 trap cleanup EXIT
 prepare "$@"
-for part in ${1:-sqlite postgres to-postgres lost-server change-domain}; do
-  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; change-domain) change_domain ;; *) scenario "$part" ;; esac
+for part in ${1:-sqlite postgres to-postgres lost-server change-domain one-line}; do
+  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; change-domain) change_domain ;; one-line) one_line ;; *) scenario "$part" ;; esac
 done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

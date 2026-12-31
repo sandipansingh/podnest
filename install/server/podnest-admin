@@ -507,7 +507,7 @@ get_certificates() { # tls, names...
 }
 
 change_domain() {
-  local domain apps tls before wanted name names site until saved=$app/domains-before skip=0
+  local domain apps tls new_tls='' before wanted name names site until saved=$app/domains-before skip=0
   before=$(domains_of_now)
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
   if [ "${1:-}" = --back ]; then
@@ -525,11 +525,14 @@ change_domain() {
       case $1 in
         --domain) domain=$name ;;
         --apps-domain) apps=$name ;;
-        --tls) tls=$name ;;
+        --tls) new_tls=$name ;;
         *) fail "Unknown option for change-domain: $1" ;;
       esac
       shift 2
     done
+    # A free address may have got no real certificate. That says nothing about a domain of your own.
+    if [[ $(setting PODNEST_DASHBOARD_DOMAIN) == *.sslip.io && $domain != *.sslip.io ]]; then tls=public; fi
+    tls=${new_tls:-$tls}
   fi
   tls=${tls:-public}
   for name in "$domain" "$apps"; do valid_domain "$name" || fail "\"$name\" is not a domain name. It should look like deploy.example.com"; done
