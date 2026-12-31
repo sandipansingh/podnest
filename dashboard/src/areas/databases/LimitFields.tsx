@@ -1,11 +1,14 @@
 import { Field } from '../../ui'
-import type { Limits } from './form'
+import { TextArea } from '../../ui/fields'
+import type { Engine } from './data'
+import { type Limits, optionsText } from './form'
+import { optionExample } from './words'
 
 /** The fields here that show their own errors. The CPU limit has another name in the API. */
-export const limitNames = ['memory_mb', 'image']
+export const limitNames = ['memory_mb', 'image', 'options']
 
-export function LimitFields(props: { now?: Limits; least?: number; error: unknown }) {
-  const { now, least = 64, error } = props
+export function LimitFields(props: { now?: Limits; engine: Engine | undefined; error: unknown }) {
+  const { now, engine, error } = props
   const cores = now?.cpu_milli === undefined ? undefined : now.cpu_milli / 1000
   return (
     <>
@@ -13,7 +16,7 @@ export function LimitFields(props: { now?: Limits; least?: number; error: unknow
         label="Memory limit in MB"
         name="memory_mb"
         type="number"
-        min={least}
+        min={engine?.least_memory_mb ?? 64}
         step={1}
         defaultValue={now?.memory_mb}
         hint="Empty means 1024."
@@ -35,6 +38,16 @@ export function LimitFields(props: { now?: Limits; least?: number; error: unknow
         hint="Such as postgis/postgis:17-3.5. Empty means the official one."
         error={error}
       />
+      {engine?.has_options && (
+        <TextArea
+          label={`Settings of ${engine.name}`}
+          name="options"
+          defaultValue={optionsText(now?.options)}
+          placeholder={optionExample(engine.id)}
+          hint="One on each line, as name = value. No passwords: everyone who can see this database sees them."
+          error={error}
+        />
+      )}
     </>
   )
 }

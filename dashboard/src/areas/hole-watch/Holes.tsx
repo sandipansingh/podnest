@@ -33,7 +33,11 @@ const columns: Column<Hole>[] = [
   },
   {
     title: 'How bad',
-    cell: ({ severity }) => <Status look={looks[severity].look}>{looks[severity].word}</Status>,
+    cell: ({ severity }) => (
+      <Status look={looks[severity].look} still>
+        {looks[severity].word}
+      </Status>
+    ),
   },
   {
     title: 'Closed in',
@@ -60,7 +64,13 @@ export function Holes({ serviceId, close }: { serviceId: string; close: () => vo
     <SidePanel
       title={app?.name ?? 'Security holes'}
       icon={app && <Tile of={[app.kind]} size="large" />}
-      status={state && <Status look={state.look}>{state.word}</Status>}
+      status={
+        state && (
+          <Status look={state.look} still>
+            {state.word}
+          </Status>
+        )
+      }
       close={close}
     >
       <Load query={holes}>{(found) => <Details app={found} />}</Load>

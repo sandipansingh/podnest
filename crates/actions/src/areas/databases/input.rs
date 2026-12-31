@@ -1,7 +1,10 @@
 //! What people may fill in for a database.
 
 use podnest_core::{Error, Result};
-use podnest_integrations::{Settings, databases::DatabaseEngine};
+use podnest_integrations::{
+    Settings,
+    databases::{DatabaseEngine, Options},
+};
 
 use super::Limits;
 
@@ -49,6 +52,14 @@ pub fn login(field: &str, name: Option<&str>) -> Result<String> {
         return Err(Error::invalid(field, "The name root is taken by the database itself."));
     }
     Ok(name.to_owned())
+}
+
+pub fn options(engine: &dyn DatabaseEngine, options: &Options) -> Result<()> {
+    match engine.rules() {
+        Some(rules) => rules.check(options),
+        None if options.is_empty() => Ok(()),
+        None => Err(Error::invalid("options", "This kind of database has no settings of its own.")),
+    }
 }
 
 pub fn limits(limits: &Limits) -> Result<()> {

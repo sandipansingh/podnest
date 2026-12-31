@@ -26,6 +26,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{
     Engine,
+    commands::run_of,
     deploy::SERVICE,
     host::{Apart, ExecOutput, FILES, Files, Host, KEPT},
     work::Handler,
@@ -224,7 +225,9 @@ impl Holes {
 /// The running apps and databases of a server, each with one of its containers.
 async fn running(engine: &Engine, host: &dyn Host, server_id: &str) -> Result<Vec<Running>> {
     let mut containers = BTreeMap::new();
-    for container in host.list().await?.into_iter().filter(|container| container.running) {
+    let up = host.list().await?.into_iter().filter(|container| container.running);
+    // Somebody's command is gone soon, and it runs the same image.
+    for container in up.filter(|container| run_of(container).is_none()) {
         if let Some(service) = container.labels.get(SERVICE) {
             containers.insert(service.clone(), container.id);
         }
