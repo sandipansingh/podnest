@@ -3294,6 +3294,7 @@ dependencies = [
  "podnest-integrations",
  "rcgen",
  "regex",
+ "reqwest",
  "rustix",
  "scrypt",
  "serde",
@@ -3383,6 +3384,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures-util",
+ "getrandom 0.4.4",
  "h2",
  "hex",
  "hickory-resolver",
@@ -3398,6 +3400,7 @@ dependencies = [
  "podnest-db",
  "podnest-integrations",
  "rcgen",
+ "regex",
  "reqwest",
  "russh",
  "rustix",
@@ -3413,7 +3416,9 @@ dependencies = [
  "toml",
  "tower",
  "tracing",
+ "ulid",
  "url",
+ "uuid",
  "wiremock",
 ]
 

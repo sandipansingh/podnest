@@ -204,7 +204,7 @@ impl Caddy {
         }
     }
 
-    fn docker(&self) -> Result<Docker> {
+    pub(crate) fn docker(&self) -> Result<Docker> {
         let Some(socket) = &self.docker else {
             return Docker::connect_with_local_defaults().internal();
         };
