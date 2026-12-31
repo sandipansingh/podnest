@@ -487,6 +487,22 @@ async fn new_folders_of_the_server_switch_the_scheduled_jobs_off() {
     .await;
 }
 
+/// Saves a connection and returns its ID.
+async fn connect(
+    shop: &Shop,
+    kind: ConnectionKind,
+    provider: &str,
+    settings: &[(&str, &str)],
+) -> String {
+    let fields = settings.iter().map(|(id, value)| ((*id).to_owned(), Some(Secret::from(*value))));
+    let (team, name) = (shop.team.id.clone(), provider.to_owned());
+    let new = CreateConnection::new(team, kind, name.clone(), name, fields.collect());
+    match run(&shop.cx, &shop.team.owner, new).await.unwrap() {
+        Outcome::Done { value, .. } => value.id,
+        outcome => panic!("{outcome:?}"),
+    }
+}
+
 /// Whoever chooses the image can read every one that the login may read.
 #[tokio::test]
 async fn private_images_need_the_right_to_use_their_connection() {
@@ -494,15 +510,7 @@ async fn private_images_need_the_right_to_use_their_connection() {
         let shop = Shop::new(db).await;
         let (cx, owner) = (&shop.cx, &shop.team.owner);
         let connect = async |kind, provider: &str, settings: &[(&str, &str)]| {
-            let fields =
-                settings.iter().map(|(id, value)| ((*id).to_owned(), Some(Secret::from(*value))));
-            let team = shop.team.id.clone();
-            let (provider, name) = (provider.to_owned(), provider.to_owned());
-            let new = CreateConnection::new(team, kind, provider, name, fields.collect());
-            match run(cx, owner, new).await.unwrap() {
-                Outcome::Done { value, .. } => value.id,
-                outcome => panic!("{outcome:?}"),
-            }
+            connect(&shop, kind, provider, settings).await
         };
         let login = [("username", "dana"), ("password", "hunter2")];
         let hub = connect(ConnectionKind::Registry, "docker_hub", &login).await;
@@ -558,6 +566,74 @@ async fn private_images_need_the_right_to_use_their_connection() {
         undo(cx, owner, &event).await.unwrap();
         let settings = StackSettings::read(&shop.service(&id).await.settings.0).unwrap();
         assert_eq!(settings.registries, [hub]);
+    })
+    .await;
+}
+
+/// They are named one by one, so only a new one needs the right.
+#[tokio::test]
+async fn private_base_images_need_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, owner) = (&shop.cx, &shop.team.owner);
+        let login = [("username", "dana"), ("password", "hunter2")];
+        let github = connect(&shop, ConnectionKind::Registry, "github", &login).await;
+        let ai = connect(&shop, ConnectionKind::Ai, "mistral", &[("api_key", "x")]).await;
+        let base = |image: &str, id: &str| BaseImage {
+            image: image.to_owned(),
+            connection_id: id.to_owned(),
+        };
+        let with = |images: &[BaseImage]| {
+            let mut stack = Stack::new(FILE);
+            stack.base_images = images.to_vec();
+            shop.create(stack)
+        };
+        let first = base("ghcr.io/acme/base", &github);
+        for wrong in [
+            base("ghcr.io/acme/base:1", &github),
+            base("ghcr.io/acme/base", &ai),
+            base("ghcr.io/acme/base", "con_of_somebody_else"),
+        ] {
+            assert!(
+                preview(cx, owner, with(std::slice::from_ref(&wrong))).await.is_err(),
+                "{wrong:?}"
+            );
+        }
+
+        let tx = cx.db.begin_write().await.unwrap();
+        let needs = with(std::slice::from_ref(&first)).needs(&tx).await.unwrap();
+        assert_eq!(needs[0].0, "connections.read");
+        drop(tx);
+        let id = done(run(cx, owner, with(std::slice::from_ref(&first))).await).0;
+        let change = |images: &[BaseImage]| {
+            let mut change = ChangeCompose::new(&id);
+            change.base_images = Some(images.to_vec());
+            change
+        };
+        assert!(preview(cx, owner, change(&[base("ghcr.io/acme/*", &github)])).await.is_err());
+        assert!(preview(cx, owner, change(&[base("ghcr.io/acme/base", &ai)])).await.is_err());
+        let needs = async |change: ChangeCompose| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = change.needs(&tx).await.unwrap();
+            needs.into_iter().map(|(name, target)| (name, target.id.unwrap())).collect::<Vec<_>>()
+        };
+        let read = [("connections.read".to_owned(), github.clone())];
+        let second = base("ghcr.io/acme/other", &github);
+        assert_eq!(needs(change(&[first.clone(), second])).await, read);
+        assert_eq!(needs(change(std::slice::from_ref(&first))).await, []);
+        assert_eq!(needs(change(&[])).await, []);
+        let mut file = ChangeCompose::new(&id);
+        file.compose = Some(FILE.into());
+        assert_eq!(needs(file).await, []);
+
+        // Without its connection, the project could not be built again.
+        let delete = || DeleteConnection { id: github.clone() };
+        assert_eq!(preview(cx, owner, delete()).await.unwrap_err().code(), "conflict");
+        let event = done(run(cx, owner, change(&[])).await).1;
+        preview(cx, owner, delete()).await.unwrap();
+        undo(cx, owner, &event).await.unwrap();
+        let settings = StackSettings::read(&shop.service(&id).await.settings.0).unwrap();
+        assert_eq!(settings.base_images, [first]);
     })
     .await;
 }

@@ -4,6 +4,7 @@ use futures_util::future::join_all;
 use podnest_actions::areas::{
     compose::{APPLY, StackSettings},
     services::Found,
+    swarm::{self, placed},
     templates::TemplateSettings,
 };
 use podnest_core::{Error, Result};
@@ -45,6 +46,7 @@ inventory::submit! {
             let id = job.payload["service_id"].as_str().unwrap_or_default();
             let _lock = lock_soon(id).await?;
             engine.apply_routes(&job.server_id).await?;
+            crate::swarm::lead_visitors(&engine, id).await.ok();
             follow(&engine, id, true).await
         }),
     }
@@ -56,6 +58,29 @@ pub(super) async fn live(
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
     live_of(engine, server_id, &[ServiceKind::Compose, ServiceKind::Template]).await
+}
+
+/// Every project whose visitors may come to a server. One on a Docker Swarm can be reached through
+/// each of its servers.
+pub(super) async fn seen_at(
+    engine: &Engine,
+    server_id: &str,
+) -> Result<Vec<(services::Model, deploys::Model)>> {
+    let mut all = live(engine, server_id).await?;
+    for (id, placed) in swarm::all(engine.cx.db.read()).await? {
+        if !placed.servers.iter().any(|server| server == server_id) {
+            continue;
+        }
+        let Some(service) = services::Entity::find_by_id(&id).one(engine.cx.db.read()).await?
+        else {
+            continue;
+        };
+        if service.server_id != server_id {
+            let own = live(engine, &service.server_id).await?;
+            all.extend(own.into_iter().filter(|(service, _)| service.id == id));
+        }
+    }
+    Ok(all)
 }
 
 /// Repairs the projects on every server. One that cannot be reached does not keep the others
@@ -95,6 +120,10 @@ pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()
 async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
     // Somebody is changing it, and leaves it right.
     let Some(_lock) = try_lock(service_id) else { return Ok(()) };
+    // `swarm::repair` does it, also while the project's own server is away.
+    if placed(engine.cx.db.read(), service_id).await?.is_some() {
+        return Ok(());
+    }
     // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
     // then starts the project.
     if backups::is_restoring(engine.cx.db.read(), service_id).await? {
@@ -106,7 +135,7 @@ async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
 /// Makes the containers of one project what the database says. The caller holds its lock. `asked` is
 /// true after a person started or restarted it. Only then it gets the new address of a database,
 /// because a repair must not restart a project that works.
-async fn follow(engine: &Engine, service_id: &str, asked: bool) -> Result<()> {
+pub(crate) async fn follow(engine: &Engine, service_id: &str, asked: bool) -> Result<()> {
     let found = match Found::find_active(engine.cx.db.read(), service_id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,

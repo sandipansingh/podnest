@@ -14,17 +14,21 @@ import { canConnect, partName, useBeside } from '../databases/connecting'
 import { ConnectWindow } from '../databases/ConnectWindow'
 import { useRefresh } from './data'
 import { envLine, readEnvFile } from './env-file'
+import { nounOf } from './noun'
 import { changeOf, isReplaced } from './scopes'
 import { StoreFields, storeOf, useStores, WhereFrom } from './StoreFields'
 
 type Props = { app: Service; project: Project }
 
-const SCOPES = {
-  service: 'Only this app',
+const SCOPES: ScopeType[] = ['service', 'environment', 'project', 'team']
+
+/** Says "Compose project", because the projects of Podnest stand in the same list. */
+const whoGets = (app: Service): Record<ScopeType, string> => ({
+  service: app.kind === 'compose' ? 'Only this Compose project' : 'Only this app',
   environment: 'All apps in this environment',
   project: 'All apps in this project',
   team: 'All apps of the team',
-} satisfies Record<ScopeType, string>
+})
 
 /** Whom an env var belongs to decides who may change it. */
 function placeOf(scope: ScopeType, { app, project }: Props) {
@@ -39,7 +43,7 @@ type Open = { what: 'add' | 'connect' } | { what: 'change' | 'delete'; item: Env
 
 type Sources = { stores: Connection[]; beside: Service[] }
 
-const columnsOf = (items: EnvVar[], sources: Sources): Column<EnvVar>[] => [
+const columnsOf = (app: Service, items: EnvVar[], sources: Sources): Column<EnvVar>[] => [
   {
     title: 'Name',
     cell: (item) => (
@@ -57,7 +61,7 @@ const columnsOf = (items: EnvVar[], sources: Sources): Column<EnvVar>[] => [
     wideOnly: true,
     cell: (item) => (
       <>
-        {SCOPES[item.scope_type]}
+        {whoGets(app)[item.scope_type]}
         {isReplaced(item, items) && (
           <p className="text-muted">Not used here, a closer one has the same name.</p>
         )}
@@ -69,7 +73,8 @@ const columnsOf = (items: EnvVar[], sources: Sources): Column<EnvVar>[] => [
     wideOnly: true,
     cell: ({ build_time }) => (
       <span className="whitespace-nowrap text-muted">
-        {build_time ? 'Build and app' : 'Only the app'}
+        {build_time ? 'Build and ' : 'Only the '}
+        {app.kind === 'compose' ? 'services' : 'app'}
       </span>
     ),
   },
@@ -83,9 +88,7 @@ export default function EnvVars(props: Props) {
   const [text, setText] = useState('')
   const can = useCan()
   const vars = api.useQuery('get', '/services/{id}/env-vars', { params: { path: { id: app.id } } })
-  const scopes = (Object.keys(SCOPES) as ScopeType[]).filter((scope) =>
-    can('env_vars.create', placeOf(scope, props)),
-  )
+  const scopes = SCOPES.filter((scope) => can('env_vars.create', placeOf(scope, props)))
   const close = () => setOpen(undefined)
   const buttons = (item: EnvVar) => {
     const place = placeOf(item.scope_type, props)
@@ -144,8 +147,12 @@ export default function EnvVars(props: Props) {
               label="Env vars"
               rows={items.filter(({ name }) => name.toLowerCase().includes(wanted))}
               id={({ id }) => id}
-              empty={wanted ? 'No env var has this in its name.' : 'This app has no env vars yet.'}
-              columns={columnsOf(items, { stores, beside: beside.data ?? [] })}
+              empty={
+                wanted
+                  ? 'No env var has this in its name.'
+                  : `This ${nounOf(app)} has no env vars yet.`
+              }
+              columns={columnsOf(app, items, { stores, beside: beside.data ?? [] })}
               actions={buttons}
             />
           </>
@@ -198,13 +205,13 @@ function Value({ item, stores, beside }: { item: EnvVar } & Sources) {
   )
 }
 
-/** Some values are only for the app, and a build should not see them. */
+/** Some values are only for what runs, and a build should not see them. */
 const BuildTime = ({ on }: { on: boolean }) => (
   <Check
     name="build_time"
     label="The build sees it too"
     defaultChecked={on}
-    hint="Switch it off for a value that only the running app needs."
+    hint="Switch it off for a value that is only needed while it runs."
   />
 )
 
@@ -306,7 +313,7 @@ function Add({ app, project, scopes, close }: AddProps) {
         <Select label="Who gets them" name="scope">
           {scopes.map((scope) => (
             <option key={scope} value={scope}>
-              {SCOPES[scope]}
+              {whoGets(app)[scope]}
             </option>
           ))}
         </Select>
@@ -445,8 +452,8 @@ function Delete({ app, item, close }: OneProps) {
       close={close}
     >
       <p>
-        Who gets it now: {SCOPES[item.scope_type].toLowerCase()}. Running apps keep it until their
-        next deploy.
+        Who gets it now: {whoGets(app)[item.scope_type]}. What runs now keeps it until its next
+        deploy.
       </p>
     </Confirm>
   )

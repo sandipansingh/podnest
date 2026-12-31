@@ -16,7 +16,7 @@ use crate::{
     deploy::{newer_env, save_newer, values},
 };
 
-pub(super) struct Version {
+pub(crate) struct Version {
     /// Of its deploy.
     pub id: String,
     pub settings: StackSettings,

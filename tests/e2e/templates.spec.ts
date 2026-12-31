@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, type Podnest, setUp, test } from './podnest.ts'
+import { expect, openSettings, type Podnest, setUp, test } from './podnest.ts'
 
 // Only `web` runs here, and the list, the installation and the deploys are the part of `engine`.
 // So these tests play that part. `crates/engine/tests/template_updates.rs` has the real one.
@@ -162,7 +162,7 @@ test('an installation shows its passwords once', async ({ page, podnest }) => {
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('button', { name: 'Copy all of them' }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
+  await expect(page.getByRole('status').filter({ hasText: /^Copied$/ })).toBeAttached()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('=made-1')
   await page.getByRole('button', { name: 'I saved them' }).click()
   await expect(page.getByRole('heading', { name: 'Our blog' })).toBeVisible()
@@ -247,4 +247,111 @@ test('a phone has one button in the bar, and the others under the title', async 
   expect(await top('Update to 2.0')).toBeLessThan(title!.y)
   expect(await top('Restart')).toBeGreaterThan(title!.y)
   expect(await top('Stop')).toBeGreaterThan(title!.y)
+})
+
+test('a service has the same tabs as an app', async ({ page, podnest }) => {
+  const project = await start(page, podnest)
+  await installed(page, project)
+  const lists: Record<string, object[]> = {
+    'services/svc_1/domains': [],
+    'services/svc_1/crons': [],
+    'services/svc_1/containers': [],
+    'services/svc_1/volumes': [],
+    'compose/svc_1/services': [
+      { name: 'db', state: 'running', restarts: 0, url: null },
+      { name: 'web', state: 'running', restarts: 0, url: 'https://our-blog.example.com' },
+    ],
+  }
+  for (const [path, items] of Object.entries(lists)) {
+    await page.route(new RegExp(`/api/v1/${path}(\\?|$)`), (route) =>
+      route.fulfill({ json: { items, next: null } }),
+    )
+  }
+  await page.route(/\/services\/svc_1\/login-gate$/, (route) =>
+    route.fulfill({ json: { on: false } }),
+  )
+  const rules = {
+    maintenance: false,
+    login: null,
+    allow_ips: [],
+    block_ips: [],
+    headers: {},
+    pages: {},
+  }
+  await page.route(/\/services\/svc_1\/site-rules$/, (route) => route.fulfill({ json: rules }))
+  const asked: string[] = []
+  await page.route(/\/services\/svc_1\/logs\?/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('service') ?? '')
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: `id: 1\ndata: ${JSON.stringify({ at_ms: Date.now(), source: 'web', stream: 'out', text: 'It listens.' })}\n\nevent: end\ndata: {}\n\n`,
+    })
+  })
+  const tab = (name: string) =>
+    page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })
+
+  // Lists of domains lead to an app's address, which leads on to this page.
+  await page.goto(`${podnest.url}/projects/${project}/apps/svc_1/domains`)
+  await expect(page).toHaveURL(/\/templates\/installed\/svc_1\/domains$/)
+  await expect(page.getByText('This service has no domain of its own yet.')).toBeVisible()
+  await expect(page.getByText('Everyone can open this service')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add domain' })).toBeVisible()
+
+  await tab('Logs').click()
+  await expect(page.getByLabel('Service', { exact: true })).toHaveValue('web')
+  await expect(page.getByText('It listens.')).toBeVisible()
+  await page.getByLabel('Service', { exact: true }).selectOption('db')
+  await expect.poll(() => asked.includes('db')).toBe(true)
+
+  await tab('Site rules').click()
+  await expect(page.getByText('These rules hold at every address of this service.')).toBeVisible()
+
+  await tab('Files').click()
+  await expect(page.getByText('This service has no volume.')).toBeVisible()
+  await tab('Terminal').click()
+  await expect(page.getByText('This service is not running')).toBeVisible()
+
+  await tab('Scheduled jobs').click()
+  await expect(page.getByText('This service has no scheduled jobs yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await expect(page.getByLabel('Service', { exact: true }).getByRole('option')).toHaveText([
+    'db',
+    'web',
+  ])
+})
+
+test('a registry for private images is chosen, and changed later', async ({ page, podnest }) => {
+  const project = await start(page, podnest)
+  const { service } = await installed(page, project)
+  await openSettings(page, 'Connections')
+  await page.getByRole('button', { name: 'New connection' }).click()
+  await page.getByLabel('Provider').selectOption('registry/github')
+  await page.getByLabel('Name', { exact: true }).fill('Our images')
+  await page.getByLabel('User name').fill('acme')
+  await page.getByLabel(/token/i).fill('very secret')
+  await page.getByRole('button', { name: 'Save connection' }).click()
+  await expect(page.getByText('Our images', { exact: true })).toBeVisible()
+
+  const sent: { registries: string[] }[] = []
+  await page.route(/\/api\/v1\/(templates\/blog\/install|services\/svc_1\/registries)$/, (route) => {
+    const body = route.request().postDataJSON() as { registries: string[] }
+    sent.push(body)
+    service.settings = { template: 'blog', registries: body.registries }
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/templates/blog`)
+  await page.getByLabel('SMTP_HOST').fill('mail.example.com')
+  await page.getByLabel('Our images').check()
+  await expect(page.getByText(/Everyone who can update this service/)).toBeVisible()
+  await page.getByRole('button', { name: 'Install' }).click()
+  await expect(page.getByRole('heading', { name: 'Our blog' })).toBeVisible()
+  expect(sent[0]!.registries).toHaveLength(1)
+
+  await page.goto(`${podnest.url}/templates/installed/svc_1/settings`)
+  await expect(page.getByLabel('Our images')).toBeChecked()
+  await page.getByLabel('Our images').uncheck()
+  await page.getByRole('button', { name: 'Save registries' }).click()
+  await expect(page.getByText('Saved. The next version that starts uses it.')).toBeVisible()
+  expect(sent[1]).toEqual({ registries: [] })
+  await expect(page.getByLabel('Our images')).not.toBeChecked()
 })

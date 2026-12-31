@@ -69,6 +69,18 @@ impl DnsProvider for Account {
         Ok(vec![Zone { id: "z1".into(), name: self.zone.into() }])
     }
 
+    async fn has(&self, _: &Zone, _: &Record) -> Result<bool> {
+        unreachable!("only people's own domains need it")
+    }
+
+    async fn add(&self, _: &Zone, _: &Record) -> Result<()> {
+        unreachable!("only people's own domains need it")
+    }
+
+    async fn found_at(&self, _: &Zone, _: &str) -> Result<Vec<String>> {
+        unreachable!("only a domain of an app needs it")
+    }
+
     async fn put(&self, _: &Zone, record: &Record) -> Result<()> {
         assert_eq!(record.kind, RecordKind::Txt);
         self.asked.lock().unwrap().push(record.value.clone());
@@ -123,13 +135,22 @@ impl Authority {
         let to = authority.root();
         for _ in 0..100 {
             let copied = Command::new("docker").args(["cp", &from, to.to_str().unwrap()]).output();
-            let open = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
-            if copied.unwrap().status.success() && open {
+            if copied.unwrap().status.success() && authority.answers().await {
                 return authority;
             }
             sleep(Duration::from_millis(100)).await;
         }
         panic!("it did not start: {}", docker(&["logs", &authority.container]));
+    }
+
+    /// An open port is not enough: its own certificate may come a moment later.
+    async fn answers(&self) -> bool {
+        let root = reqwest::Certificate::from_pem(&std::fs::read(self.root()).unwrap());
+        let client = root
+            .and_then(|root| reqwest::Client::builder().no_proxy().tls_certs_only([root]).build());
+        let Ok(client) = client else { return false };
+        let answer = client.get(self.acme().directory).send().await;
+        answer.is_ok_and(|answer| answer.status().is_success())
     }
 
     fn root(&self) -> PathBuf {

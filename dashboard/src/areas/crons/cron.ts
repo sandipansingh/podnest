@@ -1,4 +1,5 @@
 import type { CronRun, EditCron, NewCron, Service } from '../../api/schema'
+import { nounOf } from '../projects/noun'
 
 export type { Cron, CronRun } from '../../api/schema'
 
@@ -13,8 +14,7 @@ export type At = {
 export const isServer = (at: At) => at.crons === '/servers/{id}/crons'
 
 /** What a person calls the place. */
-export const placeOf = (at: At) =>
-  isServer(at) ? 'server' : at.kind === 'compose' ? 'project' : 'app'
+export const placeOf = (at: At) => (isServer(at) ? 'server' : nounOf({ kind: at.kind ?? 'app' }))
 
 /** What the form holds. */
 type Always = Omit<NewCron, 'part'>

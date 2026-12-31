@@ -252,6 +252,73 @@ async fn a_service_that_follows_tags_or_is_in_the_bin_is_left_alone() {
     .await;
 }
 
+/// The status of a connection, and when its host last sent a message.
+async fn state_of_connection(web: &Web, cookie: &str, id: &str) -> (Value, Option<i64>) {
+    let shown = web.call(cookie, &format!("GET /connections/{id}"), Value::Null).await.is(200);
+    let list = web.call(cookie, "GET /connections", Value::Null).await.is(200);
+    let of_list = list["items"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap();
+    assert_eq!(*of_list, shown);
+    (shown["status"].clone(), shown["last_message_at"].as_i64())
+}
+
+#[tokio::test]
+async fn a_connection_shows_when_its_host_last_sent_a_message() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let other = github(&web, &team, "4712", "s3cret").await;
+        let owner = web.session(&team.owner).await;
+        assert_eq!(
+            state_of_connection(&web, &owner, &connection).await,
+            (json!("unchecked"), None)
+        );
+
+        // Anyone can send a message that is signed wrong.
+        deliver(&web, "4711", "wrong", push("acme/shop", "main")).await;
+        assert_eq!(
+            state_of_connection(&web, &owner, &connection).await,
+            (json!("unchecked"), None)
+        );
+
+        // No app follows this repository, but the message did arrive.
+        let before = web.cx.clock.now_ms();
+        deliver(&web, "4711", "s3cret", push("acme/shop", "main")).await.is(200);
+        let (status, at) = state_of_connection(&web, &owner, &connection).await;
+        assert_eq!(status, "ok");
+        assert!((before..=web.cx.clock.now_ms()).contains(&at.unwrap()));
+        assert_eq!(state_of_connection(&web, &owner, &other).await, (json!("unchecked"), None));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_connection_says_whether_its_host_accepts_it() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let settings = json!({ "url": host.uri(), "token": "hunter2" });
+        let id = connect(&web, &team, "gitlab", settings).await;
+        let owner = web.session(&team.owner).await;
+        let repos = format!("GET /connections/{id}/repos");
+        // A host that is away for a while says nothing about the token.
+        for (code, status) in
+            [(503, "unchecked"), (200, "ok"), (401, "failing"), (503, "failing"), (200, "ok")]
+        {
+            host.reset().await;
+            let answer = ResponseTemplate::new(code).set_body_json(json!([]));
+            Mock::given(method("GET")).respond_with(answer).mount(&host).await;
+            web.call(&owner, &repos, Value::Null).await;
+            assert_eq!(
+                state_of_connection(&web, &owner, &id).await,
+                (json!(status), None),
+                "{code}"
+            );
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_connection_shows_its_repositories_and_branches() {
     podnest_integrations::network::allow_this_machine();

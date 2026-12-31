@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
@@ -5,8 +7,8 @@ use podnest_db::{
     entities::{deploys, env_vars as vars, environments, jobs, previews, services, sources},
     kinds::{DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder, sea_query::Expr,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter, sea_query::Expr,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,7 @@ use serde_json::json;
 
 use super::{
     MOST_OPEN, Pull,
-    state::{Details, all_details, clean_later, is_on, turn},
+    state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -33,14 +35,55 @@ use crate::{
 #[derive(Debug, Serialize)]
 pub struct PreviewsState {
     pub on: bool,
+    pub branches: Branches,
 }
 
-/// Switches previews of pull requests on or off for a service. Off closes the open ones.
+/// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
+/// longer wanted are closed.
 #[derive(Serialize, Deserialize)]
 pub struct SetPreviews {
     pub service_id: String,
-    pub on: bool,
+    /// For each pull request.
+    pub on: Option<bool>,
+    pub branches: Option<Branches>,
 }
+
+impl SetPreviews {
+    pub fn of_pulls(service_id: impl Into<String>, on: bool) -> Self {
+        Self { service_id: service_id.into(), on: Some(on), branches: None }
+    }
+
+    pub fn of_branches(service_id: impl Into<String>, branches: Branches) -> Self {
+        Self { service_id: service_id.into(), on: None, branches: Some(branches) }
+    }
+
+    fn after(&self, before: &Wanted) -> Result<Wanted> {
+        let mut after = before.clone();
+        after.pulls = self.on.unwrap_or(before.pulls);
+        if let Some(new) = &self.branches {
+            after.branches = new.clone();
+            for name in &mut after.branches.names {
+                *name = name.trim().to_owned();
+                let length = name.chars().count();
+                if length == 0 || length > LONGEST_PATTERN || name.chars().any(char::is_control) {
+                    let message = "Each branch name needs 1 to 200 characters.";
+                    return Err(Error::invalid("names", message));
+                }
+            }
+            if after.branches.names.len() > MOST_PATTERNS {
+                return Err(Error::invalid("names", "Give at most 20 branch names."));
+            }
+            if !(1..=MOST_OPEN).contains(&new.most) {
+                let message = format!("Choose a number from 1 to {MOST_OPEN}.");
+                return Err(Error::invalid("most", message));
+            }
+        }
+        Ok(after)
+    }
+}
+
+const MOST_PATTERNS: usize = 20;
+const LONGEST_PATTERN: usize = 200;
 
 register_action!(SetPreviews);
 
@@ -64,45 +107,47 @@ impl Action for SetPreviews {
         if found.place.environment.kind == EnvironmentKind::Preview {
             return Err(Error::conflict("This is a preview itself."));
         }
-        let before = is_on(&**tx, &self.service_id).await?;
-        let open = open_ones(tx, &self.service_id).await?.len();
-        let warning = match (before, self.on) {
-            (false, true) => Some(
+        let before = Wanted::read(&**tx, &self.service_id).await?;
+        let after = self.after(&before)?;
+        let mut warnings = Vec::new();
+        if (after.pulls && !before.pulls) || (after.branches.on && !before.branches.on) {
+            warnings.push(
                 "Everyone who can push to the repository can run code with the env vars of this \
                  app, on its real database too if the internet can reach that one. Set other \
                  values on the preview itself to prevent it. Pull requests from other repositories \
                  get none, and wait for your yes."
                     .to_owned(),
-            ),
-            (true, false) if open > 0 => Some(format!("Open previews that are removed: {open}.")),
-            _ => None,
-        };
-        Ok(Change {
-            before: json!({ "previews": before }),
-            after: json!({ "previews": self.on }),
-            warnings: warning.into_iter().collect(),
-        })
+            );
+        }
+        let open = open_ones(tx, &self.service_id).await?;
+        let gone = open.iter().filter(|row| !after.keeps(row)).count();
+        if gone > 0 {
+            warnings.push(format!("Open previews that are removed: {gone}."));
+        }
+        Ok(Change { before: json!(before), after: json!(after), warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(PreviewsState, Undo)> {
-        let before = is_on(&**tx, &self.service_id).await?;
-        turn(tx, &self.service_id, self.on).await?;
-        if !self.on {
-            for row in open_ones(tx, &self.service_id).await? {
+        let before = Wanted::read(&**tx, &self.service_id).await?;
+        let after = self.after(&before)?;
+        after.save(tx, &self.service_id).await?;
+        for row in open_ones(tx, &self.service_id).await? {
+            if !after.keeps(&row) {
                 close(cx, tx, row, None).await?;
             }
         }
-        let undo = Undo::Run {
-            action: Self::NAME,
-            args: json!({ "service_id": self.service_id, "on": before }),
-            expects: json!({ "previews": self.on }),
+        let back = Self {
+            service_id: self.service_id.clone(),
+            on: Some(before.pulls),
+            branches: Some(before.branches),
         };
-        Ok((PreviewsState { on: self.on }, undo))
+        let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
+        Ok((PreviewsState { on: after.pulls, branches: after.branches }, undo))
     }
 }
 
-/// Makes the preview of a pull request, or brings it up to date. Only Podnest itself does this,
-/// after a message from the Git host.
+/// Makes the preview of a pull request or branch, or brings it up to date. Only Podnest itself does
+/// this, after a message from the Git host.
 #[derive(Serialize, Deserialize)]
 pub struct UpdatePreview {
     id: String,
@@ -125,23 +170,83 @@ impl UpdatePreview {
         }
     }
 
+    /// For a branch without a pull request. `title` is the message of its newest commit.
+    pub fn of_branch(
+        service_id: impl Into<String>,
+        repo: &str,
+        branch: &str,
+        commit: &str,
+        title: &str,
+    ) -> Self {
+        let pull = Pull {
+            repo: repo.to_owned(),
+            number: 0,
+            title: title.to_owned(),
+            branch: branch.to_owned(),
+            commit: commit.to_owned(),
+            into: String::new(),
+            from_fork: false,
+            open: true,
+            author: None,
+            from_repo: None,
+            changed_at: None,
+        };
+        // The host matters only for forks.
+        Self::new(service_id, "", pull)
+    }
+
+    /// The row of this pull request or branch, open or not.
+    fn own_rows(&self) -> Result<Condition> {
+        let number = self.number()?;
+        let rows = Condition::all()
+            .add(previews::Column::ServiceId.eq(&*self.service_id))
+            .add(previews::Column::PullRequest.eq(number));
+        let branch = (number == OF_BRANCH).then(|| previews::Column::Branch.eq(&*self.pull.branch));
+        Ok(rows.add_option(branch))
+    }
+
     fn number(&self) -> Result<i64> {
         self.pull.number.try_into().map_err(|_| Error::invalid("number", "It is too large."))
     }
 
-    /// Nothing if its copy was removed from the bin for good.
+    /// The preview to go on with, which can also be the one that the same code had until now: a
+    /// pull request takes over the preview of its branch, and the branch the one of its closed pull
+    /// request. So what a person set on it stays. Nothing if no copy is left.
     async fn existing(&self, tx: &WriteTx) -> Result<Option<Existing>> {
-        let row = previews::Entity::find()
-            .filter(previews::Column::ServiceId.eq(&*self.service_id))
-            .filter(previews::Column::PullRequest.eq(self.number()?))
-            .order_by_desc(previews::Column::Id);
-        let Some(row) = row.one(&**tx).await? else { return Ok(None) };
-        let details = Details::find(&**tx, &row.id).await?;
-        match Found::find(&**tx, &details.copy_id).await {
-            Ok(copy) => Ok(Some(Existing { row, details, copy })),
-            Err(Error::NotFound { .. }) => Ok(None),
-            Err(error) => Err(error),
+        let number = self.number()?;
+        let mut same = Condition::any().add(self.own_rows()?);
+        if !self.pull.from_fork {
+            let mut of_code = Condition::all()
+                .add(previews::Column::ServiceId.eq(&*self.service_id))
+                .add(previews::Column::Branch.eq(&*self.pull.branch));
+            of_code = of_code.add(if number == OF_BRANCH {
+                previews::Column::ClosedAt.is_not_null()
+            } else {
+                previews::Column::PullRequest.eq(OF_BRANCH)
+            });
+            same = same.add(of_code);
         }
+        let mut found = Vec::new();
+        for row in previews::Entity::find().filter(same).all(&**tx).await? {
+            let details = Details::find(&**tx, &row.id).await?;
+            // Nothing of a fork may come near the env vars, so it is no other one's preview, and
+            // what was a fork once stays one.
+            if !details.from_fork || row.pull_request == number {
+                found.push((row, details));
+            }
+        }
+        found.sort_by_key(|(row, details)| {
+            let (open, own) = (row.closed_at.is_none(), row.pull_request == number);
+            Reverse((details.from_fork, open, open && own, row.closed_at))
+        });
+        for (row, details) in found {
+            match Found::find(&**tx, &details.copy_id).await {
+                Ok(copy) => return Ok(Some(Existing { row, details, copy })),
+                Err(Error::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -181,10 +286,15 @@ impl Action for UpdatePreview {
         if found.service.kind != ServiceKind::App || preview {
             return Err(Error::conflict("Only apps can have previews."));
         }
-        if !is_on(&**tx, &self.service_id).await? {
+        let wanted = Wanted::read(&**tx, &self.service_id).await?;
+        let (number, branch) = (self.number()?, &self.pull.branch);
+        let of_branch = number == OF_BRANCH;
+        if !if of_branch { wanted.branches.take(branch) } else { wanted.pulls } {
             return Err(Error::conflict("Previews are switched off for this app."));
         }
-        let number = self.number()?;
+        if of_branch && of_same_code(tx, &self.service_id, branch, false).await?.is_some() {
+            return Err(Error::conflict("Its pull request already has a preview."));
+        }
         let existing = self.existing(tx).await?;
         let is_open = existing.as_ref().is_some_and(Existing::is_open);
         let mut before = None;
@@ -198,12 +308,14 @@ impl Action for UpdatePreview {
         }
         if !is_open {
             // Strangers have places of their own, so they cannot take those of the team.
-            free_place(tx, &self.service_id, number, self.pull.from_fork).await?;
+            let most = of_branch.then_some(wanted.branches.most);
+            let own = |row: &previews::Model| row.pull_request == number && !of_branch;
+            free_place(tx, &self.service_id, own, self.pull.from_fork, most).await?;
         }
         Ok(Change {
             before: json!({ "commit": before }),
             after: json!({
-                "pull_request": self.pull.number,
+                "pull_request": (!of_branch).then_some(number),
                 "title": short(&self.pull.title),
                 "repo": self.pull.repo,
                 "branch": self.pull.branch,
@@ -217,8 +329,9 @@ impl Action for UpdatePreview {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let original = Found::find_active(&**tx, &self.service_id).await?;
         let (row, mut details, added, again) = match self.existing(tx).await? {
-            Some(old) => {
+            Some(mut old) => {
                 let again = !old.is_open();
+                self.take_over(tx, &mut old.row).await?;
                 if again {
                     bring_back(cx, tx, &old.copy, &old.row).await?;
                 }
@@ -235,9 +348,6 @@ impl Action for UpdatePreview {
         details.changed_at = self.pull.changed_at.or(details.changed_at);
         details.save(tx, &row.id).await?;
         let (id, environment_id) = (row.id.clone(), row.environment_id.clone());
-        let mut row = row.into_active_model();
-        row.branch = Set(self.pull.branch.clone());
-        row.update(&**tx).await?;
 
         let branch = if details.from_fork {
             // Never set for the other hosts, so approving can say that it does not work there.
@@ -246,6 +356,13 @@ impl Action for UpdatePreview {
             self.pull.branch.clone()
         };
         let grows = follow(cx, tx, &original, &details, &branch).await?;
+        if self.number()? != OF_BRANCH && !details.from_fork {
+            // Two copies of the same code help nobody.
+            let old = of_same_code(tx, &self.service_id, &self.pull.branch, true).await?;
+            if let Some(old) = old {
+                close(cx, tx, old, None).await?;
+            }
+        }
         if added || grows {
             limits::hold(tx, &environment_id, Some(&details.copy_id)).await?;
         }
@@ -270,6 +387,24 @@ impl Action for UpdatePreview {
 }
 
 impl UpdatePreview {
+    /// Makes it the preview of this pull request or branch.
+    async fn take_over(&self, tx: &WriteTx, row: &mut previews::Model) -> Result<()> {
+        let number = self.number()?;
+        if row.pull_request != number && number != OF_BRANCH {
+            // A pull request has one. What it had before belongs to the branch again.
+            previews::Entity::update_many()
+                .col_expr(previews::Column::PullRequest, Expr::value(OF_BRANCH))
+                .filter(self.own_rows()?)
+                .exec(&**tx)
+                .await?;
+        }
+        let mut new = row.clone().into_active_model();
+        new.pull_request = Set(number);
+        new.branch = Set(self.pull.branch.clone());
+        *row = new.update(&**tx).await?;
+        Ok(())
+    }
+
     fn details(&self) -> Details {
         Details { copy_id: self.copy_id.clone(), ..Default::default() }
     }
@@ -277,13 +412,11 @@ impl UpdatePreview {
     async fn create(&self, tx: &WriteTx, original: &Found) -> Result<previews::Model> {
         let (service, project) = (&original.service, &original.place.project);
         // What is left of one whose copy is gone.
-        previews::Entity::delete_many()
-            .filter(previews::Column::ServiceId.eq(&service.id))
-            .filter(previews::Column::PullRequest.eq(self.number()?))
-            .exec(&**tx)
-            .await?;
-        let number = self.pull.number;
-        let name = free_name(tx, &project.id, &service.name, number, "").await?;
+        previews::Entity::delete_many().filter(self.own_rows()?).exec(&**tx).await?;
+        let (number, branch) = (self.number()?, &self.pull.branch);
+        let name = free_name(tx, &project.id, &service.name, number, branch, "").await?;
+        let end =
+            if number == OF_BRANCH { format!("git-{branch}") } else { format!("pr-{number}") };
         environments::Entity::insert(environments::ActiveModel {
             id: Set(self.environment_id.clone()),
             project_id: Set(project.id.clone()),
@@ -299,7 +432,7 @@ impl UpdatePreview {
             server_id: Set(service.server_id.clone()),
             kind: Set(service.kind),
             name: Set(service.name.clone()),
-            slug: Set(free_slug(tx, &format!("{}-pr-{number}", service.slug)).await?),
+            slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
             settings: Set(service.settings.clone()),
             ..Default::default()
         })
@@ -309,7 +442,7 @@ impl UpdatePreview {
             id: Set(self.id.clone()),
             service_id: Set(service.id.clone()),
             environment_id: Set(self.environment_id.clone()),
-            pull_request: Set(self.number()?),
+            pull_request: Set(number),
             branch: Set(self.pull.branch.clone()),
             closed_at: Set(None),
         };
@@ -356,7 +489,8 @@ impl Action for ApprovePreview {
             return Err(Error::conflict(message));
         }
         if details.approved.is_none() {
-            free_place(tx, &row.service_id, row.pull_request, false).await?;
+            let own = |other: &previews::Model| other.id == row.id;
+            free_place(tx, &row.service_id, own, false, None).await?;
         }
         let source = sources::Entity::find()
             .filter(sources::Column::ServiceId.eq(&details.copy_id))
@@ -396,7 +530,7 @@ impl Action for ApprovePreview {
     }
 }
 
-/// Removes a preview from the server. The next push to the pull request makes it again.
+/// Removes a preview from the server. The next push to the pull request or branch makes it again.
 #[derive(Serialize, Deserialize)]
 pub struct ClosePreview {
     pub id: String,
@@ -427,7 +561,8 @@ impl Action for ClosePreview {
         if last.zip(self.changed_at).is_some_and(|(last, now)| now < last) {
             return Err(Error::conflict("A newer message about it was already here."));
         }
-        let shown = |closed: bool| json!({ "pull_request": row.pull_request, "closed": closed });
+        let number = (row.pull_request != OF_BRANCH).then_some(row.pull_request);
+        let shown = |closed: bool| json!({ "pull_request": number, "branch": row.branch, "closed": closed });
         Ok(Change {
             before: shown(false),
             after: shown(true),
@@ -437,8 +572,9 @@ impl Action for ClosePreview {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = find(tx, &self.id).await?;
+        let what = if row.pull_request == OF_BRANCH { "branch" } else { "pull request" };
         close(cx, tx, row, self.changed_at).await?;
-        let reason = "The next push to the pull request makes it again.".to_owned();
+        let reason = format!("The next push to the {what} makes it again.");
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }
@@ -458,17 +594,41 @@ async fn open_ones(tx: &WriteTx, service_id: &str) -> Result<Vec<previews::Model
     Ok(rows.all(&**tx).await?)
 }
 
-/// Fails if an app has as many other previews as it may have. Those that wait for a first approval
-/// are counted by themselves.
-async fn free_place(tx: &WriteTx, service_id: &str, number: i64, waiting: bool) -> Result<()> {
-    let rows = open_ones(tx, service_id).await?;
+/// The open preview of a branch of the repository itself: the one of the branch, or the one of a pull
+/// request from it.
+async fn of_same_code(
+    tx: &WriteTx,
+    service_id: &str,
+    branch: &str,
+    of_branch: bool,
+) -> Result<Option<previews::Model>> {
+    let mut rows = open_ones(tx, service_id).await?;
+    rows.retain(|row| row.branch == branch && (row.pull_request == OF_BRANCH) == of_branch);
+    let details = all_details(&**tx, rows.iter().map(|row| &*row.id)).await?;
+    Ok(rows.into_iter().find(|row| details.get(&row.id).is_some_and(|one| !one.from_fork)))
+}
+
+/// Fails if an app has as many previews as it may have, without its `own`. Those that wait for a
+/// first approval are counted by themselves. `most` is the limit for branches.
+async fn free_place(
+    tx: &WriteTx,
+    service_id: &str,
+    own: impl Fn(&previews::Model) -> bool,
+    waiting: bool,
+    most: Option<usize>,
+) -> Result<()> {
+    let mut rows = open_ones(tx, service_id).await?;
+    rows.retain(|row| !own(row));
     let details = all_details(&**tx, rows.iter().map(|row| &*row.id)).await?;
     let waits = |row: &previews::Model| {
         details.get(&row.id).is_some_and(|one| one.from_fork && one.approved.is_none())
     };
-    let others =
-        rows.iter().filter(|row| row.pull_request != number && waits(row) == waiting).count();
-    if others < MOST_OPEN {
+    let of_branches = rows.iter().filter(|row| row.pull_request == OF_BRANCH).count();
+    if let Some(most) = most.filter(|most| of_branches >= *most) {
+        let message = format!("Already open previews of branches: {most}. Close one first.");
+        return Err(Error::conflict(message));
+    }
+    if rows.iter().filter(|row| waits(row) == waiting).count() < MOST_OPEN {
         return Ok(());
     }
     Err(Error::conflict(if waiting {
@@ -528,8 +688,8 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     service.deleted_at = Set(None);
     service.auto_deploy_paused_at = Set(None);
     service.update(&**tx).await?;
-    let name =
-        free_name(tx, &copy.place.project.id, &copy.service.name, pr(row), &environment.id).await?;
+    let (project, name) = (&copy.place.project.id, &copy.service.name);
+    let name = free_name(tx, project, name, row.pull_request, &row.branch, &environment.id).await?;
     let mut environment = environment.into_active_model();
     environment.deleted_at = Set(None);
     environment.name = Set(name);
@@ -538,10 +698,6 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     row.closed_at = Set(None);
     row.update(&**tx).await?;
     Ok(())
-}
-
-fn pr(row: &previews::Model) -> u64 {
-    row.pull_request.try_into().unwrap_or_default()
 }
 
 /// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
@@ -643,12 +799,13 @@ fn fork_branch(provider: &str, number: u64) -> Option<String> {
     }
 }
 
-/// Such as `Shop PR 12`.
+/// Such as `Shop PR 12`, or `Shop fix/login` for a branch.
 async fn free_name(
     tx: &WriteTx,
     project_id: &str,
     service: &str,
-    number: u64,
+    number: i64,
+    branch: &str,
     own_id: &str,
 ) -> Result<String> {
     let others = environments::Entity::find()
@@ -657,8 +814,13 @@ async fn free_name(
         .filter(environments::Column::Id.ne(own_id))
         .all(&**tx)
         .await?;
-    let start: String = service.chars().take(150).collect();
-    let first = clean_name(&format!("{start} PR {number}"))?;
+    let start: String = service.chars().take(100).collect();
+    let first = if number == OF_BRANCH {
+        let branch: String = short(branch).chars().take(80).collect();
+        clean_name(&format!("{start} {branch}"))?
+    } else {
+        clean_name(&format!("{start} PR {number}"))?
+    };
     let taken = |name: &str| others.iter().any(|o| o.name.to_lowercase() == name.to_lowercase());
     let mut name = first.clone();
     let mut count = 2;

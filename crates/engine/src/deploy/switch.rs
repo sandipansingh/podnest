@@ -2,8 +2,8 @@
 //! between, `repair` brings Caddy to what the database says.
 
 use podnest_actions::areas::{
-    backups::refuse_while_going_back,
-    deploys::{RUNNING, is_stopped, set_stopped},
+    backups::{is_going_back, refuse_while_going_back},
+    deploys::{RUNNING, holds, is_stopped, open_env, set_stopped},
     services::Found,
     spread::{ask, copies_of},
 };
@@ -16,10 +16,13 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
 
+use tokio::sync::OwnedMutexGuard;
+
 use super::{
-    deploy_id,
-    rollback::{is_stack, sleep_if_outdated, wake},
-    sleep_later,
+    deploy_id, log,
+    ports::follow,
+    rollback::{is_stack, wake_to_go_live},
+    sleep_later, values,
 };
 use crate::{Engine, work::Handler};
 
@@ -34,22 +37,28 @@ inventory::submit! {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
-            sleep_if_outdated(&engine, &row.id).await?;
-            let row = wake(&engine, &row.id, "go live").await?;
-            change(&engine, &row, Who::Newer).await.map(drop)
+            let row = wake_to_go_live(&engine, &row.id, "go live").await?;
+            let live = change(&engine, &row, Who::Newer).await?;
+            // Going back may have begun meanwhile. It gives the ports to its own version.
+            if live && !is_going_back(engine.cx.db.read(), &row.service_id).await? {
+                take_ports(&engine, &row, None).await;
+            }
+            Ok(())
         }),
     }
 }
 
 /// When a deploy may become the live one.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Who {
+pub(crate) enum Who<'a> {
     /// A person chose it.
     Chosen,
     /// Not if the live one is newer.
     Newer,
-    /// Also not while automatic deploys are paused.
+    /// Also not while automatic deploys are paused, see `holds`.
     Automatic,
+    /// Only while this one is live, and the app is not stopped.
+    InsteadOf(&'a str),
 }
 
 /// Makes a ready deploy live, whatever its number. Its container must run.
@@ -58,7 +67,10 @@ pub async fn switch_to(engine: &Engine, service_id: &str, deploy_id: &str) -> Re
     if row.service_id != service_id {
         return Err(Error::not_found("deploy"));
     }
-    change(engine, &row, Who::Chosen).await.map(drop)
+    if change(engine, &row, Who::Chosen).await? {
+        take_ports(engine, &row, None).await;
+    }
+    Ok(())
 }
 
 /// Ends a deploy that passed its check. Returns whether it is live now.
@@ -66,7 +78,7 @@ pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     change(engine, row, Who::Automatic).await
 }
 
-pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> Result<bool> {
+pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<bool> {
     let tx = engine.cx.db.begin_write().await?;
     let (live, server_id) = save(engine, &tx, &row.id, who).await?;
     tx.commit().await?;
@@ -77,7 +89,35 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> R
     Ok(live)
 }
 
-async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool, String)> {
+/// Gives a version that just went live the ports of its app. It is live already, so whatever fails
+/// here is left to the repair. `held` is `compose::lock` of the app, if the caller has it.
+pub(super) async fn take_ports(
+    engine: &Engine,
+    row: &deploys::Model,
+    held: Option<&OwnedMutexGuard<()>>,
+) {
+    if let Err(error) = try_ports(engine, row, held).await {
+        tracing::error!("{} is live, but not with its ports: {error}", row.id);
+    }
+}
+
+async fn try_ports(
+    engine: &Engine,
+    row: &deploys::Model,
+    held: Option<&OwnedMutexGuard<()>>,
+) -> Result<()> {
+    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    let host = engine.host(&found.service.server_id).await?;
+    if let Some(problem) = follow(engine, &*host, &found, row, held).await? {
+        let hidden = values(&open_env(&engine.cx, row)?);
+        let log = log::Writer::start(engine, &row.id, &hidden).await?;
+        log.say(&format!("The app runs without its ports: {problem}")).await;
+        log.finish().await;
+    }
+    Ok(())
+}
+
+async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(bool, String)> {
     let now = engine.cx.clock.now_ms();
     let row = deploys::Entity::find_by_id(id).one(&**tx).await?;
     let row = row.ok_or_else(|| Error::not_found("deploy"))?;
@@ -94,7 +134,11 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
     let live = match who {
         Who::Chosen => true,
         Who::Newer => newer,
-        Who::Automatic => newer && service.auto_deploy_paused_at.is_none(),
+        Who::Automatic => newer && !holds(&service, &row),
+        Who::InsteadOf(other) => {
+            service.live_deploy_id.as_deref() == Some(other)
+                && !is_stopped(&**tx, &service.id).await?
+        }
     };
     let mut change = row.into_active_model();
     if ends {

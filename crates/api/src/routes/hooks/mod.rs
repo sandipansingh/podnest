@@ -16,7 +16,7 @@ use podnest_actions::{
     Actor,
     areas::{
         connections::{open, read_settings},
-        git::{Pushed, TAGS, received},
+        git::{Pushed, TAGS, health, received},
         previews::{self, Pull},
     },
 };
@@ -122,6 +122,7 @@ async fn accept(
             Err(error) => return Err(error.into()),
         };
         signed = true;
+        health::heard(&state.cx, &row).await?;
         match event {
             Some(HookEvent::Push(push)) => {
                 let branch = match push.target {
@@ -131,11 +132,13 @@ async fn accept(
                 let (repo, commit, message) = (push.repo, push.commit, push.message);
                 let pushed = Pushed { repo, branch, commit, message };
                 services += received(&state.cx, actor, &row, &pushed).await?;
+                services += previews::pushed(&state.cx, &row, &pushed).await?;
             }
             Some(HookEvent::PullRequest(pull)) => {
                 services += previews::received(&state.cx, actor, &row, &pull_of(pull)).await?;
             }
-            None => {}
+            // It may be about a deleted branch, whose preview has to go.
+            None => services += previews::look_later(&state.cx, &row).await?,
         }
     }
     if !signed {
