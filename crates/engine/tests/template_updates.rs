@@ -3,7 +3,7 @@
 
 mod world;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use podnest_actions::{
     LOCAL_SERVER,
@@ -78,9 +78,14 @@ async fn list(world: &World, template: &Definition) {
 
 impl<'a> Blog<'a> {
     async fn install(world: &'a World, template: &Definition) -> Self {
-        // The first start of `engine` fills the list, so that is done before.
+        // The first start of `engine` fills the list in one step. Before that, it would replace this
+        // one.
         world.finish().await;
-        sleep(Duration::from_secs(1)).await;
+        let start = Instant::now();
+        while templates::Entity::find().one(world.cx.db.read()).await.unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the list stays empty");
+            sleep(Duration::from_millis(100)).await;
+        }
         list(world, template).await;
         let mut action = InstallTemplate::new(&world.cx, "blog", &world.environment, "Blog");
         action.apps_domain = Some("apps.test".into());
