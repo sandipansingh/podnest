@@ -44,7 +44,7 @@ use crate::{
     backups::with_deploy,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    network, patches, repo_settings, server_safety,
+    git, network, patches, repo_settings, server_safety,
     work::Handler,
 };
 
@@ -104,6 +104,7 @@ pub async fn deploy(
         Err(error) => failed(engine, &row, error, &log).await,
     };
     log.finish().await;
+    git::tell(engine, &row.service_id, deploy_id).await;
     ended
 }
 
@@ -224,6 +225,7 @@ async fn build(
         change.commit_sha = Set(Some(commit.id));
     }
     advance(engine, &row.id, DeployState::Building, change).await?;
+    git::tell(engine, &row.service_id, &row.id).await;
 
     if let Some(patch) = &settings.patch {
         patches::apply(code.path(), patch).await?;
