@@ -95,3 +95,35 @@ async fn the_key_never_comes_back_and_strangers_see_nothing() {
     })
     .await;
 }
+
+/// Caddy uses a certificate for every site whose name is in it, also for the dashboard.
+#[tokio::test]
+async fn only_who_changes_settings_gives_the_dashboard_another_certificate() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (owner, admin) = (web.session(&team.owner).await, web.session(&team.admin).await);
+        let new = |name: &str| {
+            let (chain, key) = made(name);
+            json!({ "team_id": team.id, "name": name, "chain": chain, "key": key })
+        };
+        let add = "POST /certificates";
+        let mine = web.call(&admin, add, new("shop.com")).await.is(200);
+        let line = format!("PATCH /certificates/{}", mine["id"].as_str().unwrap());
+        for name in ["deploy.example.com", "*.example.com"] {
+            let (chain, key) = made(name);
+            let newer = json!({ "chain": chain, "key": key });
+            web.call(&admin, add, new(name)).await.fails(403, "forbidden");
+            web.call(&admin, &line, newer.clone()).await.fails(403, "forbidden");
+            web.call(&owner, add, new(name)).await.is(200);
+            web.call(&owner, &line, newer).await.is(200);
+        }
+
+        // It is not used for the dashboard if it is another team's.
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.admin).await;
+        let mut new = new("*.example.com");
+        new["team_id"] = json!(other.id);
+        web.call(&stranger, add, new).await.is(200);
+    })
+    .await;
+}

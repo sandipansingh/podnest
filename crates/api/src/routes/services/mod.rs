@@ -23,7 +23,7 @@ use podnest_actions::{
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
-        moves::MoveService as Move,
+        moves::{LastMove, MoveService as Move, last_move},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
         templates::{DeleteTemplateService, RenameTemplateService},
     },
@@ -152,6 +152,7 @@ pub fn routes() -> Routes {
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
         .change::<Move>(routes!(move_service))
+        .read(routes!(read_move))
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
@@ -356,7 +357,7 @@ async fn delete(
     }
 }
 
-/// Move an app to another server. It stays where it is until it works there
+/// Move an app, a database or a Compose project to another server, with its data
 #[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
     params(("id" = String, Path)), request_body = MoveService,
     responses((status = 200, body = Changed<Id>)))]
@@ -372,6 +373,20 @@ async fn move_service(
         action.old_server_hours = hours;
     }
     caller.change(&state, plan, action).await
+}
+
+/// Whether a service is moving to another server, or why its last move failed
+#[utoipa::path(get, path = "/services/{id}/move", operation_id = "read_service_move",
+    params(("id" = String, Path)), responses((status = 200, body = LastMove)))]
+async fn read_move(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<LastMove> {
+    let db = state.cx.db.read();
+    let found = Found::find_active(db, &id).await?;
+    caller.require("services.read", &found.target())?;
+    Ok(Json(last_move(db, &id).await?))
 }
 
 /// Whether it is a Compose project or a one-click service. The action checks who may change it.

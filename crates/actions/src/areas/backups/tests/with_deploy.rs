@@ -221,9 +221,11 @@ async fn it_waits_for_a_running_deploy_and_needs_the_right_database() {
             server_id: "srv_2".into(),
             deploy_id: one.clone(),
             until_ms: i64::MAX,
-            earlier: Vec::new(),
+            ..Left::default()
         };
-        for (left, may) in [(vec![old], false), (Vec::new(), true)] {
+        // Nothing runs there if it only has a copy of the data.
+        let copy = Left { data: true, ..old.clone() };
+        for (left, may) in [(vec![old], false), (vec![copy], true), (Vec::new(), true)] {
             let tx = shop.cx.db.begin_write().await.unwrap();
             save_left(&tx, &site.id, &left).await.unwrap();
             tx.commit().await.unwrap();

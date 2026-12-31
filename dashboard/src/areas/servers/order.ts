@@ -21,9 +21,16 @@ export function offersAt(choices: CloudChoices, location: string): Offer[] {
 export const priceOf = (price: string | null | undefined) =>
   price ? `${price} a month, without tax` : 'Price not known. Look it up at the cloud host.'
 
-export function describeSize({ cpus, memory_mb, disk_gb, arm }: CloudServerSize): string {
-  const memory = memory_mb < 1000 ? `${memory_mb} MB` : `${Math.round(memory_mb / 102.4) / 10} GB`
-  const parts = [`${cpus} CPU${cpus === 1 ? '' : 's'}`, `${memory} memory`, `${disk_gb} GB disk`]
+export const memoryOf = ({ memory_mb }: CloudServerSize) =>
+  memory_mb < 1000 ? `${memory_mb} MB` : `${Math.round(memory_mb / 102.4) / 10} GB`
+
+export function describeSize(size: CloudServerSize): string {
+  const { cpus, disk_gb, arm } = size
+  const parts = [
+    `${cpus} CPU${cpus === 1 ? '' : 's'}`,
+    `${memoryOf(size)} memory`,
+    `${disk_gb} GB disk`,
+  ]
   return [...parts, ...(arm ? ['ARM'] : [])].join(', ')
 }
 

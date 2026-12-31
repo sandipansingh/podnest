@@ -47,6 +47,7 @@ use crate::{
     engine::BUILDS,
     git,
     github_builds::{self, Progress},
+    gpu,
     host::Host,
     network, patches, repo_settings, server_safety,
     work::Handler,
@@ -324,6 +325,7 @@ async fn build(
             .filter(|(_, value)| value.build_time)
             .map(|(name, value)| (name.clone(), value.value.clone()))
             .collect(),
+        login: None,
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
@@ -355,6 +357,7 @@ pub(crate) async fn spec(
     found: &Found,
     row: &deploys::Model,
 ) -> Result<ContainerSpec> {
+    crate::server_moves::check_not_taken(engine, &found.service)?;
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
@@ -395,7 +398,8 @@ pub(crate) async fn spec(
 pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let spec = spec(engine, found, row).await?;
+    let mut spec = spec(engine, found, row).await?;
+    spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
     host.remove(&spec.name).await?;

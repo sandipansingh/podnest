@@ -34,9 +34,11 @@ inventory::submit! {
     Every { name: "databases", seconds: 60, run: |engine| Box::pin(async move { repair(&engine).await }) }
 }
 
-async fn on(engine: &Engine, server_id: &str) -> Result<Databases> {
+/// The databases on one server.
+pub(crate) async fn on(engine: &Engine, server_id: &str) -> Result<Databases> {
     let host = engine.host(server_id).await?;
-    Ok(Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host))
+    let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host);
+    Ok(Databases { server_id: Some(server_id.to_owned()), ..databases })
 }
 
 /// One server that cannot be reached does not keep the others waiting.

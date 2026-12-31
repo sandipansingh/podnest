@@ -33,10 +33,10 @@ async fn a_look_and_a_change_are_ordered_and_their_end_is_shown() {
         let owner = web.session(&team.owner).await;
         let id = second(&web, &owner).await;
         let read = async || web.call(&owner, &line("GET", &id, ""), Value::Null).await.is(200);
-        let nothing = json!({ "available": true, "report": null, "working": false, "problem": null });
+        let nothing = json!({ "report": null, "working": false, "problem": null });
         assert_eq!(read().await, nothing);
         let own = web.call(&owner, "GET /servers/srv_local/safety", Value::Null).await.is(200);
-        assert_eq!(own["available"], false);
+        assert_eq!(own, nothing);
 
         web.call(&owner, &line("POST", &id, "/look"), json!({})).await.is(200);
         assert_eq!(read().await["working"], true);

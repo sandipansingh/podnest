@@ -447,7 +447,7 @@ impl Action for GoBackWithDatabase {
         refuse_while_going_back(&**tx, &app.service.id).await?;
         // Its version there would go on writing to the database, and only one server is stopped.
         if is_moving(&**tx, &app.service.id).await?
-            || !left(&**tx, &app.service.id).await?.is_empty()
+            || left(&**tx, &app.service.id).await?.iter().any(|left| !left.data)
         {
             return Err(Error::conflict(
                 "This app is moving to another server, or still runs on the one it left. Wait until \
