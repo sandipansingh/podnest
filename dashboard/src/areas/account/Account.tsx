@@ -2,7 +2,7 @@ import { api } from '../../api/client'
 import type { Me } from '../../api/schema'
 import { Load, Screen } from '../../ui'
 import { AskAgain } from './again'
-import { CompanyAccount } from './CompanyAccount'
+import { LinkedAccounts } from './LinkedAccounts'
 import { Passkeys } from './Passkeys'
 import { Password } from './Password'
 import { Sessions } from './Sessions'
@@ -27,7 +27,7 @@ function Parts({ me }: { me: Me }) {
         <Password me={me} />
         <Passkeys />
         <TwoFactorCodes on={me.two_factor} />
-        <CompanyAccount email={me.email} />
+        <LinkedAccounts email={me.email} />
         <Sessions />
       </div>
     </AskAgain>
