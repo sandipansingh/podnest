@@ -8,14 +8,19 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.3, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+The newest one is 0.1.5-preview.4, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
 
-- New: apps can [open ports, and get config files and folders of the server](/docs/apps/ports-and-files/).
-  Everyone can reach a port that an app opens, past the server's firewall and the login page.
-- New: Podnest can make the [DNS record of a domain](/docs/domains/own-domain/), and you choose the server
-  when you make an app or database. Making DNS records and logging in to private registries were only
-  tested with stand-ins, not with real accounts.
-- Podnest's own parts needed about 140 MB of memory together after some use, measured on an Intel server
+- New: apps can [sleep while nobody visits them](/docs/apps/sleep/), run as
+  [several copies](/docs/apps/copies/) on one server, or work
+  [without a public address](/docs/apps/private-apps/).
+- New: [connect a database to an app](/docs/databases/connect/) in one step, and
+  [load a database from a file](/docs/databases/backups/).
+- New: news about [known security holes](/docs/servers/security-holes/) in your running apps, and
+  public [status pages](/docs/servers/status-pages/).
+- Previews of pull requests now write one comment with their address on the pull request, once
+  Podnest's app at GitHub may write there. You can switch this off on the app's **Previews** tab.
+- Most of what is new was tried only on test machines, not with real accounts of every provider.
+- Podnest's own parts needed about 120 MB of memory together after some use, measured on an Intel server
   and not counting Docker.
 - Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
   Use your own domain before you put anything important on it.
