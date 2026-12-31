@@ -22895,7 +22895,7 @@
         },
         "summary": "Delete a file, or a folder with everything in it",
         "x-podnest-action": "files.delete",
-        "x-podnest-permission": "volumes.update"
+        "x-podnest-permission": "volumes.delete"
       },
       "get": {
         "operationId": "list_files",

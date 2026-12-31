@@ -44,7 +44,8 @@ pub struct ImageInfo {
     pub size_bytes: i64,
     pub created_at: i64,
     /// The environments of the containers that use it.
-    pub environment_ids: BTreeSet<String>,
+    /// Each with the names that its containers use.
+    pub environments: BTreeMap<String, BTreeSet<String>>,
     /// The services it was built for.
     pub service_ids: BTreeSet<String>,
 }
@@ -97,22 +98,22 @@ pub async fn images(
     Path(server): Path<String>,
 ) -> Result<Json<Vec<ImageInfo>>, Refusal> {
     let inside = inspect.servers.host(&server).await?.inside().await?;
-    let mut used = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut used = BTreeMap::<String, BTreeMap<String, BTreeSet<String>>>::new();
     for (image, container) in inside.containers().await? {
-        used.entry(image).or_default().insert(container.environment_id);
+        let environment = used.entry(image).or_default().entry(container.environment_id);
+        environment.or_default().insert(container.image);
     }
     let images =
         inside.docker.list_images(None::<ListImagesOptions>).await.map_err(docker_error)?;
     let images = images.into_iter().map(|image| ImageInfo {
-        environment_ids: used.remove(&image.id).unwrap_or_default(),
+        environments: used.remove(&image.id).unwrap_or_default(),
         service_ids: image.repo_tags.iter().filter_map(|name| service_of(name)).collect(),
         id: image.id,
         names: image.repo_tags,
         size_bytes: image.size,
         created_at: image.created * 1000,
     });
-    let ours =
-        |image: &ImageInfo| !image.environment_ids.is_empty() || !image.service_ids.is_empty();
+    let ours = |image: &ImageInfo| !image.environments.is_empty() || !image.service_ids.is_empty();
     Ok(Json(images.filter(ours).collect()))
 }
 

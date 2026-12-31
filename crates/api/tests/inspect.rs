@@ -197,11 +197,21 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
         });
         let image = |name: &str, environments: Value, services: Value| {
             json!({
-                "id": name, "names": [name, format!("podnest-app/{}:x", other.id)],
-                "size_bytes": 7, "created_at": 1, "environment_ids": environments,
+                "id": name,
+                // Docker has one image under all the names that anybody gave it.
+                "names": [
+                    name, "their.example.com/secret:1", format!("podnest-app/{}:x", other.id),
+                    format!("podnest-app/{}:x", own.id),
+                ],
+                "size_bytes": 7, "created_at": 1, "environments": environments,
                 "service_ids": services,
             })
         };
+        let secret = "their.example.com/secret:1";
+        let theirs = json!({ &other.environment: [secret] });
+        let both_use =
+            json!({ &other.environment: [secret], &own.environment: ["used", "sha256:abc"] });
+        let own_image = format!("podnest-app/{}:x", own.id);
         let stand = stand_in(
             &web,
             200,
@@ -210,9 +220,9 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
                 (
                     "/images",
                     json!([
-                        image("used", json!([own.environment, other.environment]), json!([])),
-                        image("built", json!([other.environment]), json!([own.id, other.id])),
-                        image("foreign", json!([other.environment]), json!([other.id])),
+                        image("used", both_use, json!([])),
+                        image("built", theirs.clone(), json!([own.id, other.id])),
+                        image("foreign", theirs.clone(), json!([other.id])),
                     ]),
                 ),
             ],
@@ -242,8 +252,8 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
         assert_eq!(
             short,
             [
-                (&json!("used"), &json!(["used"]), &json!(true)),
-                (&json!("built"), &json!(["built"]), &json!(false)),
+                (&json!("used"), &json!([own_image, "used"]), &json!(true)),
+                (&json!("built"), &json!([own_image]), &json!(false)),
             ]
         );
 

@@ -157,6 +157,11 @@ impl Action for WriteFile {
         Ok(FoundVolume::find(&**tx, &self.service_id, &self.volume_id).await?.target())
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = FoundVolume::find(&**tx, &self.service_id, &self.volume_id).await?;
         found.check()?;
@@ -203,12 +208,17 @@ register_action!(DeleteFile);
 #[async_trait]
 impl Action for DeleteFile {
     const NAME: &'static str = DELETE;
-    const PERMISSION: &'static str = "volumes.update";
+    const PERMISSION: &'static str = "volumes.delete";
     const RISK: Risk = Risk::Risky;
     type Output = FileJob;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(FoundVolume::find(&**tx, &self.service_id, &self.volume_id).await?.target())
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

@@ -1,6 +1,6 @@
 use podnest_db::{
     entities::{api_keys, audit_events, environments, jobs, services, volumes},
-    sea_orm::{ActiveValue::Set, QueryOrder, sea_query::Expr},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel, QueryOrder, sea_query::Expr},
     testing::both,
     values::Json,
 };
@@ -222,6 +222,57 @@ async fn a_file_that_is_too_large_or_not_base64_is_refused() {
             let error = result.map(drop).unwrap_err();
             assert!(matches!(&error, Error::Invalid { field, .. } if field == "content_base64"));
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_role_that_may_change_files_may_not_delete_them() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let at = plain(&cx, &team).await;
+        let tx = cx.db.begin_write().await.unwrap();
+        api_keys::Entity::update_many()
+            .col_expr(api_keys::Column::Permissions, Expr::value(Json(json!(["volumes.update"]))))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        run(&cx, &team.key, write(&at, b"x")).await.unwrap();
+        forbidden(run(&cx, &team.key, delete(&at)).await.map(drop));
+    })
+    .await;
+}
+
+/// A script in a volume runs beside these folders, so changing it gives them too.
+#[tokio::test]
+async fn changes_beside_folders_of_the_server_need_the_owner_of_the_install() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let at = app(&cx, &team, ServiceKind::Compose, VolumeKind::Volume).await;
+        run(&cx, &team.admin, write(&at, b"x")).await.unwrap();
+        run(&cx, &team.admin, delete(&at)).await.unwrap();
+
+        let tx = cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&at.0).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.settings = Set(Json(json!({ "server_folders": ["/"] })));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for refused in [
+            run(&cx, &team.admin, write(&at, b"x")).await.map(drop),
+            run(&cx, &team.admin, delete(&at)).await.map(drop),
+            run(&cx, &team.admin, terminal(&at)).await.map(drop),
+        ] {
+            let error = refused.expect_err("it was allowed");
+            assert!(
+                matches!(&error, Error::Forbidden { permission } if permission == "servers.mount"),
+                "{error}"
+            );
+        }
+        run(&cx, &team.owner, write(&at, b"x")).await.unwrap();
+        run(&cx, &team.owner, delete(&at)).await.unwrap();
+        run(&cx, &team.owner, terminal(&at)).await.unwrap();
     })
     .await;
 }

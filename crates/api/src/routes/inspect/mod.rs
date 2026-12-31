@@ -4,7 +4,7 @@ mod engine;
 mod files;
 mod terminal;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::{
     Json,
@@ -92,7 +92,7 @@ struct SeenImage {
     names: Vec<String>,
     size_bytes: i64,
     created_at: i64,
-    environment_ids: BTreeSet<String>,
+    environments: BTreeMap<String, BTreeSet<String>>,
     service_ids: BTreeSet<String>,
 }
 
@@ -186,16 +186,23 @@ async fn server_images(
         .await?;
     let services: BTreeSet<_> = services.into_iter().map(|row| row.id).collect();
     let items = all.into_iter().filter_map(|image| {
-        let in_use = image.environment_ids.iter().any(|id| own.contains(id));
+        let mut used = image.environments.into_iter().filter(|(id, _)| own.contains(id)).peekable();
+        let in_use = used.peek().is_some();
         let built = !image.service_ids.is_disjoint(&services);
-        // Two teams can have the same image under their own names.
+        // Two teams can have the same image under their own names, so only those of the caller's own
+        // containers and services are shown. An image without a name has its ID there.
         let mine = |name: &String| match name.strip_prefix("podnest-app/") {
             Some(name) => name.split(':').next().is_some_and(|id| services.contains(id)),
-            None => true,
+            None => false,
         };
+        let shown = |name: &String| {
+            !name.starts_with("sha256:") && (!name.starts_with("podnest-app/") || mine(name))
+        };
+        let names: BTreeSet<_> = used.flat_map(|(_, names)| names).filter(shown).collect();
+        let names = names.into_iter().chain(image.names.into_iter().filter(mine));
         (in_use || built).then(|| Image {
             id: image.id,
-            names: image.names.into_iter().filter(mine).collect(),
+            names: names.collect::<BTreeSet<_>>().into_iter().collect(),
             size_bytes: image.size_bytes,
             in_use,
             created_at: image.created_at,

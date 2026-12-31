@@ -257,8 +257,9 @@ async fn only_what_podnest_made_for_apps_is_listed() {
 
     let images: Vec<ImageInfo> = shop.all("images").await;
     let used: Vec<_> =
-        images.iter().filter(|it| it.environment_ids.contains(&shop.environment)).collect();
+        images.iter().filter(|it| it.environments.contains_key(&shop.environment)).collect();
     assert_eq!(used.len(), 1);
+    assert_eq!(used[0].environments[&shop.environment], [IMAGE.to_owned()].into());
     assert!(used[0].names.contains(&IMAGE.to_owned()) && used[0].size_bytes > 1_000_000);
 
     let volumes: Vec<VolumeInfo> = shop.all("volumes").await;

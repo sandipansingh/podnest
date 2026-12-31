@@ -29,6 +29,7 @@ export function OnServer({ serverId }: { serverId: string }) {
 
 /** The names that people gave an image. Podnest adds one of its own for each version of an app. */
 function namesOf(names: string[]) {
+  if (names.length === 0) return 'Without a name'
   const known = names.filter((name) => !name.startsWith('podnest-app/'))
   return known.length > 0 ? known.map(clean).join(', ') : 'Built for an app'
 }
