@@ -1,7 +1,7 @@
 import { lazy } from 'react'
-import type { Tab } from '../projects/tabs'
+import type { AppTab } from '../projects/tabs'
 
-export const tab: Tab<'app'> = {
+export const tab: AppTab = {
   path: 'domains',
   title: 'Domains',
   order: 40,

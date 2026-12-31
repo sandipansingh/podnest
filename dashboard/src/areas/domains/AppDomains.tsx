@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { components } from '../../api/schema'
+import type { Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Planned, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { type Domain, stateOf } from './domain'
@@ -11,10 +11,8 @@ import { DomainHelp } from './DomainHelp'
 import { otherWww } from './host'
 import { useTunnel } from './tunnel'
 
-type Service = components['schemas']['Service']
-
 /** The domains of one app, inside the app's page. */
-export default function AppDomains({ app }: { app: Service }) {
+export default function AppDomains({ app, project }: { app: Service; project: Project }) {
   const [adding, setAdding] = useState(false)
   const domains = api.useQuery(
     'get',
@@ -26,14 +24,10 @@ export default function AppDomains({ app }: { app: Service }) {
         state.data?.items.some(({ status }) => stateOf(status).step !== 'done') ? 10_000 : false,
     },
   )
-  const project = api.useQuery('get', '/projects/{id}', {
-    params: { path: { id: app.project_id } },
-  })
   const can = useCan()
   const may = (verb: 'create' | 'update' | 'delete') =>
-    project.data !== undefined &&
     can(`domains.${verb}`, {
-      team_id: project.data.team_id,
+      team_id: project.team_id,
       project_id: app.project_id,
       environment_id: app.environment_id,
     })

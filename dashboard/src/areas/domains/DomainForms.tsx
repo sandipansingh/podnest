@@ -3,6 +3,7 @@ import { type ReactNode, useId, useState } from 'react'
 import { ApiError, api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
+import { Check, focus, TextArea } from '../../ui/fields'
 import { changesOf, type Domain, readHeaders, writeHeaders } from './domain'
 import { readHost } from './host'
 
@@ -48,6 +49,7 @@ export function AddDomain({ serviceId, taken, close }: AddProps) {
   return (
     <Form send={send}>
       <Field
+        ref={focus}
         label="Domain"
         name="host"
         required
@@ -71,7 +73,6 @@ type ChangeProps = { serviceId: string; domain: Domain; close: () => void }
 
 export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
   const queries = useQueryClient()
-  const headersId = useId()
   const [mistake, setMistake] = useState<ApiError>()
   const change = api.useMutation('patch', '/services/{id}/domains/{item}', {
     onSuccess: async (answer) => {
@@ -81,8 +82,6 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
     },
   })
   const error = mistake ?? change.error
-  const headersProblem =
-    error instanceof ApiError && error.field === 'headers' ? error.message : undefined
 
   const send = (form: FormData) => {
     const target = readTarget(form, domain.host)
@@ -122,23 +121,13 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
         hint="Leave it empty to use the port from the app's settings."
         error={error}
       />
-      <div className="flex flex-col gap-1">
-        <label htmlFor={headersId}>Headers</label>
-        <textarea
-          id={headersId}
-          name="headers"
-          rows={4}
-          spellCheck={false}
-          defaultValue={writeHeaders(domain.headers)}
-          aria-invalid={headersProblem !== undefined}
-          aria-describedby={`${headersId}-note`}
-          className="rounded-sm border border-line-strong bg-panel px-3 py-1.5 font-mono"
-        />
-        <p id={`${headersId}-note`} className={headersProblem ? 'text-failed' : 'text-muted'}>
-          {headersProblem ??
-            'Added to every answer. One on each line, such as X-Frame-Options: DENY'}
-        </p>
-      </div>
+      <TextArea
+        label="Headers"
+        name="headers"
+        defaultValue={writeHeaders(domain.headers)}
+        hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
+        error={error}
+      />
       <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
       <Buttons pending={change.isPending} close={close}>
         Save
@@ -155,14 +144,20 @@ function Target({ now, error }: { now?: string; error: unknown }) {
     <>
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1">Visitors of this domain</legend>
-        <label className="flex items-center gap-2">
-          <input type="radio" name={name} checked={!leads} onChange={() => setLeads(false)} />
-          see this app
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="radio" name={name} checked={leads} onChange={() => setLeads(true)} />
-          are led to another domain
-        </label>
+        <Check
+          type="radio"
+          label="see this app"
+          name={name}
+          checked={!leads}
+          onChange={() => setLeads(false)}
+        />
+        <Check
+          type="radio"
+          label="are led to another domain"
+          name={name}
+          checked={leads}
+          onChange={() => setLeads(true)}
+        />
       </fieldset>
       {leads && (
         <Field

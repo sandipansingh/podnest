@@ -6,6 +6,7 @@ import { api } from '../../api/client'
 import type { components } from '../../api/schema'
 import { Button, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Check } from '../../ui/fields'
 import { Copy } from './Copy'
 import { LOCAL_SERVER, ORIGIN, type Tunnel } from './tunnel'
 
@@ -156,24 +157,20 @@ function SwitchOn({ isOn, reload, close }: SwitchOnProps) {
       >
         <fieldset className="flex flex-col gap-1">
           <legend className="mb-1">Who sets the tunnel up at Cloudflare?</legend>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="way"
-              checked={way === 'account'}
-              onChange={() => choose('account')}
-            />
-            Podnest, with an API token. It also adds the DNS records.
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="way"
-              checked={way === 'tunnel'}
-              onChange={() => choose('tunnel')}
-            />
-            I made a tunnel there myself.
-          </label>
+          <Check
+            label="Podnest, with an API token. It also adds the DNS records."
+            type="radio"
+            name="way"
+            checked={way === 'account'}
+            onChange={() => choose('account')}
+          />
+          <Check
+            label="I made a tunnel there myself."
+            type="radio"
+            name="way"
+            checked={way === 'tunnel'}
+            onChange={() => choose('tunnel')}
+          />
         </fieldset>
         {way === 'account' ? (
           <p className="text-muted">
