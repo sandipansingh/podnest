@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { api } from '../../api/client'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
@@ -19,6 +20,7 @@ export const SETTINGS = [
   'memory_mb',
   'cpu_milli',
   'copies',
+  'most_copies',
 ]
 
 /** The same for `GitFields` and `DeployWhen`. */
@@ -127,6 +129,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           error={error}
         />
         <Copies saved={settings.copies ?? 1} error={error} />
+        <MostCopies saved={settings.most_copies ?? undefined} error={error} app={app} />
       </FieldGroup>
     </>
   )
@@ -155,6 +158,40 @@ function Copies({ saved, error }: { saved: number; error: unknown }) {
         </p>
       )}
     </div>
+  )
+}
+
+function MostCopies({ saved, error, app }: { saved?: number; error: unknown; app?: SavedApp }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Field
+        label="Most copies when busy"
+        name="most_copies"
+        type="number"
+        min={1}
+        max={10}
+        defaultValue={saved ?? ''}
+        hint="Podnest starts more copies while they use over 70% of their processor limit, or of one core without a limit. After some quiet minutes they go again. All count for the team's limits. Empty means always the same number."
+        error={error}
+      />
+      {saved && app && <CopiesNow id={app.id} />}
+    </div>
+  )
+}
+
+function CopiesNow({ id }: { id: string }) {
+  const params = { path: { id } }
+  const { data } = api.useQuery(
+    'get',
+    '/services/{id}/copies-now',
+    { params },
+    { refetchInterval: 15_000 },
+  )
+  if (!data?.copies) return null
+  return (
+    <p className="text-sm text-muted">
+      {data.copies === 1 ? '1 copy runs' : `${data.copies} copies run`} now. {data.problem}
+    </p>
   )
 }
 

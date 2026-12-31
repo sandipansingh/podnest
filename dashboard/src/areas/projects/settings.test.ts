@@ -65,6 +65,16 @@ test('the number of copies is sent only if a person changed it', () => {
   expect(editOf(three, form)).toBeUndefined()
 })
 
+test('the highest number of copies can be set and taken away', () => {
+  const up = (most_copies: string) => ({ ...form, copies: '1', most_copies })
+  expect(editOf(app, up(''))).toBeUndefined()
+  expect(editOf(app, up('4'))).toEqual({ settings: { most_copies: 4 } })
+  const four = { ...app, settings: { ...(app.settings as object), most_copies: 4 } }
+  expect(editOf(four, up('4'))).toBeUndefined()
+  expect(editOf(four, up(''))).toEqual({ settings: { most_copies: null } })
+  expect(editOf(four, form)).toBeUndefined()
+})
+
 test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },

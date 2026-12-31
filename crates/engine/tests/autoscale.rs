@@ -4,6 +4,7 @@ mod world;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -69,6 +70,20 @@ async fn send(world: &World, path: &str, body: &str) -> Result<String, String> {
     }
 }
 
+const CHECK: &str = "X-Podnest-Check: 1";
+
+/// Asks a copy in the way that its visitors take inside Caddy.
+fn ask(world: &World, deploy: &str, copy: u16, more: &[&str]) -> Option<String> {
+    let to = format!("X-Podnest-To: {deploy}.podnest-{}:8080", world.environment);
+    let url = format!("http://127.0.0.1:{}/cgi-bin/echo", 19_999 + copy);
+    let caddy = world.caddy();
+    let mut args = vec!["exec", &caddy, "wget", "-q", "-O", "-", "--header", &to];
+    args.extend(more);
+    args.push(&url);
+    let output = Command::new("docker").args(args).output().unwrap();
+    output.status.success().then(|| String::from_utf8(output.stdout).unwrap())
+}
+
 /// Looks again and again, with this time between two looks for Podnest.
 async fn look_until(world: &World, step: Duration, deploy: &str, copies: [Option<bool>; 4]) {
     let start = Instant::now();
@@ -82,8 +97,8 @@ async fn look_until(world: &World, step: Duration, deploy: &str, copies: [Option
 
 #[test]
 fn copies_come_with_the_load_and_go_after_it() {
-    run(both(|db| async move {
-        let world = World::on(db).await;
+    run(async {
+        let world = World::new().await;
         let app = busy_app(&world).await;
         let one = app.deploy().await;
         assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
@@ -127,6 +142,23 @@ fn copies_come_with_the_load_and_go_after_it() {
             world.team.clock.advance(Duration::from_secs(31));
             world.finish().await;
             busy.store(false, Ordering::Relaxed);
+            // One that goes gets no new visitors first, and still runs for those that it has.
+            let caddy = world.caddy();
+            let start = Instant::now();
+            let closed = loop {
+                assert!(start.elapsed() < Duration::from_secs(60), "none goes");
+                look(&world.engine).await.unwrap();
+                let closed = docker(&["exec", &caddy, "ls", "/config/podnest/closed"]);
+                if !closed.is_empty() {
+                    break closed;
+                }
+                sleep(Duration::from_millis(2100)).await;
+                world.team.clock.advance(Duration::from_secs(151));
+            };
+            assert_eq!(closed, format!("{}-4", two.id));
+            assert_eq!(all(&two.id), [YES; 4]);
+            let check = |copy: u16| ask(&world, &two.id, copy, &["--header", CHECK]).is_some();
+            assert_eq!([1, 2, 3, 4].map(check), [true, true, true, false]);
             let one_left = [YES, None, None, None];
             look_until(&world, Duration::from_secs(151), &two.id, one_left).await;
             repair(&world.engine).await.unwrap();
@@ -139,27 +171,24 @@ fn copies_come_with_the_load_and_go_after_it() {
         assert!(count > 100 && wrong.is_empty(), "{count} {wrong:?}");
         let caddy = world.caddy();
         assert_eq!(docker(&["exec", &caddy, "ls", "/config/podnest/closed"]), "");
-    }));
+    });
 }
 
 #[test]
 fn a_copy_that_is_not_there_costs_no_request() {
-    run(async {
-        let world = World::new().await;
+    run(both(|db| async move {
+        let world = World::on(db).await;
         let app = busy_app(&world).await;
         let one = app.deploy().await;
         assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
-        // After each change of its config, Caddy knows nothing about the copies.
-        for number in 0..5 {
-            app.domain(&format!("shop{number}.example.com")).await;
-            world.finish().await;
-            let sent = join_all((0..10).map(|n| {
-                let world = &world;
-                async move { send(world, "/cgi-bin/echo", &format!("{number} {n}")).await }
-            }));
-            for answer in sent.await {
-                answer.unwrap();
-            }
+        // Until its first check after a change of the config, Caddy does not know that a copy is not
+        // there. So whatever is sent to one reaches the first copy.
+        let name = ask(&world, &one.id, 1, &[]).unwrap();
+        for copy in 2..=4 {
+            let answer = ask(&world, &one.id, copy, &["--post-data", "an order"]);
+            assert_eq!(answer, Some(format!("{name}an order")), "copy {copy}");
+            // Caddy's own check still says that it is not there.
+            assert_eq!(ask(&world, &one.id, copy, &["--header", CHECK]), None, "copy {copy}");
         }
 
         // Nobody can start one more, because the image is gone.
@@ -197,5 +226,5 @@ fn a_copy_that_is_not_there_costs_no_request() {
         world.finish().await;
         look(&world.engine).await.unwrap();
         assert_eq!(all(&one.id), [Some(false), None, None, None]);
-    });
+    }));
 }

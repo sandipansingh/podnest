@@ -55,6 +55,7 @@ export function settingsOf(form: Form) {
   return {
     ...(base_images && { base_images }),
     ...(form.copies && { copies: Number(form.copies) }),
+    ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     patch: form.patch || null,
@@ -68,7 +69,11 @@ export function settingsOf(form: Form) {
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'docker'>]: unknown }
+  } satisfies {
+    [
+      name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'most_copies' | 'docker'>
+    ]: unknown
+  }
 }
 
 /** Each connection has its own field, with one image on each line. */

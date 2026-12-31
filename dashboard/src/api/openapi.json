@@ -295,6 +295,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "most_copies": {
+            "default": null,
+            "description": "Lets Podnest run more copies while they are busy, up to this number, and fewer again when it is\nquiet, but never fewer than `copies`. Busy means 70 percent of `cpu_milli`, or of one core.\nEmpty means always `copies`. All of them count for the limits of the team. Only on one server.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "patch": {
             "default": null,
             "description": "The text of a `git diff`, which changes the code before each build. It is not secret.",
@@ -2425,6 +2435,27 @@
         "required": [
           "database_id"
         ],
+        "type": "object"
+      },
+      "CopiesNow": {
+        "properties": {
+          "copies": {
+            "description": "How many copies of the live version Podnest wants to run now. Empty without a live version",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why there are not more, although the app is busy",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Cron": {
@@ -28474,6 +28505,33 @@
           }
         },
         "summary": "The containers of a service"
+      }
+    },
+    "/services/{id}/copies-now": {
+      "get": {
+        "operationId": "read_copies_now",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiesNow"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many copies of an app run now"
       }
     },
     "/services/{id}/crons": {
