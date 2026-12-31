@@ -5853,6 +5853,10 @@
                     }
                   ]
                 },
+                "stopped": {
+                  "description": "A person stopped it",
+                  "type": "boolean"
+                },
                 "url": {
                   "description": "The address that always shows the live deploy",
                   "type": [
@@ -5870,6 +5874,7 @@
                 "name",
                 "slug",
                 "settings",
+                "stopped",
                 "created_at"
               ],
               "type": "object"
@@ -7409,6 +7414,10 @@
               }
             ]
           },
+          "stopped": {
+            "description": "A person stopped it",
+            "type": "boolean"
+          },
           "url": {
             "description": "The address that always shows the live deploy",
             "type": [
@@ -7426,6 +7435,7 @@
           "name",
           "slug",
           "settings",
+          "stopped",
           "created_at"
         ],
         "type": "object"
@@ -20750,7 +20760,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Restart without a deploy. Not for apps yet",
+        "summary": "Restart without a deploy",
         "x-podnest-action": "databases.restart",
         "x-podnest-permission": "services.restart"
       }
@@ -20924,7 +20934,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Start again. Not for apps yet",
+        "summary": "Start again",
         "x-podnest-action": "databases.start",
         "x-podnest-permission": "databases.update"
       }
@@ -21006,7 +21016,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Stop. Not for apps yet",
+        "summary": "Stop. Its visitors see that it is stopped, until it starts again or a new version goes live",
         "x-podnest-action": "databases.stop",
         "x-podnest-permission": "databases.update"
       }

@@ -2,7 +2,7 @@
 
 mod logs;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json,
@@ -14,7 +14,7 @@ use podnest_actions::{
     areas::{
         compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
         databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
-        deploys::scopes,
+        deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
@@ -54,6 +54,8 @@ pub struct Service {
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
+    /// A person stopped it
+    pub stopped: bool,
     /// Set after going back to an earlier deploy: new ones do not go live by themselves.
     pub auto_deploy_paused_at: Option<i64>,
     pub created_at: i64,
@@ -294,8 +296,15 @@ pub fn routes() -> Routes {
 }
 
 impl Service {
-    fn new(state: &AppState, found: Found, source: Option<SourceSpec>) -> Self {
+    fn new(
+        state: &AppState,
+        found: Found,
+        source: Option<SourceSpec>,
+        stopped: &HashSet<String>,
+    ) -> Self {
         let Found { service, place } = found;
+        // Those that are no app keep it in their settings.
+        let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
             // Without the sealed file.
@@ -320,6 +329,7 @@ impl Service {
             settings: settings.unwrap_or_default(),
             source,
             live_deploy_id: service.live_deploy_id,
+            stopped: is_stopped,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
         }
     }
@@ -359,10 +369,11 @@ async fn list(
     };
     let id_of = |row: &services::Model| row.id.clone();
     let page = page.read(db, rows, services::Column::Id, Order::OldestFirst, id_of, show).await?;
+    let stopped = stopped_apps(db).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
-        items.push(Service::new(&state, found, source));
+        items.push(Service::new(&state, found, source, &stopped));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -379,7 +390,8 @@ async fn read(
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
     let source = SourceSpec::find(db, &id).await?;
-    Ok(Json(Service::new(&state, found, source)))
+    let stopped = stopped_apps(db).await?;
+    Ok(Json(Service::new(&state, found, source, &stopped)))
 }
 
 /// Create a service. Only apps and databases for now
@@ -450,7 +462,7 @@ async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
     Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
 }
 
-/// Restart without a deploy. Not for apps yet
+/// Restart without a deploy
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(
@@ -465,10 +477,10 @@ async fn restart(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, RestartCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, RestartApp { id }).await
 }
 
-/// Stop. Not for apps yet
+/// Stop. Its visitors see that it is stopped, until it starts again or a new version goes live
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(
@@ -483,10 +495,10 @@ async fn stop(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, StopCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, StopApp { id }).await
 }
 
-/// Start again. Not for apps yet
+/// Start again
 #[utoipa::path(post, path = "/services/{id}/start", operation_id = "start_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn start(
@@ -501,7 +513,7 @@ async fn start(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, StartCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, StartApp { id }).await
 }
 
 impl EnvVar {

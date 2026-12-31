@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use podnest_actions::{LOCAL_SERVER, areas::gate};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{deploys::stopped_apps, gate},
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
@@ -12,7 +15,7 @@ use podnest_db::{
 
 use crate::{
     Engine, compose, deploy,
-    routes::{Site, SiteTarget},
+    routes::{Site, SiteTarget, StaticPage},
 };
 
 /// Every address that leads somewhere now.
@@ -20,7 +23,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
-    let live = live(engine, server_id).await?;
+    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let app = |service: &services::Model, deploy, port| {
+        if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
+    };
     // Every address of a service needs its gate, or that address is a way around it.
     let gated = gate::all_on(engine.cx.db.read()).await?;
     let gate = |service: &services::Model| gated.get(&service.id).cloned();
@@ -69,7 +76,19 @@ pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
-    live_of(engine, server_id, &[ServiceKind::App]).await
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    live.retain(|(service, _)| !stopped.contains(&service.id));
+    Ok(live)
+}
+
+fn stopped_page() -> SiteTarget {
+    SiteTarget::Page(StaticPage {
+        status: 503,
+        title: "This site is stopped".into(),
+        message: "Its owner can start it again.".into(),
+        refresh_seconds: None,
+    })
 }
 
 /// The same for other kinds of services.

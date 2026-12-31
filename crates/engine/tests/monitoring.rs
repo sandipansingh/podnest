@@ -5,7 +5,7 @@ mod monitoring_common;
 use std::{sync::atomic::Ordering, time::Duration};
 
 use monitoring_common::{GB, Install, answer};
-use podnest_actions::areas::notifications;
+use podnest_actions::areas::{deploys::set_stopped, notifications};
 use podnest_db::{
     entities::{alerts, domains, environments, jobs, projects, services, uptime_checks},
     kinds::AlertState,
@@ -235,6 +235,22 @@ async fn a_deleted_site_closes_its_alert_without_a_message() {
         install.minute().await;
         assert_eq!(install.work().await, 0);
         assert_eq!(alert(&install).await.state, AlertState::Closed);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_that_a_person_stopped_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 503).await;
+        let app = services::Entity::find().one(install.db.read()).await.unwrap().unwrap();
+        let tx = install.db.begin_write().await.unwrap();
+        set_stopped(&tx, &app.id, true).await.unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
     })
     .await;
 }

@@ -6,6 +6,7 @@
 mod before;
 pub mod check;
 pub(crate) mod log;
+mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
