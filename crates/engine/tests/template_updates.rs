@@ -469,3 +469,107 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
         assert_eq!(blog.page().await, "1 1");
     });
 }
+
+/// Waits until the copies are being written.
+async fn until_copying(world: &World, id: &str) {
+    world.work.look().await.unwrap();
+    let copy = format!("copy-{id}");
+    for _ in 0..1200 {
+        if runs(&copy) == Some(true)
+            && docker(&["inspect", "-f", "{{.Config.Cmd}}", &copy]).contains("touch")
+        {
+            return;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nothing was copied");
+}
+
+async fn with_much_data(world: &World) -> Blog<'_> {
+    let blog = Blog::install(world, &self::blog("1", WORKS, DATA)).await;
+    world.finish().await;
+    docker(&["exec", &format!("{}-app", blog.id), "truncate", "-s", "4G", "/data/large"]);
+    blog.update(&self::blog("2", WORKS, DATA)).await;
+    until_copying(world, &blog.id).await;
+    blog
+}
+
+#[test]
+fn a_copy_that_fails_is_removed() {
+    run(async {
+        let world = World::new().await;
+        let blog = with_much_data(&world).await;
+        docker(&["kill", &format!("copy-{}", blog.id)]);
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        blog.page().await;
+        blog.is_tidy().await;
+    });
+}
+
+#[test]
+fn an_update_canceled_while_it_copies_leaves_nothing() {
+    run(async {
+        let world = World::new().await;
+        let blog = with_much_data(&world).await;
+        // So that it still copies when the worker hears of it.
+        docker(&["pause", &format!("copy-{}", blog.id)]);
+        world.act(CancelDeploy { id: blog.last().await.id }).await;
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Canceled);
+        // The worker hears of it with its next heartbeat.
+        for _ in 0..600 {
+            if world.visit("blog.apps.test", "/").await.is_ok_and(|(status, _)| status == 200)
+                && blog.is_over().await
+            {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        blog.page().await;
+        // Whatever still has to be removed.
+        sleep(Duration::from_secs(3)).await;
+        blog.is_tidy().await;
+    });
+}
+
+#[test]
+fn repair_leaves_a_half_done_update_alone() {
+    run(async {
+        let mut world = World::new().await;
+        let id = {
+            let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+            world.finish().await;
+            blog.update(&self::blog("2", WORKS, DATA)).await;
+            blog.id
+        };
+        crash(&world, &id).await;
+        world.restart_engine();
+        let settings =
+            TemplateSettings::of(&Blog { world: &world, id: id.clone() }.service().await);
+        assert!(settings.unwrap().update.is_some());
+        podnest_engine::compose::repair(&world.engine).await.unwrap();
+        let app = format!("{id}-app");
+        let runs_old = runs(&app) == Some(true)
+            && docker(&["inspect", "-f", "{{.Config.Cmd}}", &app]).contains("echo 1");
+        assert!(!runs_old, "the old version runs on the data of the new one");
+    });
+}
+
+#[test]
+fn a_crash_while_it_copies_starts_the_copy_again() {
+    run(async {
+        let mut world = World::new().await;
+        let id = with_much_data(&world).await.id;
+        world.work.kill();
+        let blog = Blog { world: &world, id: id.clone() };
+        let mark = TemplateSettings::of(&blog.service().await).unwrap().update.unwrap();
+        assert!(!mark.copied);
+        assert_eq!(recover(&world).await.again.len(), 1);
+        world.restart_engine();
+        world.finish().await;
+        let blog = Blog { world: &world, id };
+        assert_eq!(blog.page().await, "1 2");
+        blog.is_tidy().await;
+    });
+}

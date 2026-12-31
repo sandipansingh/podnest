@@ -1,9 +1,9 @@
 //! Starts a saved version of a one-click service. An update that does not work goes back to the
 //! version before, with the data from before.
 //!
-//! The order is always the same: stop, copy the data, write a mark into the service's settings,
-//! start the new version, look at it twice, make it live, remove the copies and the mark. Whoever
-//! finds a mark after a crash knows that the copies are whole.
+//! The order is always the same: write a mark into the service's settings, stop, copy the data, note
+//! in the mark that the copies are whole, start the new version, look at it twice, make it live,
+//! remove the copies and the mark. Whoever finds a mark after a crash knows what is left to do.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -84,7 +84,7 @@ async fn canceled(engine: &Engine, job: &Job) -> Result<()> {
         start.forget_images().await;
         return Ok(());
     };
-    if start.settings.update.as_ref().is_some_and(|mark| !mark.over) {
+    if start.settings.is_updating() {
         return start.go_back(&live).await;
     }
     // The new version never ran, or is taken back already.
@@ -143,6 +143,9 @@ impl<'a> Start<'a> {
                 self.fail(&error).await?;
                 self.old_again(&live).await?;
                 self.forget_images().await;
+            } else if !self.is_copied() {
+                self.fail(&error).await?;
+                self.go_back(&live).await?;
             }
             return Err(error);
         }
@@ -174,20 +177,42 @@ impl<'a> Start<'a> {
     /// because the new version may have changed it already.
     async fn prepare(&mut self, again: bool, version: &str) -> Result<()> {
         let (engine, id) = (self.engine, self.id().to_owned());
-        if again {
-            compose::stop(engine, &id).await?;
-            return self.put_back().await;
-        }
         let host = engine.host(&self.found.service.server_id).await?;
+        let (deploy_id, version) = (self.deploy.id.clone(), version.to_owned());
+        if again && self.is_copied() {
+            compose::stop(engine, &id).await?;
+            self.put_back().await?;
+            // The mark can be from an earlier update that could not go back.
+            if let Some(mark) = &mut self.settings.update {
+                (mark.deploy_id, mark.version) = (deploy_id, version);
+            }
+            return self.save(None).await;
+        }
+        let copies = self.copies(&*host);
+        if let Some(mark) = &self.settings.update {
+            // What an interrupted copy left behind takes the room that is needed now.
+            copies.remove(&mark.volumes).await?;
+        }
         let volumes: Vec<_> = self.volumes().await?.into_iter().map(|row| row.id).collect();
-        self.copies(&*host).check_room(&volumes).await?;
+        copies.check_room(&volumes).await?;
         // While the old version still runs, so that it is offline for a shorter time.
         self.download(&*host).await?;
+        // The images need room too.
+        copies.check_room(&volumes).await?;
+        let mark = UpdateMark { deploy_id, version, volumes, copied: false, over: false };
+        let volumes = mark.volumes.clone();
+        self.settings.update = Some(mark);
+        self.save(None).await?;
         compose::stop(engine, &id).await?;
         self.copies(&*host).save(&volumes).await?;
-        let (deploy_id, version) = (self.deploy.id.clone(), version.to_owned());
-        self.settings.update = Some(UpdateMark { deploy_id, version, volumes, over: false });
+        if let Some(mark) = &mut self.settings.update {
+            mark.copied = true;
+        }
         self.save(None).await
+    }
+
+    fn is_copied(&self) -> bool {
+        self.settings.update.as_ref().is_some_and(|mark| mark.copied)
     }
 
     /// Under the name that `compose::up` gives them, so nothing is left if that never comes.
@@ -298,6 +323,14 @@ impl<'a> Start<'a> {
     async fn put_back(&self) -> Result<()> {
         let Some(mark) = &self.settings.update else { return Ok(()) };
         let host = self.engine.host(&self.found.service.server_id).await?;
+        if !mark.copied {
+            // The new version never ran. The old one needs the room on the disk, but does not have
+            // to wait for it: `end` removes the copies again.
+            if let Err(error) = self.copies(&*host).remove(&mark.volumes).await {
+                tracing::warn!("a copy of {} stays for now: {error}", self.id());
+            }
+            return Ok(());
+        }
         for volume in self.volumes().await? {
             if !mark.volumes.contains(&volume.id) {
                 host.remove_volume(&volume.id).await?;
