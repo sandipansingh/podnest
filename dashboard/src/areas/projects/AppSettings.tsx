@@ -7,6 +7,7 @@ import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { AppCopies } from '../copies/AppCopies'
+import { MoveServer } from '../servers/MoveServer'
 import { AppTags } from '../tags/AppTags'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
@@ -33,6 +34,7 @@ export default function AppSettings({ app, project }: Props) {
       <DeployHooks app={app} project={project} />
       <AppTags app={app} project={project} />
       <AppCopies app={app} project={project} />
+      <MoveServer service={app} team_id={project.team_id} />
       {can('services.delete', place) && <Delete app={app} />}
     </>
   )

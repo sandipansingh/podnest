@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
+import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
@@ -18,6 +19,7 @@ export function Settings({ database, place }: { database: Database; place: Place
   return (
     <>
       {mayUpdate && <Change database={database} />}
+      {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
     </>
   )
