@@ -9,10 +9,10 @@ test.describe('with a domain', () => {
 
   async function switchOn(page: Page, podnest: Podnest) {
     await setUp(page, podnest)
-    await page.goto(`${podnest.url}/settings`)
+    await page.goto(`${podnest.url}/settings/sign-in`)
     const part = region(page, 'Sign-in with other accounts')
     await part.getByRole('button', { name: 'Set up GitLab' }).click()
-    const form = part.getByRole('form', { name: 'GitLab' })
+    const form = page.getByRole('form', { name: 'GitLab' })
     await expect(
       form.getByLabel('Return address, to enter at GitLab', { exact: true }),
     ).toHaveValue(callback)
@@ -30,7 +30,7 @@ test.describe('with a domain', () => {
     const part = await switchOn(page, podnest)
     await page.reload()
     await part.getByRole('button', { name: 'Change GitLab' }).click()
-    const form = part.getByRole('form', { name: 'GitLab' })
+    const form = page.getByRole('form', { name: 'GitLab' })
     await expect(form.getByLabel(/ID$/)).toHaveValue('podnest')
     await expect(form.getByLabel(/secret/i)).toHaveValue('')
     await expect(form.getByText('Saved, and never shown again.')).toBeVisible()
@@ -64,8 +64,8 @@ test.describe('with a domain', () => {
     const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
     const team_id = me.teams[0].id
     await page.goto(`${podnest.url}/teams/${team_id}`)
-    const invites = region(page, 'Open invites')
-    await invites.getByRole('button', { name: 'Invite someone' }).click()
+    const invites = page.getByRole('dialog')
+    await page.getByRole('button', { name: 'Invite someone' }).click()
     await invites.getByLabel('Email').fill('bob@example.com')
     await invites.getByLabel('Role', { exact: true }).selectOption({ label: 'Member' })
     await invites.getByRole('button', { name: 'Make invite link' }).click()
@@ -76,7 +76,10 @@ test.describe('with a domain', () => {
     const asked: string[] = []
     await bob.route('https://gitlab.com/**', (route) => {
       asked.push(route.request().url())
-      return route.fulfill({ contentType: 'text/html', body: '<h1>GitLab</h1>' })
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<h1>GitLab</h1>',
+      })
     })
     await bob.goto(`${podnest.url}/invite?token=${token}`)
     const join = bob.getByRole('button', { name: 'Join with GitLab' })
@@ -93,7 +96,10 @@ test.describe('with a domain', () => {
     expect(asked[0]).not.toContain(token)
 
     await bob.route('**/api/v1/sign-in/invite/with', (route) => {
-      const error = { code: 'conflict', message: 'This provider cannot be reached right now.' }
+      const error = {
+        code: 'conflict',
+        message: 'This provider cannot be reached right now.',
+      }
       return route.fulfill({ status: 409, json: { error } })
     })
     await bob.goto(`${podnest.url}/invite?token=${token}`)
@@ -106,8 +112,21 @@ test.describe('with a domain', () => {
 
 test('without a domain the settings say what is missing', async ({ page, podnest }) => {
   await setUp(page, podnest)
-  await page.goto(`${podnest.url}/settings`)
+  await page.goto(`${podnest.url}/settings/sign-in`)
   await expect(
     region(page, 'Sign-in with other accounts').getByText('needs a domain for the dashboard'),
   ).toBeVisible()
+})
+
+test.describe('on a phone', () => {
+  test.use({ domain: 'podnest.localhost', viewport: { width: 390, height: 844 } })
+
+  test('the names of the accounts stay on one line', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await page.goto(`${podnest.url}/settings/sign-in`)
+    const name = page.getByRole('rowheader', { name: 'Infomaniak' })
+    await expect(name).toBeVisible()
+    expect((await name.boundingBox())?.height).toBeLessThan(70)
+    await expect(page.getByRole('button', { name: 'Set up Infomaniak' })).toBeInViewport()
+  })
 })

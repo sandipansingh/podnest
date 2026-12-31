@@ -17,6 +17,9 @@ export type Database = Service & { database: DatabaseOverview }
 
 const limit = 100
 
+/** SQLite is a file and not a server: no address, no password, no limits. */
+export const isFile = (engine: string) => engine === 'sqlite'
+
 /** While something starts, a person waits for it. */
 const pace = (states: State[]) =>
   states.includes('starting') || states.includes('downloading') ? 2_000 : 15_000
@@ -46,8 +49,8 @@ export const useDatabase = (id: string) =>
     },
   )
 
-export const useConnection = (id: string) =>
-  api.useQuery('get', '/databases/{id}/connection', { params: { path: { id } } })
+export const useConnection = (id: string, enabled = true) =>
+  api.useQuery('get', '/databases/{id}/connection', { params: { path: { id } } }, { enabled })
 
 export type Place = { project: Project; environment: Environment }
 

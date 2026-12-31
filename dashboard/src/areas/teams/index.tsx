@@ -1,3 +1,4 @@
+import { Users } from 'lucide-react'
 import { lazy } from 'react'
 import type { Area } from '..'
 
@@ -7,6 +8,8 @@ export const area: Area = {
   path: '/teams',
   title: 'Teams',
   nav: 'settings',
+  group: 'Team',
+  icon: Users,
   order: 1,
   Component: lazy(() => import('./Teams')),
   pages: [

@@ -3,9 +3,11 @@ import { type ComponentType, lazy } from 'react'
 import { api } from '../../api/client'
 import type { Team } from '../../api/schema'
 import { Load, Problem, Screen } from '../../ui'
+import { Status } from '../../ui/Status'
 import { TabLinks, Trail } from '../projects/tabs'
+import { useMembers } from './data'
 import Members from './Members'
-import { Logo } from './Teams'
+import { TeamTile } from './parts'
 
 type TeamTab = { path: string; title: string; Component: ComponentType<{ team: Team }> }
 
@@ -29,7 +31,12 @@ export default function TeamPage() {
       <Trail steps={[{ to: '/teams', title: 'Teams' }]} />
       <Load query={team}>
         {(found) => (
-          <Screen title={found.name} actions={<Logo team={found} />}>
+          <Screen
+            title={found.name}
+            icon={<TeamTile team={found} large />}
+            status={found.require_sso && <Status look="live">Company login only</Status>}
+            about={<People team={found} />}
+          >
             <TabLinks base={`/teams/${found.id}`} first="Members" tabs={tabs} />
             {Tab ? (
               <Tab key={found.id} team={found} />
@@ -41,4 +48,11 @@ export default function TeamPage() {
       </Load>
     </div>
   )
+}
+
+function People({ team }: { team: Team }) {
+  const members = useMembers(team.id).data
+  if (!members) return 'Team'
+  const count = new Set(members.map((member) => member.user_id)).size
+  return `Team of ${count} ${count === 1 ? 'person' : 'people'}`
 }

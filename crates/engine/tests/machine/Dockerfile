@@ -1,9 +1,12 @@
-# A stand-in for a second server: SSH, sudo and the docker command. Its Docker is a socket that the
-# test mounts, so it needs no extra rights.
-FROM docker:29-cli AS docker
+# A stand-in for a second server: SSH, sudo, iptables and the docker command. Its Docker is a socket
+# that the test mounts. The firewall that it sets is its own, not the one of this computer.
+FROM docker:29-dind AS docker
 
 FROM linuxserver/openssh-server:version-10.3_p1-r2
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker /usr/sbin/*tables* /usr/sbin/
+COPY --from=docker /usr/lib/libxtables* /usr/lib/libmnl* /usr/lib/libnftnl* /usr/lib/
+COPY --from=docker /usr/lib/xtables /usr/lib/xtables
 # "*" instead of "!" means that there is no password, but signing in with a key is allowed.
 RUN adduser -D -s /bin/sh deploy \
  && adduser -D -s /bin/sh nosudo \

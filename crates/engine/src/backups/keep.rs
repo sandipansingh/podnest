@@ -44,6 +44,10 @@ impl Backups<'_> {
         tx.commit().await?;
         // If a store does not answer now, the file goes together with the row later.
         for row in half {
+            let failed = Some("It was interrupted too often, or canceled.");
+            if let Err(error) = self.tell(&row, failed).await {
+                tracing::warn!("nobody was told that the backup {} failed: {error}", row.id);
+            }
             if let Err(error) = self.remove_file(&row).await {
                 tracing::warn!("what is left of the backup {} stays for now: {error}", row.id);
             }
@@ -73,18 +77,25 @@ fn is_open(state: BackupState) -> bool {
     matches!(state, BackupState::Queued | BackupState::Running)
 }
 
+/// What it is a backup of. `None` if that was removed for good.
+fn thing(row: &backups::Model) -> Option<&str> {
+    row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST))
+}
+
 /// Which backups can go. `rows` has the newest first, each with whether a job needs it.
 ///
 /// The newest good backup of a service always stays, even if it is too old: when backups have
 /// stopped working, it is the only one left. Two kinds never take the place of a good one: one that
 /// failed its check, and the copy from right before a restore, which may hold the very data that
-/// somebody wanted to get rid of. Those go when their time is over.
+/// somebody wanted to get rid of. Those go when their time is over. But a check can be wrong, so the
+/// newest one that failed it stays until there is a newer good one.
 fn too_old<'a>(
     rows: &'a [(bool, backups::Model)],
     plans: &HashMap<String, backup_plans::Model>,
     now: i64,
 ) -> Vec<&'a backups::Model> {
     let mut has_newer = HashSet::new();
+    let mut has_newer_broken = HashSet::new();
     let mut of_plan: HashMap<&str, i64> = HashMap::new();
     let mut old = Vec::new();
     for (named, row) in rows {
@@ -99,13 +110,15 @@ fn too_old<'a>(
             BackupState::Done
                 if row.verify_result.is_some() || row.reason == BackupReason::BeforeRestore =>
             {
-                if !named && row.expires_at.is_some_and(|end| end <= now) {
+                let newest = row.reason != BackupReason::BeforeRestore
+                    && thing(row)
+                        .is_some_and(|of| !has_newer.contains(of) && has_newer_broken.insert(of));
+                if !named && !newest && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
             }
             BackupState::Done => {
-                let only_one =
-                    row.service_id.as_ref().is_some_and(|service| has_newer.insert(service));
+                let only_one = thing(row).is_some_and(|of| has_newer.insert(of));
                 let plan = row.plan_id.as_ref().and_then(|id| plans.get(id));
                 let over = plan.is_some_and(|plan| {
                     let count = of_plan.entry(&row.plan_id.as_ref().unwrap()[..]).or_default();
@@ -210,7 +223,7 @@ mod tests {
         };
         let good = || backup(BackupState::Done, plan, Some(NOW - 1));
         assert_eq!(gone(vec![broken(None), good(), good()], Some(1), &[]), [2]);
-        assert_eq!(gone(vec![broken(Some(NOW - 1)), good()], Some(1), &[]), [0]);
+        assert_eq!(gone(vec![good(), broken(Some(NOW - 1))], Some(1), &[]), [1]);
     }
 
     #[test]
@@ -222,6 +235,27 @@ mod tests {
         let good = || backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1));
         assert_eq!(gone(vec![copy(Some(NOW + 1)), good()], Some(1), &[]), [0; 0]);
         assert_eq!(gone(vec![copy(Some(NOW - 1)), good()], Some(1), &[]), [0]);
+    }
+
+    #[test]
+    fn the_newest_backup_stays_even_if_its_check_failed() {
+        let broken = || backups::Model {
+            verify_result: Some("It is damaged.".into()),
+            ..backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1))
+        };
+        let good = || backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1));
+        assert_eq!(gone(vec![broken(), broken(), good(), good()], None, &[]), [1, 3]);
+    }
+
+    #[test]
+    fn the_newest_copy_of_podnest_stays_but_not_that_of_a_removed_service() {
+        let copy = |folder| backups::Model {
+            service_id: None,
+            location: Some(format!("{folder}/2027.backup")),
+            ..backup(BackupState::Done, None, Some(NOW - 1))
+        };
+        let own = || copy(area::OWN_FOLDER);
+        assert_eq!(gone(vec![own(), own(), copy("shop-db")], None, &[]), [1, 2]);
     }
 
     #[test]

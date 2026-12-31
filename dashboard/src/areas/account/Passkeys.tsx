@@ -2,13 +2,14 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { client } from '../../api/client'
 import type { Passkey } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem } from '../../ui'
+import { Button, Empty, Field, Load } from '../../ui'
 import { Confirm } from '../../ui/changes'
 import { focus } from '../../ui/fields'
+import { Row } from '../../ui/Table'
 import { closeUndo } from '../../ui/undo'
 import { readAll, useRefresh } from '../projects/data'
 import { hasPasskeys, makePasskey } from '../sign-in/passkey'
-import { day, List, Section } from '../teams/parts'
+import { FormWindow, List, Section, When } from '../teams/parts'
 import { useAgain } from './again'
 
 export function Passkeys() {
@@ -25,19 +26,19 @@ export function Passkeys() {
   return (
     <Section
       title="Passkeys"
+      about={
+        hasPasskeys()
+          ? 'Sign in with your finger, your face or the PIN of your device.'
+          : 'Your browser cannot use passkeys at this address.'
+      }
       actions={
-        hasPasskeys() &&
-        !adding && (
+        hasPasskeys() && (
           <Button look="plain" onClick={() => setAdding(true)}>
             Add passkey
           </Button>
         )
       }
     >
-      <p className="text-muted">
-        Sign in with your finger, your face or the PIN of your device, without a password.
-        {!hasPasskeys() && ' Your browser cannot use passkeys at this address.'}
-      </p>
       {adding && <NewPasskey close={() => setAdding(false)} />}
       <Load query={passkeys}>
         {(items) =>
@@ -46,7 +47,7 @@ export function Passkeys() {
           ) : (
             <List>
               {items.map((passkey) => (
-                <Row key={passkey.id} passkey={passkey} />
+                <One key={passkey.id} passkey={passkey} />
               ))}
             </List>
           )
@@ -74,12 +75,14 @@ function NewPasskey({ close }: { close: () => void }) {
     },
   })
   return (
-    <form
-      className="flex max-w-sm flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        add.mutate(String(new FormData(event.currentTarget).get('name') ?? ''))
-      }}
+    <FormWindow
+      title="Add a passkey"
+      action="Continue"
+      pending={add.isPending}
+      error={add.error}
+      fields={['name']}
+      send={(form) => add.mutate(String(form.get('name') ?? ''))}
+      close={close}
     >
       <Field
         ref={focus}
@@ -91,20 +94,11 @@ function NewPasskey({ close }: { close: () => void }) {
         hint="So that you know later which one it is."
         error={add.error}
       />
-      <Problem error={add.error} fields={['name']} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={add.isPending}>
-          Continue
-        </Button>
-        <Button look="plain" onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </FormWindow>
   )
 }
 
-function Row({ passkey }: { passkey: Passkey }) {
+function One({ passkey }: { passkey: Passkey }) {
   const { id, name, last_used_at: used } = passkey
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
@@ -117,11 +111,18 @@ function Row({ passkey }: { passkey: Passkey }) {
     },
   })
   return (
-    <li className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <div className="min-w-0 flex-1 basis-48">
-        <p className="break-words">{name}</p>
-        <p className="text-muted">{used ? `Last used on ${day(used)}` : 'Not used yet'}</p>
-      </div>
+    <Row
+      title={name}
+      about={
+        used ? (
+          <>
+            Last used <When at={used} />
+          </>
+        ) : (
+          'Not used yet'
+        )
+      }
+    >
       <Button look="plain" aria-label={`Remove ${name}`} onClick={() => setAsking(true)}>
         Remove
       </Button>
@@ -140,6 +141,6 @@ function Row({ passkey }: { passkey: Passkey }) {
           <p>You cannot sign in with it any more. This cannot be undone.</p>
         </Confirm>
       )}
-    </li>
+    </Row>
   )
 }
