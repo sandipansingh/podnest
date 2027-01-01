@@ -33,6 +33,12 @@ export function newServerOf(form: Form, team_id: string | null): NewServer {
   }
 }
 
+/** Podnest makes a key if the person has none. */
+export const otherKeyOf = (form: Form): OtherKey => ({
+  private_key: form.own && form.private_key ? `${form.private_key}\n` : null,
+  remove_old: Boolean(form.remove_old),
+})
+
 /** The request for what changed, or nothing. */
 export function editOf(server: Server, form: Form): EditServer | undefined {
   const edit: EditServer = {}

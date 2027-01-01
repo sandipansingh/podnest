@@ -9,6 +9,7 @@ import { Section } from '../../ui/Card'
 import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { formOf } from '../projects/settings'
+import { ChangeKey } from './ChangeKey'
 import { useCheck, useRefreshServers } from './data'
 
 import { editOf } from './server'
@@ -23,6 +24,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
       {change && (
         <Edit key={JSON.stringify([name, host, port, username, roles, builds])} server={server} />
       )}
+      {change && server.fingerprint && <ChangeKey server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
         <Section title="Remove">
