@@ -34,7 +34,7 @@ The app opens no port and gets no `PORT` variable.
 
 ## Nobody, it only has scheduled jobs
 
-From version 0.1.5-preview.7. For scripts that only run at set times. No container runs in between, so
+From version 0.1.5-preview.11. For scripts that only run at set times. No container runs in between, so
 the app uses no memory then.
 
 - A deploy builds the new version and starts nothing. The next job uses it.

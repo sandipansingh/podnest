@@ -33,7 +33,7 @@ sign in to the server over SSH can do the same. Other apps cannot reach the port
 
 ### Open it only in a VPN
 
-This comes with the first version after 0.1.5-preview.7.
+This works from version 0.1.5-preview.11.
 
 If the server is in a VPN such as Tailscale or WireGuard, choose **One address** and write the address
 that the server has there. `tailscale ip -4` on the server shows it for Tailscale. The port then

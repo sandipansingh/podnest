@@ -44,7 +44,7 @@ app after the first one was deleted.
 
 ## Permission denied in a volume
 
-This comes with the first version after 0.1.5-preview.7.
+This works from version 0.1.5-preview.11.
 
 Many images run their program as a user without root, and a new volume belongs to root. The app then
 says "permission denied" when it saves a file. Tell Podnest who owns the files:

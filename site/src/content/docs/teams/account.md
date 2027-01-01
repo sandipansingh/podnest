@@ -39,7 +39,7 @@ with a real phone or security key yet, or in Safari or Firefox.
 
 ## Podnest as an app on your phone
 
-After version 0.1.5-preview.6, you can put the dashboard on your phone's home screen. It then opens
+From version 0.1.5-preview.11, you can put the dashboard on your phone's home screen. It then opens
 in its own window, without the browser's bars. It needs the internet, as the page does.
 
 - **Android, in Chrome:** open the menu and choose **Add to home screen**, then **Install**.
