@@ -101,6 +101,9 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...backup, rule: 'backup.failed:db:bpl_1' }, 'Shop')).toBe(
     'The backup of db in Shop fails',
   )
+  expect(describeAlert({ ...backup, rule: 'backup.shrunk::bpl_1' }, 'Shop')).toBe(
+    'The backup of Shop is much smaller than usual',
+  )
   expect(describeAlert({ ...backup, rule: 'backup.failed::bpl_1' }, 'Shop')).toBe(
     'The backup of Shop fails',
   )

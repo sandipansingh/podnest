@@ -62,6 +62,19 @@ Your team is told once that a plan fails, and again when this plan works. Anothe
 hand does not count.
 Set up notifications to get that message.
 
+## When a backup is suddenly much smaller
+
+A backup can work and still hold less than it should, for example because a table was emptied or an app
+lost its files. So your team gets a message when the newest backup of a plan has less than half of its
+usual size. The older backups still have the data, until the plan deletes them.
+
+- It compares with the last five good backups of the same plan, and needs at least two of them.
+- Backups under 100 KB are left out, because a few lines change them a lot.
+- If you deleted the data on purpose, you don't have to do anything. After a few more backups the new
+  size is the usual one.
+
+This comes after version 0.1.5-preview.8.
+
 ## Before each new version of an app
 
 In an app's settings, turn on **Save the database before each new version**. Podnest looks for the

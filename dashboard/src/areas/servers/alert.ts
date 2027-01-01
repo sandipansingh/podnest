@@ -10,7 +10,8 @@ export const GROUPS = [
   },
   {
     event: 'backup.*',
-    label: 'A backup failed, leaves something out or cannot be restored, or works again',
+    label:
+      'A backup failed, leaves something out, is suddenly much smaller or cannot be restored, or works again',
   },
   { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   {
@@ -87,11 +88,14 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   // After a colon stands what it is about, such as the ID of a scheduled job. A backup has the
   // database inside a project there, which may be empty, and then the plan.
   const [rule, part] = alert.rule.split(/:(.*)/)
-  if (rule === 'backup.failed') {
+  if (rule === 'backup.failed' || rule === 'backup.shrunk') {
     // Without a service it is Podnest's own backup.
     const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
     const database = part?.split(':')[0]
     const what = database ? `${database} in ${whole}` : whole
+    if (rule === 'backup.shrunk') {
+      return `The backup of ${what} ${closed ? 'was' : 'is'} much smaller than usual`
+    }
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
   }
   if (rule === 'domain.away') {

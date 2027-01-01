@@ -19,6 +19,7 @@ mod recover;
 mod restore;
 mod schedule;
 mod seal;
+pub mod shrunk;
 mod upgrade;
 pub mod verify;
 pub mod with_deploy;
