@@ -363,6 +363,10 @@ pub struct ServerUsage {
     pub cpu_total_milli: Option<i64>,
     pub memory_total_bytes: Option<i64>,
     pub disk_total_bytes: Option<i64>,
+    /// The part of the disk that the server uses as memory. Empty if it was not saved then.
+    pub swap_bytes: Option<i64>,
+    /// 0 if the server has none.
+    pub swap_total_bytes: Option<i64>,
 }
 
 impl From<usage_samples::Model> for ServerUsage {
@@ -377,6 +381,8 @@ impl From<usage_samples::Model> for ServerUsage {
             cpu_total_milli: row.cpu_total_milli,
             memory_total_bytes: row.memory_total_bytes,
             disk_total_bytes: row.disk_total_bytes,
+            swap_bytes: row.swap_bytes,
+            swap_total_bytes: row.swap_total_bytes,
         }
     }
 }

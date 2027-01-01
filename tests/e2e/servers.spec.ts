@@ -178,6 +178,8 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
     cpu_total_milli: 4000,
     memory_total_bytes: 8 * GB,
     disk_total_bytes: 80 * GB,
+    swap_bytes: 1.2 * GB,
+    swap_total_bytes: 2 * GB,
   }
   const items = [
     { ...sample, ...all, at: now, cpu_milli: 400 },
@@ -202,6 +204,7 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await expect(live.getByText('10%')).toBeVisible()
   await expect(live.getByText('0.4 of 4 cores')).toBeVisible()
   await expect(live.getByText('of 8 GB')).toBeVisible()
+  await expect(live.getByText('Swap: 1.2 GB of 2 GB')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Disk' }).getByText('25%')).toBeVisible()
 
   // The chart can be read with the arrow keys too.

@@ -503,6 +503,7 @@ async fn the_usage_is_that_of_the_other_server() {
             cpu_idle_ns: 4_000_000_000,
             memory_total_bytes: 1000 * 1024,
             memory_used_bytes: 400 * 1024,
+            ..Default::default()
         }
     );
 }

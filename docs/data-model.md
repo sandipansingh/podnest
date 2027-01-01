@@ -129,7 +129,7 @@ nowhere else.
 
 | Table | Main columns |
 |---|---|
-| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out, and for a server what it has: cpu_total_milli, memory_total_bytes, disk_total_bytes |
+| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out, and for a server what it has: cpu_total_milli, memory_total_bytes, disk_total_bytes, swap_bytes, swap_total_bytes |
 | `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
 | `uptime_checks` | service_id, at, ok, duration_ms |
 | `visitor_counts` | service_id, day, kind, name, count |

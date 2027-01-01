@@ -188,6 +188,8 @@ async fn a_server_is_measured_too() {
                 cpu_idle_ns: cpu_idle_ns * SECOND,
                 memory_total_bytes: 8 * GB,
                 memory_used_bytes: 3 * GB,
+                swap_total_bytes: 2 * GB,
+                swap_used_bytes: GB,
             };
             install.minute().await;
         }
@@ -200,6 +202,8 @@ async fn a_server_is_measured_too() {
         assert_eq!(sample.cpu_total_milli, Some(4000));
         assert_eq!(sample.memory_total_bytes, Some(8 * GB as i64));
         assert_eq!(sample.disk_total_bytes, Some(100 * GB as i64));
+        let swap = (sample.swap_bytes, sample.swap_total_bytes);
+        assert_eq!(swap, (Some(GB as i64), Some(2 * GB as i64)));
     })
     .await;
 }
