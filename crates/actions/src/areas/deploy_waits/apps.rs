@@ -20,7 +20,7 @@ const APPS: &str = "deploy_after:";
 const MOST: usize = 20;
 /// As long as Podnest looks at the tests of a commit.
 const LONGEST_MS: i64 = LOOKS_MS;
-/// What a job keeps: for which services it has waited, and since when.
+/// What a job keeps: which services were deployed at the same time, and since when it waits.
 const SEEN: &str = "after";
 const SINCE: &str = "after_since";
 
@@ -150,6 +150,33 @@ impl Action for SetAppsBefore {
     }
 }
 
+/// Notes in the job of a new deploy which of the apps before it are being deployed right now. They
+/// can be over before `engine` looks for the first time, because a server builds one at a time.
+pub(crate) async fn note(
+    tx: &WriteTx,
+    service_id: &str,
+    payload: &mut serde_json::Value,
+) -> Result<()> {
+    let mut seen = Vec::new();
+    for id in apps_before(&**tx, service_id).await? {
+        if newest(tx, &id).await?.is_some_and(|newest| RUNNING.contains(&newest.state)) {
+            seen.push(id);
+        }
+    }
+    if !seen.is_empty() {
+        payload[SEEN] = json!(seen);
+    }
+    Ok(())
+}
+
+async fn newest(tx: &WriteTx, service_id: &str) -> Result<Option<deploys::Model>> {
+    Ok(deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .order_by_desc(deploys::Column::Number)
+        .one(&**tx)
+        .await?)
+}
+
 /// Whether a deploy may start.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Look {
@@ -184,12 +211,7 @@ pub async fn look(cx: &Cx, payload: &serde_json::Value) -> Result<Look> {
     let mut waits = Vec::new();
     for id in apps_before(&*tx, &row.service_id).await? {
         let Some(other) = beside(&*tx, &service.environment_id, &id).await? else { continue };
-        let newest = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&id))
-            .order_by_desc(deploys::Column::Number)
-            .one(&*tx)
-            .await?;
-        match newest {
+        match newest(&tx, &id).await? {
             Some(newest) if RUNNING.contains(&newest.state) => {
                 if !seen.contains(&id) {
                     seen.push(id);

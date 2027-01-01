@@ -227,3 +227,21 @@ async fn a_push_waits_for_the_same_push_to_another_app() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn one_that_failed_before_the_first_look_counts() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        // The one that others wait for was made first, as usual.
+        let (api, web) = (shop.app("API").await, shop.app("Web").await);
+        shop.act(set(&web, &[&api])).await;
+        let all = shop.act(DeployAll::new(&shop.environment, &shop.team.owner.id)).await;
+        let of = |id: &str| all.started.iter().find(|one| one.service_id == id).unwrap();
+        let (one, before) = (of(&web).deploy_id.clone(), of(&api).deploy_id.clone());
+        // The server builds one at a time, so the other one is over before this one is looked at.
+        assert_eq!(shop.look(&before).await, Look::Go);
+        shop.ends(&before, DeployState::Failed).await;
+        assert!(matches!(shop.look(&one).await, Look::Refuse(_)));
+    })
+    .await;
+}
