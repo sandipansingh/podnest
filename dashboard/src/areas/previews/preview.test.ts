@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Preview, Service } from '../../api/schema'
-import { canHear, linesOf, nameOf, originOf, sourcesFor, stateOf, urlsOf } from './preview'
+import {
+  canHear,
+  changedText,
+  linesOf,
+  nameOf,
+  originOf,
+  sourcesFor,
+  stateOf,
+  urlsOf,
+} from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
   id: 'prv_1',
@@ -100,4 +109,14 @@ test('only a database beside the app whose data can be hidden is offered', () =>
     service('other', 'postgres', { environment_id: 'f' }),
   ]
   expect(sourcesFor(app, all).map(({ id }) => id)).toEqual(['good'])
+})
+
+test('the offer to undo names what was switched', () => {
+  expect(changedText('Web', { on: false })).toBe('Previews of Web were switched off.')
+  expect(changedText('Web', { comments: false })).toBe(
+    'Comments about previews of Web were switched off.',
+  )
+  expect(changedText('Web', { only_touched: true })).toBe(
+    'Web gets previews only for pull requests that change what it watches.',
+  )
 })

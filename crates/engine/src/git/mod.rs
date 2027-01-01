@@ -14,8 +14,9 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open, read_settings},
         deploys::CreateDeploy,
-        git::{HANDLER, PushJob, TAGS, enqueue},
+        git::{HANDLER, PushJob, SKIP, TAGS, enqueue},
         git_polls,
+        previews::SKIP_PREVIEW,
         services::{Found, SourceSpec},
     },
     run,
@@ -23,7 +24,7 @@ use podnest_actions::{
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
     entities::{connections, deploys, sources},
-    kinds::DeployTrigger,
+    kinds::{DeployTrigger, EnvironmentKind},
     queue::{Job, JobKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
@@ -31,7 +32,7 @@ use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, Repository, differ, history as commits_until, newest, says_skip},
+    build::{Commit, Repository, differ, history as commits_until, newest, says},
     deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
@@ -148,7 +149,8 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
 
 /// The commit to deploy, if any. That is the newest one, unless it says otherwise or nothing changed
 /// since the live version in the places that the service watches. A tag is a choice of its own, and
-/// the first version always deploys, so there neither matters.
+/// the first version always deploys, so there neither matters. Only a preview can begin with a commit
+/// that is not to be deployed.
 async fn to_deploy(
     engine: &Engine,
     found: &Found,
@@ -158,12 +160,19 @@ async fn to_deploy(
     reach: Reach,
 ) -> Result<Option<Commit>> {
     let live = found.service.live_deploy_id.as_ref();
-    let (Some(live), None) = (live, &source.tag_pattern) else { return Ok(Some(newest)) };
-    let live = deploys::Entity::find_by_id(live).one(engine.cx.db.read()).await?;
+    let of_preview = found.place.environment.kind == EnvironmentKind::Preview;
+    if source.tag_pattern.is_some() || (live.is_none() && !of_preview) {
+        return Ok(Some(newest));
+    }
+    let live = match live {
+        Some(live) => deploys::Entity::find_by_id(live).one(engine.cx.db.read()).await?,
+        None => None,
+    };
     let old = live.and_then(|live| live.commit_sha);
+    let words = if of_preview { &SKIP_PREVIEW[..] } else { &SKIP[..] };
     // Read from the host, because what came with the push may be old or only the first line. If it
     // cannot be read, it is better to deploy.
-    let skips = async |commit: &str| says_skip(url, commit, reach).await.unwrap_or(false);
+    let skips = async |commit: &str| says(url, commit, words, reach).await.unwrap_or(false);
     let commit = if !skips(&newest.id).await {
         newest
     } else {

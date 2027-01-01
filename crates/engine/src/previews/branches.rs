@@ -4,8 +4,8 @@ use podnest_actions::{
     Actor,
     areas::{
         previews::{
-            BRANCHES, BranchJob, BranchPush, ClosePreview, UpdatePreview, Wanted, all_details,
-            open_of_branches, save_job,
+            BRANCHES, BranchJob, BranchPush, ClosePreview, SKIP_PREVIEW, UpdatePreview, Wanted,
+            all_details, open_of_branches, save_job,
         },
         services::{Found, SourceSpec},
     },
@@ -19,7 +19,7 @@ use podnest_db::{
 
 use crate::{
     Engine,
-    build::{Commit, Heads, heads},
+    build::{Commit, Heads, heads, says},
     deploy::source::{address, reach},
     git::AGAIN_MS,
     work::{Every, Handler},
@@ -140,6 +140,8 @@ async fn compare(
             let title = push.message.as_deref().filter(|_| known).unwrap_or_default();
             let one = match commit_of(engine, old).await {
                 Ok(old) if !known && old.as_ref() == Some(&newest.id) => Ok(()),
+                // An open one asks this itself, and keeps its version.
+                Ok(None) if skips(engine, found, source, &newest.id).await => Ok(()),
                 Ok(_) => update(engine, found, source, newest, title).await,
                 Err(error) => Err(error),
             };
@@ -151,6 +153,15 @@ async fn compare(
     }
     job.pushes = later;
     done
+}
+
+/// Whether a commit says that it is not to be deployed. If that cannot be read, it is better to do it.
+async fn skips(engine: &Engine, found: &Found, source: &SourceSpec, commit: &str) -> bool {
+    let ask = async {
+        let (url, reach) = (address(engine, found, source).await?, reach(engine, found).await?);
+        says(&url, commit, &SKIP_PREVIEW, reach).await
+    };
+    ask.await.unwrap_or(false)
 }
 
 /// Says when to look for a push again. `false` if that was done often enough.

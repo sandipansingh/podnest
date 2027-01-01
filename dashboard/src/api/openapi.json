@@ -1658,6 +1658,12 @@
               "boolean",
               "null"
             ]
+          },
+          "only_touched": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -2508,12 +2514,24 @@
               "on": {
                 "description": "Whether each pull request gets a preview",
                 "type": "boolean"
+              },
+              "only_touched": {
+                "description": "Whether a pull request gets one only if it changes something in the folders that the app\nwatches. Without such folders it changes nothing",
+                "type": "boolean"
+              },
+              "refused": {
+                "description": "Pull requests that have no preview of their newest commit, the newest first. Left out in the\nanswer to a change",
+                "items": {
+                  "$ref": "#/components/schemas/RefusedPull"
+                },
+                "type": "array"
               }
             },
             "required": [
               "on",
               "branches",
-              "comments"
+              "comments",
+              "only_touched"
             ],
             "type": "object"
           },
@@ -15721,12 +15739,24 @@
           "on": {
             "description": "Whether each pull request gets a preview",
             "type": "boolean"
+          },
+          "only_touched": {
+            "description": "Whether a pull request gets one only if it changes something in the folders that the app\nwatches. Without such folders it changes nothing",
+            "type": "boolean"
+          },
+          "refused": {
+            "description": "Pull requests that have no preview of their newest commit, the newest first. Left out in the\nanswer to a change",
+            "items": {
+              "$ref": "#/components/schemas/RefusedPull"
+            },
+            "type": "array"
           }
         },
         "required": [
           "on",
           "branches",
-          "comments"
+          "comments",
+          "only_touched"
         ],
         "type": "object"
       },
@@ -16188,6 +16218,34 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "RefusedPull": {
+        "description": "A pull request that got no preview, or no newer version of it. Its next push tries again",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pull_request": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "description": "Written by the author of the pull request, who may be a stranger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pull_request",
+          "title",
+          "reason",
+          "at"
         ],
         "type": "object"
       },

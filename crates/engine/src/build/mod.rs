@@ -38,8 +38,8 @@ mod upload;
 pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{
-    Commit, Heads, Repository, commits, differ, fetch, heads, history, is_on, newest, says_skip,
-    tags,
+    Commit, Heads, Repository, commits, common, differ, fetch, heads, history, is_on, newest, says,
+    says_skip, tags,
 };
 pub(crate) use source::{file, folder};
 pub use ssh::{SshKey, host_key};

@@ -10,26 +10,28 @@
 mod actions;
 mod branches;
 mod data;
+mod files;
+mod pulls;
+mod refused;
 mod state;
 #[cfg(test)]
 mod tests;
 
-use podnest_core::{Error, Result};
+use podnest_core::Result;
 use podnest_db::{
-    entities::{connections, deploys, previews, services, sources},
+    entities::{connections, deploys, services, sources},
     kinds::{EnvironmentKind, ServiceKind, SourceKind},
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Actor, Cx,
+    Cx,
     areas::{
         compose::{StackSettings, Web, page_addresses},
         connections::is_github_com,
         services::{Found, Reach},
     },
-    run,
 };
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
@@ -41,6 +43,8 @@ pub use data::{
     Copied, DATA, DataJob, DataState, HIDEABLE, HiddenData, RetryPreviewData, SetPreviewData,
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
+pub use pulls::{PULL, PullJob, SKIP_PREVIEW, received};
+pub use refused::{Refused, refused};
 pub use state::{
     Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, cleaned,
     comment_on, forget_lost, is_fork, save_comment,
@@ -71,50 +75,6 @@ pub struct Pull {
     pub from_repo: Option<String>,
     /// When it was changed last, by the host's clock.
     pub changed_at: Option<i64>,
-}
-
-/// Makes, updates or closes the previews of a pull request, and says how many there are. Wake
-/// `engine` afterwards. `actor` is only for the history.
-pub async fn received(
-    cx: &Cx,
-    actor: &Actor,
-    connection: &connections::Model,
-    pull: &Pull,
-) -> Result<usize> {
-    let db = cx.db.read();
-    if pull.number == 0 {
-        return Ok(0);
-    }
-    let mut count = 0;
-    for (found, source) in apps_of(cx, connection, Some(&pull.repo)).await? {
-        let service_id = found.service.id;
-        let open =
-            newest(cx, &service_id, pull.number).await?.filter(|row| row.closed_at.is_none());
-        let done = match (open, pull.open) {
-            (Some(row), false) => {
-                let close = ClosePreview { id: row.id, changed_at: pull.changed_at };
-                run(cx, actor, close).await.map(drop)
-            }
-            (None, false) => continue,
-            (open, true) => {
-                let follows = source.branch.is_none_or(|branch| branch == pull.into);
-                if !Wanted::read(db, &service_id).await?.pulls || (open.is_none() && !follows) {
-                    continue;
-                }
-                let update = UpdatePreview::new(service_id, &connection.provider, pull.clone());
-                run(cx, actor, update).await.map(drop)
-            }
-        };
-        match done {
-            Ok(()) => count += 1,
-            // The next push tries again, and the other apps still get theirs.
-            Err(Error::Conflict { message }) => {
-                tracing::warn!("no preview of pull request {}: {message}", pull.number);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(count)
 }
 
 /// The apps and Compose projects whose code comes from this repository of a connection, or from any
@@ -179,12 +139,4 @@ pub fn pages(
     let page =
         |(web, address): (Web, Option<String>)| Some(Page { name: web.service, address: address? });
     Ok(web.into_iter().zip(addresses).filter_map(page).collect())
-}
-
-async fn newest(cx: &Cx, service_id: &str, number: u64) -> Result<Option<previews::Model>> {
-    let row = previews::Entity::find()
-        .filter(previews::Column::ServiceId.eq(service_id))
-        .filter(previews::Column::PullRequest.eq(i64::try_from(number).unwrap_or(i64::MAX)))
-        .order_by_desc(previews::Column::Id);
-    Ok(row.one(cx.db.read()).await?)
 }

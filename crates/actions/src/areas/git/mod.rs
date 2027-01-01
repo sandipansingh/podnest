@@ -31,6 +31,9 @@ use crate::{
 /// The name of the job's handler.
 pub const HANDLER: &str = "git.push";
 
+/// What the message of a commit holds, in any case, if a push of it is not to be deployed.
+pub const SKIP: [&str; 5] = ["[skip ci]", "[ci skip]", "[no ci]", "[skip cd]", "[skip deploy]"];
+
 /// Asks `engine` to deploy the newest commit of a service's branch, if it is a new one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushJob {

@@ -12,8 +12,8 @@ use podnest_actions::{
         base_domains::Bases,
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
-            OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
-            all_copied, all_details, hidden_data, pages,
+            OF_BRANCH, PreviewsState, Refused, RetryPreviewData, SetPreviewData, SetPreviews,
+            Wanted, all_copied, all_details, hidden_data, pages, refused,
         },
         services::{Found, free_domain},
     },
@@ -117,6 +117,29 @@ pub struct PreviewSettings {
     pub comments: bool,
     /// Empty if previews use the env vars of the app as they are, with its real database
     pub data: Option<CopiedDatabase>,
+    /// Whether a pull request gets one only if it changes something in the folders that the app
+    /// watches. Without such folders it changes nothing
+    pub only_touched: bool,
+    /// Pull requests that have no preview of their newest commit, the newest first. Left out in the
+    /// answer to a change
+    #[serde(default)]
+    pub refused: Vec<RefusedPull>,
+}
+
+/// A pull request that got no preview, or no newer version of it. Its next push tries again
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct RefusedPull {
+    pub pull_request: u64,
+    /// Written by the author of the pull request, who may be a stranger
+    pub title: String,
+    pub reason: String,
+    pub at: i64,
+}
+
+impl From<Refused> for RefusedPull {
+    fn from(Refused { pull_request, title, reason, at }: Refused) -> Self {
+        Self { pull_request, title, reason, at }
+    }
 }
 
 /// Gives each new preview a copy of a database, in which names, addresses and other texts are hidden
@@ -157,6 +180,7 @@ pub struct ChangePreviewSettings {
     pub on: Option<bool>,
     pub branches: Option<BranchPreviews>,
     pub comments: Option<bool>,
+    pub only_touched: Option<bool>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -291,9 +315,11 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls, branches, comments } = Wanted::read(db, &id).await?;
+    let Wanted { pulls: on, branches, comments, only_touched } = Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
-    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), comments, data }))
+    let refused = refused(&state.cx, db, &id).await?.into_iter().map(Into::into).collect();
+    let branches = branches.into();
+    Ok(Json(PreviewSettings { on, branches, comments, data, only_touched, refused }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -316,6 +342,7 @@ async fn set(
                 on: new.on,
                 branches: new.branches.map(Into::into),
                 comments: new.comments,
+                only_touched: new.only_touched,
             },
         )
         .await

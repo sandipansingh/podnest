@@ -1,4 +1,4 @@
-import type { Deploy, Preview, Service, SourceSpec } from '../../api/schema'
+import type { ChangePreviewSettings, Deploy, Preview, Service, SourceSpec } from '../../api/schema'
 import { type Look, statusOf } from '../deploys/words'
 
 /** The same as `MOST_OPEN` on the server. */
@@ -65,3 +65,14 @@ export const liveData = ({ kind }: Service) =>
 /** Where a preview answers. A Compose project can have several pages. */
 export const urlsOf = ({ url, pages }: Preview) =>
   pages.length > 0 ? pages.map((page) => page.url) : url ? [url] : []
+
+/** What was switched, for the offer to undo it. */
+export function changedText(name: string, { on, comments, only_touched }: ChangePreviewSettings) {
+  if (typeof only_touched === 'boolean') {
+    return only_touched
+      ? `${name} gets previews only for pull requests that change what it watches.`
+      : `${name} gets previews for all pull requests.`
+  }
+  const what = typeof comments === 'boolean' ? 'Comments about previews' : 'Previews'
+  return `${what} of ${name} were switched ${(comments ?? on) ? 'on' : 'off'}.`
+}

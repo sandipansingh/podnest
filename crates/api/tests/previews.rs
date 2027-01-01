@@ -100,7 +100,8 @@ async fn previews_are_switched_on_listed_and_closed() {
         let read = format!("GET {settings}");
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
-            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null })
+            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null,
+                    "only_touched": false, "refused": [] })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
@@ -194,7 +195,11 @@ async fn branches_have_settings_of_their_own() {
         web.call(&shop.member, &change, body.clone()).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, body).await.is(200);
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
-        assert_eq!(now, json!({ "on": false, "branches": wanted, "comments": true, "data": null }));
+        let expected = json!({
+            "on": false, "branches": wanted, "comments": true, "data": null,
+            "only_touched": false, "refused": [],
+        });
+        assert_eq!(now, expected);
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
         web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
         // Leaving the names out would mean every branch.
@@ -256,6 +261,27 @@ async fn previews_get_a_copy_of_the_database_with_hidden_data() {
         web.call(&shop.member, &again, Value::Null).await.fails(403, "forbidden");
         web.call(&shop.owner, &format!("DELETE {path}/data"), Value::Null).await.is(200);
         assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["data"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pull_request_without_a_preview_is_named() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let line = format!("/services/{}/previews/settings", shop.app);
+        let change = json!({ "on": true, "only_touched": true });
+        let done = shop.web.call(&shop.owner, &format!("PATCH {line}"), change).await.is(200);
+        assert_eq!(done["only_touched"], json!(true));
+        for number in 1..=11 {
+            shop.hear(number, ONE, false).await;
+        }
+        let now = shop.web.call(&shop.member, &format!("GET {line}"), Value::Null).await.is(200);
+        assert_eq!(now["only_touched"], json!(true));
+        let all = now["refused"].as_array().unwrap();
+        assert_eq!((all.len(), &all[0]["pull_request"]), (1, &json!(11)));
+        assert_eq!(all[0]["title"], json!("Make it blue"));
+        assert!(all[0]["reason"].as_str().unwrap().contains("10 previews"), "{all:?}");
     })
     .await;
 }
