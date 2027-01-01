@@ -21,7 +21,7 @@ New pushes then deploy by themselves.
 
 ## An app you made yourself
 
-For GitHub Enterprise Server or an existing app, open **Connections**, **New connection**, and pick
+For GitHub Enterprise or an existing app, open **Connections**, **New connection**, and pick
 **GitHub**. Enter:
 
 | Field | Where it is |
@@ -29,11 +29,16 @@ For GitHub Enterprise Server or an existing app, open **Connections**, **New con
 | App ID | At the top of the app's settings on GitHub |
 | Private key | The `.pem` file GitHub makes under **Private keys** |
 | Webhook secret | The same text as in the app's **Webhook** settings |
-| Address | Only for GitHub Enterprise Server |
+| Address | Only for GitHub Enterprise Server, such as `https://github.example.com`, and for GitHub Enterprise Cloud at an address of its own, such as `https://acme.ghe.com` |
 
 Give the app read access to contents, pull requests, checks and actions, and write access to commit statuses. Subscribe
 it to push and pull request events. Set its webhook address to
 `https://<your dashboard>/api/v1/hooks/github`.
+
+## If you rename a repository
+
+Podnest knows a repository by its name. After you renamed or moved it at GitHub, choose it again in the
+app's settings. Until then, pushes do not deploy, and a deploy by hand says what is wrong.
 
 ## Let Podnest see your tests
 

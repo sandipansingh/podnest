@@ -417,6 +417,51 @@ async fn follows_a_branch(provider: &'static str) {
     shop.shows("/", "main").await;
 }
 
+/// The names under which the host shows how the deploys of a commit went.
+fn checks_of(shop: &Shop<'_>, commit: &str) -> Vec<String> {
+    let all = shop.host.statuses.lock().unwrap();
+    let of_commit = all.iter().filter(|(path, _)| path.contains(commit));
+    let mut names: Vec<_> =
+        of_commit.map(|(_, body)| body["context"].as_str().unwrap().to_owned()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[test]
+fn every_preview_of_an_app_has_the_same_check() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let main = git(&shop.app.folder, &["rev-parse", "main"]);
+        let [own] = checks_of(&shop, &main).try_into().unwrap();
+
+        // First a branch without a pull request, which the pull request then takes over.
+        want_branches(&shop, &["blue"]).await;
+        let one = change(&shop, "blue one");
+        push(&shop, "blue", &one).await;
+        remember(&shop).await;
+        let mut wanted = Vec::new();
+        for (number, text) in [(7, "blue two"), (8, "blue three")] {
+            let commit = &change(&shop, text);
+            let from = &*shop.repo;
+            let pull = Pull { number, branch: "blue", commit, from, open: true, at: None };
+            let message = pull_message(shop.provider, HOOK_SECRET, &shop.repo, &pull);
+            assert_eq!(shop.send(message).await.0, 200);
+            for row in all(&shop).await {
+                let mut more = shop.world.more.lock().unwrap();
+                if !more.contains(&row.environment_id) {
+                    more.push(row.environment_id);
+                }
+            }
+            world.finish().await;
+            wanted.push(checks_of(&shop, commit));
+        }
+        assert_eq!(wanted, vec![vec![format!("{own}/preview")]; 2]);
+        assert_eq!(checks_of(&shop, &one), [format!("{own}/preview")]);
+    });
+}
+
 /// These hosts have no place in the repository itself from where a fork can be read.
 async fn never_runs_a_fork(provider: &'static str) {
     let world = World::new().await;

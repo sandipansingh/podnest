@@ -46,6 +46,21 @@ Each preview then gets its own address in `APP_URL`, also in its first build, an
 request in `API_URL`. An open preview gets a change with its next push. Pull requests from forks never
 get these values.
 
+## Merge only if the preview works
+
+Podnest shows the state of each preview next to its commit at your Git host. The name is the same for
+all pull requests of an app, so you can make it a condition:
+
+1. Open a pull request and wait until its preview is there.
+2. At GitHub, open the repository's **Settings**, then **Rules**, **Rulesets**, and the rule for your
+   main branch. Or open **Branches** if you use branch protection.
+3. Choose **Require status checks to pass**, and add `podnest/<project>/<environment>/<app>/preview`.
+   The environment is the app's own, such as `production`.
+
+GitHub waits for this check at every commit. It gets none if Podnest deploys nothing, such as a push
+that changes none of the folders the app watches, or a pull request from a fork before you approve it.
+If you rename the project, environment or app, the check gets a new name too.
+
 ## Find the backend of the same pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number of the

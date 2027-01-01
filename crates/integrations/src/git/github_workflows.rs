@@ -13,10 +13,11 @@ use podnest_core::{Error, Result, Secret};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use url::Url;
 
 use super::{
     StartWorkflow, Workflow, WorkflowEnd,
-    github::{GitHub, split},
+    github::{GitHub, OWN_CLOUD, on_cloud, split},
 };
 use crate::http::join;
 
@@ -82,6 +83,18 @@ fn decode(text: &str) -> Result<Vec<u8>> {
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_slice(&decode(text)?).map_err(|_| wrong())
+}
+
+/// Who signs the tokens, and whether anyone can have machines of their own there.
+fn issuer(web: &Url) -> Result<(Url, bool)> {
+    Ok(match web.host_str() {
+        Some("github.com") => {
+            let fixed = "https://token.actions.githubusercontent.com";
+            (fixed.parse().expect("a valid address"), true)
+        }
+        Some(host) if host.ends_with(OWN_CLOUD) => (on_cloud("token.actions", host)?, true),
+        _ => (join(web, ["_services", "token"])?, false),
+    })
 }
 
 impl GitHub {
@@ -172,12 +185,7 @@ impl GitHub {
         }
         let head: Head = read(head)?;
         let claims: Claims = read(body)?;
-        let public = self.place.web.host_str() == Some("github.com");
-        let issuer = if public {
-            "https://token.actions.githubusercontent.com".parse().expect("a valid address")
-        } else {
-            join(&self.place.web, ["_services", "token"])?
-        };
+        let (issuer, public) = issuer(&self.place.web)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         // Before GitHub is asked for its keys, so that a made-up token costs nothing.
         let fits = head.alg == "RS256"
@@ -311,6 +319,18 @@ mod tests {
                 url: format!("{}/acme/shop/actions/runs/99", server.uri()),
             }
         );
+    }
+
+    #[test]
+    fn each_kind_of_github_signs_at_its_own_address() {
+        for (web, signs, public) in [
+            ("https://github.com", "https://token.actions.githubusercontent.com/", true),
+            ("https://acme.ghe.com", "https://token.actions.acme.ghe.com/", true),
+            ("https://github.example.com", "https://github.example.com/_services/token", false),
+        ] {
+            let found = issuer(&web.parse().unwrap()).unwrap();
+            assert_eq!((found.0.as_str(), found.1), (signs, public));
+        }
     }
 
     #[tokio::test]

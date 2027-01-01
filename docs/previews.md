@@ -56,6 +56,9 @@ as the key of a test account. The list is empty at first.
 - A pull request from a fork never gets them.
 - Everyone who can push to the repository can read them in a preview.
 
+- The state of a preview is shown next to its commit as `podnest/<project>/<environment>/<app>/preview`, with
+  the app's own environment. It is the same for every pull request, so GitHub can require it before a merge.
+
 ## The number of the pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number, such
