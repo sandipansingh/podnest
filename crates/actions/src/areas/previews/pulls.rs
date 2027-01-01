@@ -2,10 +2,11 @@
 
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
+    WriteTx,
     entities::{connections, jobs, previews, services},
     kinds::JobState,
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, sea_query::Expr},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -52,15 +53,34 @@ impl PullJob {
         format!("{PULL}:{service_id}:{number}")
     }
 
-    /// Of those for one pull request only the newest waits. `false` if too many wait already.
-    pub async fn save(&self, cx: &Cx, server_id: &str, run_at_ms: i64) -> Result<bool> {
+    /// Of those for one pull request only the newest counts, also if an older one runs already.
+    /// `false` if too many wait already. Then the app's settings say so.
+    async fn save(&self, cx: &Cx, server_id: &str) -> Result<bool> {
         let tx = cx.db.begin_write().await?;
-        let group = Self::group(&self.service_id, self.pull.number);
-        queue::cancel_waiting(&tx, &group).await?;
+        stop_looks(&tx, &Self::group(&self.service_id, self.pull.number)).await?;
+        let saved = self.add(&tx, server_id, cx.clock.now_ms()).await?;
+        tx.commit().await?;
+        self.note_if_full(cx, saved).await?;
+        Ok(saved)
+    }
+
+    /// Looks again later, for the job `job_id` that could not. Not if something newer about the pull
+    /// request arrived meanwhile. Only `engine` calls it.
+    pub async fn again(mut self, cx: &Cx, job_id: &str, run_at_ms: i64) -> Result<()> {
+        self.tries += 1;
+        let tx = cx.db.begin_write().await?;
+        let job = running(&tx, job_id).await?;
+        let Some(job) = job else { return Ok(()) };
+        let saved = self.add(&tx, &job.server_id, run_at_ms).await?;
+        tx.commit().await?;
+        self.note_if_full(cx, saved).await
+    }
+
+    async fn add(&self, tx: &WriteTx, server_id: &str, run_at_ms: i64) -> Result<bool> {
         let waiting = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.starts_with(format!("{PULL}:{}:", self.service_id)))
             .filter(jobs::Column::State.eq(JobState::Waiting));
-        if waiting.count(&*tx).await? >= MOST_WAITING {
+        if waiting.count(&**tx).await? >= MOST_WAITING {
             return Ok(false);
         }
         let mut payload = serde_json::to_value(self).internal()?;
@@ -69,13 +89,43 @@ impl PullJob {
             kind: JobKind::Check,
             payload,
             server_id: server_id.to_owned(),
-            group_key: Some(group),
+            group_key: Some(Self::group(&self.service_id, self.pull.number)),
             run_at_ms,
         };
-        queue::enqueue(&tx, job).await?;
-        tx.commit().await?;
+        queue::enqueue(tx, job).await?;
         Ok(true)
     }
+
+    async fn note_if_full(&self, cx: &Cx, saved: bool) -> Result<()> {
+        if saved {
+            return Ok(());
+        }
+        let reason = format!("{MOST_WAITING} pull requests already wait. Push again later.");
+        note(cx, &self.service_id, &self.pull, Some(reason)).await
+    }
+
+    /// Makes the preview after the look of the job `job_id`. Not if something newer about the pull
+    /// request arrived meanwhile, such as that it was closed. Only `engine` calls it.
+    pub async fn make(&self, cx: &Cx, actor: &Actor, job_id: &str) -> Result<bool> {
+        let update = UpdatePreview::new(&self.service_id, &self.provider, self.pull.clone());
+        made(cx, actor, &self.service_id, &self.pull, update.after_look(job_id)).await
+    }
+}
+
+/// The look, if nothing newer about its pull request arrived since it began.
+pub(super) async fn running(tx: &WriteTx, job_id: &str) -> Result<Option<jobs::Model>> {
+    let job = jobs::Entity::find_by_id(job_id).filter(jobs::Column::State.eq(JobState::Running));
+    Ok(job.one(&**tx).await?)
+}
+
+async fn stop_looks(tx: &WriteTx, group: &str) -> Result<()> {
+    jobs::Entity::update_many()
+        .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
+        .filter(jobs::Column::GroupKey.eq(group))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .exec(&**tx)
+        .await?;
+    Ok(())
 }
 
 /// Makes, updates or closes the previews of a pull request, and says how many there are. Wake
@@ -108,21 +158,26 @@ pub async fn received(
         // An app without a branch follows the main one.
         let own = source.branch.or_else(|| pull.main.clone());
         let follows = wanted.any_base || own.is_none_or(|branch| branch == pull.into);
-        if !wanted.pulls || (open.is_none() && !follows) {
+        // What a person asked for follows its pull request, whatever the app wants.
+        let asked = match &open {
+            Some(row) => {
+                let details = all_details(db, [&*row.id]).await?;
+                details.get(&row.id).is_some_and(|details| details.asked)
+            }
+            None => false,
+        };
+        if !asked && (!wanted.pulls || (open.is_none() && !follows)) {
             continue;
         }
         // Nothing new to build, and nobody waits for a label.
         if pull.relabeled && wanted.label.is_none() {
             continue;
         }
-        if !wanted.takes(pull) {
+        if !asked && !wanted.takes(pull) {
             forget_look(cx, &app.id, pull.number).await?;
             note(cx, &app.id, pull, None).await?;
             let Some(row) = open else { continue };
-            let details = all_details(db, [&*row.id]).await?;
-            if !details.get(&row.id).is_some_and(|details| details.asked) {
-                count += usize::from(close(cx, actor, row, pull).await?);
-            }
+            count += usize::from(close(cx, actor, row, pull).await?);
             continue;
         }
         if pull.relabeled && open.is_some() {
@@ -166,22 +221,17 @@ async fn look(cx: &Cx, app: &services::Model, provider: &str, pull: &Pull) -> Re
         pull: pull.clone(),
         tries: 0,
     };
-    let saved = job.save(cx, &app.server_id, cx.clock.now_ms()).await?;
-    if !saved {
-        let reason = format!("{MOST_WAITING} pull requests already wait. Push again later.");
-        note(cx, &app.id, pull, Some(reason)).await?;
-    }
-    Ok(saved)
+    job.save(cx, &app.server_id).await
 }
 
 async fn forget_look(cx: &Cx, service_id: &str, number: u64) -> Result<()> {
     let group = PullJob::group(service_id, number);
-    let waits = jobs::Entity::find()
+    let looks = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(&group))
-        .filter(jobs::Column::State.eq(JobState::Waiting));
-    if waits.one(cx.db.read()).await?.is_some() {
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    if looks.one(cx.db.read()).await?.is_some() {
         let tx = cx.db.begin_write().await?;
-        queue::cancel_waiting(&tx, &group).await?;
+        stop_looks(&tx, &group).await?;
         tx.commit().await?;
     }
     Ok(())
@@ -189,7 +239,7 @@ async fn forget_look(cx: &Cx, service_id: &str, number: u64) -> Result<()> {
 
 /// Makes the preview of an open pull request or brings it up to date. `false` if it is refused. Then
 /// the app's settings say why, and the next push tries again.
-pub async fn make(
+async fn make(
     cx: &Cx,
     actor: &Actor,
     service_id: &str,
@@ -197,6 +247,16 @@ pub async fn make(
     pull: &Pull,
 ) -> Result<bool> {
     let update = UpdatePreview::new(service_id, provider, pull.clone());
+    made(cx, actor, service_id, pull, update).await
+}
+
+async fn made(
+    cx: &Cx,
+    actor: &Actor,
+    service_id: &str,
+    pull: &Pull,
+    update: UpdatePreview,
+) -> Result<bool> {
     match run(cx, actor, update).await {
         Ok(_) => {
             note(cx, service_id, pull, None).await?;

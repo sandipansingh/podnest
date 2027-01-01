@@ -62,7 +62,8 @@ until somebody changes the preview settings.
   Azure DevOps do not, so the field is refused there. At Gitea and Forgejo, the webhook must also send
   the events of labels.
 - **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
-  push until the branch is deleted or somebody removes it. If it cannot be made, the tab says why.
+  push until the branch is deleted or somebody removes it. If the branch gets a pull request, the preview
+  goes on with that one and ends with it. If it cannot be made, the tab says why.
 - **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same.
 
 A pull request from a fork still waits for an approval, with the label too.
