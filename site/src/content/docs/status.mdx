@@ -8,9 +8,25 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.10, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+The newest one is 0.1.5-preview.11, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+and ARM. It is the largest step so far. Please update.
 
-- Fixed in this one: a backup of a database with the image `postgis/postgis` can be restored again.
+- These change by themselves with the update:
+  - Every app gets the visitor's address in the header `X-Real-IP`. What a visitor writes into `X-Real-IP`,
+    `Forwarded`, `True-Client-IP` or `X-Client-IP` no longer reaches the app. An app that reads one of the
+    last three should read `X-Real-IP` or `X-Forwarded-For`.
+  - [A build stops after one hour](/docs/apps/builds/), unless your server's settings say otherwise.
+  - An `ARG` in a Dockerfile gets the app's env var of the same name, but never a secret one.
+  - An app stays with the Git repository of its first deploy after the update, also if another repository
+    gets the same name later.
+- New: Ubuntu 26.04 and Debian 13, tried in containers and on GitHub's machines (Debian 13 only in containers).
+- New: [take a server off Podnest](/docs/servers/remove-a-server/), [give a domain to a program that Podnest does
+  not run](/docs/domains/other-programs/) and share the server with
+  [another web server](/docs/domains/behind-a-proxy/).
+- New: more for [previews](/docs/apps/previews/), [scheduled jobs](/docs/apps/scheduled-jobs/),
+  [Compose projects](/docs/compose/) and [backups](/docs/databases/backups/), and a project map that moves
+  and zooms.
+- Fixed in 0.1.5-preview.10: a backup of a database with the image `postgis/postgis` can be restored again.
   That failed in 0.1.5-preview.9, and for a database inside a Compose project in older previews too.
 - New in 0.1.5-preview.9: a restore uses only PostgreSQL's own functions. Please update.
 - Fixed in 0.1.5-preview.8: [three faults with databases](/docs/databases/), two of which could cost data. Update
