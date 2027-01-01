@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.21.5",
-  "checked_at": "2026-12-30T23:06:18.384Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:19:48.988Z",
+  "seconds": 30,
+  "memory_mb": {
+    "budgero": 7
+  }
 }

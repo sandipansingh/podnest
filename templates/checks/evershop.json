@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T04:54:17.583Z",
-  "seconds": 73
+  "checked_at": "2027-01-01T06:48:43.178Z",
+  "seconds": 53,
+  "memory_mb": {
+    "database": 53,
+    "evershop-app": 281
+  }
 }

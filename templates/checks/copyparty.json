@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.20.29",
-  "checked_at": "2026-12-31T04:53:32.773Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:19:54.127Z",
+  "seconds": 26,
+  "memory_mb": {
+    "copyparty": 42
+  }
 }

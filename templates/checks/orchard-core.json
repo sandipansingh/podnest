@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.0.1",
-  "checked_at": "2026-12-31T08:01:09.986Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T07:49:09.188Z",
+  "seconds": 31,
+  "memory_mb": {
+    "orchard-core": 83
+  }
 }

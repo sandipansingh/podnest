@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.2.53",
-  "checked_at": "2026-12-31T07:51:22.186Z",
-  "seconds": 68
+  "checked_at": "2027-01-01T08:04:42.474Z",
+  "seconds": 88,
+  "memory_mb": {
+    "nocobase": 496,
+    "postgres": 38
+  }
 }

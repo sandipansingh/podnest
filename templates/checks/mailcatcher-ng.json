@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.6.8",
-  "checked_at": "2026-12-31T07:32:17.744Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T06:56:26.509Z",
+  "seconds": 34,
+  "memory_mb": {
+    "mailcatcher-ng": 33
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:57:41.621Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:02:43.804Z",
+  "seconds": 37,
+  "memory_mb": {
+    "openinary": 111
+  }
 }

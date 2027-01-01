@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v3.5.0",
-  "checked_at": "2026-12-31T07:19:54.852Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T06:53:08.399Z",
+  "seconds": 70,
+  "memory_mb": {
+    "grimmory": 557,
+    "mariadb": 122
+  }
 }

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
@@ -12,12 +14,15 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{
+    memory::{give_at_least, total_of_next},
+    *,
+};
 use crate::{
     Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
         backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
-        compose::StackSettings,
+        compose::{Project, Stack, StackSettings},
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
@@ -102,6 +107,12 @@ impl Install {
         let mut action = UpdateTemplateService::new(&self.cx, id);
         action.apps_domain = Some("apps.test".into());
         run(&self.cx, &self.team.admin, action).await
+    }
+
+    async fn plan_of_update(&self, id: &str) -> Change {
+        let mut action = UpdateTemplateService::new(&self.cx, id);
+        action.free_mb = Some(1000);
+        preview(&self.cx, &self.team.admin, action).await.unwrap()
     }
 
     async fn service(&self) -> services::Model {
@@ -737,4 +748,155 @@ async fn the_memory_of_an_installed_service_can_be_raised() {
         assert_eq!(newest().await, 1024);
     })
     .await;
+}
+
+fn with_limit(version: &str, limit: &str) -> Definition {
+    let mut blog = blog(version, json!([]));
+    let limit = format!("    {limit}\n    environment:");
+    blog.compose = blog.compose.replace("    environment:", &limit);
+    blog
+}
+
+#[tokio::test]
+async fn a_chosen_memory_wins_over_a_lower_limit_of_the_template() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let change = |memory_mb| ChangeTemplateMemory { id: id.clone(), memory_mb };
+        done(run(&install.cx, &install.team.admin, change(Some(4096))).await);
+        let total = async || install.service().await.settings.0["total_memory_mb"].clone();
+        for (version, limit, expected) in [
+            ("2", "mem_limit: 2g", 4096),
+            ("3", "deploy: { resources: { limits: { memory: 2g, cpus: '0.5' } } }", 4096),
+            // A higher one of the template stays.
+            ("4", "mem_limit: 6g", 6144),
+        ] {
+            install.list(&with_limit(version, limit)).await;
+            let plan = install.plan_of_update(&id).await;
+            assert_eq!(plan.after["total_memory_mb"], expected, "{limit}");
+            done(install.update(&id).await);
+            install.goes_live().await;
+            assert_eq!(total().await, expected, "{limit}");
+            // Its env vars and files are still there.
+            assert_eq!(install.env().await["MAIL"].expose(), "me@example.com");
+        }
+        // And it can still be raised.
+        done(run(&install.cx, &install.team.admin, change(Some(8192))).await);
+        done(install.update(&id).await);
+        assert_eq!(total().await, 8192);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_says_old_and_new_memory() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        install.list(&blog("2", json!([]))).await;
+        let plan = install.plan_of_update(&id).await;
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+
+        let mut large = with_limit("2", "mem_limit: 7g");
+        large.uses_mb = Some(1001);
+        install.list(&large).await;
+        let plan = install.plan_of_update(&id).await;
+        let totals = (&plan.before["total_memory_mb"], &plan.after["total_memory_mb"]);
+        assert_eq!(totals, (&json!(1024), &json!(7168)));
+        assert_eq!(plan.after["too_little_memory"], true);
+        let text = plan.warnings.join(" ");
+        assert!(text.contains("up to 7168 MB of memory. Now it is 1024 MB."), "{text}");
+        assert!(text.contains("less than that free"), "{text}");
+
+        // A team at its limit hears it before anything stops.
+        let amounts = Amounts { memory_mb: Some(1500), ..Default::default() };
+        let limit = CreateLimit::new(ScopeType::Team, &install.team.id, amounts);
+        done(run(&install.cx, &install.team.owner, limit).await);
+        let refused = error(install.update(&id).await);
+        assert!(refused.public_message().contains("1500 MB of memory"), "{refused}");
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 1024);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_limit_in_an_env_var_counts_with_its_own_default() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let optional = json!([{ "name": "SIZE", "make": "input" }]);
+        let mut next = blog("2", optional);
+        next.compose = with_limit("2", "mem_limit: ${SIZE:-3g}").compose;
+        install.list(&next).await;
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+
+        // A lower number of a person takes nothing away from it.
+        let change = ChangeTemplateMemory { id: id.clone(), memory_mb: Some(2048) };
+        done(run(&install.cx, &install.team.admin, change).await);
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+        done(install.update(&id).await);
+        install.goes_live().await;
+
+        // What a person wrote into the env var is sealed, so the plan says no number.
+        let size = CreateEnvVar::new(ScopeType::Service, &id, "SIZE", "5g".into());
+        done(run(&install.cx, &install.team.admin, size).await);
+        next.version = "3".to_owned();
+        install.list(&next).await;
+        let plan = install.plan_of_update(&id).await;
+        assert_eq!(plan.after["total_memory_mb"], Value::Null);
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+        done(install.update(&id).await);
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 5120);
+    })
+    .await;
+}
+
+#[test]
+fn a_chosen_memory_never_lowers_a_limit_in_an_env_var() {
+    let text = "services:\n  app:\n    image: blog\n    mem_limit: ${SIZE:-3g}\n";
+    for (set, chosen, stays) in [
+        (None, 2048, true),
+        (None, 4096, false),
+        (Some("5g"), 4096, true),
+        (Some("1g"), 2048, false),
+    ] {
+        let mut stack = Stack::new(text);
+        stack.env.extend(set.map(|size: &str| ("SIZE".to_owned(), Secret::from(size))));
+        give_at_least(&mut stack, chosen).unwrap();
+        assert_eq!(stack.compose.expose() == text, stays, "{set:?} {chosen}");
+        if !stays {
+            let project = Project::read(stack.compose.expose(), &|_| None).unwrap();
+            assert_eq!(project.services["app"].memory_mb, Some(chosen));
+        }
+    }
+}
+
+/// Each template of the list whose limits are plain numbers or have a default.
+#[test]
+fn the_plan_counts_the_memory_of_every_template_right() {
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/catalog");
+    let mut counted = 0;
+    for folder in std::fs::read_dir(list).unwrap() {
+        let folder = folder.unwrap().path();
+        let read = |name: &str| std::fs::read_to_string(folder.join(name));
+        let (Ok(compose), Ok(json)) = (read("compose.yaml"), read("template.json")) else {
+            continue;
+        };
+        let mut json: Value = serde_json::from_str(&json).unwrap();
+        json["compose"] = json!(compose);
+        let Ok(template) = Definition::read(&json.to_string()) else { continue };
+        let value = |name: &str| {
+            let variable = template.variables.iter().find(|v| v.name == name)?;
+            variable.value.clone()
+        };
+        let Ok(project) = Project::read(&compose, &value) else { continue };
+        let real = project.totals(template.memory_mb.unwrap_or(1024), false).0;
+        let said = total_of_next(&template, &BTreeSet::new(), None);
+        assert_eq!(said, Some(real), "{folder:?}");
+        counted += 1;
+    }
+    assert!(counted > 700, "{counted}");
 }

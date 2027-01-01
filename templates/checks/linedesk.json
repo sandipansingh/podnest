@@ -1,6 +1,17 @@
 {
   "ok": true,
   "version": "v0.2.15",
-  "checked_at": "2026-12-31T07:28:42.792Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T06:55:48.054Z",
+  "seconds": 59,
+  "memory_mb": {
+    "agent": 245,
+    "api": 106,
+    "electric": 231,
+    "livekit": 16,
+    "livekit-sip": 14,
+    "postgres": 87,
+    "proxy": 12,
+    "redis": 5,
+    "web": 11
+  }
 }

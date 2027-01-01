@@ -5,6 +5,7 @@ import {
   find,
   groupOf,
   groupsOf,
+  memoryText,
   needText,
   partsOf,
   stateOf,
@@ -34,6 +35,16 @@ test('the search needs every word, in any place', () => {
   expect(find(all, 'photos nothing', '')).toEqual([])
   expect(find(all, '', 'Websites').map((one) => one.name)).toEqual(['Other'])
   expect(groupsOf(all)).toEqual(['Websites', 'Media'])
+})
+
+test('memory is short to read', () => {
+  expect([9, 999, 1024, 1552, 4463].map(memoryText)).toEqual([
+    '9 MB',
+    '999 MB',
+    '1 GB',
+    '1.5 GB',
+    '4.4 GB',
+  ])
 })
 
 test('a service with the word in its name comes first', () => {

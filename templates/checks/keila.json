@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.40.2",
-  "checked_at": "2026-12-31T00:00:49.902Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T06:53:21.328Z",
+  "seconds": 42,
+  "memory_mb": {
+    "keila": 320,
+    "keila-postgres": 54
+  }
 }

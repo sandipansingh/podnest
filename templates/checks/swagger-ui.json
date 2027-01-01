@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "5.36.0",
-  "checked_at": "2026-12-31T08:42:35.638Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T07:03:47.971Z",
+  "seconds": 25,
+  "memory_mb": {
+    "swagger-ui": 6
+  }
 }

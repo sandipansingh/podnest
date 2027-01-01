@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.31.0",
-  "checked_at": "2026-12-31T09:40:17.833Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T07:57:14.112Z",
+  "seconds": 32,
+  "memory_mb": {
+    "jotty": 120,
+    "jotty-init": 0
+  }
 }

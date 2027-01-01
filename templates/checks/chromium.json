@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "5f5dd27e-ls102",
-  "checked_at": "2026-12-31T09:19:00.515Z",
-  "seconds": 67
+  "checked_at": "2027-01-01T06:47:46.725Z",
+  "seconds": 58,
+  "memory_mb": {
+    "chromium": 282
+  }
 }

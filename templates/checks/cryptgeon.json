@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.9.3",
-  "checked_at": "2026-12-30T23:27:43.089Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T07:47:02.759Z",
+  "seconds": 35,
+  "memory_mb": {
+    "app": 3,
+    "redis": 5
+  }
 }

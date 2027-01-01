@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:00:18.151Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T06:59:40.276Z",
+  "seconds": 31,
+  "memory_mb": {
+    "openspeedtest": 9
+  }
 }

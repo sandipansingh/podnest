@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "v0.7.304",
-  "checked_at": "2026-12-31T07:25:30.991Z",
-  "seconds": 65
+  "checked_at": "2027-01-01T07:21:08.893Z",
+  "seconds": 73,
+  "memory_mb": {
+    "lazu": 6,
+    "lazu-backend": 17,
+    "lazu-jobs": 40,
+    "lazu-postgres": 56,
+    "lazu-redis": 5,
+    "lazu-telemetry": 64
+  }
 }

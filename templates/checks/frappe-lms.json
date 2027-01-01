@@ -1,6 +1,22 @@
 {
   "ok": true,
   "version": "v2.52.0",
-  "checked_at": "2026-12-31T09:34:36.140Z",
-  "seconds": 80
+  "checked_at": "2027-01-01T06:52:10.249Z",
+  "seconds": 113,
+  "memory_mb": {
+    "backend": 164,
+    "configurator": 0,
+    "create-site": 242,
+    "db": 154,
+    "frontend": 6,
+    "migration": 0,
+    "queue-default": 35,
+    "queue-long": 39,
+    "queue-short": 36,
+    "redis-cache": 5,
+    "redis-queue": 4,
+    "redis-socketio": 4,
+    "scheduler": 37,
+    "websocket": 36
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.12.20",
-  "checked_at": "2026-12-31T07:34:32.010Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:32:44.758Z",
+  "seconds": 27,
+  "memory_mb": {
+    "marqius-kern": 10
+  }
 }

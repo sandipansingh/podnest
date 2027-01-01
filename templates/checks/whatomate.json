@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.1.1-beta-0.16.1",
-  "checked_at": "2026-12-31T08:59:27.043Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T08:10:08.308Z",
+  "seconds": 49,
+  "memory_mb": {
+    "db": 38,
+    "redis": 5,
+    "whatomate": 9
+  }
 }

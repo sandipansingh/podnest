@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "0.82.0",
-  "checked_at": "2026-12-31T04:47:41.022Z",
-  "seconds": 112
+  "checked_at": "2027-01-01T08:20:44.381Z",
+  "seconds": 108,
+  "memory_mb": {
+    "dex": 5,
+    "dex-config": 0,
+    "dex-server": 10,
+    "outline": 409,
+    "postgres": 42,
+    "redis": 8
+  }
 }

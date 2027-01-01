@@ -18,7 +18,8 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::find,
-    install::{OPENS_PORTS, count, is_busy, new_seed, start},
+    install::{OPENS_PORTS, count, is_busy, new_seed, start, too_little_memory},
+    memory::{give_at_least, total_of_next},
     own,
     stack::{Filled, Own, fill, is_secret, newest},
 };
@@ -43,11 +44,20 @@ pub struct UpdateTemplateService {
     now_ms: i64,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
+    /// How much memory its server has free once the old version has stopped, if the caller knows.
+    #[serde(default)]
+    pub free_mb: Option<u64>,
 }
 
 impl UpdateTemplateService {
     pub fn new(cx: &Cx, id: impl Into<String>) -> Self {
-        Self { id: id.into(), seed: new_seed(), now_ms: cx.clock.now_ms(), apps_domain: None }
+        Self {
+            id: id.into(),
+            seed: new_seed(),
+            now_ms: cx.clock.now_ms(),
+            apps_domain: None,
+            free_mb: None,
+        }
     }
 }
 
@@ -132,8 +142,10 @@ impl Action for UpdateTemplateService {
                 missing.join(", ")
             )));
         }
+        let settings = TemplateSettings::of(&found.service)?;
         let before = json!({
             "name": found.service.name,
+            "total_memory_mb": settings.total_memory_mb,
             "version": found.service.version,
             "live_deploy_id": found.service.live_deploy_id,
         });
@@ -141,10 +153,22 @@ impl Action for UpdateTemplateService {
         after["version"] = json!(template.version);
         after.as_object_mut().unwrap().remove("live_deploy_id");
         let mut warnings = Vec::new();
+        let total = total_of_next(&template, &there, settings.memory_mb);
+        after["total_memory_mb"] = json!(total);
+        if let (Some(old), Some(new)) = (settings.total_memory_mb, total)
+            && old != new
+        {
+            warnings.push(format!(
+                "All its containers together may use up to {new} MB of memory. Now it is {old} MB."
+            ));
+        }
+        let short = template.uses_mb.zip(self.free_mb).filter(|(uses, free)| free < uses);
+        after["too_little_memory"] = json!(short.is_some());
+        warnings.extend(short.map(|(uses, _)| too_little_memory(uses)));
         // Podnest tested what is in its list. This can run anything, as an install of it can.
         if template.is_own() {
             // Env vars that a person added or changed win over the template.
-            let mut own = TemplateSettings::of(&found.service)?.own;
+            let mut own = settings.own;
             own.extend(
                 there.into_iter().filter(|n| !template.variables.iter().any(|v| v.name == *n)),
             );
@@ -226,10 +250,12 @@ impl Action for UpdateTemplateService {
             },
         )?;
         stack.registries.clone_from(&settings.registries);
-        stack.memory_mb = settings.memory_mb.unwrap_or(stack.memory_mb);
         // Env vars a person added. The Compose file may know them.
         for name in &settings.own {
             stack.env.entry(name.clone()).or_insert_with(|| now[name].clone());
+        }
+        if let Some(memory_mb) = settings.memory_mb {
+            give_at_least(&mut stack, memory_mb)?;
         }
 
         for (name, value) in &stack.env {

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:13:36.089Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T06:45:11.540Z",
+  "seconds": 38,
+  "memory_mb": {
+    "bazarr": 173
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v3.8.10",
-  "checked_at": "2026-12-31T08:33:04.614Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T07:33:42.938Z",
+  "seconds": 29,
+  "memory_mb": {
+    "siyuan": 47
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.38.2",
-  "checked_at": "2026-12-30T23:42:26.167Z",
-  "seconds": 100
+  "checked_at": "2027-01-01T06:47:23.200Z",
+  "seconds": 107,
+  "memory_mb": {
+    "docling-serve": 781
+  }
 }

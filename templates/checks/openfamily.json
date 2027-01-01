@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.2.0",
-  "checked_at": "2026-12-31T07:56:30.913Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T07:49:11.303Z",
+  "seconds": 33,
+  "memory_mb": {
+    "openfamily": 77
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.2.0",
-  "checked_at": "2026-12-31T00:02:40.555Z",
-  "seconds": 17
+  "checked_at": "2027-01-01T07:32:08.904Z",
+  "seconds": 20,
+  "memory_mb": {
+    "kividb": 4
+  }
 }

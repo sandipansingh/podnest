@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "0.17.0",
-  "checked_at": "2026-12-31T07:37:16.652Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T08:28:51.771Z",
+  "seconds": 71,
+  "memory_mb": {
+    "api": 60,
+    "dashboard": 48,
+    "db": 50,
+    "migrate": 0
+  }
 }

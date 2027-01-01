@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.4.x",
-  "checked_at": "2026-12-30T23:23:59.718Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T08:05:40.761Z",
+  "seconds": 22,
+  "memory_mb": {
+    "chatto": 20
+  }
 }

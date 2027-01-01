@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.8.1",
-  "checked_at": "2026-12-30T22:43:48.635Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T07:16:45.629Z",
+  "seconds": 37,
+  "memory_mb": {
+    "adminer": 20
+  }
 }

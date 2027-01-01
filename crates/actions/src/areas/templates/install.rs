@@ -60,6 +60,9 @@ pub struct InstallTemplate {
     pub registries: Vec<String>,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
+    /// How much memory is free on its server, if the caller knows it.
+    #[serde(default)]
+    pub free_mb: Option<u64>,
     /// Backups that are made from the start, with a plan like any other.
     #[serde(default)]
     backups: Option<CreatePlan>,
@@ -115,6 +118,7 @@ impl InstallTemplate {
             variables: Values::new(),
             registries: Vec::new(),
             apps_domain: None,
+            free_mb: None,
             backups: None,
         }
     }
@@ -154,6 +158,13 @@ impl InstallTemplate {
         let filled = fill(&template, &own)?;
         Ok((template, slug, filled))
     }
+}
+
+pub(super) fn too_little_memory(uses_mb: u64) -> String {
+    format!(
+        "It uses about {uses_mb} MB of memory right after its start, and its server has less than \
+         that free. It and other apps there may stop."
+    )
 }
 
 pub(super) const OPENS_PORTS: &str = "It opens ports on the server that anyone can reach.";
@@ -215,6 +226,11 @@ impl Action for InstallTemplate {
         let mut warnings = Vec::new();
         if stack.open_ports {
             warnings.push(OPENS_PORTS.to_owned());
+        }
+        if let (Some(uses), Some(free)) = (template.uses_mb, self.free_mb)
+            && free < uses
+        {
+            warnings.push(too_little_memory(uses));
         }
         let backups = match &self.backups {
             Some(_) if data.is_empty() => {

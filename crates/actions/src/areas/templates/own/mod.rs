@@ -318,6 +318,7 @@ impl TeamTemplateContent {
                 .map(|(path, content)| File { path: path.clone(), content: content.clone() })
                 .collect(),
             compose: self.compose.clone(),
+            uses_mb: None,
             memory_mb: self.memory_mb,
             timeout_seconds: self.timeout_seconds,
         }
