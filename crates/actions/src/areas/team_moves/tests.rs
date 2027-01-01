@@ -700,6 +700,16 @@ async fn what_only_the_old_team_was_allowed_stops_the_move() {
                 .unwrap();
         })
         .await;
+        all.setting(format!("host_network:{}", all.app), json!("net_0")).await;
+        all.blocked("server's own network").await;
+        all.save(async |tx| {
+            settings::Entity::delete_many()
+                .filter(settings::Column::Key.starts_with("host_network:"))
+                .exec(&**tx)
+                .await
+                .unwrap();
+        })
+        .await;
         let port = json!([{ "server": 25, "container": 25, "protocol": "tcp" }]);
         all.setting(format!("ports:{}", all.app), port).await;
         all.blocked("1024").await;

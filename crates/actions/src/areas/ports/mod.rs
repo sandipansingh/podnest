@@ -31,7 +31,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::restart_later,
-        gate,
+        gate, host_network,
         moves::is_moving,
         services::{Found, Reach, most_copies},
         site_rules,
@@ -269,6 +269,12 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
+            host_network::refuse(
+                &**tx,
+                id,
+                "This app is in the server's own network, so it opens its ports by itself.",
+            )
+            .await?;
             if most_copies(&app.service.settings.0) > 1 {
                 return Err(Error::conflict(
                     "This app has several copies, and only one program can have a port. Set it to \

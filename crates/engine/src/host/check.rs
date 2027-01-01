@@ -33,6 +33,9 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
             "A container without a network cannot have names or ports in it.",
         ));
     }
+    if spec.host_network {
+        check_host_network(spec, known)?;
+    }
     if spec.memory_mb > MOST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
     }
@@ -85,6 +88,26 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     check_extras(&spec.extras)
 }
+
+/// Docker refuses some of this too, but not all, and its messages are not for people.
+fn check_host_network(spec: &ContainerSpec, known: bool) -> Result<()> {
+    let wrong = |why: &str| Err(Error::invalid("host_network", why));
+    if known || spec.offline {
+        return wrong("A container in the server's own network has no names and ports of its own.");
+    }
+    // They would count for the whole server.
+    if !spec.extras.sysctls.is_empty() {
+        return wrong("A container in the server's own network cannot change network settings.");
+    }
+    if spec.extras.keep_rights.iter().any(|right| right == LOW_PORTS) {
+        return wrong("A container in the server's own network cannot open ports below 1024.");
+    }
+    Ok(())
+}
+
+/// The right to open ports below 1024. In the server's own network that could be those of SSH, of
+/// all websites or of a name server.
+pub(super) const LOW_PORTS: &str = "NET_BIND_SERVICE";
 
 /// Rights every container has by itself. A project may drop all rights and keep some of these.
 const USUAL_RIGHTS: &[&str] = &[
@@ -219,6 +242,30 @@ mod tests {
         check(&ContainerSpec { aliases: vec!["db".into()], ..spec() }, &[]).unwrap_err();
         let ports = vec![Port { container: 5432, server: 5432, ..Port::default() }];
         check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
+    }
+
+    #[test]
+    fn a_container_in_the_servers_network_gives_up_what_would_count_for_the_server() {
+        let spec = || ContainerSpec {
+            name: "home".into(),
+            memory_mb: 64,
+            host_network: true,
+            ..Default::default()
+        };
+        check(&spec(), &[]).unwrap();
+        let wrong: [&dyn Fn(&mut ContainerSpec); 6] = [
+            &|spec| spec.offline = true,
+            &|spec| spec.aliases = vec!["home".into()],
+            &|spec| spec.ports = vec![Port { container: 1, server: 8123, ..Port::default() }],
+            &|spec| spec.extras.links = vec![("db-1".into(), "db".into())],
+            &|spec| spec.extras.sysctls = [("net.ipv4.ip_forward".into(), "1".into())].into(),
+            &|spec| spec.extras.keep_rights = vec![LOW_PORTS.into()],
+        ];
+        for (n, change) in wrong.into_iter().enumerate() {
+            let mut spec = spec();
+            change(&mut spec);
+            assert_eq!(check(&spec, &[]).unwrap_err().code(), "invalid", "{n}");
+        }
     }
 
     fn mounting(source: &str) -> Result<()> {

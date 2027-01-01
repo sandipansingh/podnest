@@ -37,7 +37,7 @@ use crate::{
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
-        git_polls,
+        git_polls, host_network,
         servers::check_place,
         services::{BaseImage, BuildPlace, Found, SourceSpec, free_slug, move_to},
         teams::limits,
@@ -74,16 +74,20 @@ pub(super) async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(Strin
 }
 
 /// What else somebody needs to run a command in a container of this service. Whoever has a shell
-/// beside folders of the server has these folders too.
+/// beside folders of the server has these folders too, and one in its network has that.
 pub async fn needs_inside(
     db: &impl ConnectionTrait,
     service: &services::Model,
-) -> Result<Option<(String, Target)>> {
-    if service.kind == ServiceKind::App && volumes::has_folders(db, &service.id).await? {
-        return mount_needed(db).await.map(|all| all.into_iter().next());
+) -> Result<Vec<(String, Target)>> {
+    if service.kind == ServiceKind::App {
+        let mut needs = host_network::needs_beside(db, &service.id).await?;
+        if volumes::has_folders(db, &service.id).await? {
+            needs.extend(mount_needed(db).await?);
+        }
+        return Ok(needs);
     }
     if !is_stack(service.kind) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     // What runs now may be older than what was saved last.
     let live = match &service.live_deploy_id {
@@ -93,10 +97,10 @@ pub async fn needs_inside(
     let live = live.map(|deploy| deploy.settings.0);
     for settings in [Some(service.settings.0.clone()), live].into_iter().flatten() {
         if !StackSettings::read(&settings)?.server_folders.is_empty() {
-            return mount_needed(db).await.map(|all| all.into_iter().next());
+            return mount_needed(db).await;
         }
     }
-    Ok(None)
+    Ok(Vec::new())
 }
 
 fn is_stack(kind: ServiceKind) -> bool {

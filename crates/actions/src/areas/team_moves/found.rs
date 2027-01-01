@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use super::{cut::GONE, group};
 use crate::{
-    areas::{commands, deploy_times, deploys::RUNNING, gpu, ports, templates},
+    areas::{commands, deploy_times, deploys::RUNNING, gpu, host_network, ports, templates},
     instance_team,
 };
 
@@ -479,6 +479,11 @@ impl Found {
                 all.push(uses_folder(name));
             }
             all.extend(only_there(name, &service.settings.0));
+            if host_network::is_on(db, &service.id).await? {
+                all.push(format!(
+                    "\"{name}\" uses the server's own network, which only the first team may do."
+                ));
+            }
             if !self.owns(&service.server_id) {
                 if gpu::wanted(db, &service.id).await? > 0 {
                     all.push(format!(

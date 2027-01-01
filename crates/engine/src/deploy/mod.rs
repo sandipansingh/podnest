@@ -35,6 +35,7 @@ use podnest_actions::{
         databases,
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
         pending_changes,
+        host_network,
         previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec, start_line},
         volumes,
@@ -602,7 +603,15 @@ pub(crate) async fn spec(
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
-    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}"))
+    let host_network = host_network::has_version(db, &found.service.id, &row.id).await?;
+    if host_network {
+        host_network::check_app(db, found).await?;
+        // They may come from a file in the repository.
+        host_network::check_settings(&row.settings.0)?;
+    }
+    // Nothing is added without it, so that an update of Podnest starts no app again.
+    let network = if host_network { "host network" } else { "" };
+    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}{network}"))
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
@@ -613,7 +622,8 @@ pub(crate) async fn spec(
         entrypoint: command.is_some().then(|| vec!["/bin/sh".into(), "-c".into()]),
         command: command.map(|command| vec![start_line(&command)]).or(arguments),
         environment_id: found.service.environment_id.clone(),
-        aliases: vec![found.service.slug.clone()],
+        host_network,
+        aliases: if host_network { Vec::new() } else { vec![found.service.slug.clone()] },
         mounts,
         server_folders,
         memory_mb: settings.memory_mb,
