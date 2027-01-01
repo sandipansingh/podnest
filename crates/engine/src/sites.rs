@@ -216,6 +216,7 @@ pub(crate) fn switched_off(domain: domains::Model) -> Site {
             message: "Its owner can switch it on again.".into(),
             refresh_seconds: None,
         }),
+        below: Vec::new(),
         headers: BTreeMap::new(),
         gate: None,
         log: None,
