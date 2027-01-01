@@ -524,8 +524,70 @@ async fn a_store_in_use_stays_and_an_unused_one_can_come_back() {
         assert_eq!((after.name, after.kind), (before.name, before.kind));
         assert_eq!(shop.saved("password").await.unwrap(), PASSWORD);
 
-        shop.backup().await;
+        // One that failed holds nothing, and may be the reason to remove the place.
+        let backup = shop.backup().await;
+        for state in [BackupState::Queued, BackupState::Done, BackupState::Failed] {
+            shop.state(&backup, state).await;
+            // It is tried once more.
+            assert_eq!(shop.fails(delete()).await.code(), "conflict");
+        }
+        shop.finish_jobs().await;
+        shop.state(&backup, BackupState::Done).await;
         assert_eq!(shop.fails(delete()).await.code(), "conflict");
+        shop.state(&backup, BackupState::Failed).await;
+        // This never ends in a place that does not work.
+        shop.run(DeleteBackup { id: backup }).await;
+        let shown = crate::preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
+        assert_eq!(shown.warnings, ["The backup that failed there leaves the list too."]);
+        let (_, event) = shop.run(delete()).await;
+        assert!(shop.rows().await.is_empty());
+        shop.undo(&event).await;
+        assert_eq!(shop.saved("password").await.unwrap(), PASSWORD);
+    })
+    .await;
+}
+
+/// Ends the check of a place as engine does.
+async fn checked(shop: &Shop, error: Option<&str>) {
+    shop.run(CheckStore { id: shop.store.clone() }).await;
+    let mut job = shop.job().await.into_active_model();
+    job.state = Set(if error.is_some() { JobState::Failed } else { JobState::Done });
+    job.error = Set(error.map(str::to_owned));
+    let tx = shop.cx.db.begin_write().await.unwrap();
+    job.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_store_that_does_not_work_is_known_until_it_works() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let problem = async || {
+            let row = shop.store_row().await;
+            store_problems(shop.cx.db.read(), &[row]).await.unwrap().remove(&shop.store)
+        };
+        assert_eq!(problem().await, None);
+        checked(&shop, Some("No such folder.")).await;
+        assert_eq!(problem().await.as_deref(), Some("No such folder."));
+        checked(&shop, None).await;
+        assert_eq!(problem().await, None);
+
+        // A backup that works says more than an older check.
+        checked(&shop, Some("No answer.")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let backup = shop.backup().await;
+        shop.state(&backup, BackupState::Failed).await;
+        assert!(problem().await.is_some());
+        shop.state(&backup, BackupState::Done).await;
+        assert_eq!(problem().await, None);
+
+        // Other settings may work.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        checked(&shop, Some("Wrong password.")).await;
+        assert!(problem().await.is_some());
+        let settings = Fields::from([("password".into(), Some(Secret::from("right")))]);
+        shop.run(ChangeStore { id: shop.store.clone(), name: None, settings }).await;
+        assert_eq!(problem().await, None);
     })
     .await;
 }

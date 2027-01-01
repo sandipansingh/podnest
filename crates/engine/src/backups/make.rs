@@ -112,6 +112,12 @@ impl Backups<'_> {
                 }
                 Err(error) => {
                     self.end(&row.id, BackupState::Failed, None).await?;
+                    if let Err(error) = self.check_soon(&row.store_id).await {
+                        tracing::warn!(
+                            "the place of the backup {} is not checked: {error}",
+                            row.id
+                        );
+                    }
                     Err(error)
                 }
             };
@@ -129,6 +135,17 @@ impl Backups<'_> {
             // The row is left alone. `tidy` ends it, unless somebody else works on it.
             () = stop.cancelled() => Err(Error::conflict("The backup was stopped.")),
         }
+    }
+
+    /// A backup can fail because of its place or because of the data. A check tells which, so that
+    /// people see a place that does not work.
+    async fn check_soon(&self, store_id: &str) -> Result<()> {
+        let cx = &self.engine.cx;
+        let tx = cx.db.begin_write().await?;
+        if let Some(store) = backup_stores::Entity::find_by_id(store_id).one(&*tx).await? {
+            area::check_soon(cx, &tx, &store).await?;
+        }
+        tx.commit().await
     }
 
     /// Saves what a database in this container writes about itself.

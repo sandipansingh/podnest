@@ -899,6 +899,13 @@
           "name": {
             "type": "string"
           },
+          "problem": {
+            "description": "What went wrong when Podnest last tried this place. Empty if it works, or was never tried",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "settings": {
             "description": "The fields that are filled in",
             "items": {
@@ -9620,6 +9627,13 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "problem": {
+                  "description": "What went wrong when Podnest last tried this place. Empty if it works, or was never tried",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "settings": {
                   "description": "The fields that are filled in",

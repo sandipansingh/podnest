@@ -36,7 +36,7 @@ use crate::{
     instance_team,
 };
 
-pub use check_store::{CHECK_STORE, CheckStore, StoreChecked};
+pub use check_store::{CHECK_STORE, CheckStore, StoreChecked, check_soon, store_problems};
 pub use download::{DownloadBackup, file_name};
 pub use import::{BackupFromFile, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps};
 pub use make::{CreateBackup, DeleteBackup};

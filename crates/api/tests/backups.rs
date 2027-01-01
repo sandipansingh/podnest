@@ -323,6 +323,11 @@ async fn a_place_can_be_checked_and_says_what_is_wrong() {
                     assert!(answer.to_string().contains(error), "{answer}");
                 }
             }
+            let list = web.call(&owner, "GET /backup-stores", Value::Null).await.is(200);
+            let one = format!("GET /backup-stores/{store}");
+            let one = web.call(&owner, &one, Value::Null).await.is(200);
+            let error = error.map_or(Value::Null, Value::from);
+            assert_eq!((&list["items"][0]["problem"], &one["problem"]), (&error, &error));
         }
     })
     .await;
