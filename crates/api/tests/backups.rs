@@ -348,14 +348,17 @@ async fn a_database_inside_a_project_is_backed_up_without_a_stop() {
         let new = json!({
             "environment_id": environment.unwrap().unwrap().environment_id,
             "name": "Site",
-            "compose": "services:\n  web: { image: 'shop:1' }\n  db: { image: 'postgres:${PG}' }\n",
-            "env": { "PG": "17" },
+            "compose": "services:\n  web: { image: 'shop:1' }\n  db: { image: 'postgres:${PG}', volumes: ['data:${DIR}', './a:/a'] }\nvolumes: { data: }\n",
+            "env": { "PG": "17", "DIR": "/var/lib/postgresql/data" },
         });
         let id = web.call(&owner, "POST /compose", new).await.is(200)["id"].clone();
         let id = id.as_str().unwrap();
         let databases = format!("GET /compose/{id}/databases");
         let list = web.call(&owner, &databases, Value::Null).await.is(200);
         assert_eq!(list["items"], json!([]), "nothing runs yet");
+        let volumes = format!("GET /compose/{id}/volumes");
+        let list = web.call(&owner, &volumes, Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]), "none was made yet");
         let part = |service: &str, part: &str| json!({ "service_id": service, "store_id": store, "part": part });
         web.call(&owner, "POST /backups", part(id, "db")).await.fails(409, "conflict");
 
@@ -374,6 +377,12 @@ async fn a_database_inside_a_project_is_backed_up_without_a_stop() {
         let other = Team::add(&web.cx, "other").await;
         let stranger = web.session(&other.owner).await;
         web.call(&stranger, &databases, Value::Null).await.fails(404, "not_found");
+        let list = web.call(&owner, &volumes, Value::Null).await.is(200);
+        let data = json!({
+            "name": "data", "service": "db", "path": "/var/lib/postgresql/data", "read_only": false,
+        });
+        assert_eq!(list["items"], json!([data]), "not the files of the project");
+        web.call(&stranger, &volumes, Value::Null).await.fails(404, "not_found");
         let of_database = format!("GET /compose/{database}/databases");
         web.call(&owner, &of_database, Value::Null).await.fails(404, "not_found");
 

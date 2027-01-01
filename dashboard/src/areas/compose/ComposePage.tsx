@@ -3,7 +3,7 @@ import { Rocket } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { ComposeService, Deploy, Project, Service } from '../../api/schema'
+import type { ComposeService, ComposeVolume, Deploy, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
@@ -291,7 +291,44 @@ function Overview(props: Props) {
           </p>
         )}
       </Section>
+      {live_deploy_id && <Volumes key={live_deploy_id} service={service} />}
     </>
+  )
+}
+
+const VOLUMES: Column<ComposeVolume>[] = [
+  { title: 'Volume', cell: ({ name }) => <span className="wrap-anywhere">{name}</span> },
+  { title: 'Service', cell: ({ service }) => service },
+  {
+    title: 'Folder in the service',
+    cell: ({ path, read_only }) => (
+      <span className="font-mono wrap-anywhere">
+        {path}
+        {read_only && <span className="font-sans text-muted"> (only reads)</span>}
+      </span>
+    ),
+  },
+]
+
+/** What keeps the data of the live version. Nothing stands here if it has no volumes. */
+function Volumes({ service }: { service: Service }) {
+  const params = { path: { id: service.id } }
+  const volumes = api.useQuery('get', '/compose/{id}/volumes', { params })
+  if (volumes.data?.items.length === 0) return null
+  return (
+    <Section title="Volumes" about="Their files stay when a service starts again or is deployed.">
+      <Load query={volumes}>
+        {({ items }) => (
+          <Table
+            label="Volumes"
+            rows={items}
+            id={(one) => `${one.name} ${one.service} ${one.path}`}
+            empty="It has no volumes."
+            columns={VOLUMES}
+          />
+        )}
+      </Load>
+    </Section>
   )
 }
 
