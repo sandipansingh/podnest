@@ -517,7 +517,9 @@ export function Account({ project, here, connections, chosen, choose }: AccountP
             <p className="text-muted">
               {mayConnect
                 ? 'Connect GitHub, and choose what Podnest may read.'
-                : 'An Owner of the team can connect its Git host.'}
+                : can('connections.read', { team_id: project.team_id })
+                  ? 'An Owner of the team can connect its Git host.'
+                  : 'Your role cannot use the connections of this team. An Owner can choose the repository for you.'}
             </p>
           </div>
           {mayConnect && (

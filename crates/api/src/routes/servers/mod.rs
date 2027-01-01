@@ -3,7 +3,7 @@
 mod cloud;
 mod tunnel;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -29,7 +29,8 @@ use utoipa_axum::routes;
 
 use super::services::usage_history::{self, Of, Since, UsageHistory};
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
+    Routes,
     later::Id,
     list::{Order, PageQuery},
 };
@@ -47,7 +48,8 @@ pub fn routes() -> Routes {
         .change::<TrustNewKey>(routes!(trust_new_key))
 }
 
-/// Other teams see a shared server too, but its address stays empty for them.
+/// Other teams see a shared server too, and so does everyone who can make something on it, but its
+/// address stays empty for them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Server {
     pub id: String,
@@ -111,13 +113,26 @@ fn target(server: &servers::Model, instance_team: &str) -> Target {
     }
 }
 
-/// Whether someone may see that a shared server exists, because their team can use it.
-fn may_use(caller: &Caller, server: &servers::Model) -> bool {
+/// The teams in which the caller can make something that runs on a server, maybe in only one
+/// project or environment.
+fn makes_in(places: &Places, caller: &Caller) -> HashSet<String> {
+    let ids = ["services.create", "databases.create"]
+        .into_iter()
+        .flat_map(|permission| places.with(&caller.access, permission, "server"));
+    ids.filter_map(|id| Some(places.get(&id)?.project.team_id.clone())).collect()
+}
+
+/// Whether someone may see that a server exists, without its address. Either it is shared and their
+/// team can use it, or they have to choose where something new of them runs.
+fn may_use(caller: &Caller, makes_in: &HashSet<String>, server: &servers::Model) -> bool {
     let own = |team_id| {
         let target = Target { team_id, ..target(server, "") };
         caller.access.allows("servers.read", &target)
     };
-    server.team_id.is_none() && caller.access.team_ids().into_iter().any(own)
+    match &server.team_id {
+        Some(team_id) => makes_in.contains(team_id),
+        None => !makes_in.is_empty() || caller.access.team_ids().into_iter().any(own),
+    }
 }
 
 fn without_address(server: Server) -> Server {
@@ -128,14 +143,17 @@ fn without_address(server: Server) -> Server {
 pub(super) async fn names(
     db: &impl ConnectionTrait,
     caller: &Caller,
+    places: &Places,
     ids: BTreeSet<&str>,
 ) -> podnest_core::Result<HashMap<String, String>> {
     let first = instance_team(db).await?;
     let rows = servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?;
+    let makes_in = makes_in(places, caller);
     Ok(rows
         .into_iter()
         .filter(|row| {
-            caller.access.allows("servers.read", &target(row, &first)) || may_use(caller, row)
+            caller.access.allows("servers.read", &target(row, &first))
+                || may_use(caller, &makes_in, row)
         })
         .map(|row| (row.id, row.name))
         .collect())
@@ -156,11 +174,12 @@ async fn list(
             .add(servers::Column::TeamId.is_null())
             .add(servers::Column::TeamId.is_in(caller.access.team_ids())),
     );
+    let makes_in = makes_in(&Places::load(db, &caller.access).await?, &caller);
     let show = |row: servers::Model| {
         if caller.access.allows("servers.read", &target(&row, &first)) {
             Some(row.into())
         } else {
-            may_use(&caller, &row).then(|| without_address(row.into()))
+            may_use(&caller, &makes_in, &row).then(|| without_address(row.into()))
         }
     };
     let id_of = |row: &servers::Model| row.id.clone();
@@ -180,7 +199,8 @@ async fn read(
     let row = servers::Entity::find_by_id(id).one(db).await?;
     let row = row.ok_or_else(|| Error::not_found("server"))?;
     let allowed = caller.require("servers.read", &target(&row, &instance_team(db).await?));
-    if allowed.is_err() && may_use(&caller, &row) {
+    let makes_in = makes_in(&Places::load(db, &caller.access).await?, &caller);
+    if allowed.is_err() && may_use(&caller, &makes_in, &row) {
         return Ok(Json(ServerDetails {
             server: without_address(row.into()),
             public_key: None,
