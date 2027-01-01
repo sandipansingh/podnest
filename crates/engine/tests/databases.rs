@@ -288,7 +288,7 @@ impl Shop {
                 .unwrap()
             };
         }
-        insert!(teams { id: team.clone(), name: "Team".into(), slug: "team".into() });
+        insert!(teams { id: team.clone(), name: "Team".into(), slug: new_id("team") });
         insert!(servers {
             id: server.clone(),
             name: "This server".into(),
@@ -371,6 +371,14 @@ impl Shop {
         let row = services::Entity::find_by_id(&self.service).one(&*tx).await.unwrap().unwrap();
         let mut row = row.into_active_model();
         change(&mut row);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn version(&self, version: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        let mut row = self.row().await.into_active_model();
+        row.version = Set(version.into());
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
     }
@@ -1218,4 +1226,103 @@ async fn a_tunnel_reaches_the_database_in_a_small_image() {
 #[tokio::test]
 async fn a_tunnel_reaches_the_database_in_a_large_image() {
     a_tunnel_reaches(&Sample { version: "17", image: "postgres:17", ..POSTGRES }).await;
+}
+
+const VECTOR: &str = "pgvector/pgvector:pg17";
+
+/// PostgreSQL 18 keeps its data in another folder than 17, and Docker makes a volume without a name
+/// for the one that Podnest does not know.
+#[tokio::test]
+async fn an_image_that_would_lose_its_data_does_not_start() {
+    both(|db| async move {
+        for (version, image, fits) in [
+            ("18", VECTOR, false),
+            ("17", "pgvector/pgvector:pg18", false),
+            ("pg17", VECTOR, true),
+            ("17", VECTOR, true),
+            ("0.8.1-pg18", "pgvector/pgvector:pg18", true),
+        ] {
+            let shop = Shop::new(db.clone(), &POSTGRES).await;
+            shop.version(version).await;
+            shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+            let started = shop.apply().await;
+            if !fits {
+                let error = started.unwrap_err().to_string();
+                let number = &image[image.len() - 2..];
+                assert!(error.contains(&format!("version {number}")), "{error}");
+                assert_eq!(shop.container().await, None, "{version} {image}");
+                continue;
+            }
+            started.unwrap();
+            shop.write(FIRST).await;
+            shop.settings(json!({ "memory_mb": 600, "image": image })).await;
+            shop.apply().await.unwrap();
+            assert_eq!(shop.read(FIRST).await.unwrap(), "kept", "{version} {image}");
+        }
+    })
+    .await;
+}
+
+/// Databases that an older Podnest has started like this.
+#[tokio::test]
+async fn data_outside_of_the_volume_is_never_thrown_away() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.version("18").await;
+        shop.settings(json!({ "memory_mb": 512, "image": VECTOR })).await;
+        // It is refused, but what it would have started with is known then.
+        shop.apply().await.unwrap_err();
+        let labels = [
+            format!("{ENVIRONMENT}={}", shop.environment),
+            "dev.podnest.managed=true".to_owned(),
+            format!("dev.podnest.service={}", shop.service),
+            "dev.podnest.made-from=before".to_owned(),
+        ];
+        docker(&["volume", "create", "--label", &labels[0], &shop.volume]).unwrap();
+        let volume = format!("{}:/var/lib/postgresql", shop.volume);
+        let network = format!("podnest-{}", shop.environment);
+        let image = docker(&["images", "-q", &format!("podnest-app/{}", shop.service)]).unwrap();
+        let password = format!("POSTGRES_PASSWORD={FIRST}");
+        let mut run = vec!["run", "-d", "--name", &shop.name, "--network", &network, "-v", &volume];
+        for label in &labels {
+            run.extend(["--label", label]);
+        }
+        run.extend(["-e", "POSTGRES_USER=shop", "-e", "POSTGRES_DB=shop", "-e", &password, &image]);
+        docker(&run).unwrap();
+        let first = shop.container().await.unwrap();
+        while shop.client("pg_isready -q -d \"$1\"", FIRST).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        shop.write(FIRST).await;
+
+        let with = async |what: &str, password: &str| {
+            let error = shop.apply().await.unwrap_err().to_string();
+            assert!(error.contains("version 17"), "{what}: {error}");
+            assert_eq!(shop.container().await.as_ref(), Some(&first), "{what}");
+            assert_eq!(shop.read(password).await.unwrap(), "kept", "{what}");
+        };
+        let refused = async |what: &str| with(what, FIRST).await;
+        shop.settings(json!({ "memory_mb": 600, "image": VECTOR })).await;
+        refused("another limit").await;
+        // The right version alone would mount the empty volume in the place of the data.
+        shop.version("17").await;
+        refused("another version").await;
+        docker(&["stop", "-t", "30", &shop.name]).unwrap();
+        refused("a stopped one, so that it can be backed up").await;
+
+        // The bin keeps it for some days.
+        shop.change_service(|row| row.deleted_at = Set(Some(1))).await;
+        shop.apply().await.unwrap();
+        assert_eq!(shop.container().await, None);
+        let repaired = shop.databases.repair(&shop.server).await.unwrap();
+        assert!(repaired.repaired.is_empty() && repaired.failed.is_empty(), "{repaired:?}");
+        shop.change_service(|row| row.deleted_at = Set(None)).await;
+        refused("back from the bin").await;
+        shop.settings(json!({ "memory_mb": 600 })).await;
+        refused("the usual image").await;
+        shop.ask_for_password(SECOND).await;
+        shop.apply().await.unwrap_err();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
 }

@@ -8,7 +8,7 @@ use std::{
 
 use podnest_actions::areas::{
     compose::{Stack, Web, project_path},
-    databases::Limits,
+    databases::{Limits, version_of},
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
         MOST_PLACES, MountKind, What,
@@ -532,6 +532,7 @@ fn database(
             (tag, Some(image.clone()))
         }
     };
+    let version = version_of(engine, image.as_deref(), version);
     let (memory, cpu_milli) = limits(row, 64, notes);
     let default = Limits::default();
     let limits =
