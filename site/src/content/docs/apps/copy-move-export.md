@@ -18,6 +18,10 @@ These are off in a copy: sleep, previews, looking for a new image, the request l
 the log to other places, and copies on other servers. Before you copy, Podnest names those that the
 original has. A copy does not get domains, deploys, data or backup plans.
 
+If you have several servers, choose under **Server** where the copy of an app runs. On another server
+it cannot reach the apps and databases of the first one by their names, so it does not get the env
+vars of a connected database. Podnest says so before it copies.
+
 A move to another environment takes domains, env vars and deploys along. Nothing moves between teams.
 To take something to another server, see [move to another server](/docs/apps/move-server/). One-click
 services are not copied: install them again.

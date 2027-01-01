@@ -10097,6 +10097,13 @@
           "name": {
             "description": "The name of the copy.",
             "type": "string"
+          },
+          "server_id": {
+            "description": "Empty means the server of the original.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

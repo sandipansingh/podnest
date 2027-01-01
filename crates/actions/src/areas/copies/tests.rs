@@ -2,7 +2,7 @@ use podnest_core::Secret;
 use podnest_db::{
     Db,
     entities::{limits, *},
-    kinds::{DeployState, SourceKind, VolumeKind},
+    kinds::{DeployState, ServerKind, SourceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ColumnTrait, IntoActiveModel, QueryFilter, QueryOrder},
     testing::both,
     values::Json,
@@ -18,7 +18,7 @@ use crate::{
         deploy_waits,
         deploys::CreateDeploy,
         disk::{self, WatchDisk, Watched},
-        env_vars::CreateEnvVar,
+        env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart},
         environments::CreateEnvironment,
         gate,
         git_polls::{self, Looked, SetGitPoll},
@@ -132,6 +132,11 @@ impl Shop {
             (row.name, value.expose().to_owned())
         };
         rows.into_iter().map(open).collect()
+    }
+
+    async fn service(&self, id: &str) -> services::Model {
+        let row = services::Entity::find_by_id(id).one(self.db.read()).await;
+        row.unwrap().unwrap()
     }
 
     async fn insert<E, A>(&self, row: A)
@@ -996,6 +1001,72 @@ async fn a_copy_that_looks_for_commits_needs_the_right_to_deploy() {
         assert_eq!(refused.0, "forbidden");
         grant(&shop, admin, &staging, &["services.*", "env_vars.*", "deploys.create"]).await;
         run(&shop.cx, admin, DuplicateService::new(&app, "two")).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_can_go_to_another_server() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let other = Team::add(&shop.cx, "other").await;
+        for (id, team, roles) in [
+            ("srv_paris", &shop.team.id, json!(["run"])),
+            ("srv_builds", &shop.team.id, json!(["build"])),
+            ("srv_theirs", &other.id, json!(["run"])),
+        ] {
+            shop.insert(servers::ActiveModel {
+                id: Set(id.into()),
+                team_id: Set(Some(team.clone())),
+                name: Set(id.into()),
+                kind: Set(ServerKind::Ssh),
+                roles: Set(Json(roles)),
+                status: Set("ready".into()),
+                ..Default::default()
+            })
+            .await;
+        }
+        let parts = [("DB_URL", DatabasePart::Url)];
+        shop.go(ConnectDatabase::new(&shop.app, &shop.database, parts)).await;
+        let to = |service: &str, server: &str| {
+            let mut copy = DuplicateService::new(service, "copy");
+            copy.server_id = Some(server.into());
+            copy
+        };
+        let owner = &shop.team.owner;
+        assert_eq!(shop.refused(owner, to(&shop.app, "srv_theirs")).await.0, "not_found");
+        assert_eq!(shop.refused(owner, to(&shop.app, "srv_gone")).await.0, "not_found");
+        let refused = shop.refused(owner, to(&shop.app, "srv_builds")).await;
+        assert!(refused.1.contains("only builds"), "{refused:?}");
+
+        // What it cannot have there is said before.
+        let change = crate::preview(&shop.cx, owner, to(&shop.app, "srv_paris")).await.unwrap();
+        let said = change.warnings.join(" ");
+        assert_eq!(change.after["server"], "srv_paris");
+        assert!(said.contains("not get DB_URL, because the database stays on its"), "{said}");
+        assert!(said.contains("by its name: db, shop."), "{said}");
+        let (copy, event) = shop.go(to(&shop.app, "srv_paris")).await;
+        let row = shop.service(&copy.id).await;
+        assert_eq!(row.server_id, "srv_paris");
+        let vars = env_vars::Entity::find().filter(env_vars::Column::ScopeId.eq(&copy.id));
+        let vars = vars.all(db.read()).await.unwrap();
+        assert!(vars.iter().all(|var| var.database_id.is_none()) && !vars.is_empty());
+        undo(&shop.cx, owner, &event).await.unwrap();
+
+        // The job that makes the database goes there too.
+        let copy = shop.go(to(&shop.database, "srv_paris")).await.0.id;
+        assert_eq!(shop.service(&copy).await.server_id, "srv_paris");
+        let jobs = jobs::Entity::find().all(db.read()).await.unwrap();
+        let of_copy = |job: &&jobs::Model| job.payload.0.to_string().contains(&copy);
+        let places: Vec<_> = jobs.iter().filter(of_copy).map(|job| &*job.server_id).collect();
+        assert_eq!(places, ["srv_paris"]);
+
+        // The same server by its name is no change.
+        let same = to(&shop.app, LOCAL_SERVER);
+        let change = crate::preview(&shop.cx, owner, same).await.unwrap();
+        assert!(!change.warnings.join(" ").contains("DB_URL"));
+        let copy = shop.go(to(&shop.app, LOCAL_SERVER)).await.0.id;
+        assert_eq!(shop.service(&copy).await.server_id, LOCAL_SERVER);
     })
     .await;
 }
