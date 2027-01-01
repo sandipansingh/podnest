@@ -89,6 +89,8 @@ fn kind(path: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "txt" => "text/plain; charset=utf-8",
         "json" => "application/json",
+        // Says how a phone shows the dashboard as an app of its own.
+        "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "webp" => "image/webp",
@@ -118,6 +120,7 @@ mod tests {
                 "index.html" => b"<title>Podnest</title>",
                 "assets/app-1a2b.js" => b"start()",
                 "favicon.svg" => b"<svg/>",
+                "manifest.webmanifest" => b"{}",
                 _ => return None,
             };
             Some(EmbeddedFile {
@@ -176,6 +179,8 @@ mod tests {
         let (answer, _) = ask::<Built>(get("/favicon.svg")).await;
         assert_eq!(answer.headers()[header::CONTENT_TYPE], "image/svg+xml");
         assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-cache");
+        let (answer, _) = ask::<Built>(get("/manifest.webmanifest")).await;
+        assert_eq!(answer.headers()[header::CONTENT_TYPE], "application/manifest+json");
     }
 
     #[tokio::test]
