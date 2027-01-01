@@ -15,8 +15,8 @@ use podnest_actions::{
     areas::{
         connections::CreateConnection,
         servers::{
-            AddServer, ChangeServerKey, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey,
-            UpdateServer, WAITING,
+            AddServer, ChangeServerKey, CheckServer, Credentials, OFFLINE, ONLINE, SaveHostKey,
+            TrustNewKey, UpdateServer, WAITING,
             cloud::{RentServer, SaveOrder, Step, Wanted},
             fingerprint,
         },
@@ -907,18 +907,20 @@ async fn a_key_that_may_not_run_commands_is_not_used() {
         let install = Install::new(db, "root").await;
         install.servers.check(&install.id).await.unwrap();
         let first = install.credentials().await;
-        // It signs in, but the server then does something else. Others need that line.
-        let own = Credentials::generate().unwrap();
-        let line = format!("command=\"true\" {}", own.public_key);
-        install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
-        let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
-        done(run(&install.cx, &install.team.owner, change).await);
-        let error = install.servers.check(&install.id).await.unwrap_err().public_message();
-        assert!(error.contains("the old one still works"), "{error}");
-        let now = install.credentials().await;
-        assert!(now.public_key == first.public_key && now.next.is_none());
-        assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
-        install.servers.check(&install.id).await.unwrap();
+        for instead in ["true", "sleep 600"] {
+            // It signs in, but the server then does something else. Others need that line.
+            let own = Credentials::generate().unwrap();
+            let line = format!("command=\"{instead}\" {}", own.public_key);
+            install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
+            let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
+            done(run(&install.cx, &install.team.owner, change).await);
+            let error = install.servers.check(&install.id).await.unwrap_err().public_message();
+            assert!(error.contains("the old one still works"), "{error}");
+            let now = install.credentials().await;
+            assert!(now.public_key == first.public_key && now.next.is_none());
+            assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
+            install.servers.check(&install.id).await.unwrap();
+        }
     })
     .await;
 }
@@ -987,6 +989,115 @@ async fn a_lost_key_is_replaced_by_one_that_a_person_adds() {
         assert!(now.public_key == next && now.next.is_none() && now.retired.is_empty());
     })
     .await;
+}
+
+/// A network in which a server has a name that only the others in it know.
+struct Hidden(String);
+
+impl Hidden {
+    fn new(inside: &Machine, door: &Machine) -> Self {
+        let net = Self(format!("podnest-test-{}", new_id("hidden")));
+        docker(&["network", "create", &net.0]);
+        docker(&["network", "connect", "--alias", "inside", &net.0, &inside.name]);
+        docker(&["network", "connect", &net.0, &door.name]);
+        net
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let all = "{{range .Containers}}{{.Name}} {{end}}";
+        for name in docker(&["network", "inspect", "-f", all, &self.0]).split_whitespace() {
+            docker(&["network", "disconnect", "-f", &self.0, name]);
+        }
+        docker(&["network", "rm", &self.0]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_only_another_one_reaches_is_set_up_through_it() {
+    both(|db| async move {
+        // `install.machine` is the one inside.
+        let install = Install::new(db, "root").await;
+        let (cx, owner, servers) = (&install.cx, &install.team.owner, &install.servers);
+        let door = Machine::start(&[]).await;
+        let _net = Hidden::new(&install.machine, &door);
+        let edit = UpdateServer {
+            id: install.id.clone(),
+            host: Some("inside".into()),
+            port: Some(22),
+            ..Default::default()
+        };
+        done(run(cx, owner, edit).await);
+        servers.check(&install.id).await.expect_err("nobody here knows that name");
+
+        let key = door.login("deploy").await.private_key;
+        let port = door.port.into();
+        let add = AddServer::new(None, "Door", "127.0.0.1", port, "deploy", Some(key)).unwrap();
+        let via_id = add.id().to_owned();
+        done(run(cx, owner, add).await);
+        let edit = UpdateServer {
+            id: install.id.clone(),
+            via_id: Some(via_id.clone()),
+            ..Default::default()
+        };
+        done(run(cx, owner, edit).await);
+        let error = servers.check(&install.id).await.unwrap_err().public_message();
+        assert!(error.contains("Door") && error.contains("Check it first"), "{error}");
+
+        // As if it was checked. Setting it up too would take long.
+        let host_key = first_contact("127.0.0.1", door.port).await.unwrap();
+        done(run(cx, owner, SaveHostKey { id: via_id, host_key }).await);
+        servers.check(&install.id).await.unwrap();
+        assert_eq!(install.row().await.status, ONLINE);
+
+        // It is the server inside, and its Docker works too.
+        let shown = install.credentials().await.host_key.unwrap();
+        let inside = first_contact("127.0.0.1", install.machine.port).await.unwrap();
+        assert_eq!(shown, inside);
+        let host = servers.host(&install.id).await.unwrap();
+        host.list().await.unwrap();
+
+        // The one in between restarts, and everything goes on after that.
+        door.signal_connections("KILL");
+        host.disk().await.unwrap();
+        docker(&["stop", "-t", "1", &door.name]);
+        let error = host.disk().await.unwrap_err().public_message();
+        assert!(error.contains("through the server 127.0.0.1"), "{error}");
+        docker(&["start", &door.name]);
+        door.wait().await;
+        host.disk().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_in_between_that_lets_nobody_through_is_named() {
+    let (inside, door) =
+        (Machine::start(&[]).await, Machine::start(&["AllowTcpForwarding=no"]).await);
+    let _net = Hidden::new(&inside, &door);
+    let through = async |door: &Machine, host: &str| {
+        let via = Some(Box::new(door.login("root").await));
+        let login = Login { host: host.into(), port: 22, via, ..inside.login("root").await };
+        let host = SshHost::new(login, &config()).unwrap();
+        host.list().await.map(drop).map_err(|error| error.public_message())
+    };
+    let error = through(&door, "inside").await.unwrap_err();
+    assert!(error.contains("AllowTcpForwarding"), "{error}");
+
+    let door = Machine::start(&[]).await;
+    docker(&["network", "connect", &_net.0, &door.name]);
+    through(&door, "inside").await.unwrap();
+    let error = through(&door, "nobody").await.unwrap_err();
+    assert!(error.contains("nobody does not answer 127.0.0.1"), "{error}");
+    // Another machine at that address.
+    let via = Some(Box::new(door.login("root").await));
+    let host_key = Credentials::generate().unwrap().public_key;
+    let login =
+        Login { host: "inside".into(), port: 22, via, host_key, ..inside.login("root").await };
+    let host = SshHost::new(login, &config()).unwrap();
+    let error = host.list().await.unwrap_err().public_message();
+    assert!(error.contains("another key than before"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

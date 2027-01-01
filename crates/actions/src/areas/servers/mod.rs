@@ -79,6 +79,9 @@ pub struct AddServer {
     pub username: String,
     pub roles: Vec<String>,
     pub builds_at_once: i64,
+    /// Another server of the same team that Podnest connects through. Empty means directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_id: Option<String>,
     /// Only for one that comes back.
     #[serde(default)]
     build_memory_mb: Option<i64>,
@@ -107,6 +110,7 @@ impl AddServer {
             username: username.into(),
             roles: ROLES.map(str::to_owned).to_vec(),
             builds_at_once: 1,
+            via_id: None,
             build_memory_mb: None,
             build_minutes: None,
             credentials: match private_key {
@@ -145,8 +149,11 @@ impl Action for AddServer {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (host, port) = (self.host()?, check_port(self.port)?);
+        if let Some(via_id) = &self.via_id {
+            check_via(tx, via_id, &self.team_id, &self.id).await?;
+        }
         if let Some(host) = &host {
-            check_free(tx, host, port, None).await?;
+            check_free(tx, host, port, self.via_id.as_deref(), None).await?;
         }
         check_roles(&self.roles)?;
         check_builds(self.builds_at_once)?;
@@ -159,6 +166,7 @@ impl Action for AddServer {
                 "roles": self.roles,
                 "builds_at_once": self.builds_at_once,
                 "for_every_team": self.team_id.is_none(),
+                "via_id": self.via_id,
             }),
             ..Default::default()
         })
@@ -179,6 +187,7 @@ impl Action for AddServer {
             build_memory_mb: Set(self.build_memory_mb),
             build_minutes: Set(self.build_minutes),
             status: Set(WAITING.to_owned()),
+            via_id: Set(self.via_id.clone()),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -203,6 +212,9 @@ pub struct UpdateServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+    /// As in `AddServer`. An empty text means directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_id: Option<String>,
     /// `Some(None)` goes back to half of the server's memory.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub build_memory_mb: Option<Option<i64>>,
@@ -216,7 +228,10 @@ register_action!(UpdateServer);
 impl UpdateServer {
     /// Each given field as it is now and as it will be.
     async fn compare(&self, tx: &WriteTx, server: &servers::Model) -> Result<(Value, Value)> {
-        let moves = self.host.is_some() || self.port.is_some() || self.username.is_some();
+        let moves = self.host.is_some()
+            || self.port.is_some()
+            || self.username.is_some()
+            || self.via_id.is_some();
         if moves && server.kind == ServerKind::Local {
             return Err(Error::invalid(
                 "host",
@@ -247,6 +262,14 @@ impl UpdateServer {
         if let Some(count) = self.builds_at_once {
             set("builds_at_once", json!(server.builds_at_once), json!(check_builds(count)?));
         }
+        let mut via_id = server.via_id.as_deref();
+        if let Some(new) = self.via_id.as_deref() {
+            set("via_id", json!(via_id.unwrap_or_default()), json!(new));
+            via_id = Some(new).filter(|id| !id.is_empty());
+            if let Some(via_id) = via_id {
+                check_via(tx, via_id, &server.team_id, &self.id).await?;
+            }
+        }
         if let Some(memory) = self.build_memory_mb {
             check_limit("build_memory_mb", memory, BUILD_MEMORY_MB)?;
             set("build_memory_mb", json!(server.build_memory_mb), json!(memory));
@@ -258,7 +281,8 @@ impl UpdateServer {
         // A server that is still being ordered has no address yet.
         let host = self.host.as_deref().map(check_host).transpose()?.or(server.host.clone());
         if let (true, Some(host), Some(port)) = (moves, host, server.port) {
-            check_free(tx, &host, self.port.unwrap_or(port), Some(&self.id)).await?;
+            let port = self.port.unwrap_or(port);
+            check_free(tx, &host, port, via_id, Some(&self.id)).await?;
         }
         Ok((before, after))
     }
@@ -285,8 +309,8 @@ impl Action for UpdateServer {
         let server = find(tx, &self.id).await?;
         let (mut before, after) = self.compare(tx, &server).await?;
         let changed = |name: &str| before.get(name) != after.get(name);
-        let (moved, reconnect) =
-            (changed("host"), changed("host") || changed("port") || changed("username"));
+        let moved = changed("host");
+        let reconnect = moved || changed("port") || changed("username") || changed("via_id");
 
         let mut row = server.clone().into_active_model();
         if let Some(name) = &self.name {
@@ -306,6 +330,10 @@ impl Action for UpdateServer {
         }
         if let Some(count) = self.builds_at_once {
             row.builds_at_once = Set(count);
+        }
+        if let Some(via_id) = &self.via_id {
+            // The server must still show the key it had, so another machine is noticed.
+            row.via_id = Set(Some(via_id.clone()).filter(|id| !id.is_empty()));
         }
         if let Some(memory) = self.build_memory_mb {
             row.build_memory_mb = Set(memory);
@@ -356,6 +384,14 @@ impl Action for DeleteServer {
         }
         if is_going(tx, &self.id).await? {
             return Err(Error::conflict("This server is being given back to its cloud."));
+        }
+        let behind = behind(tx, &self.id).await?;
+        if !behind.is_empty() {
+            return Err(Error::conflict(format!(
+                "Podnest reaches {} through this server. Change that in their settings, or remove \
+                 them first.",
+                behind.join(", ")
+            )));
         }
         // Those in the bin count too, because they can still come back.
         let main = services::Entity::find()
@@ -421,6 +457,7 @@ impl Action for DeleteServer {
             username: server.username.clone().unwrap_or_default(),
             roles,
             builds_at_once: server.builds_at_once,
+            via_id: server.via_id.clone(),
             build_memory_mb: server.build_memory_mb,
             build_minutes: server.build_minutes,
             credentials,
@@ -477,11 +514,15 @@ async fn is_checked(tx: &WriteTx, server_id: &str) -> Result<bool> {
 
 /// Whether a rented server waits to be given back to its cloud.
 async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
-    let waiting = jobs::Entity::find()
+    given_back(tx, server_id, &[JobState::Waiting]).await
+}
+
+async fn given_back(tx: &WriteTx, server_id: &str, states: &[JobState]) -> Result<bool> {
+    let jobs = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(check_group(server_id)))
-        .filter(jobs::Column::State.eq(JobState::Waiting));
-    let waiting = waiting.all(&**tx).await?;
-    Ok(waiting.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
+        .filter(jobs::Column::State.is_in(states.iter().copied()));
+    let jobs = jobs.all(&**tx).await?;
+    Ok(jobs.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
 }
 
 /// The work of `handler` for one server. A newer one replaces one that has not started, but
@@ -675,11 +716,61 @@ fn describe(server: &servers::Model) -> Value {
     json!({ "name": server.name, "host": server.host, "username": server.username })
 }
 
-/// Two entries for one machine would fight over its ports.
-async fn check_free(tx: &WriteTx, host: &str, port: i64, except: Option<&str>) -> Result<()> {
+/// The names of the servers that Podnest reaches through this one.
+async fn behind(tx: &WriteTx, id: &str) -> Result<Vec<String>> {
+    let rows = servers::Entity::find().filter(servers::Column::ViaId.eq(id));
+    Ok(rows.all(&**tx).await?.into_iter().map(|row| row.name).collect())
+}
+
+/// Whether the server `id` of this team may be reached through `via_id`. Only through one of the
+/// same team: whoever gets through it also gets into its network.
+async fn check_via(tx: &WriteTx, via_id: &str, team_id: &Option<String>, id: &str) -> Result<()> {
+    let no = |message: &str| Err(Error::invalid("via_id", message));
+    let via = servers::Entity::find_by_id(via_id).one(&**tx).await?;
+    let Some(via) = via.filter(|via| via.team_id == *team_id && via.id != id) else {
+        return no("Choose another server of the same team.");
+    };
+    if via.kind == ServerKind::Local {
+        return no("Podnest runs on this server, so it connects from there anyway.");
+    }
+    // Also while it happens, or the cloud deletes it and Podnest keeps it in the list.
+    if given_back(tx, via_id, &[JobState::Waiting, JobState::Running]).await? {
+        return no("This server is being given back to its cloud.");
+    }
+    // One in between is enough, and a circle would never end.
+    if via.via_id.is_some() {
+        return no("Podnest reaches this one through another server too. Choose one that it \
+                   reaches directly.");
+    }
+    if !behind(tx, id).await?.is_empty() {
+        return no(
+            "Podnest reaches other servers through this one, so it needs a direct way here.",
+        );
+    }
+    Ok(())
+}
+
+/// Two entries for one machine would fight over its ports. Behind another server, the same private
+/// address is another machine.
+async fn check_free(
+    tx: &WriteTx,
+    host: &str,
+    port: i64,
+    via_id: Option<&str>,
+    except: Option<&str>,
+) -> Result<()> {
+    if via_id.is_some() && is_own(host) {
+        let message = "This is the server in between itself. Use the address that the other \
+                       server has for it, such as 10.0.0.2.";
+        return Err(Error::invalid("host", message));
+    }
     let same = servers::Entity::find()
         .filter(Expr::expr(Func::lower(Expr::col(servers::Column::Host))).eq(host.to_lowercase()))
         .filter(servers::Column::Port.eq(port))
+        .filter(match via_id {
+            Some(via_id) => servers::Column::ViaId.eq(via_id),
+            None => servers::Column::ViaId.is_null(),
+        })
         .filter(servers::Column::Id.ne(except.unwrap_or_default()))
         .count(&**tx)
         .await?;
@@ -687,6 +778,15 @@ async fn check_free(tx: &WriteTx, host: &str, port: i64, except: Option<&str>) -
         return Err(Error::conflict("A server with this address was already added."));
     }
     Ok(())
+}
+
+/// Whether every machine reaches itself with this address.
+fn is_own(host: &str) -> bool {
+    let name = host.to_ascii_lowercase();
+    host.parse::<IpAddr>().map_or_else(
+        |_| name == "localhost" || name.ends_with(".localhost"),
+        |ip| ip.to_canonical().is_loopback() || ip.to_canonical().is_unspecified(),
+    )
 }
 
 fn check_host(host: &str) -> Result<String> {

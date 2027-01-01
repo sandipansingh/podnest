@@ -70,6 +70,7 @@ pub const MAIN: &[Step] = &[
         sql: |_| include_str!("m0022_cron_run_size.sql").to_owned(),
     },
     Step { name: "m0023_expected_env", sql: |_| include_str!("m0023_expected_env.sql").to_owned() },
+    Step { name: "m0020_server_via", sql: |_| include_str!("m0020_server_via.sql").to_owned() },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

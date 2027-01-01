@@ -407,3 +407,78 @@ async fn a_change_of_the_key_waits_for_the_check_and_shows_no_secret() {
     })
     .await;
 }
+
+fn through(via_id: &str, host: &str) -> AddServer {
+    AddServer { via_id: Some(via_id.into()), ..new(None, host) }
+}
+
+#[tokio::test]
+async fn a_server_is_reached_through_another_one_of_its_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let door = add(&cx, &team.owner, None, "203.0.113.7").await;
+        let theirs = add(&cx, &other.owner, Some(&other.id), "203.0.113.8").await;
+        let refused = async |action| match run(&cx, &team.owner, action).await {
+            Err(Error::Invalid { field, message }) if field == "via_id" => message,
+            other => panic!("{:?}", other.map(drop)),
+        };
+        // A stranger's server, one that does not exist, and the one Podnest runs on.
+        assert_eq!(
+            refused(through(&theirs, "10.0.0.2")).await,
+            refused(through("srv_no", "10.0.0.2")).await
+        );
+        assert!(refused(through(LOCAL_SERVER, "10.0.0.2")).await.contains("anyway"));
+
+        // There, this is the server in between itself.
+        for own in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1", "0.0.0.0", "LocalHost"] {
+            let error = run(&cx, &team.owner, through(&door, own)).await.map(drop).unwrap_err();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "host"), "{own}");
+        }
+
+        let (ServerRef { id: behind }, _) =
+            done(run(&cx, &team.owner, through(&door, "10.0.0.2")).await);
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+        assert!(refused(through(&behind, "10.0.0.3")).await.contains("directly"));
+        // The same address is another machine elsewhere, but not behind the same server.
+        assert!(run(&cx, &team.owner, through(&door, "10.0.0.2")).await.is_err());
+        let direct = add(&cx, &team.owner, None, "10.0.0.2").await;
+
+        let own = UpdateServer { host: Some("localhost".into()), ..edit(&behind) };
+        assert!(run(&cx, &team.owner, own).await.is_err());
+
+        let change = async |id: &str, via_id: &str| {
+            run(&cx, &team.owner, UpdateServer { via_id: Some(via_id.into()), ..edit(id) }).await
+        };
+        for (id, via_id) in [(&door, &door), (&door, &direct), (&direct, &door), (&direct, &theirs)]
+        {
+            assert!(change(id, via_id).await.is_err(), "{id} through {via_id}");
+        }
+        let why = run(&cx, &team.owner, DeleteServer { id: door.clone() }).await.map(drop);
+        assert!(why.unwrap_err().public_message().contains("Second through this server"));
+
+        // The way changes, but it must still be the same machine.
+        let host_key = Credentials::generate().unwrap().public_key;
+        done(
+            run(&cx, &team.owner, SaveHostKey { id: behind.clone(), host_key: host_key.clone() })
+                .await,
+        );
+        set_status(&cx, &behind, ONLINE).await;
+        done(run(&cx, &team.owner, DeleteServer { id: direct }).await);
+        let (_, event) = done(change(&behind, "").await);
+        let now = row(&cx, &behind).await;
+        assert_eq!((now.via_id.as_deref(), &*now.status), (None, WAITING));
+        assert_eq!(Credentials::open(&cx.secrets, &now).unwrap().host_key, Some(host_key));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+
+        // It comes back the way it was, but not once that way is gone.
+        let (_, event) = done(run(&cx, &team.owner, DeleteServer { id: behind.clone() }).await);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+        let (_, event) = done(run(&cx, &team.owner, DeleteServer { id: behind }).await);
+        done(run(&cx, &team.owner, DeleteServer { id: door }).await);
+        assert!(undo(&cx, &team.owner, &event).await.is_err());
+    })
+    .await;
+}

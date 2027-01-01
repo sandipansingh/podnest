@@ -9,18 +9,19 @@ import { Section } from '../../ui/Card'
 import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { formOf } from '../projects/settings'
-import { useCheck, useRefreshServers } from './data'
-
-import { editOf } from './server'
-import { mayChange, mayRemove } from './tabs'
 import { ChangeKey } from './ChangeKey'
+import { useCheck, useRefreshServers, useServers } from './data'
+
+import { editOf, waysTo } from './server'
+import { mayChange, mayRemove } from './tabs'
+import { Through } from './Through'
 
 export default function ServerSettings({ server }: { server: ServerDetails }) {
   const can = useCan()
   const change = mayChange(can, server)
-  const { name, host, port, username, roles, builds_at_once: builds } = server
+  const { name, host, port, username, roles, builds_at_once: builds, via_id } = server
   const { build_memory_mb: memory, build_minutes: minutes } = server
-  const saved = [name, host, port, username, roles, builds, memory, minutes]
+  const saved = [name, host, port, username, roles, builds, memory, minutes, via_id]
   return (
     <div className="flex max-w-4xl flex-col gap-8">
       {change && <Edit key={JSON.stringify(saved)} server={server} />}
@@ -41,6 +42,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
 function Edit({ server }: { server: ServerDetails }) {
   const remote = Boolean(server.host)
   const refresh = useRefreshServers()
+  const servers = useServers()
   const save = api.useMutation('patch', '/servers/{id}', {
     onSuccess: async (answer) => {
       offerUndo('The server was changed.', answer)
@@ -49,7 +51,7 @@ function Edit({ server }: { server: ServerDetails }) {
   })
   const { error } = save
   const builds = ['builds_at_once', 'build_memory_mb', 'build_minutes']
-  const fields = ['name', ...builds, ...(remote ? ['host', 'username', 'port'] : [])]
+  const fields = ['name', ...builds, ...(remote ? ['host', 'username', 'port', 'via_id'] : [])]
   return (
     <Section title="General">
       <Panel>
@@ -70,7 +72,7 @@ function Edit({ server }: { server: ServerDetails }) {
                 required
                 autoCapitalize="none"
                 defaultValue={server.host ?? ''}
-                hint="After a new address, port or user, check the server again."
+                hint="After a new address, port, user or way, check the server again."
                 error={error}
               />
               <div className="grid gap-5 sm:grid-cols-2">
@@ -93,6 +95,13 @@ function Edit({ server }: { server: ServerDetails }) {
                   error={error}
                 />
               </div>
+              {servers.data && (
+                <Through
+                  ways={waysTo(servers.data, server.team_id ?? null, server.id)}
+                  chosen={server.via_id}
+                  error={error}
+                />
+              )}
             </>
           )}
           <fieldset className="flex flex-col gap-2">

@@ -6147,6 +6147,13 @@
               "string",
               "null"
             ]
+          },
+          "via_id": {
+            "description": "The ID of another server of the same team to connect through. An empty text means directly.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -10853,6 +10860,13 @@
               "string",
               "null"
             ]
+          },
+          "via_id": {
+            "description": "The ID of another server of the same team to connect through, for a server in a network of\nits own. Empty means directly.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -14881,6 +14895,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "via_id": {
+                  "description": "The server that Podnest connects through. Empty means directly.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -18477,6 +18498,13 @@
             ]
           },
           "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "via_id": {
+            "description": "The server that Podnest connects through. Empty means directly.",
             "type": [
               "string",
               "null"
@@ -36555,7 +36583,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change a server. After a new address, port or user it must be checked again",
+        "summary": "Change a server. After a new address, port, user or way it must be checked again",
         "x-podnest-action": "servers.update",
         "x-podnest-permission": "servers.update"
       }
