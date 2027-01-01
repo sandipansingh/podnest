@@ -11,7 +11,7 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 |---|---|
 | **Start command** | Empty means the one that the build finds. See [Stopping well](#stopping-well) |
 | **Arguments for the image's own program** | Instead of a start command, such as `tunnel run` for an image that has no shell. Env vars such as `$PORT` are not replaced here |
-| **Command before going live** | Runs once in each new version, such as database migrations. If it fails, the old version stays |
+| **Command before going live** | Runs once in each new version, such as database migrations. If it fails, the old version stays. After 60 minutes it is stopped, or after the limit you set, up to 1440 minutes |
 | **Command after going live** | Runs once inside each new version after visitors see it, such as to fill a cache. If it fails, the version stays live and the deploy says why. It does not run when you go back, and it needs `/bin/sh` in the image. After an hour it is stopped |
 | **Port** | Also given to the app as `PORT`. Empty means the variable `PORT`, then the image's port, then 8080 |
 | **Health check path** | A new version goes live when this answers without a server error. The default is `/` |
