@@ -65,7 +65,7 @@ pub fn there(args: &[&str]) -> Result<String, String> {
 }
 
 /// Makes a socket that leads to the Docker of the stand-in machine, and changes only what that says
-/// about the processor.
+/// about the processor. It says it twice, and the order differs between versions.
 fn lie_about_the_processor(socket: &Path) {
     let names = [&b"\"Arch\":\"amd64\""[..], b"\"Arch\":\"arm64\""];
     let listener = UnixListener::bind(socket).unwrap();
@@ -87,7 +87,6 @@ fn lie_about_the_processor(socket: &Path) {
                             let is = |name: &&&[u8]| part[at..].starts_with(name);
                             if let Some(name) = names.iter().position(|name| is(&name)) {
                                 part[at..at + names[0].len()].copy_from_slice(names[1 - name]);
-                                break;
                             }
                         }
                         answers.write_all(part).await?;
