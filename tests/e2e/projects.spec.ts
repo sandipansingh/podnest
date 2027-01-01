@@ -437,3 +437,32 @@ test('Visit leads to the own domain of an app once it works', async ({ page, pod
   await expect(visit).toHaveAttribute('href', 'https://shop.com')
   await expect(page.getByRole('region', { name: 'Details' })).toContainText('shop.com')
 })
+
+test('from an app in staging, the way back leads to staging', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await tab(page, 'New environment').click()
+  await page.getByRole('dialog').getByLabel('Name').fill('Staging')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create environment' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await tab(page, 'Staging').click()
+  const isOpen = () => expect(tab(page, 'Staging')).toHaveAttribute('aria-current', 'page')
+  await isOpen()
+
+  // A new app goes to where the person was, and so does the way back from its form.
+  await page.getByRole('link', { name: 'New app' }).first().click()
+  await expect(page.getByLabel('Environment')).toHaveValue(/^env_/)
+  await expect(page.getByLabel('Environment').locator('option:checked')).toHaveText('Staging')
+  const back = page.getByRole('navigation', { name: 'Breadcrumb' })
+  await back.getByRole('link', { name: 'My Shop' }).click()
+  await isOpen()
+
+  await newApp(page)
+  await back.getByRole('link', { name: 'My Shop' }).click()
+  await isOpen()
+  await page.getByRole('row').getByRole('link', { name: 'Web' }).click()
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Delete app' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete app' }).click()
+  await isOpen()
+})

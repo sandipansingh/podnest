@@ -103,7 +103,11 @@ function Page({ app, project }: { app: Service; project: Project }) {
       <Trail
         steps={[
           { to: '/projects', title: 'Projects' },
-          { to: `/projects/${project.id}`, title: project.name },
+          {
+            to: `/projects/${project.id}`,
+            title: project.name,
+            search: { environment: app.environment_id },
+          },
         ]}
       />
       <Screen

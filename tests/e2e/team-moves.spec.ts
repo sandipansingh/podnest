@@ -131,3 +131,43 @@ test('the window fits a phone', async ({ page, podnest }) => {
   expect(wide).toBe(false)
   await picture(page, 'phone')
 })
+
+test('with two teams, a project says whose it is, and one team can be looked at alone', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page, 'Website')
+  await page.goto(podnest.url)
+  const cards = page.getByRole('list', { name: 'Projects' }).getByRole('listitem')
+  const teams = page.getByRole('group', { name: 'Team' })
+  const { teams: mine } = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const first: string = mine[0].name
+  await expect(cards).toHaveCount(1)
+  // Only one team: nothing to tell apart.
+  await expect(cards).not.toContainText(first)
+  await expect(teams).toBeHidden()
+
+  await newTeam(page, 'Bakery')
+  await page.goto(podnest.url)
+  await expect(cards).toContainText(first)
+  // Every project is of one team, so there is nothing to choose yet.
+  await expect(teams).toBeHidden()
+
+  await page.getByRole('button', { name: 'New project' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Name', { exact: true }).fill('Website')
+  await form.getByLabel('Team').selectOption('Bakery')
+  await form.getByRole('button', { name: 'Create project' }).click()
+  await expect(title(page, 'Website')).toBeVisible()
+  await page.goto(podnest.url)
+  await expect(cards).toHaveCount(2)
+  await expect(cards.filter({ hasText: 'Bakery' })).toHaveCount(1)
+  await picture(page, 'teams')
+
+  await teams.getByRole('button', { name: 'Bakery' }).click()
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText('Bakery')
+  await teams.getByRole('button', { name: 'All teams' }).click()
+  await expect(cards).toHaveCount(2)
+})

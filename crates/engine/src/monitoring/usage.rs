@@ -13,7 +13,7 @@ use podnest_actions::areas::spread;
 use podnest_core::{Result, new_id};
 use podnest_db::{
     entities::{servers, services, usage_samples},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 use tokio::time::timeout;
 
@@ -145,9 +145,18 @@ struct Live {
 impl Live {
     async fn load(watch: &Watch<'_>) -> Result<Self> {
         let db = watch.db.read();
-        let rows = services::Entity::find().filter(services::Column::DeletedAt.is_null());
+        // Not whole rows: the settings of a Compose project can be megabytes.
+        let rows = services::Entity::find()
+            .filter(services::Column::DeletedAt.is_null())
+            .select_only()
+            .columns([
+                services::Column::Id,
+                services::Column::ServerId,
+                services::Column::LiveDeployId,
+            ])
+            .into_tuple::<(String, String, Option<String>)>();
         let rows = rows.all(db).await?.into_iter();
-        let services = rows.map(|row| (row.id, (row.server_id, row.live_deploy_id))).collect();
+        let services = rows.map(|(id, server, live)| (id, (server, live))).collect();
         Ok(Self { services, copies: spread::all(db).await?.into_iter().collect() })
     }
 

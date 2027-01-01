@@ -7,6 +7,7 @@ import { areas } from '../areas'
 import { screenOf } from '../areas/map/facts'
 import { AppTile } from '../areas/notes/AppTile'
 import { useProjects, useServices } from '../areas/projects/data'
+import { find } from './find'
 import { useModal } from './modal'
 
 type Place = { key: string; title: string; about: string; to: string; of?: string[] }
@@ -40,11 +41,7 @@ export function Jump({ close }: { close: () => void }) {
       .filter(({ nav }) => nav !== 'none')
       .map(({ path, title }) => ({ key: path, title, about: 'Page', to: path })),
   ]
-  const wanted = text.trim().toLowerCase()
-  const found = places
-    .filter(({ title }) => title.toLowerCase().includes(wanted))
-    .toSorted((a, b) => Number(starts(b, wanted)) - Number(starts(a, wanted)))
-    .slice(0, MOST)
+  const found = find(places, text, MOST)
   const chosen = found[Math.min(at, found.length - 1)]
 
   const go = (place: Place | undefined) => {
@@ -116,5 +113,3 @@ export function Jump({ close }: { close: () => void }) {
     </dialog>
   )
 }
-
-const starts = ({ title }: Place, text: string) => title.toLowerCase().startsWith(text)

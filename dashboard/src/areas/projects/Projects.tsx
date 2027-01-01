@@ -7,12 +7,13 @@ import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
+import { Choices } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
 import { AppTile } from '../notes/AppTile'
 import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
 import { FirstSteps } from './FirstSteps'
-import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
+import { useProjects, useRefresh, useServices, useTeamNames, useTeamsForNew } from './data'
 
 export default function Projects() {
   const projects = useProjects()
@@ -67,11 +68,7 @@ export default function Projects() {
                 You have no projects yet. Apps and databases live in one.
               </Empty>
             ) : (
-              <Cards label="Projects">
-                {items.map((project) => (
-                  <ProjectCard key={project.id} project={project} services={services.data} />
-                ))}
-              </Cards>
+              <List projects={items} services={services.data} />
             )}
           </>
         )}
@@ -80,17 +77,60 @@ export default function Projects() {
   )
 }
 
+/** With more than one team, each card names its team, and one team can be looked at alone. */
+function List({ projects, services }: { projects: Project[]; services: Service[] | undefined }) {
+  const names = useTeamNames()
+  const [clicked, setTeam] = useState('')
+  const teams = [...names].filter(([id]) => projects.some((one) => one.team_id === id))
+  // The last project of a team can go while the team is chosen.
+  const team = teams.length > 1 && teams.some(([id]) => id === clicked) ? clicked : ''
+  return (
+    <>
+      {teams.length > 1 && (
+        <Choices
+          label="Team"
+          chosen={team}
+          choose={setTeam}
+          choices={[{ id: '', title: 'All teams' }, ...teams.map(([id, title]) => ({ id, title }))]}
+        />
+      )}
+      <Cards label="Projects">
+        {projects
+          .filter((one) => !team || one.team_id === team)
+          .map((one) => (
+            <ProjectCard
+              key={one.id}
+              project={one}
+              services={services}
+              team={names.size > 1 ? names.get(one.team_id) : undefined}
+            />
+          ))}
+      </Cards>
+    </>
+  )
+}
+
 /** So many marks fit on a card on a phone. */
 const SHOWN = 6
 
 /** `services` come later than the projects, so the card is there without them first. */
-function ProjectCard(props: { project: Project; services: Service[] | undefined }) {
+function ProjectCard(props: {
+  project: Project
+  services: Service[] | undefined
+  /** Only when there is more than one. */
+  team?: string
+}) {
   const { project } = props
   const services = props.services?.filter((one) => one.project_id === project.id)
   const apps = services?.filter((one) => one.kind === 'app') ?? []
   const live = apps.filter((one) => one.live_deploy_id).length
   return (
-    <Card to={`/projects/${project.id}`} title={project.name} icon={<Tile name={project.name} />}>
+    <Card
+      to={`/projects/${project.id}`}
+      title={project.name}
+      icon={<Tile name={project.name} />}
+      about={props.team}
+    >
       {services && services.length > 0 && (
         <span className="flex w-full items-center gap-2 pb-2">
           {services.slice(0, SHOWN).map((one) => (
