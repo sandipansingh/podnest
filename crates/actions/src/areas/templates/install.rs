@@ -211,14 +211,14 @@ impl Action for InstallTemplate {
                 .check()
                 .map_err(|error| Error::invalid("variables", error.public_message()))?;
         }
-        let Checked { images, volumes, .. } = stack.check()?;
+        let Checked { images, data, .. } = stack.check()?;
         let mut warnings = Vec::new();
         if stack.open_ports {
             warnings.push(OPENS_PORTS.to_owned());
         }
         let backups = match &self.backups {
-            Some(_) if volumes.is_empty() => {
-                let message = "It has no volumes, so there is nothing to back up.";
+            Some(_) if data.is_empty() => {
+                let message = "It keeps no data, so there is nothing to back up.";
                 return Err(Error::invalid("backups", message));
             }
             Some(plan) => {
@@ -227,7 +227,7 @@ impl Action for InstallTemplate {
                 plan
             }
             None => {
-                warnings.extend((!volumes.is_empty()).then(|| NO_BACKUPS.to_owned()));
+                warnings.extend((!data.is_empty()).then(|| NO_BACKUPS.to_owned()));
                 Value::Null
             }
         };

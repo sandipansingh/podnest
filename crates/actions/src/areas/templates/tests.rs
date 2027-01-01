@@ -273,7 +273,7 @@ async fn an_install_can_bring_its_backup_plan() {
         // Without volumes there is nothing to copy, and nothing to warn about.
         assert!(!keeps_data(&blog("1", json!([]))) && keeps_data(&with_data("1")));
         let nothing = error(run(cx, &team.admin, with(&store_id, |_| ())).await);
-        assert!(nothing.public_message().contains("no volumes"), "{nothing}");
+        assert!(nothing.public_message().contains("keeps no data"), "{nothing}");
         install.list(&with_data("1")).await;
 
         let change = preview(cx, &team.admin, install.action()).await.unwrap();
@@ -339,6 +339,29 @@ async fn an_install_can_bring_its_backup_plan() {
         assert_eq!(ByTime::of(cx.db.read(), &plan.id).await.unwrap(), Some(by_time));
     })
     .await;
+}
+
+/// Some keep it in a folder beside the Compose file, which `engine` puts into a volume, too.
+#[test]
+fn a_folder_of_the_project_is_data_too() {
+    let with = |mount: &str| {
+        let mut template = blog("1", json!([]));
+        template.compose = template.compose.replace("./files/app.conf:/app.conf", mount);
+        keeps_data(&template)
+    };
+    assert!(with("./files/world:/data"));
+    assert!(!with("./files/world:/data:ro"));
+    assert!(!with("./files/app.conf:/app.conf"));
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/catalog");
+    for (slug, keeps) in
+        [("minecraft", true), ("pastefy", true), ("ghost", true), ("adminer", false)]
+    {
+        let read = |file: &str| std::fs::read_to_string(folder.join(slug).join(file)).unwrap();
+        let mut template: Value = serde_json::from_str(&read("template.json")).unwrap();
+        template["compose"] = read("compose.yaml").into();
+        assert_eq!(keeps_data(&Definition::read(&template.to_string()).unwrap()), keeps, "{slug}");
+    }
 }
 
 /// Env vars and backups have permissions of their own, so an install is no way around them.
