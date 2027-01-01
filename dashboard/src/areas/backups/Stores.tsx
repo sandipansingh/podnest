@@ -4,7 +4,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { BackupStore, Provider, ProviderField, StoreKind } from '../../api/schema'
 import { Button, Field, Load, Problem, Screen } from '../../ui'
-import { offerUndo } from '../../ui/changes'
+import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { Table } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
@@ -71,20 +71,12 @@ type StoreTableProps = ReturnType<typeof useStoreCheck> & {
 
 function StoreTable({ stores, kinds, results, check }: StoreTableProps) {
   const [editing, setEditing] = useState<BackupStore>()
+  const [removing, setRemoving] = useState<BackupStore>()
   const can = useCan()
-  const refresh = useRefresh()
   const kindOf = (store: BackupStore) => kinds.find(({ id }) => id === store.kind)
-  const remove = api.useMutation('delete', '/backup-stores/{id}', {
-    onSuccess: async (answer, { params }) => {
-      const store = stores.find(({ id }) => id === params.path.id)
-      offerUndo(`${store?.name ?? 'The place'} was deleted.`, answer)
-      await refresh('/backup-stores')
-    },
-  })
   const kind = editing && kindOf(editing)
   return (
     <>
-      <Problem error={remove.error} />
       <Table
         label="Places for backups"
         rows={stores}
@@ -102,7 +94,14 @@ function StoreTable({ stores, kinds, results, check }: StoreTableProps) {
                     <span className="block pt-1 md:hidden">
                       <Saved store={store} kind={kindOf(store)} />
                     </span>
-                    <CheckResult result={results[store.id]} />
+                    <CheckResult
+                      result={
+                        results[store.id] ??
+                        (store.problem
+                          ? { problem: `This place does not work. ${store.problem}` }
+                          : undefined)
+                      }
+                    />
                   </>
                 }
               >
@@ -139,9 +138,8 @@ function StoreTable({ stores, kinds, results, check }: StoreTableProps) {
               <IconButton
                 look="danger-soft"
                 icon={Trash2}
-                label={`Delete ${store.name}`}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate({ params: { path: { id: store.id } } })}
+                label={`Remove ${store.name}`}
+                onClick={() => setRemoving(store)}
               />
             )}
           </>
@@ -155,7 +153,44 @@ function StoreTable({ stores, kinds, results, check }: StoreTableProps) {
           moved={() => check(editing.id)}
         />
       )}
+      {removing && <RemoveStore store={removing} close={() => setRemoving(undefined)} />}
     </>
+  )
+}
+
+function RemoveStore({ store, close }: { store: BackupStore; close: () => void }) {
+  const refresh = useRefresh()
+  const params = { path: { id: store.id } }
+  // Nothing happens yet. It says what goes with it, or why it has to stay.
+  const plan = api.useQuery(
+    'delete',
+    '/backup-stores/{id}',
+    { params: { ...params, query: { plan: true } } },
+    { retry: false, gcTime: 0, staleTime: 0 },
+  )
+  const warnings = plan.data && 'change' in plan.data ? plan.data.change.warnings : []
+  const remove = api.useMutation('delete', '/backup-stores/{id}', {
+    onSuccess: async (answer) => {
+      offerUndo(`${store.name} was removed.`, answer)
+      close()
+      await Promise.all([refresh('/backup-stores'), refresh('/backups')])
+    },
+  })
+  return (
+    <Confirm
+      look="danger"
+      title={`Remove ${store.name}?`}
+      action="Remove place"
+      pending={remove.isPending || !plan.data}
+      error={remove.error ?? plan.error}
+      onConfirm={() => remove.mutate({ params })}
+      close={close}
+    >
+      <p>Podnest forgets this place and its login. Files that are there stay as they are.</p>
+      {warnings.map((warning) => (
+        <p key={warning}>{warning}</p>
+      ))}
+    </Confirm>
   )
 }
 

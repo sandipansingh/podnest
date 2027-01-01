@@ -4,7 +4,7 @@ import { ApiError, api } from '../../api/client'
 import type { BackupStore } from '../../api/schema'
 import { Field, Problem } from '../../ui'
 import { FormWindow } from '../teams/parts'
-import { type Source, useRefresh } from './data'
+import { type Source, storeFor, useRefresh } from './data'
 import { fileHint, LARGEST_FILE, sendFile } from './file'
 import { StoreSelect } from './parts'
 
@@ -14,7 +14,7 @@ export function LoadFile(props: { source: Source; stores: BackupStore[]; close: 
   const refresh = useRefresh()
   const stores = props.stores.filter(({ team_id }) => team_id === source.team_id)
   const [storeId, setStoreId] = useState('')
-  const store = stores.find(({ id }) => id === storeId) ?? stores[0]
+  const store = storeFor(stores, storeId)
   const [part, setPart] = useState(0)
   const stop = useRef<AbortController>(undefined)
   // Whoever closes the window does not want the rest to arrive.

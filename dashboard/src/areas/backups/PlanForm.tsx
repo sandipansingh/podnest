@@ -10,6 +10,7 @@ import {
   PODNEST,
   type Source,
   sourceName,
+  storeFor,
   useAdvice,
   useMayCreate,
   useRefresh,
@@ -58,7 +59,7 @@ export function PlanForm(props: {
   const source = whole && onlyPart(whole, part)
   const team = source?.team_id
   const stores = props.stores.filter((store) => !team || store.team_id === team)
-  const store = stores.find(({ id }) => id === storeId) ?? stores[0]
+  const store = storeFor(stores, storeId)
 
   const advice = useAdvice(source, store?.id)
 

@@ -75,10 +75,44 @@ impl Local {
         }
         Ok((self.folder.join(name), self.folder.join(format!("{name}{PART}"))))
     }
+
+    /// Removes a folder in the main one, and those around it, as long as they are empty. The system
+    /// itself refuses to remove one that is not, also if a file appears at that moment.
+    async fn remove_empty(&self, folder: &Path) {
+        for folder in folder.ancestors() {
+            if folder == self.folder
+                || !folder.starts_with(&self.folder)
+                || fs::remove_dir(folder).await.is_err()
+            {
+                return;
+            }
+        }
+    }
 }
 
-async fn write(path: &Path, mut data: BoxRead) -> io::Result<u64> {
-    let mut file = File::create(path).await?;
+/// Makes the file, and its folder if needed. `remove` may take away the empty folder in between, so it
+/// tries again. Once the file is there, the folder is not empty and stays.
+async fn create(path: &Path, folder: &Path) -> io::Result<File> {
+    let mut tries = 0;
+    loop {
+        let made = async {
+            fs::create_dir_all(folder).await?;
+            File::create(path).await
+        };
+        match made.await {
+            // The second one comes if the folder was there, and then was not.
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists)
+                    && tries < 100 =>
+            {
+                tries += 1;
+            }
+            made => return made,
+        }
+    }
+}
+
+async fn write(mut file: File, mut data: BoxRead) -> io::Result<u64> {
     let size = io::copy(&mut data, &mut file).await?;
     file.sync_all().await?;
     Ok(size)
@@ -97,9 +131,9 @@ impl BackupStore for Local {
         let (path, part) = self.paths(name)?;
         self.check_folder().await?;
         let folder = path.parent().unwrap_or(&self.folder);
-        fs::create_dir_all(folder).await?;
+        let file = create(&part, folder).await?;
         let written = async {
-            let size = write(&part, data).await?;
+            let size = write(file, data).await?;
             fs::rename(&part, &path).await?;
             // Without this, a power cut could undo the new name.
             File::open(folder).await?.sync_all().await?;
@@ -108,6 +142,7 @@ impl BackupStore for Local {
         let result: io::Result<u64> = written.await;
         if result.is_err() {
             remove_if_there(&part).await.ok();
+            self.remove_empty(folder).await;
         }
         Ok(result?)
     }
@@ -123,7 +158,9 @@ impl BackupStore for Local {
     async fn remove(&self, name: &str) -> Result<()> {
         let (path, part) = self.paths(name)?;
         remove_if_there(&path).await?;
-        Ok(remove_if_there(&part).await?)
+        remove_if_there(&part).await?;
+        self.remove_empty(path.parent().unwrap_or(&self.folder)).await;
+        Ok(())
     }
 
     async fn list(&self) -> Result<Vec<StoredFile>> {
@@ -131,7 +168,12 @@ impl BackupStore for Local {
         let mut files = Vec::new();
         let mut folders = vec![String::new()];
         while let Some(folder) = folders.pop() {
-            let mut entries = fs::read_dir(self.folder.join(&folder)).await?;
+            let mut entries = match fs::read_dir(self.folder.join(&folder)).await {
+                Ok(entries) => entries,
+                // Its last backup was just removed.
+                Err(error) if error.kind() == ErrorKind::NotFound && !folder.is_empty() => continue,
+                Err(error) => return Err(error.into()),
+            };
             while let Some(entry) = entries.next_entry().await? {
                 // Files that Podnest did not put there can have any name, and are left out.
                 let Ok(name) = entry.file_name().into_string() else { continue };
@@ -139,7 +181,10 @@ impl BackupStore for Local {
                 if check_name(&name).is_err() || name.ends_with(PART) {
                     continue;
                 }
-                let about = entry.metadata().await?;
+                let about = match entry.metadata().await {
+                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    about => about?,
+                };
                 if about.is_dir() {
                     folders.push(format!("{name}/"));
                 } else if about.is_file() {
@@ -211,6 +256,73 @@ mod tests {
         std::fs::write(dir.path().join("2.dump.part"), "half").unwrap();
         assert!(store.list().await.unwrap().is_empty());
         store.remove("2.dump").await.unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_empty_folder_does_not_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = local(dir.path());
+        let there = |name: &str| dir.path().join(name).exists();
+        store.put("a/shop/1.dump", data(b"1")).await.unwrap();
+        store.put("a/shop/2.dump", data(b"2")).await.unwrap();
+        store.put("a/3.dump", data(b"3")).await.unwrap();
+        store.remove("a/shop/1.dump").await.unwrap();
+        assert_eq!(read(&*store, "a/shop/2.dump").await, b"2");
+        store.remove("a/shop/2.dump").await.unwrap();
+        assert!(!there("a/shop") && there("a/3.dump"));
+        store.remove("a/3.dump").await.unwrap();
+        assert!(!there("a"));
+        assert!(store.put("b/1.dump", cut_off()).await.is_err());
+        assert!(!there("b"));
+
+        // A file that Podnest did not make, and the main folder.
+        store.put("c/1.dump", data(b"1")).await.unwrap();
+        std::fs::write(dir.path().join("c/notes"), "mine").unwrap();
+        store.remove("c/1.dump").await.unwrap();
+        assert!(there("c/notes"));
+        store.put("1.dump", data(b"1")).await.unwrap();
+        store.remove("1.dump").await.unwrap();
+        assert!(dir.path().exists());
+    }
+
+    #[tokio::test]
+    async fn a_folder_stays_while_a_backup_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = local(dir.path());
+        store.put("shop/1.dump", data(b"1")).await.unwrap();
+        let (mut to, from) = tokio::io::duplex(8);
+        let writes = store.put("shop/2.dump", Box::pin(from));
+        let removes = async {
+            while !dir.path().join("shop/2.dump.part").exists() {
+                tokio::task::yield_now().await;
+            }
+            store.remove("shop/1.dump").await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut to, b"two").await.unwrap();
+            drop(to);
+        };
+        assert_eq!(tokio::join!(writes, removes).0.unwrap(), 3);
+        assert_eq!(read(&*store, "shop/2.dump").await, b"two");
+    }
+
+    /// The first backup of a folder begins just when the last one goes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_backup_can_begin_while_the_folder_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let tasks = ["shop/1.dump", "shop/2.dump", "shop/3.dump"].map(|name| {
+            let store = local(dir.path());
+            tokio::spawn(async move {
+                for _ in 0..500 {
+                    store.put(name, data(b"x")).await.unwrap();
+                    store.list().await.unwrap();
+                    assert_eq!(read(&*store, name).await, b"x");
+                    store.remove(name).await.unwrap();
+                }
+            })
+        });
+        for task in tasks {
+            task.await.unwrap();
+        }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 

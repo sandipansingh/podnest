@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import { StateIcon } from '../../ui/State'
+import { useRefresh } from './data'
 
 type Result = 'running' | 'works' | 'slow' | { problem: string }
 
@@ -16,6 +17,7 @@ const LOOKS = {
 /** Tries places, and remembers what came out until the page is left. */
 export function useStoreCheck() {
   const [results, setResults] = useState<Record<string, Result>>({})
+  const refresh = useRefresh()
   const { mutateAsync } = api.useMutation('post', '/backup-stores/{id}/check')
   const check = async (id: string) => {
     const say = (result: Result) => setResults((all) => ({ ...all, [id]: result }))
@@ -26,6 +28,7 @@ export function useStoreCheck() {
     } catch (error) {
       say({ problem: error instanceof Error ? error.message : 'It could not be checked.' })
     }
+    await refresh('/backup-stores')
   }
   return { results, check }
 }
