@@ -44,8 +44,8 @@ async fn it_is_off_until_it_is_switched_on_and_undo_puts_it_back() {
         assert!(!is_on(db.read(), &id).await.unwrap());
         assert!(run(&cx, &team.member, set(&id, true)).await.is_err());
 
-        let plan = crate::preview(&cx, &team.admin, &set(&id, true)).await.unwrap();
-        assert!(plan.change.warnings[0].contains("no command"), "{:?}", plan.change.warnings);
+        let plan = crate::preview(&cx, &team.admin, set(&id, true)).await.unwrap();
+        assert!(plan.warnings[0].contains("no command"), "{:?}", plan.warnings);
         assert!(!is_on(db.read(), &id).await.unwrap());
 
         let (_, event) = done(run(&cx, &team.admin, set(&id, true)).await.unwrap());
