@@ -67,6 +67,12 @@ pub async fn last(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
     read(db, LOOKED, service_id).await
 }
 
+/// The copy of an app looks as often. What the last look found says nothing about it. Whoever makes
+/// the copy needs what [`SetGitPoll`] needs.
+pub async fn copy(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    save(tx, RULE, to, rule(&**tx, from).await?.as_ref()).await
+}
+
 /// All services that look, by their ID.
 pub async fn all(db: &impl ConnectionTrait) -> Result<BTreeMap<String, Poll>> {
     let rules = rows::<u32>(db, RULE).await?;

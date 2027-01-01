@@ -14,13 +14,17 @@ use crate::{
     areas::{
         compose::{CreateCompose, Stack, StackSettings, Web},
         databases::{CreateDatabase, NewDatabase},
+        deploy_times::{self, DeployTimes, QuietTime, SetDeployTimes},
         deploy_waits,
         deploys::CreateDeploy,
+        disk::{self, WatchDisk, Watched},
         env_vars::CreateEnvVar,
         environments::CreateEnvironment,
         gate,
+        git_polls::{self, Looked, SetGitPoll},
         notes::{SetNote, note_of},
         projects::CreateProject,
+        self_heal::{self, Seen, SetSelfHeal},
         services::{CreateService, SourceSpec},
         site_rules,
         teams::limits::{Amounts, CreateLimit},
@@ -880,6 +884,118 @@ async fn a_look_names_the_env_vars_that_stay() {
         assert!(warned(preview(cx, owner, whole).await.unwrap()));
         assert!(warned(preview(cx, owner, there).await.unwrap()));
         assert!(!warned(preview(cx, owner, here).await.unwrap()));
+    })
+    .await;
+}
+
+/// Saves a setting without its action, such as one that needs a real connection.
+async fn save_setting(shop: &Shop, key: &str, value: serde_json::Value) {
+    shop.insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(format!("{key}:{}", shop.app)),
+        value: Set(Some(Json(value))),
+        ..Default::default()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_keeps_how_its_app_is_deployed_and_watched() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let service_id = || shop.app.clone();
+        let quiet = QuietTime { days: vec![5], from: "17:00".into(), until: "09:00".into() };
+        let times = DeployTimes { time_zone: "Asia/Kolkata".into(), quiet: vec![quiet] };
+        let watched = Watched { alert_mb: Some(500), stop_app: true };
+        shop.go(SetDeployTimes { service_id: service_id(), times: Some(times.clone()) }).await;
+        shop.go(SetGitPoll { service_id: service_id(), every_minutes: Some(5) }).await;
+        shop.go(SetSelfHeal { service_id: service_id(), on: true }).await;
+        shop.go(WatchDisk { service_id: service_id(), watched: Some(watched) }).await;
+        // What was seen of the original says nothing about its copy.
+        save_setting(&shop, "disk_measured", json!({ "container_bytes": 7 })).await;
+        save_setting(&shop, "self_heal_seen", json!(Seen::new("dep_1"))).await;
+        let looked =
+            Looked { at: 1, place: "x".into(), seen: Some("a".into()), fails: 0, problem: None };
+        save_setting(&shop, "git_polls_looked", json!(looked)).await;
+
+        let copy = DuplicateProject::new(&shop.project, "Copy");
+        let said = preview(&shop.cx, &shop.team.owner, copy).await.unwrap().warnings.join(" ");
+        assert!(!said.contains("are off in the copy"), "{said}");
+        let project = shop.go(DuplicateProject::new(&shop.project, "Copy")).await.0.id;
+        let environment = shop.environments(&project).await[0].id.clone();
+        let services = shop.services(&environment).await;
+        let id = &*services.iter().find(|one| one.kind == ServiceKind::App).unwrap().id;
+        let db = db.read();
+        assert_eq!(deploy_times::times(db, id).await.unwrap(), Some(times));
+        assert_eq!(git_polls::rule(db, id).await.unwrap(), Some(5));
+        assert!(self_heal::is_on(db, id).await.unwrap());
+        assert_eq!(disk::of(db, id).await.unwrap(), Some(watched));
+        assert_eq!(disk::measured(db, id).await.unwrap(), None);
+        assert_eq!(self_heal::seen(db, id).await.unwrap(), None);
+        assert_eq!(git_polls::last(db, id).await.unwrap(), None);
+
+        // An app without them gets none.
+        let plain = shop.new_app(&shop.production, "plain").await;
+        let id = &*shop.go(DuplicateService::new(&plain, "plain two")).await.0.id;
+        assert_eq!(deploy_times::times(db, id).await.unwrap(), None);
+        assert_eq!(git_polls::rule(db, id).await.unwrap(), None);
+        assert!(!self_heal::is_on(db, id).await.unwrap());
+        assert_eq!(disk::of(db, id).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_look_names_what_is_off_in_the_copy() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let look = async || {
+            let copy = DuplicateService::new(&shop.app, "copy");
+            preview(&shop.cx, &shop.team.owner, copy).await.unwrap().warnings.join(" ")
+        };
+        let said = look().await;
+        assert!(!said.contains("are off in the copy"), "{said}");
+        let keep = json!({ "on": false, "days": 7, "since": 0 });
+        save_setting(&shop, "old_logs", keep).await;
+        // It was on once. Now there is nothing to say.
+        let said = look().await;
+        assert!(!said.contains("are off in the copy"), "{said}");
+
+        save_setting(&shop, "app_sleep", json!({ "after_minutes": 30, "since_ms": 1 })).await;
+        save_setting(&shop, "log_export", json!({ "con_1": 1 })).await;
+        save_setting(&shop, "request_logs", json!(true)).await;
+        save_setting(&shop, "previews_on", json!(true)).await;
+        let updates = json!({ "mode": "tell", "hour": null, "time_zone": null });
+        save_setting(&shop, "image_updates", updates).await;
+        let said = look().await;
+        let words =
+            ["\"shop\"", "sleep", "its log to other places", "request log", "previews", "image"];
+        for word in words {
+            assert!(said.contains(word), "{word}: {said}");
+        }
+        assert!(!said.contains("keeping older logs"), "{said}");
+        let copy = shop.go(DuplicateService::new(&shop.app, "copy")).await.0.id;
+        let rows = settings::Entity::find().filter(settings::Column::Key.ends_with(&copy));
+        assert_eq!(rows.all(db.read()).await.unwrap(), []);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_that_looks_for_commits_needs_the_right_to_deploy() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let staging = shop.staging().await;
+        // The admin's role there is for staging only.
+        let app = shop.app.clone();
+        let admin = &shop.team.admin;
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        run(&shop.cx, admin, DuplicateService::new(&app, "one")).await.unwrap();
+        shop.go(SetGitPoll { service_id: app.clone(), every_minutes: Some(5) }).await;
+        let refused = shop.refused(admin, DuplicateService::new(&app, "two")).await;
+        assert_eq!(refused.0, "forbidden");
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*", "deploys.create"]).await;
+        run(&shop.cx, admin, DuplicateService::new(&app, "two")).await.unwrap();
     })
     .await;
 }

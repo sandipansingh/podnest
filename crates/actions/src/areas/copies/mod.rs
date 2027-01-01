@@ -26,6 +26,7 @@ use crate::{
         databases::DeleteDatabase,
         env_vars::needs_to_copy,
         environments::{self as environments_area, DeleteEnvironment, Place},
+        git_polls,
         projects::{self as projects_area, DeleteProject},
         services::{DeleteService, Found, PrivateSubmodule},
         teams::limits,
@@ -86,6 +87,20 @@ fn of_copy(target: &Target, all: &[services::Model]) -> Vec<(String, Target)> {
         .collect()
 }
 
+/// New code of a copy that looks for commits goes live without a person.
+async fn of_looks(
+    tx: &WriteTx,
+    target: &Target,
+    all: &[services::Model],
+) -> Result<Option<(String, Target)>> {
+    for service in all.iter().filter(|service| can_copy(service.kind)) {
+        if git_polls::rule(&**tx, &service.id).await?.is_some() {
+            return Ok(Some(("deploys.create".to_owned(), target.clone())));
+        }
+    }
+    Ok(None)
+}
+
 fn names(all: &[services::Model]) -> Vec<&str> {
     all.iter().filter(|service| can_copy(service.kind)).map(|service| &*service.name).collect()
 }
@@ -138,7 +153,9 @@ impl Action for DuplicateProject {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let services = self.services(tx).await?;
-        let mut needs = of_copy(&self.target(tx).await?, &services);
+        let target = self.target(tx).await?;
+        let mut needs = of_copy(&target, &services);
+        needs.extend(of_looks(tx, &target, &services).await?);
         let original = projects_area::target(self.original(tx).await?);
         needs.extend(of_original(tx, &original, &services).await?);
         let environments = environments_of(tx, &self.project_id).await?;
@@ -250,7 +267,9 @@ impl Action for DuplicateEnvironment {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let services = services_of(tx, &self.environment_id).await?;
-        let mut needs = of_copy(&self.target(tx).await?, &services);
+        let target = self.target(tx).await?;
+        let mut needs = of_copy(&target, &services);
+        needs.extend(of_looks(tx, &target, &services).await?);
         let original = self.original(tx).await?;
         let original = original.target("environment", &self.environment_id);
         needs.extend(of_original(tx, &original, &services).await?);
@@ -352,7 +371,9 @@ impl Action for DuplicateService {
         let original = self.original(tx).await?;
         let services = [original.service.clone()];
         let mut needs = of_original(tx, &original.target(), &services).await?;
-        needs.extend(of_copy(&self.target(tx).await?, &services));
+        let target = self.target(tx).await?;
+        needs.extend(of_copy(&target, &services));
+        needs.extend(of_looks(tx, &target, &services).await?);
         needs.extend(of_stores(tx, &original.target().team_id, [], &services).await?);
         Ok(needs)
     }

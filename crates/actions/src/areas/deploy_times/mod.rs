@@ -70,6 +70,12 @@ pub async fn times(db: &impl ConnectionTrait, service_id: &str) -> Result<Option
     read(db, format!("{KEY}{service_id}")).await
 }
 
+/// The copy of an app is not deployed at these times either. A deploy that waits stays where it is.
+pub async fn copy(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let times: Option<Value> = read(&**tx, format!("{KEY}{from}")).await?;
+    write(tx, format!("{KEY}{to}"), times).await
+}
+
 async fn quiet(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Quiet>> {
     times(db, service_id).await?.map(|times| Quiet::parse(&times)).transpose()
 }

@@ -11,7 +11,12 @@ In an app's settings you can **Copy this app** or **Move this app**. In a projec
 **Copy this project**.
 
 A copy gets the settings, env vars, tags, note, icon, login gate, site rules, limits, source and empty volumes.
-Scheduled jobs come switched off. It does not get domains, deploys, data or backup plans.
+It also keeps its [quiet times](/docs/apps/deploy-times/), looking for new commits, restarts when it
+stops answering, and the disk space at which it is stopped. Scheduled jobs come switched off.
+
+These are off in a copy: sleep, previews, looking for a new image, the request log, older logs, sending
+the log to other places, and copies on other servers. Before you copy, Podnest names those that the
+original has. A copy does not get domains, deploys, data or backup plans.
 
 A move to another environment takes domains, env vars and deploys along. Nothing moves between teams.
 To take something to another server, see [move to another server](/docs/apps/move-server/). One-click
