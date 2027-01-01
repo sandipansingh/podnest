@@ -16388,6 +16388,31 @@
         ],
         "type": "object"
       },
+      "SignInDays": {
+        "properties": {
+          "days": {
+            "description": "1, 7, 30 or 90",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "type": "object"
+      },
+      "SignInDaysChanged": {
+        "properties": {
+          "audit_event_id": {
+            "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "audit_event_id"
+        ],
+        "type": "object"
+      },
       "SignInProviderId": {
         "properties": {
           "provider": {
@@ -41962,6 +41987,106 @@
           }
         },
         "summary": "Sign in with a password"
+      }
+    },
+    "/sign-in-days": {
+      "get": {
+        "operationId": "read_sign_in_days",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInDays"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many days people stay signed in"
+      },
+      "put": {
+        "description": "For everybody here. A shorter time also counts for who is signed in now, a longer one from their\nnext sign-in on. Without this setting it is 30 days.",
+        "operationId": "set_sign_in_days",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInDaysChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose how many days people stay signed in",
+        "x-podnest-action": "sign_in_days.set",
+        "x-podnest-permission": "settings.update"
       }
     },
     "/sign-in-providers": {

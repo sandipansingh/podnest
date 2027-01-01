@@ -41,6 +41,9 @@ with a real phone or security key yet, or in Safari or Firefox.
 
 See your sessions and end the ones you do not know.
 
+A sign-in lasts 30 days. The owner of the install can choose 1, 7, 30 or 90 days in the settings,
+under **Sign-in**. A shorter time also counts for everybody who is signed in now.
+
 ## If you cannot sign in
 
 The person who runs the server can help, from its terminal:
