@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "7.1.9",
-  "checked_at": "2027-01-01T11:29:09.131Z",
-  "seconds": 71
+  "checked_at": "2027-01-01T19:10:54.000Z",
+  "seconds": 74,
+  "memory_mb": {
+    "graylog": 726,
+    "mongodb": 117,
+    "opensearch": 938
+  }
 }

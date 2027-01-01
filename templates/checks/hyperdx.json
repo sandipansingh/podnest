@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "2.38.0",
-  "checked_at": "2027-01-01T11:32:32.302Z",
-  "seconds": 58
+  "checked_at": "2027-01-01T18:45:04.000Z",
+  "seconds": 73,
+  "memory_mb": {
+    "clickhouse": 188,
+    "hyperdx": 346,
+    "mongodb": 104,
+    "otel-collector": 37
+  }
 }
