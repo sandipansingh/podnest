@@ -27,6 +27,10 @@ const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 /// leads here, also through a proxy. It is no secret: a name proves nothing about its owner with it.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
+/// Stands after the word where Podnest leads visitors to HTTPS. Whoever asked with HTTPS and gets
+/// it came through a proxy that drops HTTPS, and would be led in a circle.
+pub(crate) const PLAIN: &str = " without https";
+
 /// What differs between the Caddys of an install.
 pub(super) struct Places<'a> {
     /// Where the login gate asks.
@@ -96,8 +100,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
+            let word = format!("{}{PLAIN}", places.here);
             let mut plain =
-                vec![for_all(vec![close_if_asked(), leads_here(places.here)]), nothing_here()];
+                vec![for_all(vec![close_if_asked(), leads_here(&word)]), nothing_here()];
             if !hosts.is_empty() {
                 plain.insert(1, to_https(json!({ "host": hosts })));
             }
@@ -809,11 +814,12 @@ mod tests {
             let config = config(&sites, &tls).unwrap();
             let servers = config["apps"]["http"]["servers"].as_object().unwrap();
             assert!(servers.values().any(|server| server["listen"][0] == ":80"));
-            for server in servers.values() {
+            for (name, server) in servers {
                 // After the route that may close the connection, which leads on.
                 let first = &server["routes"][0]["handle"][0]["routes"][1];
                 assert_eq!(first["match"][0]["path"][0], "/.well-known/podnest", "{tls:?}");
-                assert_eq!(first["handle"][0]["body"], HERE_WORD);
+                let mark = if name == "plain" { PLAIN } else { "" };
+                assert_eq!(first["handle"][0]["body"], format!("{HERE_WORD}{mark}"));
             }
         }
     }

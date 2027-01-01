@@ -80,7 +80,9 @@ impl Server<'_> {
         let late = Seen { silent: true, leads: Vec::new() };
         let seen = timeout(LOOK_TIMEOUT, self.see(host)).await.unwrap_or(late);
         let (mut ok, mut problem) =
-            judge(host, seen.silent, &seen.leads, &self.addresses, self.tunnel);
+            judge(host, seen.silent, &seen.leads, &self.addresses_for(host), self.tunnel);
+        // Nobody could open the dashboard to read what is wrong.
+        ok &= problem.is_none();
         if ok
             && will_be_public(&self.engine.config)
             && !self.engine.outside.dns.allows_lets_encrypt(host).await
