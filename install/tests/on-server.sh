@@ -14,6 +14,7 @@
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh ipv6                # reaches a server that has only IPv6, if this machine has IPv6
 #   install/tests/on-server.sh ipv6-visitors       # shows apps who comes over IPv6, if this machine has IPv6
+#   install/tests/on-server.sh one-address         # leaves the server's other addresses to another web server
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -27,6 +28,7 @@ image=$registry/podnest
 domain=deploy.podnest.test
 work=$(mktemp -d)
 passed=0 failed=0
+front=127.0.0.1 # where Podnest answers
 export PODNEST_HEALTH_SECONDS=30
 
 check() { # check "what should be true" command...
@@ -38,8 +40,8 @@ no() { ! "$@"; }
 is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
 admin() { podnest-admin "$@" >"$work/out" 2>&1 </dev/null; }
 said() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; return 1; }; }
-site() { curl -ksS -m 5 --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
-status() { site "$1" "$2" -o /dev/null >/dev/null; curl -ksS -m 5 -o /dev/null -w '%{http_code}' --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+site() { curl -ksS -m 5 --noproxy "$1" --resolve "$1:443:$front" "https://$1$2"; }
+status() { site "$1" "$2" -o /dev/null >/dev/null; curl -ksS -m 5 -o /dev/null -w '%{http_code}' --noproxy "$1" --resolve "$1:443:$front" "https://$1$2"; }
 version() { site $domain /api/v1/system/health | sed 's/.*"version": "\(.*\)".*/\1/'; }
 notes() { site $domain /test/notes; }
 mode() { stat -c %a "$1"; }
@@ -991,6 +993,46 @@ ipv6_visitors() {
   no_far_server
 }
 
+other_web_server() { # address
+  docker rm -f podnest-test-port >/dev/null 2>&1
+  docker run -d --name podnest-test-port --network host caddy:2.11.9-alpine caddy respond --listen "$1:80" other >/dev/null
+  for _ in $(seq 20); do grep -q ':0050 0*:0000 0A' /proc/net/tcp && return; sleep 0.5; done
+}
+other_answers() { is "$(curl -sS -m 5 --noproxy '*' http://127.0.0.3/)" other; }
+one_address() { # the whole of 127.0.0.0/8 is on this server, so these stand for two addresses
+  export PODNEST_CERTIFICATE_SECONDS=1
+  echo "== on one address only"
+  newest 0.1.0
+  check "refuses what is no address" no install_podnest --bind example.com
+  check "and says why" said "must be one IPv4 address"
+  check "refuses an address of another server" no install_podnest --bind 192.0.2.77
+  check "and says why" said "does not have the address 192.0.2.77"
+  other_web_server ""
+  check "stops if another web server uses all addresses" no install_podnest --bind 127.0.0.2
+  check "and says so" said "Port 80 is already used"
+  other_web_server 127.0.0.3
+  check "without the option, one other address is enough to stop" no install_podnest
+  check "and it says so" said "Port 80 is already used"
+  check "installs next to it" install_podnest --bind 127.0.0.2
+  front=127.0.0.2
+  check "the dashboard answers there" wait_for_dashboard
+  check "the other web server still answers" other_answers
+  check "and nobody on a third address" no curl -ksS -m 5 --noproxy '*' https://127.0.0.1/
+  # The stand-in of engine does not tell Caddy, so only the old names answer here.
+  admin change-domain --domain new.test --apps-domain apps.new.test --without-certificates --yes
+  check "podnest-admin finds the dashboard there too" admin change-domain --back --yes
+  newest 0.2.0
+  check "updates" admin update --with-caddy --yes
+  check "to the new version" is "$(docker inspect -f '{{.Config.Image}}' podnest-web)" "$image:0.2.0"
+  check "and stays on its address" is "$(docker port podnest-caddy | sed 's/.* //' | sort -u | tr '\n' ' ')" "127.0.0.2:443 127.0.0.2:80 "
+  check "the other web server still answers" other_answers
+  check "uninstalls, and keeps the data" admin uninstall --yes
+  check "installs again on the same address" install_podnest
+  check "the dashboard answers there" wait_for_dashboard
+  remove_all
+  front=127.0.0.1
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -1089,12 +1131,17 @@ case ${1:-all} in
     prepare
     stopped_sites
     ;;
+  one-address)
+    trap cleanup EXIT
+    prepare
+    one_address
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; ipv6_visitors; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; ipv6_visitors; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; one_address; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
