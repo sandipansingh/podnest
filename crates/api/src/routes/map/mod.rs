@@ -27,7 +27,10 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use super::{projects::Environment, servers};
+use super::{
+    projects::{Environment, opened_by_environments},
+    servers,
+};
 use crate::{Answer, AppState, Caller, Places, Routes};
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -112,9 +115,11 @@ async fn read(
         kind: "project",
         id: Some(id.clone()),
     };
-    caller.require("projects.read", &target)?;
-
     let places = Places::load(db, &caller.access).await?;
+    if !opened_by_environments(&places, &caller).contains(&id) {
+        caller.require("projects.read", &target)?;
+    }
+
     // The environments of this project in which the caller has a permission.
     let with = |permission| {
         let mut ids = places.with(&caller.access, permission, "map");
@@ -150,7 +155,7 @@ async fn read(
         .map(|row| &*row.server_id)
         .chain(copies.values().flatten().map(|id| &**id))
         .collect();
-    let names = servers::names(db, &caller, on).await?;
+    let names = servers::names(db, &caller, &places, on).await?;
 
     let environments = environments.iter().filter_map(|id| places.get(id));
     let services = rows.into_iter().map(|row| MapService {

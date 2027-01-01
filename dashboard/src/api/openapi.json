@@ -12516,7 +12516,7 @@
         "properties": {
           "items": {
             "items": {
-              "description": "Other teams see a shared server too, but its address stays empty for them.",
+              "description": "Other teams see a shared server too, and so does everyone who can make something on it, but its\naddress stays empty for them.",
               "properties": {
                 "builds_at_once": {
                   "format": "int64",
@@ -15597,7 +15597,7 @@
         "type": "object"
       },
       "Server": {
-        "description": "Other teams see a shared server too, but its address stays empty for them.",
+        "description": "Other teams see a shared server too, and so does everyone who can make something on it, but its\naddress stays empty for them.",
         "properties": {
           "builds_at_once": {
             "format": "int64",

@@ -167,6 +167,10 @@ the server itself. A scheduled job in a database needs
 The log of a database needs `databases.update` as well as `logs.read`, because failed queries put data into
 it, and an AI cannot read it.
 
+A role for one environment also opens its project: its name, and a map with only that environment.
+Everything else of the project stays closed. Who may create services or databases somewhere in a team
+sees the names of the servers the team can use, without their addresses.
+
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.
 
