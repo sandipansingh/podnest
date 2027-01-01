@@ -7,7 +7,8 @@ import { buttonLook, Load } from '../../ui'
 import { Facts } from '../../ui/Card'
 import { Status } from '../../ui/Status'
 import { Choices } from '../../ui/Tabs'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
+import { Note } from '../notes/Note'
 import { SidePanel } from '../../ui/Window'
 import { sourceName } from '../projects/source'
 import { appTabs } from '../projects/tabs'
@@ -27,7 +28,7 @@ export function ItemPanel(props: { item: Item; project: Project; close: () => vo
   return (
     <SidePanel
       title={item.name}
-      icon={<Tile size="large" of={markOf(item, more)} />}
+      icon={<AppTile id={item.id} size="large" of={markOf(item, more)} />}
       status={state && <Status look={state.look}>{state.word}</Status>}
       actions={
         <Link to={item.to ?? '.'} className={buttonLook('plain')}>
@@ -60,6 +61,7 @@ function App({ app, project }: { app: Service; project: Project }) {
   const tab = inPanel.find((one) => one.path === chosen) ?? inPanel[0]!
   return (
     <>
+      <Note app={app} team_id={project.team_id} />
       <Choices
         label="Parts of the app"
         chosen={chosen}

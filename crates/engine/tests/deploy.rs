@@ -1121,11 +1121,15 @@ exec nc -lk -p "$PORT" -e sh /answer
 
 /// Starts it in the network of a container, or of this machine.
 fn hostile_registry(network: &str, port: u16, inside: &str) -> Hostile {
+    registry_that(network, port, inside, HOSTILE)
+}
+
+fn registry_that(network: &str, port: u16, inside: &str, script: &str) -> Hostile {
     let hostile = Hostile(new_id("podnest-test-hostile"));
     let (port, inside) = (format!("PORT={port}"), format!("INSIDE={inside}"));
     let place = ["run", "-d", "--init", "--name", &hostile.0, "--network", network];
     docker(
-        &[&place[..], &["-e", &port, "-e", &inside, "busybox:1.37", "sh", "-c", HOSTILE]].concat(),
+        &[&place[..], &["-e", &port, "-e", &inside, "busybox:1.37", "sh", "-c", script]].concat(),
     );
     hostile
 }
@@ -1189,6 +1193,73 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         let registry = hostile_registry("host", free, &realm);
         assert!(host.take_image(&image, None, &name).await.is_err());
         assert!(registry.was_asked() && asked.load(Ordering::SeqCst));
+    });
+}
+
+/// A registry that answers everything with "too many requests", in the words of Docker Hub.
+const FULL: &str = r#"
+cat >/answer <<'END'
+while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+body='{"errors":[{"code":"TOOMANYREQUESTS","message":"You have reached your pull rate limit. words of theirs"}]}'
+printf 'HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\n'
+printf 'Content-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
+END
+exec nc -lk -p "$PORT" -e sh /answer
+"#;
+
+#[test]
+fn a_registry_that_allows_no_more_downloads_is_explained() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // It wakes the builder, whose network the second one gets.
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let _here = registry_that("host", free, "", FULL);
+        let _there = registry_that(&format!("container:{}", world.buildkit()), free, "", FULL);
+        let registry = format!("127.0.0.1:{free}");
+        let image = format!("{registry}/a:1");
+        let login = Login {
+            registry: registry.clone(),
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+        };
+        let limit = format!("{registry} allows no more downloads");
+
+        for login in [None, Some(&login)] {
+            let whose = if login.is_some() { "with this account" } else { "from this server" };
+            let docker = host.take_image(&image, login, &name).await;
+            let built = take_with_builder(builder, &*host, &image, login, &name).await;
+            for failed in [docker, built] {
+                let why = failed.unwrap_err().public_message();
+                assert!(why.contains(&limit) && why.contains(whose), "{why}");
+                assert!(!why.contains("words of theirs"), "{why}");
+            }
+        }
+
+        let of_image = world.image_app("shop", &image).await;
+        let of_code = world.app("code").await;
+        of_code.push(&[("Dockerfile", &format!("FROM {image}\n"))]);
+        let explained = async || {
+            for app in [&of_image, &of_code] {
+                let why = app.deploy().await.reason.unwrap();
+                assert!(why.contains(&limit) && why.contains("add a connection"), "{why}");
+                assert!(!why.contains("words of theirs"), "{why}");
+            }
+        };
+        explained().await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        set_instance_team(&tx, "team_other").await.unwrap();
+        tx.commit().await.unwrap();
+        explained().await;
     });
 }
 

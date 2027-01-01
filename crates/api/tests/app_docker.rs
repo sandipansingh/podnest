@@ -48,10 +48,12 @@ async fn an_app_opens_and_closes_ports() {
         assert_eq!(web.call(&owner, &get, Value::Null).await.is(200), none);
         let wanted = json!({ "ports": [
             { "container": 25565, "server": 25565 }, { "container": 19132, "protocol": "udp" },
+            { "container": 9000, "local_only": true },
         ] });
         web.call(&member, &put, wanted.clone()).await.fails(403, "forbidden");
         let done = web.call(&owner, &put, wanted).await.is(200);
         let ports = json!([
+            { "server": 20000, "container": 9000, "protocol": "tcp", "local_only": true },
             { "server": 20000, "container": 19132, "protocol": "udp" },
             { "server": 25565, "container": 25565, "protocol": "tcp" },
         ]);

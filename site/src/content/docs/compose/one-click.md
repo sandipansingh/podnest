@@ -21,8 +21,8 @@ Podnest makes the passwords and shows them once. Save them then.
 
 ## Your own templates
 
-Save a Compose file once, and everyone in your team can install it. This comes after version
-0.1.5-preview.4, and is experimental.
+Save a Compose file once, and everyone in your team can install it. This works from version
+0.1.5-preview.5, and is experimental.
 
 1. Choose **One-click service**, then **New template**.
 2. Paste a Compose file, or start from a Compose project of yours whose file was pasted in.
@@ -61,7 +61,7 @@ vars you changed yourself are kept. The server needs enough free disk space for 
 There is no going back to an older version by hand, because an old version may not understand data
 that a newer one changed.
 
-After version 0.1.5-preview.4, the **Updates** tab can also
+From version 0.1.5-preview.5, the **Updates** tab can also
 [tell your team](/docs/apps/image-updates/) when a newer tested version is there.
 
 ## Change it

@@ -43,7 +43,7 @@ use super::{
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
-    on_server, space,
+    on_server, registry, space,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -805,7 +805,8 @@ fn body(
         .filter(|(name, _)| others(name))
         .map(|(name, value)| format!("{name}={}", value.expose()));
     let ports = spec.ports.iter().map(|port| {
-        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
+        let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
+        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
         let protocol = if port.udp { "udp" } else { "tcp" };
         (format!("{}/{protocol}", port.container), Some(vec![binding]))
     });
@@ -976,9 +977,9 @@ fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
         let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest[..end].parse().ok()
     };
-    let every_address = ["0.0.0.0:", "[::]:", ":::"].into_iter();
+    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].into_iter();
     let named: Vec<u16> =
-        every_address.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+        addresses.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
     ports.iter().find(|port| named.contains(&port.server))
 }
 
@@ -1028,6 +1029,7 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
 
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
+    let has_login = login.is_some();
     if image.is_empty() {
         return Err(refused(image, "has no name."));
     }
@@ -1051,6 +1053,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }
+    if registry::is_limit(&reason) {
+        tracing::warn!("{image} could not be downloaded: {reason}");
+        return Err(registry::limited(image, has_login));
+    }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]
         .iter()
@@ -1072,13 +1078,16 @@ mod tests {
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {
-        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server, udp: false });
+        let ports =
+            [80, 8080, 5432].map(|server| Port { container: 80, server, ..Port::default() });
         for reason in [
             "Bind for 0.0.0.0:5432 failed: port is already allocated",
             "Bind for :::5432 failed: port is already allocated",
             "Bind for [::]:5432 failed: port is already allocated",
             "failed to listen on TCP socket: listen tcp4 0.0.0.0:5432: bind: address already in use",
             "failed to bind host port 0.0.0.0:5432/tcp: address already in use",
+            "Bind for 127.0.0.1:5432 failed: port is already allocated",
+            "failed to bind host port 127.0.0.1:5432/tcp: address already in use",
             "failed to bind host port for 0.0.0.0:5432:10.211.0.3:8080/tcp: address already in use",
             "failed to bind host port for [::]:5432:[fd00::3]:8080/tcp: address already in use",
         ] {

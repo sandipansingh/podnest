@@ -16,11 +16,13 @@ use podnest_actions::{
     },
     run as act,
 };
-use podnest_core::Secret;
+use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{deploys, environments, jobs, previews},
+    entities::{deploys, environments, jobs, previews, sources},
     kinds::{DeployState, JobState, ScopeType},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{
+        ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, sea_query::Expr,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -143,6 +145,8 @@ async fn follows_its_pull_request(provider: &'static str) {
     tell(&shop, &one, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue one").await;
     shop.shows("/", "main").await;
+    let answer = world.ask("GET", ADDRESS, "/").send().await.unwrap();
+    assert_eq!(answer.headers()["x-robots-tag"], "noindex", "a search could find it");
     // The code is as trusted as the app itself, so it gets the same.
     let env = visit(&shop, "/run.txt").await.1;
     assert!(env.contains("OF_APP=app-hunter2") && env.contains("OF_TEAM=team-hunter2"), "{env}");
@@ -223,7 +227,10 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
         let bad = shop.app.push(&[("Dockerfile", "FROM scratch\nCOPY nothing /\n")]);
         tell(&shop, &bad, &shop.repo, true).await;
         let text = last_comment(&shop);
-        assert!(text.contains("The version before it is still at") && text.contains(&bad[..7]));
+        assert!(
+            text.contains("The version before it is still there: https://")
+                && text.contains(&bad[..7])
+        );
         assert!(!text.contains("nothing"), "{text}");
 
         // An app that visitors cannot open has no address to tell.
@@ -557,6 +564,128 @@ fn a_late_message_does_not_bring_back_a_closed_preview() {
         pull.at = Some("2026-12-31T00:00:02Z");
         assert!(!send(&pull).await);
         assert_eq!(left(&shop).await, ["", "", ""]);
+    });
+}
+
+/// The message about it never arrives, such as while Podnest is off.
+#[test]
+fn a_pull_request_that_closed_unnoticed_loses_its_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        let opened = async |at| {
+            let from = &shop.repo;
+            let pull =
+                Pull { number: 7, branch: "blue", commit: &commit, from, open: true, at: Some(at) };
+            let answer = shop.send(pull_message("github", HOOK_SECRET, &shop.repo, &pull)).await;
+            assert_eq!(answer, (200, json!({ "accepted": true })));
+            remember(&shop).await;
+            world.finish().await;
+        };
+        let look = async || {
+            shop.check("previews.pulls").await;
+            preview(&shop).await.0.closed_at.is_none()
+        };
+        let says = |open, at| shop.host.pulls.lock().unwrap().insert(7, (open, at));
+        opened("2026-12-31T00:00:02Z").await;
+        shop.shows_at(ADDRESS, "/", "blue").await;
+
+        // Only a clear answer counts.
+        assert!(look().await, "not found");
+        says(true, "2026-12-31T00:00:03Z");
+        assert!(look().await, "still open");
+        says(false, "2026-12-31T00:00:04Z");
+        shop.host.down.store(true, Ordering::Relaxed);
+        assert!(look().await, "host down");
+        shop.host.down.store(false, Ordering::Relaxed);
+        shop.host.refuses.store(true, Ordering::Relaxed);
+        assert!(look().await, "access taken away");
+        shop.host.refuses.store(false, Ordering::Relaxed);
+        // The host's answer is older than the message that it is open again.
+        opened("2026-12-31T00:00:05Z").await;
+        assert!(look().await, "open again");
+        shop.shows_at(ADDRESS, "/", "blue").await;
+
+        says(false, "2026-12-31T00:00:06Z");
+        assert!(!look().await);
+        assert_eq!(left(&shop).await, ["", "", ""]);
+        shop.shows("/", "main").await;
+    });
+}
+
+/// One from a fork that nobody approved goes too.
+#[test]
+fn a_fork_that_closed_unnoticed_does_not_wait_for_ever() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        from_fork(&shop, &commit);
+        tell(&shop, &commit, "stranger/shop", true).await;
+        shop.host.pulls.lock().unwrap().insert(7, (false, "2026-12-31T00:00:03Z"));
+        shop.check("previews.pulls").await;
+        assert!(preview(&shop).await.0.closed_at.is_some());
+    });
+}
+
+/// The same name and number at a GitHub of their own is another pull request.
+#[test]
+fn a_public_repository_is_never_asked_for_at_another_github() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        tell(&shop, &commit, &shop.repo, true).await;
+        let copy = preview(&shop).await.1.copy_id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        sources::Entity::update_many()
+            .col_expr(sources::Column::ConnectionId, Expr::value(None::<String>))
+            .filter(sources::Column::ServiceId.eq(copy))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        shop.host.pulls.lock().unwrap().insert(7, (false, "2026-12-31T00:00:03Z"));
+        shop.check("previews.pulls").await;
+        assert!(preview(&shop).await.0.closed_at.is_none());
+    });
+}
+
+#[test]
+fn a_team_with_many_apps_asks_for_one_after_another() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        tell(&shop, &commit, &shop.repo, true).await;
+        let other = world.app("other").await;
+        let mut row = preview(&shop).await.0;
+        row.id = new_id("prv");
+        row.service_id = other.id.clone();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        previews::Entity::insert(row.into_active_model())
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // The second time takes the place of the first one.
+        for _ in 0..2 {
+            shop.order("previews.pulls").await;
+        }
+        let waiting = jobs::Entity::find()
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .filter(jobs::Column::GroupKey.eq(format!("previews.pulls:{}", world.team.id)));
+        let waiting = waiting.all(world.cx.db.read()).await.unwrap();
+        let mut apps: Vec<_> = waiting
+            .iter()
+            .map(|job| job.payload.0["service_id"].as_str().unwrap().to_owned())
+            .collect();
+        apps.sort();
+        let mut both = [shop.app.id.clone(), other.id.clone()];
+        both.sort();
+        assert_eq!(apps, both);
     });
 }
 

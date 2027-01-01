@@ -6,7 +6,7 @@ import { buttonLook, Empty, Load } from '../../ui'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { useDeploys } from '../deploys/data'
-import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
+import { ago, isRunning, lasted, statusOf, summaryOf, waitOf } from '../deploys/words'
 import { StateLine } from '../../ui/State'
 
 const HISTORY = 8
@@ -70,7 +70,10 @@ function Now({ deploy, title }: LineProps) {
         </Link>
       </Line>
       <div className="flex justify-between gap-4 border-t border-inherit px-5 py-3">
-        <StateLine look={look} word={look === 'live' ? 'Visitors see this one' : `${word}…`} />
+        <StateLine
+          look={look}
+          word={look === 'live' ? 'Visitors see this one' : (waitOf(deploy) ?? `${word}…`)}
+        />
         {took && <span className="text-muted tabular-nums">{took}</span>}
       </div>
     </div>

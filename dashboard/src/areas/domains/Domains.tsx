@@ -8,7 +8,7 @@ import type { Service } from '../../api/schema'
 import { Button, Load, Problem, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { type Column, Table, Tools } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { domainsOf, placeOf } from './data'
 import { addressOf, certificateOf, detailsOf, type Domain, problemOf, stateOf } from './domain'
 import { AddDomain } from './DomainForms'
@@ -209,7 +209,7 @@ function GoesTo({ app, domain, project }: GoesToProps) {
   const details = [project, ...(domain ? detailsOf(domain) : [])].filter(Boolean)
   return (
     <div className="flex items-center gap-3">
-      <Tile of={[app.source?.kind, app.kind]} size="small" />
+      <AppTile id={app.id} of={[app.source?.kind, app.kind]} size="small" />
       <div className="min-w-0">
         <Link
           // It leads on to the page of the kind.

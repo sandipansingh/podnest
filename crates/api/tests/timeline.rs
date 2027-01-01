@@ -148,8 +148,8 @@ async fn a_bad_deploy_stands_beside_its_change_and_its_alert() {
         let settings = json!({ "settings": { "memory_mb": 64 } });
         shop.go(&format!("PATCH /services/{app}"), settings).await;
         // It went live later than everything else happened.
-        let bad = shop.deploy(app, DeployState::Ready, Some(now + 1000)).await;
-        shop.alert(Some(app), None, now + 2000, now + 3000).await;
+        let bad = shop.deploy(app, DeployState::Ready, Some(now + 60_000)).await;
+        shop.alert(Some(app), None, now + 120_000, now + 180_000).await;
         let failed = shop.deploy(app, DeployState::Failed, None).await;
 
         let seen = shop.see(&shop.owner).await;
@@ -162,9 +162,9 @@ async fn a_bad_deploy_stands_beside_its_change_and_its_alert() {
 
         // The alert, then what caused it.
         assert_eq!(seen["items"][0]["alert"]["rule"], "site.down");
-        assert_eq!(seen["items"][0]["alert"]["closed_at"], now + 3000);
+        assert_eq!(seen["items"][0]["alert"]["closed_at"], now + 180_000);
         assert_eq!(seen["items"][1]["deploy"]["id"], *bad);
-        assert_eq!(seen["items"][1]["at"], now + 1000);
+        assert_eq!(seen["items"][1]["at"], now + 60_000);
         let deploys = of(&seen, "deploy");
         assert!(deploys.iter().any(|one| one["id"] == *failed && one["state"] == "failed"));
         // A deploy is there once, not also as somebody's change.

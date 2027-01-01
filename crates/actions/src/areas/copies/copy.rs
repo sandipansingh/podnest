@@ -24,11 +24,11 @@ use super::addresses::Renamed;
 use crate::{
     Cx,
     areas::{
-        compose::{Content, Project, StackSettings, Web},
+        compose::{Content, Project, StackSettings},
         databases::{APPLY, password_place},
         deploy_waits,
         env_vars::{open, place},
-        gate, ports,
+        gate, notes, ports,
         services::{free_slug, open_dockerfile, seal_dockerfile},
         site_rules,
         volumes::{file_content, save_file},
@@ -263,6 +263,7 @@ impl Copy {
         }
         copy_crons(tx, &old.id, id).await?;
         copy_tags(tx, &old.id, id).await?;
+        notes::copy(tx, &old.id, id).await?;
         if old.kind == ServiceKind::Database {
             copy_database(cx, tx, old, id).await?;
         }
@@ -355,8 +356,7 @@ impl Copy {
     }
 }
 
-/// The settings of a copied Compose project, and the names in its file. It must not take what only
-/// one can have, such as a port of the server, nor what the owner agreed to only for the original.
+/// The settings of a copied Compose project, and the names in its file.
 async fn copy_stack(
     cx: &Cx,
     tx: &WriteTx,
@@ -373,20 +373,7 @@ async fn copy_stack(
         // The file is in Git, and here only in the versions that were deployed.
         content = StackSettings::read(&live.settings.0)?.open(cx, &old.id)?;
     }
-    settings.open_ports = false;
-    settings.server_folders = Vec::new();
-    settings.swarm = false;
-    settings.stopped = false;
-    settings.restarted_at = None;
-    // Its pages get addresses of their own, each once.
-    let mut pages: Vec<Web> = Vec::new();
-    for web in std::mem::take(&mut settings.web) {
-        if !pages.iter().any(|page| (&page.service, page.port) == (&web.service, web.port)) {
-            pages.push(Web { host: None, ..web });
-        }
-    }
-    settings.web = pages;
-    Ok((Json(settings.to_json()), names_in(&content)))
+    Ok((Json(settings.for_copy().to_json()), names_in(&content)))
 }
 
 fn names_in(content: &Content) -> BTreeSet<String> {

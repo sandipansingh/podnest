@@ -101,6 +101,8 @@ pub struct FoundRules {
     pub compress: bool,
     #[serde(default)]
     pub bots: Bots,
+    #[serde(default)]
+    pub searchable: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -156,6 +156,7 @@ fn rules_hold_at_every_address() {
         let shop = Shop { world: &world, app };
         assert_eq!(shop.everywhere().await, [200, 200, 308]);
 
+        free_addresses_stay_out_of_search_engines(&shop).await;
         a_password_is_needed(&shop).await;
         only_some_addresses_get_in(&shop).await;
         bots_are_kept_out(&shop).await;
@@ -244,6 +245,30 @@ async fn paths_lead_elsewhere(shop: &Shop<'_>) {
     })
     .await;
     assert_eq!(shop.get(OPEN[0], "/old").await.status(), 200);
+}
+
+async fn free_addresses_stay_out_of_search_engines(shop: &Shop<'_>) {
+    let robots = async || {
+        let mut all = Vec::new();
+        for host in OPEN {
+            let answer = shop.get(host, "/").await;
+            let values = answer.headers().get_all("x-robots-tag").iter();
+            all.push(values.map(|value| value.to_str().unwrap()).collect::<Vec<_>>().join(" + "));
+        }
+        all
+    };
+    // Never the domain of a person.
+    assert_eq!(robots().await, ["noindex", ""]);
+    shop.rules(|rules| rules.headers = Some(one("x-robots-tag", "nofollow"))).await;
+    assert_eq!(robots().await, ["nofollow", "nofollow"], "what a person set wins");
+    shop.rules(|rules| {
+        rules.headers = Some(BTreeMap::new());
+        rules.searchable = Some(true);
+    })
+    .await;
+    assert_eq!(robots().await, ["", ""]);
+    shop.rules(|rules| rules.searchable = Some(false)).await;
+    assert_eq!(robots().await, ["noindex", ""]);
 }
 
 async fn a_password_is_needed(shop: &Shop<'_>) {

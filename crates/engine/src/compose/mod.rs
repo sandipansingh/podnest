@@ -8,6 +8,7 @@
 
 mod database;
 pub(crate) mod files;
+mod missing;
 mod plan;
 mod prepare;
 mod repair;
@@ -158,7 +159,8 @@ async fn go_live(
         let beside = until(stop, update).await?;
         advance(engine, &row.id, DeployState::Checking, change()).await?;
         log.say("Waiting until everything works").await;
-        until(stop, run::check(engine, found, &version, &beside, end)).await?;
+        let checked = until(stop, run::check(engine, found, &version, &beside, end));
+        engine.checking.during(&row.id, checked).await?;
         save_doors(engine, found, &mut version, &beside).await?;
         Ok::<_, Error>((switch::finish(engine, row).await?, beside))
     }
@@ -299,6 +301,9 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
                 "This version uses folders of the server that are not allowed any more: {}.",
                 missing.join(", ")
             )));
+        }
+        if version.settings.open_ports {
+            version.project.check_ports()?;
         }
         count(engine, &row.service_id, &version.settings).await?;
         let end = version.end();

@@ -9,8 +9,10 @@ import { DeployHooks } from '../deploys/DeployHooks'
 import { DeployWait } from '../deploy-waits/DeployWait'
 import { GitPoll } from '../git-polls/GitPoll'
 import { AppCopies } from '../copies/AppCopies'
+import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { AppTags } from '../tags/AppTags'
+import { marksOf } from '../map/more'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
@@ -49,6 +51,7 @@ export default function AppSettings({ app, project }: Props) {
       <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
       <DeployHooks app={app} project={project} />
+      <NoteAndIcon app={app} team_id={project.team_id} tile={{ of: marksOf(app) }} />
       <AppTags app={app} project={project} />
       <AppCopies app={app} project={project} />
       <MoveServer service={app} team_id={project.team_id} />

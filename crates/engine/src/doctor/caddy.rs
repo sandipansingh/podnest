@@ -3,12 +3,20 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::anyhow;
-use bollard::Docker;
+use bollard::{
+    Docker,
+    errors::Error as DockerError,
+    models::{
+        ContainerInspectResponse, ContainerUpdateBody, NetworkDisconnectRequest, RestartPolicy,
+        RestartPolicyNameEnum,
+    },
+    query_parameters::InspectNetworkOptions,
+};
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_actions::LOCAL_SERVER;
-use podnest_core::{Error, Result};
+use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
 use tokio::{
     net::UnixStream,
@@ -16,7 +24,7 @@ use tokio::{
 };
 
 use super::{Finding, bad, good, inspect};
-use crate::{Engine, sites};
+use crate::{Engine, network::network_name, routes::Caddy, sites};
 
 const NAME: &str = "caddy";
 const REMAKE: &str = "On the server, run \"docker compose --project-directory /opt/podnest up -d \
@@ -32,6 +40,7 @@ pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
         let message = "Caddy's container is gone, so nobody can open a site.";
         return Ok(bad(NAME, message, REMAKE, false));
     };
+    let on_purpose = !comes_back(&found);
     let state = found.state.unwrap_or_default();
     if state.restarting == Some(true) {
         let message = "Caddy crashes again and again.";
@@ -39,7 +48,11 @@ pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
         return Ok(bad(NAME, message, &by_hand, false));
     }
     if state.running != Some(true) {
-        let message = "Caddy is stopped, so nobody can open a site.";
+        let message = if on_purpose {
+            "Caddy was stopped on purpose, so nobody can open a site."
+        } else {
+            "Caddy is stopped, so nobody can open a site."
+        };
         return Ok(bad(
             NAME,
             message,
@@ -64,23 +77,88 @@ pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
 }
 
 pub async fn fix(engine: &Engine, docker: &Docker) -> Result<()> {
-    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
-    let gone = || Error::conflict(format!("Caddy's container is gone. {REMAKE}"));
-    let state = inspect(docker, &container).await?.ok_or_else(gone)?.state.unwrap_or_default();
-    if state.running != Some(true) {
-        docker
-            .start_container(&container, None)
-            .await
-            .map_err(|error| Error::conflict(why(&error.to_string())))?;
+    let caddy = engine.caddy(LOCAL_SERVER).await?;
+    let found = inspect(docker, caddy.container()).await?.ok_or_else(gone)?;
+    if !comes_back(&found) {
+        // A person wants it back, so it also has to come back after a restart of the server.
+        let name = Some(RestartPolicyNameEnum::UNLESS_STOPPED);
+        let restart_policy = Some(RestartPolicy { name, maximum_retry_count: None });
+        let change = ContainerUpdateBody { restart_policy, ..Default::default() };
+        docker.update_container(caddy.container(), change).await.internal()?;
     }
-    for _ in 0..TRIES {
-        if settings(&engine.config.caddy_socket).await.is_ok() {
-            return engine.apply_routes(LOCAL_SERVER).await;
-        }
-        sleep(Duration::from_millis(500)).await;
+    if start(&caddy).await? {
+        engine.apply_routes(LOCAL_SERVER).await?;
     }
     // The check afterwards says what is wrong.
     Ok(())
+}
+
+fn gone() -> Error {
+    Error::conflict(format!("Caddy's container is gone. {REMAKE}"))
+}
+
+/// Whether Docker starts it again after a crash or a restart of the server. A person who wants it
+/// to stay stopped takes this rule away, and Podnest respects that too.
+pub(crate) fn comes_back(caddy: &ContainerInspectResponse) -> bool {
+    let policy = caddy.host_config.as_ref().and_then(|config| config.restart_policy.as_ref());
+    !matches!(
+        policy.and_then(|policy| policy.name),
+        None | Some(RestartPolicyNameEnum::NO | RestartPolicyNameEnum::EMPTY)
+    )
+}
+
+/// Starts the Caddy of any server if it is stopped. Returns whether it answers. The error is for
+/// people.
+pub(crate) async fn start(caddy: &Caddy) -> Result<bool> {
+    let (docker, container) = (caddy.docker()?, caddy.container());
+    let found = inspect(&docker, container).await?.ok_or_else(gone)?;
+    if found.state.as_ref().and_then(|state| state.running) != Some(true) {
+        let mut started = docker.start_container(container, None).await;
+        if started.as_ref().is_err_and(|error| lost_network(&error.to_string()))
+            && leave_lost_networks(&docker, container, &found).await?
+        {
+            started = docker.start_container(container, None).await;
+        }
+        started.map_err(|error| Error::conflict(why(&error.to_string())))?;
+    }
+    for _ in 0..TRIES {
+        if caddy.open_requests(&[]).await.is_ok() {
+            return Ok(true);
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    Ok(false)
+}
+
+fn lost_network(error: &str) -> bool {
+    error.contains("network") && error.contains("not found")
+}
+
+/// One network that somebody removed while Caddy was stopped would keep all sites down. So Caddy
+/// leaves those of environments, and joins them again when they are back. Returns whether there
+/// was one.
+async fn leave_lost_networks(
+    docker: &Docker,
+    container: &str,
+    found: &ContainerInspectResponse,
+) -> Result<bool> {
+    let networks = found.network_settings.as_ref().and_then(|all| all.networks.as_ref());
+    let ours = network_name("env_");
+    let mut left = false;
+    for network in networks.into_iter().flat_map(|all| all.keys()) {
+        if !network.starts_with(&ours) {
+            continue;
+        }
+        let there = docker.inspect_network(network, None::<InspectNetworkOptions>).await;
+        if !matches!(there, Err(DockerError::DockerResponseServerError { status_code: 404, .. })) {
+            continue;
+        }
+        let request =
+            NetworkDisconnectRequest { container: container.to_owned(), force: Some(true) };
+        docker.disconnect_network(network, request).await.internal()?;
+        left = true;
+    }
+    Ok(left)
 }
 
 /// What Caddy does now.
@@ -108,7 +186,10 @@ fn why(error: &str) -> String {
         .filter_map(|word| {
             let address = word.trim_end_matches(':');
             let address = address.trim_end_matches("/tcp").trim_end_matches("/udp");
-            address.rsplit_once(':')?.1.parse::<u16>().ok()
+            // Some versions of Docker write the container's own address and port behind it.
+            let (_, first) = address.split_once("]:").or_else(|| address.split_once(':'))?;
+            let first = first.split(':').next()?.parse::<u16>().ok();
+            first.or_else(|| address.rsplit_once(':')?.1.parse().ok())
         })
         .next_back();
     match port {
@@ -132,6 +213,10 @@ mod tests {
             "failed to bind host port 0.0.0.0:443/tcp: address already in use",
             "failed to bind host port for 0.0.0.0:443:172.18.0.2:443/tcp: address already in use",
             "listen tcp4 0.0.0.0:443: bind: address already in use",
+            "failed to bind host port for 0.0.0.0:443:172.18.0.2:8443/tcp: address already in use",
+            "failed to bind host port for [::]:443:[fd00::3]:8443/tcp: address already in use",
+            "Bind for :::443 failed: port is already allocated",
+            "Bind for [::]:443 failed: port is already allocated",
         ] {
             assert!(why(error).contains("uses port 443."), "{}", why(error));
         }

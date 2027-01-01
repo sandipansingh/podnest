@@ -51,6 +51,15 @@ pub struct Recovered {
     pub gave_up: Vec<String>,
 }
 
+/// What [`claim_beside`] looks past.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    /// The IDs of running jobs that do not count for `at_once`, because they only wait.
+    pub not_counted: Vec<String>,
+    /// No job of these groups is taken now.
+    pub held_groups: Vec<String>,
+}
+
 /// Saves a job together with the change that needs it. Wake `engine` after the commit.
 pub async fn enqueue(tx: &WriteTx, job: NewJob) -> Result<String> {
     let id = new_id("job");
@@ -78,9 +87,23 @@ pub async fn claim(
     kind: JobKind,
     at_once: u32,
 ) -> Result<Option<Job>> {
+    claim_beside(db, clock, worker, server_id, kind, at_once, &Beside::default()).await
+}
+
+/// Like [`claim`], but some running jobs do not count, and some groups are held back.
+pub async fn claim_beside(
+    db: &Db,
+    clock: &dyn Clock,
+    worker: &str,
+    server_id: &str,
+    kind: JobKind,
+    at_once: u32,
+    beside: &Beside,
+) -> Result<Option<Job>> {
     let now = clock.now_ms();
+    let next = || next(server_id, kind, now, &beside.held_groups);
     // Workers ask every few seconds. Looking first keeps an idle server from taking the write lock.
-    if next(server_id, kind, now).one(db.read()).await?.is_none() {
+    if next().one(db.read()).await?.is_none() {
         return Ok(None);
     }
     let tx = db.begin_write().await?;
@@ -88,12 +111,13 @@ pub async fn claim(
         .filter(jobs::Column::State.eq(JobState::Running))
         .filter(jobs::Column::ServerId.eq(server_id))
         .filter(jobs::Column::Kind.eq(kind))
+        .filter(jobs::Column::Id.is_not_in(&beside.not_counted))
         .count(&*tx)
         .await?;
     if running >= u64::from(at_once) {
         return Ok(None);
     }
-    let Some(job) = next(server_id, kind, now).one(&*tx).await? else { return Ok(None) };
+    let Some(job) = next().one(&*tx).await? else { return Ok(None) };
     let tries = job.tries + 1;
     let mut job = job.into_active_model();
     job.state = Set(JobState::Running);
@@ -113,7 +137,7 @@ pub async fn claim(
     }))
 }
 
-fn next(server_id: &str, kind: JobKind, now: i64) -> Select<jobs::Entity> {
+fn next(server_id: &str, kind: JobKind, now: i64, held: &[String]) -> Select<jobs::Entity> {
     let busy_groups = jobs::Entity::find()
         .select_only()
         .column(jobs::Column::GroupKey)
@@ -126,9 +150,11 @@ fn next(server_id: &str, kind: JobKind, now: i64) -> Select<jobs::Entity> {
         .filter(jobs::Column::ServerId.eq(server_id))
         .filter(jobs::Column::Kind.eq(kind))
         .filter(
-            Condition::any()
-                .add(jobs::Column::GroupKey.is_null())
-                .add(jobs::Column::GroupKey.not_in_subquery(busy_groups)),
+            Condition::any().add(jobs::Column::GroupKey.is_null()).add(
+                Condition::all()
+                    .add(jobs::Column::GroupKey.not_in_subquery(busy_groups))
+                    .add(jobs::Column::GroupKey.is_not_in(held)),
+            ),
         )
         .order_by_asc(jobs::Column::RunAt)
         .order_by_asc(jobs::Column::Id)

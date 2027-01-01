@@ -40,6 +40,12 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// Whether a pull request is open. `None` if the host cannot say it for certain. One that is not
+    /// there, or that the account may not read, is an error and never a closed one.
+    async fn pull_request(&self, _repo: &str, _number: u64) -> Result<Option<PullState>> {
+        Ok(None)
+    }
+
     /// The tests of a commit, without what Podnest itself told the host about it. Only GitHub can say
     /// it so far.
     async fn tests(&self, _repo: &str, _commit: &str) -> Result<Vec<CommitTest>> {
@@ -204,6 +210,33 @@ pub struct PullRequest {
     pub changed_at: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullState {
+    pub open: bool,
+    /// As in [`PullRequest`]. Without it, nobody knows whether a message is newer.
+    pub changed_at: i64,
+}
+
+/// What a host answers about one pull request.
+#[derive(Deserialize)]
+struct PullAnswer {
+    state: String,
+    #[serde(alias = "updated_on")]
+    updated_at: Option<String>,
+}
+
+impl PullAnswer {
+    /// `None` for a state that no host has today, or while it is being merged.
+    fn read(&self) -> Option<PullState> {
+        let open = match self.state.to_ascii_lowercase().as_str() {
+            "open" | "opened" => true,
+            "closed" | "merged" | "declined" | "superseded" => false,
+            _ => return None,
+        };
+        Some(PullState { open, changed_at: moment(self.updated_at.as_deref())? })
+    }
+}
+
 /// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
 fn moment(text: Option<&str>) -> Option<i64> {
     let text = text?;
@@ -299,6 +332,36 @@ mod tests {
         let gone = Mock::given(method(how)).and(path(place));
         gone.respond_with(ResponseTemplate::new(404)).mount(server).await;
         assert!(matches!(git.comment(&comment).await, Err(Error::NotFound { .. })));
+    }
+
+    /// Asks this host about pull request 7. `open` and `closed` are its own words for them.
+    pub async fn pulls(
+        git: &dyn GitHost,
+        server: &MockServer,
+        repo: &str,
+        place: &str,
+        [open, closed]: [&str; 2],
+        when: &str,
+    ) {
+        let time = "2026-12-31T00:00:01Z";
+        let changed_at = 1_798_675_201_000;
+        for (answer, expected) in [
+            (json!({ "state": open, when: time }), Some(PullState { open: true, changed_at })),
+            (json!({ "state": closed, when: time }), Some(PullState { open: false, changed_at })),
+            (json!({ "state": closed }), None),
+            (json!({ "state": "locked", when: time }), None),
+        ] {
+            let mock = Mock::given(method("GET")).and(path(place));
+            let answer = ResponseTemplate::new(200).set_body_json(answer);
+            mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
+            assert_eq!(git.pull_request(repo, 7).await.unwrap(), expected);
+        }
+        for status in [404, 403, 500] {
+            let mock = Mock::given(method("GET")).and(path(place));
+            let answer = ResponseTemplate::new(status).set_body_json(json!({ "state": closed }));
+            mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
+            assert!(git.pull_request(repo, 7).await.is_err(), "{status}");
+        }
     }
 
     #[test]

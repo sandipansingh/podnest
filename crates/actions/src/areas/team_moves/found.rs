@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use super::{cut::GONE, group};
 use crate::{
-    areas::{commands, deploys::RUNNING, gpu, ports, templates},
+    areas::{commands, deploy_times, deploys::RUNNING, gpu, ports, templates},
     instance_team,
 };
 
@@ -34,13 +34,14 @@ use crate::{
 ///
 /// What `hole_watch` found names the server, also an earlier one. The next check finds it again, and
 /// tells the new team.
-const CUT_SETTINGS: [&str; 8] = [
+const CUT_SETTINGS: [&str; 9] = [
     "log_export",
     "domain_records",
     IMAGE_UPDATES,
     "image_seen",
     "deploy_waits_now",
     "git_polls_looked",
+    "deploy_plan",
     "asked_with",
     "hole_watch_app",
 ];
@@ -52,7 +53,8 @@ const NOTES: [&str; 2] = ["asked_with:", "storage_of:"];
 /// Sealed settings that hold only what the project has itself. Nobody can look into another one
 /// here, so that stops the move. One whose key does not end with an ID of the project is not seen at
 /// all: never hide IDs of projects or services in such a one.
-const OWN_SEALED: [&str; 5] = ["site_rules", "file", "previews_data", "preview_data", "storage_of"];
+const OWN_SEALED: [&str; 6] =
+    ["site_rules", "file", "previews_data", "preview_data", "storage_of", "database_before"];
 
 /// The keys in the settings of a service that name connections, which `cut` takes away.
 pub(super) const CUT_KEYS: [&str; 3] = ["registries", "base_images", "submodules"];
@@ -373,6 +375,18 @@ impl Found {
                 && (group.split(':').any(|part| own.contains(part))
                     || held(&job.payload.0, &own).is_some())
         });
+        // These can wait for days, so a person has to know which app it is.
+        for one in &self.services {
+            let planned = deploy_times::planned(db, &one.id).await?;
+            if planned.is_some_and(|plan| plan.error.is_none())
+                || deploy_times::held(db, &one.id).await?.is_some()
+            {
+                all.push(format!(
+                    "A deploy of {} waits for its time. Stop it, or start it now.",
+                    self.name_of(&one.id)
+                ));
+            }
+        }
         let building = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.is_in(services()))
             .filter(deploys::Column::State.is_in(RUNNING));
@@ -710,6 +724,11 @@ impl Found {
             "The domains, the request logs and the numbers of visitors go along.".to_owned(),
             "Undo moves the project back, but not what it lost on the way.".to_owned(),
         ];
+        if self.settings.iter().any(|(name, ..)| name == "note") {
+            all.push(
+                "The notes on its apps go along. They can name people of the old team.".into(),
+            );
+        }
         // Every app got them with its deploys. Nobody can look for them everywhere.
         let services = self.services.iter().filter(|one| one.live_deploy_id.is_some());
         let shared = env_vars::Entity::find()

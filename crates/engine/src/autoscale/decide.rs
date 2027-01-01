@@ -26,6 +26,8 @@ const SHORTEST: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(crate) struct App {
     pub deploy_id: String,
+    /// When it had its last turn.
+    pub looked_ms: i64,
     /// The copies that end, and since when they get no visitors.
     pub closing: BTreeMap<String, i64>,
     last: Option<(Instant, HashMap<String, u64>)>,
@@ -41,8 +43,8 @@ pub(crate) enum Next {
 }
 
 impl App {
-    pub fn new(deploy_id: String) -> Self {
-        Self { deploy_id, ..Self::default() }
+    pub fn new(deploy_id: String, looked_ms: i64) -> Self {
+        Self { deploy_id, looked_ms, ..Self::default() }
     }
 
     /// While somebody else works on the app, its numbers say nothing.

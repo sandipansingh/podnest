@@ -27,6 +27,7 @@ use crate::{
         backups::{RestoreData, hold_data},
         compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
+        deploy_times::{PlanDeploy, UnplanDeploy, planned},
         deploys::{CreateDeploy, DeployEnv, EnvValue, seal_env},
         env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
         git::{Pushed, received},
@@ -1035,7 +1036,12 @@ async fn it_does_not_go_back_with_a_value_of_the_new_team() {
 async fn a_sealed_setting_that_nobody_knows_and_a_swarm_stop_the_move() {
     both(|db| async move {
         let all = Agency::new(db.clone()).await;
-        for (key, stops) in [("site_rules", false), ("file", false), ("new_secret", true)] {
+        for (key, stops) in [
+            ("site_rules", false),
+            ("file", false),
+            ("database_before", false),
+            ("new_secret", true),
+        ] {
             all.insert(settings::ActiveModel {
                 id: Set(new_id("set")),
                 key: Set(format!("{key}:{}", all.app)),
@@ -1628,16 +1634,44 @@ async fn choices_for_an_app_take_their_right_in_the_new_team() {
                 .any(|(name, place)| name == "services.update" && place.team_id == all.client.id)
         };
         assert!(!takes().await);
-        for name in ["site_rules", "app_sleep", "self_heal", "git_polls"] {
+        for name in
+            ["site_rules", "app_sleep", "self_heal", "deploy_times", "note", "icon", "git_polls"]
+        {
             let key = format!("{name}:{}", all.app);
             all.setting(key.clone(), json!({})).await;
             assert!(takes().await, "{name}");
+            let warns = all.look().await.warnings.iter().any(|one| one.contains("notes on"));
+            assert_eq!(warns, name == "note");
             all.save(async |tx| {
                 let row = settings::Entity::delete_many().filter(settings::Column::Key.eq(key));
                 row.exec(&**tx).await.unwrap();
             })
             .await;
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_planned_deploy_never_starts_in_the_new_team() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.free().await;
+        let at = all.cx.clock.now_ms() + 3_600_000;
+        all.go(PlanDeploy::new(&all.app, at, None, &all.boss)).await;
+        all.blocked("waits for its time").await;
+        all.go(UnplanDeploy { service_id: all.app.clone() }).await;
+        all.free().await;
+
+        // One that could not start is only a note about the old team by now.
+        all.go(PlanDeploy::new(&all.app, at, None, &all.boss)).await;
+        let mut plan = planned(db.read(), &all.app).await.unwrap().unwrap();
+        plan.error = Some("Podnest was off at that time.".into());
+        all.go(UnplanDeploy { service_id: all.app.clone() }).await;
+        all.setting(format!("deploy_plan:{}", all.app), json!(plan)).await;
+        all.free().await;
+        all.go(all.away()).await;
+        assert!(planned(db.read(), &all.app).await.unwrap().is_none());
     })
     .await;
 }

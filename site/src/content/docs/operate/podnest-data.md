@@ -12,7 +12,7 @@ memory. **Create the first account before you move**, or the move fails and goes
 sudo podnest-admin use-postgres
 ```
 
-If the SQLite database is damaged, Podnest says so at `/health` and hosted sites keep running. It
+From version 0.1.5-preview.5, if the SQLite database is damaged, Podnest says so at `/health` and hosted sites keep running. It
 keeps a copy every 6 hours, the last four. Put a good one back with:
 
 ```sh

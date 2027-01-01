@@ -395,6 +395,112 @@ services:
     });
 }
 
+/// Another container asks the server at its address in Docker's network, so it is a stranger there.
+fn from_outside(port: u16) -> String {
+    let gateway = "ip route | awk '/default/ { print $3 }'";
+    let ask = format!("wget -qO- -T 3 http://$({gateway}):{port}/ || echo closed");
+    docker(&["run", "--rm", "busybox:1.37", "sh", "-c", &ask]).trim().to_owned()
+}
+
+#[test]
+fn ports_that_the_file_keeps_on_the_server_stay_there() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        // Held until all are chosen, so that they differ.
+        let free = [(); 4].map(|()| TcpListener::bind("0.0.0.0:0").unwrap());
+        let [open, four, six, long] = free.map(|one| one.local_addr().unwrap().port());
+        let mut file = "services:\n".to_owned();
+        for (name, port) in [
+            ("open", format!("'{open}:80'")),
+            ("four", format!("'127.0.0.1:{four}:80'")),
+            ("six", format!("'[::1]:{six}:80'")),
+            ("long", format!("{{ target: 80, published: {long}, host_ip: 127.0.0.1 }}")),
+        ] {
+            file += &format!(
+                "  {name}:\n    image: busybox:1.37\n    init: true\n    ports: [{port}]\n    \
+                 command: ['sh', '-c', 'mkdir /www; echo {name} > /www/index.html; httpd -f -h /www']\n"
+            );
+        }
+        let mut stack = Stack::new(file);
+        stack.open_ports = true;
+        let shop = Shop::new(&world, "shop", stack).await;
+        let row = shop.works().await;
+        assert!(!world.log(&row.id).await.join("\n").contains("closed"));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (name, port) in [("open", open), ("four", four), ("six", six), ("long", long)] {
+            let answer = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+            assert_eq!(answer.text().await.unwrap().trim(), name);
+            let expected = if name == "open" { "open" } else { "closed" };
+            assert_eq!(from_outside(port), expected, "{name}");
+        }
+
+        // An address that nobody can keep is no mistake until its port is to be opened.
+        let file = site("other") + "    ports: ['192.0.2.7:8080:80']\n";
+        let other = Shop::new(&world, "other", Stack::new(file)).await;
+        let first = other.works().await;
+        let log = world.log(&first.id).await.join("\n");
+        assert!(log.contains("Port 8080 of the server stays closed"), "{log}");
+        assert!(log.contains("Open its ports on the server"), "{log}");
+        other.change(|change| change.open_ports = Some(true)).await;
+        let refused = other.deploy().await;
+        assert_eq!(refused.state, DeployState::Failed);
+        assert!(refused.reason.unwrap().contains("127.0.0.1"));
+        assert_eq!(other.live().await, Some(first.id));
+    }));
+}
+
+#[test]
+fn a_file_that_the_compose_file_mounts_and_nobody_added_is_named() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    command: [ "sh", "-c", "cat /app.conf && exec httpd -f -h /data" ]
+    expose: [80]
+    volumes: [ "./app.conf:/app.conf", "./there.conf:/there.conf", "./data:/data" ]
+"#;
+        repo.push(&[
+            ("compose.yaml", file),
+            ("there.conf", "x"),
+            (".gitignore", "app.conf"),
+            ("app.conf", "x"),
+        ]);
+        let mut stack = Stack::new("");
+        stack.timeout_seconds = 5;
+        let mut new = CreateCompose::new(&world.environment, "shop", stack.clone());
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+
+        let failed = shop.deploy().await;
+        let (reason, log) = (failed.reason.unwrap(), world.log(&failed.id).await.join("\n"));
+        assert_eq!(failed.state, DeployState::Failed);
+        assert!(reason.starts_with("\"./app.conf\" is missing"), "{reason}");
+        assert!(reason.contains("directory"), "{reason}");
+        let named = "the file \"./app.conf\" is not in the repository, so web gets";
+        assert!(log.contains(named), "{log}");
+        assert!(log.contains("\n\"./data\" is not in the repository"), "{log}");
+        assert!(!log.contains("there.conf"), "{log}");
+
+        // Now it is there. The folder that took its place goes away.
+        repo.push(&[("compose.yaml", file), ("there.conf", "x"), ("app.conf", "x")]);
+        let good = shop.works().await;
+        assert!(!world.log(&good.id).await.join("\n").contains("app.conf"));
+
+        stack.compose = file.into();
+        let pasted = Shop::new(&world, "pasted", stack).await;
+        let failed = pasted.deploy().await;
+        let log = world.log(&failed.id).await.join("\n");
+        assert!(log.contains("\"./app.conf\" is not among the files of the project"), "{log}");
+        assert!(failed.reason.unwrap().starts_with("\"./app.conf\" and \"./there.conf\" are"));
+    });
+}
+
 #[test]
 fn a_file_from_git_cannot_take_folders_of_the_server() {
     run(async {
@@ -476,6 +582,12 @@ fn repair_follows_the_database() {
             sites.map(|site| site.gate).collect::<Vec<_>>()
         };
         assert_eq!(gates().await, vec![None; 4]);
+        // Search engines leave out the free addresses, and never a domain of a person.
+        for site in sites::of(&world.engine, LOCAL_SERVER).await.unwrap() {
+            let is_free = site.host.ends_with(".apps.test");
+            let tag = site.headers.get("X-Robots-Tag").map(String::as_str);
+            assert_eq!(tag, is_free.then_some("noindex"), "{}", site.host);
+        }
         let tx = world.cx.db.begin_write().await.unwrap();
         gate::save(&tx, &shop.id, true).await.unwrap();
         tx.commit().await.unwrap();

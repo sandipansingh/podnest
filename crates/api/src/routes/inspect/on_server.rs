@@ -17,7 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::{
     engine,
-    terminal::{Place, is_own_page, other_page, refuse, sized, start},
+    terminal::{Place, Rights, is_own_page, other_page, refuse, sized, start},
 };
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query,
@@ -121,9 +121,10 @@ pub async fn open(
         });
         return Ok(upgrade.on_upgrade(async move |socket| refuse(socket, why).await));
     }
-    let size = [("columns", &*sized(size.columns, 80)), ("rows", &*sized(size.rows, 24))];
+    let (columns, rows) = (sized(size.columns, 80).to_string(), sized(size.rows, 24).to_string());
+    let size = [("columns", &*columns), ("rows", &*rows)];
     let address = engine::address(&id, "server-terminal", &size)?;
     podnest_actions::run(&state.cx, &caller.actor, OpenServerTerminal { server_id: id.clone() })
         .await?;
-    Ok(start(upgrade, state, caller, Place::Server(id), address))
+    Ok(start(upgrade, Rights { state, caller, place: Place::Server(id) }, address, None))
 }

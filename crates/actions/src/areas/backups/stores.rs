@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backup_stores, backups},
-    kinds::StoreKind,
+    entities::{backup_plans, backup_stores, backups, jobs},
+    kinds::{BackupState, JobState, StoreKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, ModelTrait, PaginatorTrait, QueryFilter,
@@ -17,7 +17,7 @@ use podnest_integrations::{Kind, ProviderInfo, all, backup_stores::BackupStore, 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ON_THIS_SERVER, team_target};
+use super::{ON_THIS_SERVER, REMOVE, is_named, team_target};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// What a person filled in, by the field's id. In a change, empty removes a field.
@@ -310,7 +310,30 @@ async fn count_backups(db: &impl ConnectionTrait, store_id: &str) -> Result<u64>
     Ok(rows.count(db).await?)
 }
 
-/// Forgets a store that is no longer used. Nothing in it changes.
+/// The backups there that failed. Fails if there is another one, or if one is still worked on.
+async fn only_failed(tx: &WriteTx, store_id: &str) -> Result<Vec<backups::Model>> {
+    let rows = backups::Entity::find().filter(backups::Column::StoreId.eq(store_id));
+    let rows = rows.all(&**tx).await?;
+    if rows.iter().any(|row| row.state != BackupState::Failed) {
+        return Err(Error::conflict("There are still backups in it. Delete them first."));
+    }
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let open = jobs::Entity::find()
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(&**tx)
+        .await?;
+    // One that is being deleted cannot be deleted in a place that does not work.
+    let open = open.into_iter().map(|job| job.payload.0).filter(|job| job["handler"] != REMOVE);
+    let open: Vec<_> = open.collect();
+    if rows.iter().any(|row| is_named(&open, &row.id)) {
+        return Err(Error::conflict("A backup there is still being made. Try again later."));
+    }
+    Ok(rows)
+}
+
+/// Forgets a store that is no longer used, and the backups that failed there. Nothing in it changes.
 #[derive(Serialize, Deserialize)]
 pub struct DeleteStore {
     pub id: String,
@@ -341,10 +364,12 @@ impl Action for DeleteStore {
                  first.",
             ));
         }
-        if count_backups(&**tx, &self.id).await? > 0 {
-            return Err(Error::conflict("There are still backups in it. Delete them first."));
-        }
-        Ok(Change { before, ..Default::default() })
+        let warnings = match only_failed(tx, &self.id).await?.len() {
+            0 => Vec::new(),
+            1 => vec!["The backup that failed there leaves the list too.".to_owned()],
+            count => vec![format!("The {count} backups that failed there leave the list too.")],
+        };
+        Ok(Change { before, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -359,6 +384,9 @@ impl Action for DeleteStore {
                 .map(|(name, value)| (name, Some(value)))
                 .collect(),
         });
+        for failed in only_failed(tx, &row.id).await? {
+            failed.delete(&**tx).await?;
+        }
         row.delete(&**tx).await?;
         let undo = Undo::Run {
             action: PutBackStore::NAME,

@@ -220,7 +220,7 @@ mod tests {
         };
         check(&spec(), &[]).unwrap();
         check(&ContainerSpec { aliases: vec!["db".into()], ..spec() }, &[]).unwrap_err();
-        let ports = vec![Port { container: 5432, server: 5432, udp: false }];
+        let ports = vec![Port { container: 5432, server: 5432, ..Port::default() }];
         check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
     }
 
@@ -330,7 +330,8 @@ mod tests {
     #[test]
     fn a_port_is_opened_once() {
         let opening = |ports: &[(u16, u16)]| {
-            let port = |&(container, server): &(u16, u16)| Port { container, server, udp: false };
+            let port =
+                |&(container, server): &(u16, u16)| Port { container, server, ..Port::default() };
             let ports = ports.iter().map(port).collect();
             check(
                 &ContainerSpec { name: "db".into(), memory_mb: 64, ports, ..Default::default() },

@@ -12,8 +12,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget,
-    Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -320,6 +320,13 @@ impl GitHost for Gitea {
         self.http.send(self.request(Method::POST, &path)?.json(&body)).await.map(drop)
     }
 
+    async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
+        let (owner, name) = split(repo)?;
+        let path = ["repos", owner, name, "pulls", &number.to_string()];
+        let request = self.request(Method::GET, &path)?;
+        Ok(self.http.json::<PullAnswer>(request).await?.read())
+    }
+
     async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
         let (owner, name) = split(&comment.repo)?;
         // A pull request is an issue too.
@@ -346,7 +353,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
-    use crate::git::tests::comments;
+    use crate::git::tests::{comments, pulls};
     use crate::{open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -473,6 +480,14 @@ mod tests {
             json!({ "body": "Removed" }),
         );
         comments(&*gitea(&server.uri()), &server, "acme/shop", [new, change]).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_only_closed_if_it_says_so() {
+        let server = MockServer::start().await;
+        let place = "/api/v1/repos/acme/shop/pulls/7";
+        let git = gitea(&server.uri());
+        pulls(&*git, &server, "acme/shop", place, ["open", "closed"], "updated_at").await;
     }
 
     #[tokio::test]

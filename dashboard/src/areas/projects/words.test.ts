@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Service } from '../../api/schema'
-import { countOf, fromNow, stateOfApp } from './words'
+import { countOf, fromNow, stateOfApp, waitsFor } from './words'
 
 const app = (more: Partial<Service> = {}) => ({ stopped: false, live_deploy_id: null, ...more })
 const deploy = (more: Partial<Deploy>) => ({ state: 'ready', live: false, ...more }) as Deploy
@@ -40,4 +40,12 @@ test('what an environment holds is counted', () => {
   expect(countOf([])).toBe('Empty')
   expect(countOf([one, other, one])).toBe('2 apps, 1 database')
   expect(countOf([other])).toBe('1 database')
+})
+
+test('it says what has to come back first', () => {
+  const said = waitsFor({ id: 'prj_1', kind: 'project', name: 'Shop' })
+  expect(said).toBe('Can come back after its project Shop, which is in the bin too.')
+  expect(waitsFor({ id: 'prj_1', kind: 'project', name: null })).toContain(
+    'after its project, which',
+  )
 })

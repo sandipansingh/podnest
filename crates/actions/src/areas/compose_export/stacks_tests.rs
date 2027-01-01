@@ -61,6 +61,30 @@ async fn the_env_file_from_git_is_not_written_out() {
 }
 
 #[tokio::test]
+async fn a_port_never_opens_wider_than_in_podnest() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut stack = Stack::new(
+            "services:\n  web:\n    image: a\n    ports: ['7001:1', '127.0.0.1:7002:2', '${AT}:7003:3']\n",
+        );
+        stack.env.insert("AT".into(), Secret::from("127.0.0.1"));
+        stack.open_ports = true;
+        shop.stack("Shop", stack).await;
+        let files = shop.export_including(ALL).await;
+        let text = &files["production/compose.yaml"];
+        assert!(text.contains("\"7001:1\"") && text.contains("\"127.0.0.1:7002:2\""), "{text}");
+        assert!(!text.contains("7003"), "{text}");
+        let about = &files["README.md"];
+        for line in
+            ["opens port 7001 to everyone", "opens port 7002 only to", "does not open port 7003"]
+        {
+            assert!(about.contains(line), "{about}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn two_files_never_share_a_config() {
     both(|db| async move {
         let shop = Shop::new(db).await;

@@ -6,6 +6,7 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         git::fits,
+        previews::is_fork,
         services::{BaseImage, Found, PrivateSubmodule, SourceSpec},
     },
     instance_team,
@@ -21,7 +22,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{Access, BuildRequest, Builder, Commit, Method, commits, fetch, is_on, newest, tags},
+    build::{
+        Access, BuildRequest, Builder, Commit, LIMIT, Method, commits, fetch, is_on, newest, tags,
+    },
     git,
     host::{
         Host,
@@ -69,6 +72,10 @@ pub(crate) async fn login_among(
     connections: &[String],
     image: &str,
 ) -> Result<Option<Login>> {
+    // A stranger's file could name any private image.
+    if connections.is_empty() || is_fork(engine.cx.db.read(), &found.service.id).await? {
+        return Ok(None);
+    }
     let mut fits = None;
     for id in connections {
         let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
@@ -102,6 +109,8 @@ pub(crate) async fn take_image(
 ) -> Result<Option<u16>> {
     let reach = reach(engine, found).await?;
     let taken = take_from(engine, reach, host, image, login, name).await;
+    let choose = "choose it in the settings of this service";
+    let taken = taken.map_err(|error| registry::advise(error, image, choose));
     if reach.first_team {
         taken
     } else {
@@ -183,6 +192,8 @@ pub async fn take_with_builder(
     let (log, _) = mpsc::channel(1);
     let built = builder.build(host, &request, log, CancellationToken::new()).await;
     let built = built.map_err(|error| match error {
+        // It is about this image, because the build has no other.
+        Error::Invalid { field, .. } if field == LIMIT => registry::limited(image, login.is_some()),
         Error::Invalid { message, .. } => {
             let why = message.trim_start_matches("The build failed: ");
             Error::conflict(format!("The image {image} could not be downloaded: {why}"))

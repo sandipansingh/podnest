@@ -11,7 +11,7 @@ Podnest then asks the app once a minute, inside its network, at its health check
 tries without any answer, and at least the app's health check time, it restarts the same container,
 so files outside volumes stay. It tells your team.
 
-**Experimental**, after version 0.1.5-preview.4. Not tried on a second server.
+**Experimental**, from version 0.1.5-preview.5. Not tried on a second server.
 
 ## What it does not do
 

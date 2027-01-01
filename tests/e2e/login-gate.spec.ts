@@ -510,6 +510,9 @@ async function theWholeStory() {
   await watching
   expect([...seen]).toEqual([302])
 
+  // The new version brought a container, so the addresses of the machine changed again.
+  await quietNetwork()
+
   // Signing out of Podnest closes the app too.
   await member.goto(DASHBOARD)
   await call(member, 'POST', '/sign-out')

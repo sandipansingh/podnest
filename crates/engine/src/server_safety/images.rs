@@ -28,7 +28,7 @@ use crate::{
     Engine,
     commands::run_of,
     deploy::SERVICE,
-    host::{Apart, ExecOutput, FILES, Files, Host, KEPT},
+    host::{AS_FAST_AS_THE_DISK, Apart, ExecOutput, FILES, Files, Host, KEPT, KILLED},
     work::Handler,
 };
 
@@ -76,17 +76,30 @@ pub struct Scanner<'a> {
 impl Scanner<'_> {
     async fn run(&self, command: &[&str], files: Option<Files>) -> Result<ExecOutput> {
         let limit = if files.is_some() { LOOK_LIMIT } else { DOWNLOAD_LIMIT };
+        let start: &[&str] = match files {
+            Some(_) => &[],
+            None => &[&AS_FAST_AS_THE_DISK[..], &["trivy"]].concat(),
+        };
         let command = command.iter().chain(&QUIET).chain(&[KEPT]);
         let apart = Apart {
             name: NAME.to_owned(),
             image: self.image.to_owned(),
+            start: start.iter().map(|&word| word.to_owned()).collect(),
             command: command.map(|&word| word.to_owned()).collect(),
             volume: NAME.to_owned(),
             files,
             memory_mb: MEMORY_MB,
             limit,
         };
-        self.host.run_apart(&apart).await
+        let output = self.host.run_apart(&apart).await?;
+        if output.exit_code == KILLED {
+            tracing::warn!("the scanner was killed: {}", String::from_utf8_lossy(&output.err));
+            return Err(Error::conflict(format!(
+                "The server ended the scanner, most likely because it ran out of memory. It needs \
+                 {MEMORY_MB} MB. Free some memory and try again."
+            )));
+        }
+        Ok(output)
     }
 
     /// Downloads the newest list of known holes.

@@ -86,6 +86,7 @@ pub struct ShownRules {
     pub redirects: Vec<Redirect>,
     pub compress: bool,
     pub bots: Bots,
+    pub searchable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -781,8 +782,16 @@ impl Walk<'_> {
         if *rules == FoundRules::default() {
             return Ok(());
         }
-        let FoundRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
-            rules.clone();
+        let FoundRules {
+            pages,
+            allow_ips,
+            block_ips,
+            headers,
+            redirects,
+            compress,
+            bots,
+            searchable,
+        } = rules.clone();
         let shown = ShownRules {
             allow_ips: allow_ips.clone(),
             block_ips: block_ips.clone(),
@@ -791,6 +800,7 @@ impl Walk<'_> {
             redirects: redirects.clone(),
             compress,
             bots: bots.clone(),
+            searchable,
         };
         let change = ChangeSiteRules {
             pages: Some(pages),
@@ -800,6 +810,7 @@ impl Walk<'_> {
             redirects: Some(redirects),
             compress: Some(compress),
             bots: Some(bots),
+            searchable: Some(searchable),
             ..ChangeSiteRules::new(service_id)
         };
         if let Err(error) = change.preview(self.tx).await {
