@@ -223,6 +223,12 @@ inventory::submit! {
         name: <ChangeServerSafety as podnest_actions::Action>::NAME,
         run: |engine, job, stop| Box::pin(async move {
             let wanted: Wanted = serde_json::from_value(job.payload.clone()).internal()?;
+            // One that was asked for before an update, which has left this out.
+            if job.tries <= 1 {
+                let report = area::read(engine.cx.db.read(), &job.server_id).await?;
+                let needed = wanted.step.needs_feature(&report.unwrap_or_default());
+                engine.cx.features.check(&needed)?;
+            }
             let work = change(&engine, &job.server_id, &job.id, &wanted.step);
             tokio::select! {
                 // The server itself goes on with it.

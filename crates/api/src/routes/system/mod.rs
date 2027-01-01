@@ -2,6 +2,7 @@
 
 mod doctor;
 mod domains;
+pub(crate) mod features;
 mod fix;
 
 use std::path::Path;
@@ -30,6 +31,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(health))
         .read(routes!(version))
+        .read(routes!(features::read))
         .change::<UpdatePodnest>(routes!(update))
         .read(routes!(domains::read))
         .read(routes!(domains::check))

@@ -15,7 +15,7 @@ use podnest_actions::areas::{
     audit::is_newest,
     deploy_times::{is_deploying, take_along},
     deploys::{is_stopped, open_env},
-    moves::{HANDLER, Left, all_left, is_moving, left, save_left},
+    moves::{HANDLER, Left, all_left, has_volumes, is_moving, left, needed, save_left},
     servers::OFFLINE,
     services::Found,
 };
@@ -78,10 +78,14 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     if from == to {
         return apply_routes(engine, &[&to]).await;
     }
+    // One that was asked for before an update, which has left out moves. What has begun goes on to
+    // its end, so that nothing stays half done.
+    if job.tries <= 1 {
+        let needed = needed(engine.cx.db.read(), &found.service, &to).await?;
+        engine.cx.features.check(&needed)?;
+    }
     check_two_machines(engine, &found, &to).await?;
-    // Also those in the bin, because someone may want them back.
-    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service_id));
-    let has_data = volumes.one(engine.cx.db.read()).await?.is_some();
+    let has_data = has_volumes(engine.cx.db.read(), &service_id).await?;
     if found.service.kind != ServiceKind::App || has_data {
         return data::run(engine, &found, &to, stays_ms, stop).await;
     }

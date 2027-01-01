@@ -1,7 +1,8 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
-import type { SafetyChange, SafetyReport } from '../../api/schema'
+import { PLANNED, useFeatures } from '../../api/features'
+import type { Feature, SafetyChange, SafetyReport } from '../../api/schema'
 import { Button, Load, Problem, Screen, type Strong } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
@@ -9,6 +10,7 @@ import { useRefresh } from '../projects/data'
 import { Images } from './Images'
 import { Part, time } from './Part'
 import { readPorts, writePorts } from './ports'
+import { isProtected } from './protected'
 
 /** A change that a person is asked about. */
 type Asked = {
@@ -18,6 +20,8 @@ type Asked = {
   step: SafetyChange
   done: string
 }
+
+const ALL: Feature[] = ['server_protection', 'crowdsec', 'system_updates']
 
 export default function ServerSafety() {
   const { serverId = '' } = useParams({ strict: false }) as { serverId?: string }
@@ -35,6 +39,8 @@ export default function ServerSafety() {
   )
   const look = api.useMutation('post', '/servers/{id}/safety/look', { onSuccess: refresh })
   const [asked, ask] = useState<Asked>()
+  const { has } = useFeatures()
+  const offered = ALL.some(has)
   return (
     <Screen title={server.data ? `Safety of ${server.data.name}` : 'Server safety'}>
       <Load query={safety}>
@@ -43,21 +49,25 @@ export default function ServerSafety() {
           return (
             <>
               <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  look="plain"
-                  disabled={busy}
-                  onClick={() => look.mutate({ params, body: { refresh: true } })}
-                >
-                  Look again
-                </Button>
+                {(offered || (report && isProtected(report))) && (
+                  <Button
+                    look="plain"
+                    disabled={busy}
+                    onClick={() => look.mutate({ params, body: { refresh: true } })}
+                  >
+                    Look again
+                  </Button>
+                )}
                 <output className="text-muted">
                   {working
                     ? 'Podnest is working on this server…'
                     : report
                       ? `Last look: ${time(report.at)}`
-                      : 'Nobody has looked at this server yet. Looking changes nothing there.'}
+                      : offered &&
+                        'Nobody has looked at this server yet. Looking changes nothing there.'}
                 </output>
               </div>
+              <Planned />
               <Problem error={look.error ?? (problem ? new Error(problem) : undefined)} />
               {report && <Report report={report} busy={busy} ask={ask} />}
             </>
@@ -218,7 +228,24 @@ function Ports({ report }: { report: SafetyReport }) {
   )
 }
 
+const PARTS: [Feature, string][] = [
+  ['server_protection', 'Switching on the firewall, SSH without passwords or Fail2ban'],
+  ['crowdsec', 'Switching on CrowdSec'],
+  ['system_updates', 'Updating the programs of a server'],
+]
+
+/** What is left out. A protection that is there already stays, and can be switched off. */
+function Planned() {
+  const { planned } = useFeatures()
+  return PARTS.filter(([feature]) => planned(feature)).map(([feature, what]) => (
+    <p key={feature} className="text-muted">
+      {what} {PLANNED}
+    </p>
+  ))
+}
+
 function Firewall({ report, busy, ask }: PartProps) {
+  const { has } = useFeatures()
   const { firewall } = report
   const [text, setText] = useState(writePorts(firewall.ports))
   const ports = readPorts(text)
@@ -232,6 +259,8 @@ function Firewall({ report, busy, ask }: PartProps) {
   }
   return (
     <Part title={`Firewall: ${firewall.on ? 'on' : 'off'}`}>
+      {(firewall.on || has('server_protection')) && (
+      <>
       <TextArea
         label="Also open"
         rows={2}
@@ -277,11 +306,14 @@ function Firewall({ report, busy, ask }: PartProps) {
           </Button>
         )}
       </div>
+      </>
+      )}
     </Part>
   )
 }
 
 function Ssh({ report, busy, ask }: PartProps) {
+  const { has } = useFeatures()
   const { ssh } = report
   const allowed = ssh.passwords
   const waits = busy || !report.can_change || Boolean(report.pending)
@@ -303,7 +335,7 @@ function Ssh({ report, busy, ask }: PartProps) {
           ))}
         </ul>
       )}
-      {allowed && (
+      {allowed && has('server_protection') && (
         <Toggle
           on
           disabled={waits}
@@ -342,11 +374,13 @@ function Ssh({ report, busy, ask }: PartProps) {
 }
 
 function Guard({ report, busy, ask }: PartProps) {
+  const { has } = useFeatures()
   const { on, blocked } = report.guard
   return (
     <Part title={`Fail2ban: ${on ? 'on' : 'off'}`}>
       <p className="text-muted">It blocks addresses that try many passwords.</p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
+      {(on || has('server_protection')) && (
       <Toggle
         on={on}
         disabled={busy || !report.can_update}
@@ -362,11 +396,13 @@ function Guard({ report, busy, ask }: PartProps) {
       >
         {on ? 'Switch off' : 'Switch on'}
       </Toggle>
+      )}
     </Part>
   )
 }
 
 function CrowdSec({ report, busy, ask }: PartProps) {
+  const { has } = useFeatures()
   const { on, other, blocked } = report.crowdsec
   if (other) {
     return (
@@ -381,6 +417,7 @@ function CrowdSec({ report, busy, ask }: PartProps) {
         It also blocks attackers over SSH that are slow or try many names. It sends nothing out.
       </p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
+      {(on || has('crowdsec')) && (
       <Toggle
         on={on}
         disabled={busy || !report.can_update || Boolean(report.pending)}
@@ -396,6 +433,7 @@ function CrowdSec({ report, busy, ask }: PartProps) {
       >
         {on ? 'Switch off' : 'Switch on'}
       </Toggle>
+      )}
     </Part>
   )
 }
@@ -426,6 +464,8 @@ function Blocked({ addresses, busy, ask }: BlockedProps) {
 }
 
 function Updates({ report, busy, ask }: PartProps) {
+  const { has } = useFeatures()
+  const offered = has('system_updates')
   const { updates } = report
   const security = updates.waiting.filter((update) => update.security).length
   const docker = updates.waiting.some((update) => update.docker)
@@ -463,16 +503,17 @@ function Updates({ report, busy, ask }: PartProps) {
         </details>
       )}
       <div className="flex flex-wrap gap-2">
-        {others && (
+        {others && offered && (
           <Button disabled={busy} onClick={() => install(false)}>
             Install without Docker
           </Button>
         )}
-        {docker && (
+        {docker && offered && (
           <Button look="plain" disabled={busy} onClick={() => install(true)}>
             Install all, also Docker
           </Button>
         )}
+        {(updates.automatic || offered) && (
         <Toggle
           on={updates.automatic}
           disabled={busy || !report.can_update}
@@ -489,6 +530,7 @@ function Updates({ report, busy, ask }: PartProps) {
         >
           {updates.automatic ? 'Switch automatic updates off' : 'Switch automatic updates on'}
         </Toggle>
+        )}
       </div>
     </Part>
   )

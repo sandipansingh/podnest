@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
+import { PLANNED, useFeatures } from '../../api/features'
 import type { Project, Server, Service, ServiceServer } from '../../api/schema'
 import { Button, Load } from '../../ui'
 import { Section } from '../../ui/Card'
@@ -35,6 +36,7 @@ function Servers({ app, project, on }: Props & { on: ServiceServer[] }) {
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<ServiceServer>()
   const can = useCan()
+  const { has, planned } = useFeatures()
   // Not everybody who sees the app may see servers. Then the main one has no state here.
   const servers = useServers().data ?? []
   const main = on.find(({ own }) => own)
@@ -51,7 +53,8 @@ function Servers({ app, project, on }: Props & { on: ServiceServer[] }) {
         `All visitors arrive at ${main.name}. If ${main.name} goes away, the app is offline.`
       }
       actions={
-        mayChange && (
+        mayChange &&
+        has('several_servers') && (
           <Button look="plain" onClick={() => setAdding(true)}>
             <Plus size={16} />
             Add server
@@ -69,7 +72,10 @@ function Servers({ app, project, on }: Props & { on: ServiceServer[] }) {
           />
         ))}
       </List>
-      {on.length === 1 && (
+      {planned('several_servers') && (
+        <p className="text-muted">Running one app on several servers {PLANNED}</p>
+      )}
+      {on.length === 1 && has('several_servers') && (
         <p className="text-muted">
           Add servers to share the visitors between them. If one of the added servers goes away, the
           others go on without it.

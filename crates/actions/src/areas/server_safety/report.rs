@@ -28,6 +28,18 @@ pub struct Report {
     pub pending: Option<Pending>,
 }
 
+impl Report {
+    /// Whether there is anything here that Podnest switched on, or a change that waits to be kept.
+    pub fn is_protected(&self) -> bool {
+        self.firewall.on
+            || self.ssh.managed
+            || self.guard.on
+            || self.crowdsec.on
+            || self.updates.automatic
+            || self.pending.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[schema(as = SafetyOfSsh)]
 pub struct Ssh {

@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
+import { useFeatures } from '../../api/features'
 import type { Connection } from '../../api/schema'
 import { Button, Load, Screen } from '../../ui'
 import { useNow } from '../../ui/now'
@@ -17,18 +18,21 @@ import { NewConnection } from './NewConnection'
 export default function Connections() {
   const [adding, setAdding] = useState(false)
   const can = useCan()
+  const { planned } = useFeatures()
   const connections = useConnections()
   const providers = api.useQuery('get', '/providers')
   const teams = useTeams()
   const mayAdd = teams.filter((team) => can('connections.create', { team_id: team.id }))
   const groups = providers.data && groupsOf(providers.data.items)
+  // Saved ones stay, because a rented server is given back through its account.
+  const offered = groups?.filter(({ kind }) => kind !== 'cloud' || !planned('rent_server'))
   return (
     <Screen
       title="Connections"
       about="Accounts of your team at Git hosts, DNS providers and others. Podnest uses them for your projects."
       actions={
         mayAdd.length > 0 &&
-        groups && (
+        offered && (
           <Button onClick={() => setAdding(true)}>
             <Plus size={16} />
             New connection
@@ -36,9 +40,9 @@ export default function Connections() {
         )
       }
     >
-      {adding && groups && (
+      {adding && offered && (
         <Window title="New connection" close={() => setAdding(false)}>
-          <NewConnection groups={groups} teams={mayAdd} close={() => setAdding(false)} />
+          <NewConnection groups={offered} teams={mayAdd} close={() => setAdding(false)} />
         </Window>
       )}
       <Load query={providers}>
