@@ -28,6 +28,17 @@ export MYSQL_PWD
 unset MYSQL_HOST MYSQL_TCP_PORT
 
 client=$(command -v mariadb || command -v mysql)
+if [ -n "${LSIO_FIRST_PARTY:-}" ]; then
+    # In the image of linuxserver.io, the password is only for the network. From here, `root` has none
+    # unless somebody gave it one. While the image sets itself up, it answers like the finished server.
+    if grep -qs -e '--init-file=/tmp/[t]mp' /proc/[0-9]*/cmdline; then
+        echo "The database is not set up yet." >&2
+        exit 1
+    fi
+    if MYSQL_PWD='' "$client" -u root -h localhost -e 'SELECT 1' > /dev/null 2>&1; then
+        user=root MYSQL_PWD=
+    fi
+fi
 # After so many seconds without a table that an app has locked, the database says what is wrong. Else it
 # waits for a year. MariaDB can use a whole core meanwhile, so it does not look as if nothing moves.
 patience=${PODNEST_LOCK_LIMIT:-600}
@@ -79,7 +90,8 @@ quoted() {
 case $1 in
 ready)
     # While the image sets itself up, it answers on its socket only.
-    exec "$client" -u "$user" -h 127.0.0.1 --protocol=TCP -e 'SELECT 1'
+    port=$(sql -e 'SELECT @@port')
+    exec "$client" -u "$user" -h 127.0.0.1 -P "$port" --protocol=TCP -e 'SELECT 1'
     ;;
 look)
     hidden="('information_schema', 'performance_schema', 'mysql', 'sys')"

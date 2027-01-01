@@ -27,7 +27,12 @@ const ALL: &str = "all";
 const CHANGES: &str = "PODNEST_CHANGES";
 
 /// Images that work like an official one, because they are made from it.
-const FROM_POSTGRES: &[&str] = &["pgvector/pgvector", "postgis/postgis"];
+const FROM_POSTGRES: &[&str] =
+    &["pgvector/pgvector", "postgis/postgis", "ghcr.io/immich-app/postgres"];
+
+/// An image of its own, with the same settings. `inside/mysql.sh` knows what differs.
+const LIKE_MARIADB: &[&str] =
+    &["lscr.io/linuxserver/mariadb", "ghcr.io/linuxserver/mariadb", "linuxserver/mariadb"];
 
 impl Inside {
     /// The database that an image holds. `None` also for those that only look similar: their settings
@@ -39,6 +44,9 @@ impl Inside {
         let image = image.strip_prefix("docker.io/").unwrap_or(image);
         if FROM_POSTGRES.contains(&image) {
             return Some(Self::Postgres);
+        }
+        if LIKE_MARIADB.contains(&image) {
+            return Some(Self::Mariadb);
         }
         // Docker's official images are also at mirrors, always in this folder.
         let name = match image.rsplit_once('/') {
@@ -104,6 +112,8 @@ impl Inside {
             Self::Mongodb => vec![
                 ("MONGO_INITDB_ROOT_USERNAME", name()),
                 ("MONGO_INITDB_ROOT_PASSWORD", password.clone()),
+                // Version 8 does not run on some versions of Linux without it. See mongodb.rs.
+                ("GLIBC_TUNABLES", Secret::from("glibc.pthread.rseq=1")),
             ],
         };
         settings.into_iter().map(|(name, value)| (name.to_owned(), value)).collect()
@@ -212,6 +222,13 @@ mod tests {
             ("mongo:7", Some(Mongodb)),
             ("pgvector/pgvector:0.8.7-pg18", Some(Postgres)),
             ("postgis/postgis:16-3.4-alpine", Some(Postgres)),
+            ("ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0", Some(Postgres)),
+            ("lscr.io/linuxserver/mariadb:11.8.9", Some(Mariadb)),
+            ("linuxserver/mariadb", Some(Mariadb)),
+            ("docker.io/linuxserver/mariadb:latest", Some(Mariadb)),
+            ("ghcr.io/linuxserver/mariadb", Some(Mariadb)),
+            ("immich-app/postgres", None),
+            ("ghcr.io/immich-app/immich-server", None),
             ("bitnami/postgresql", None),
             ("someone/postgres", None),
             ("localhost:5000/postgres", None),
@@ -235,12 +252,16 @@ mod tests {
 
     impl Container {
         fn start(kind: Inside, image: &str, env: &[(&str, &str)]) -> Self {
+            Self::start_with(kind, image, env, &[])
+        }
+
+        fn start_with(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str]) -> Self {
             let mut docker = Command::new("docker");
             docker.args(["run", "-d"]);
             docker.args(
                 env.iter().flat_map(|(name, value)| ["-e".into(), format!("{name}={value}")]),
             );
-            let out = docker.arg(image).output().unwrap();
+            let out = docker.arg(image).args(command).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
             let container = Self(kind, id);
@@ -309,7 +330,8 @@ mod tests {
 
         /// Of the administrator.
         fn password(&self) -> String {
-            self.sh("printf '%s' \"$MYSQL_ROOT_PASSWORD\"")
+            // The image of linuxserver.io gives the administrator a password only over the network.
+            self.sh("test -n \"$LSIO_FIRST_PARTY\" || printf '%s' \"$MYSQL_ROOT_PASSWORD\"")
         }
 
         fn sh(&self, script: &str) -> String {
@@ -393,7 +415,7 @@ mod tests {
         // Not one of Podnest's, although it begins like them.
         sql(&real, "shop", "sh-op", "CREATE DATABASE \"podnest_restore_x other\"");
         sql(&real, "shop", "sh-op", "CREATE DATABASE other");
-        if image.contains(":12") {
+        if image.contains(":12") || image.contains(":14") {
             // Every role can do this in old versions.
             sql(
                 &real,
@@ -503,6 +525,90 @@ mod tests {
     fn postgres_other_versions_work() {
         for image in ["postgres:12-alpine", "postgres:18-alpine"] {
             postgres(image);
+        }
+    }
+
+    /// Immich's has extensions that keep their own index, and settings in a file of its own.
+    #[test]
+    fn postgres_of_immich_works() {
+        let image = "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0";
+        postgres(image);
+        let kind = Inside::Postgres;
+        let env = [("POSTGRES_PASSWORD", "secret"), ("POSTGRES_DB", "immich")];
+        let real = Container::start(kind, image, &env);
+        let sql = |on: &Container, user: &str, text: &str| {
+            on.sh(&format!("psql -XAtq -v ON_ERROR_STOP=1 -U {user} -d immich -c \"{text}\""))
+        };
+        sql(&real, "postgres", "CREATE EXTENSION vchord CASCADE");
+        sql(
+            &real,
+            "postgres",
+            "CREATE TABLE faces (id int, v vector(3)); INSERT INTO faces VALUES (1, '[1,2,3]'), (2, '[9,9,9]')",
+        );
+        sql(&real, "postgres", "CREATE INDEX near ON faces USING vchordrq (v vector_l2_ops)");
+        let copy = real.copy();
+        let nearest = "SELECT id FROM faces ORDER BY v <-> '[1,2,4]' LIMIT 1";
+        sql(&real, "postgres", "DELETE FROM faces WHERE id = 1");
+        real.load(&copy);
+        assert_eq!(sql(&real, "postgres", nearest), "1");
+        let check = Container::empty(kind, image);
+        check.ok(&kind.prepare(&copy.about), b"");
+        check.fill(&copy);
+        assert_eq!(sql(&check, "podnest_check", nearest), "1");
+        let index = "SELECT count(*) FROM pg_indexes WHERE indexname = 'near'";
+        assert_eq!(sql(&check, "podnest_check", index), "1");
+    }
+
+    /// A project can have its database on another port than the usual one.
+    fn another_port(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str], add: &str) {
+        let real = Container::start_with(kind, image, env, command);
+        real.sh(add);
+        let copy = real.copy();
+        assert!(copy.parts.iter().any(|(name, _)| ["shop", ALL].contains(&&**name)), "{command:?}");
+        real.load(&copy);
+        // The container of a check has the same command.
+        let empty = kind.empty(&Secret::from("random"));
+        let env: Vec<_> = empty.iter().map(|(name, value)| (&**name, value.expose())).collect();
+        let check = Container::start_with(kind, image, &env, command);
+        check.ok(&kind.prepare(&copy.about), b"");
+        check.fill(&copy);
+    }
+
+    #[test]
+    fn postgres_on_another_port_works() {
+        let env = [("POSTGRES_PASSWORD", "secret"), ("POSTGRES_DB", "shop")];
+        let add = "psql -U postgres -p 5433 shop -c 'CREATE TABLE t AS SELECT 7 AS v'";
+        another_port(
+            Inside::Postgres,
+            "postgres:17-alpine",
+            &env,
+            &["postgres", "-p", "5433"],
+            add,
+        );
+    }
+
+    #[test]
+    fn mysql_and_mariadb_on_another_port_work() {
+        let env = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        for (kind, image) in [(Inside::Mysql, "mysql:8.4"), (Inside::Mariadb, "mariadb:11.8")] {
+            another_port(kind, image, &env, &["--port=3307"], "true");
+        }
+    }
+
+    #[test]
+    fn mongodb_on_another_port_works() {
+        let env =
+            [("MONGO_INITDB_ROOT_USERNAME", "root"), ("MONGO_INITDB_ROOT_PASSWORD", "secret")];
+        let add = "mongosh --port 27018 -u root -p secret --authenticationDatabase admin shop \
+            --eval 'db.items.insertOne({ v: 1 })'";
+        let commands: [&[&str]; 3] = [
+            &["mongod", "--port", "27018"],
+            &["--port=27018"],
+            // The shell stays the first process.
+            &["sh", "-c", "docker-entrypoint.sh mongod --port 27018; true"],
+        ];
+        for command in commands {
+            another_port(Inside::Mongodb, "mongo:8.0", &env, command, add);
         }
     }
 
@@ -627,6 +733,11 @@ mod tests {
     #[test]
     fn mariadb_works() {
         mysql(Inside::Mariadb, "mariadb:11.8");
+    }
+
+    #[test]
+    fn mariadb_of_linuxserver_works() {
+        mysql(Inside::Mariadb, "lscr.io/linuxserver/mariadb:11.8.9");
     }
 
     /// Without a root password that Podnest could read, or with the old names of the programs.
