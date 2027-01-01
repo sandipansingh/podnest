@@ -127,7 +127,12 @@ impl UpdateTemplateService {
         Ok(needs)
     }
 
-    pub(super) async fn preview_of(tx: &WriteTx, id: &str) -> Result<Change> {
+    /// `free_mb` is what the server has left, if somebody measured it.
+    pub(super) async fn preview_of(
+        tx: &WriteTx,
+        id: &str,
+        free_mb: Option<u64>,
+    ) -> Result<Change> {
         let found = find(tx, id, false).await?;
         let template = template_of(tx, &found).await?;
         if is_busy(&**tx, id).await? || TemplateSettings::of(&found.service)?.update.is_some() {
@@ -166,7 +171,7 @@ impl UpdateTemplateService {
                 "All its containers together may use up to {new} MB of memory. Now it is {old} MB."
             ));
         }
-        let short = template.uses_mb.zip(self.free_mb).filter(|(uses, free)| free < uses);
+        let short = template.uses_mb.zip(free_mb).filter(|(uses, free)| free < uses);
         after["too_little_memory"] = json!(short.is_some());
         warnings.extend(short.map(|(uses, _)| too_little_memory(uses)));
         // Podnest tested what is in its list. This can run anything, as an install of it can.
@@ -360,7 +365,7 @@ impl Action for UpdateTemplateService {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        Self::preview_of(tx, &self.id).await
+        Self::preview_of(tx, &self.id, self.free_mb).await
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

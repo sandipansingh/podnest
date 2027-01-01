@@ -156,7 +156,7 @@ impl Action for ChangeTemplateAddress {
         if self.back.is_none() && now == new.to {
             return Err(Error::conflict(format!("{} is the main address already.", self.host)));
         }
-        let update = UpdateTemplateService::preview_of(tx, &self.id).await?;
+        let update = UpdateTemplateService::preview_of(tx, &self.id, None).await?;
         let mut after = describe(&found, &new.to);
         for key in ["images", "open_ports"] {
             if let Some(value) = update.after.get(key) {

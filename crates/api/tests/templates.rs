@@ -278,6 +278,8 @@ async fn the_memory_of_another_server_comes_from_monitoring() {
                 cpu_total_milli: Set(None),
                 memory_total_bytes: Set(Some(total)),
                 disk_total_bytes: Set(None),
+                swap_bytes: Set(None),
+                swap_total_bytes: Set(None),
             };
             let insert = usage_samples::Entity::insert(sample);
             insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
@@ -354,6 +356,8 @@ async fn an_update_counts_the_memory_that_the_old_version_gives_back() {
                 cpu_total_milli: Set(None),
                 memory_total_bytes: Set(of_server.then_some(2000 * 1024 * 1024)),
                 disk_total_bytes: Set(None),
+                swap_bytes: Set(None),
+                swap_total_bytes: Set(None),
             };
             let insert = usage_samples::Entity::insert(sample);
             insert.exec_without_returning(web.cx.db.usage()).await.unwrap();

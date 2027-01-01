@@ -13,7 +13,7 @@ use podnest_db::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{find, may_use, target};
+use super::{find, makes_in, may_use, target};
 use crate::{Answer, AppState, Caller, Places};
 
 /// It is measured once a minute. Older numbers belong to something that no longer runs.
@@ -48,11 +48,11 @@ pub async fn heaviest(
 ) -> Answer<HeaviestServices> {
     let db = state.cx.db.read();
     let server = find(db, &id).await?;
-    if !may_use(&caller, &server) {
+    let places = Places::load(db, &caller.access).await?;
+    if !may_use(&caller, &makes_in(&places, &caller), &server) {
         let first = podnest_actions::instance_team(db).await?;
         caller.require("servers.read", &target(&server, &first))?;
     }
-    let places = Places::load(db, &caller.access).await?;
     let copies = service_servers::Entity::find()
         .select_only()
         .column(service_servers::Column::ServiceId)
