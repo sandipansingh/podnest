@@ -456,7 +456,13 @@ async fn another_server_gets_the_caddy_of_podnests_own_server() {
         there(&["stop", caddy]).unwrap();
         there(&["rename", caddy, &old]).unwrap();
         install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(id), visit().unwrap()), (second.clone(), "hi".into()));
+
+        // Or just before the old one was removed.
+        there(&["create", "--name", &old, CADDY]).unwrap();
+        install.servers.check(&install.id).await.unwrap();
         assert_eq!((state(id), visit().unwrap()), (second, "hi".into()));
+        assert!(there(&["inspect", &old]).is_err());
 
         // Whoever stopped it on purpose keeps it stopped.
         there(&["update", "--restart", "no", caddy]).unwrap();

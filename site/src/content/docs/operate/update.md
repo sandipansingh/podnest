@@ -34,6 +34,8 @@ A newer Caddy is not installed by itself, because it pauses all sites for some s
 sudo podnest-admin update --with-caddy
 ```
 
+It can take up to 35 seconds while long downloads are open.
+
 Your other servers get the same Caddy a few minutes later. If it does not start on one of them, that server
 keeps the old one.
 
