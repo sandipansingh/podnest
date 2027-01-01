@@ -17,6 +17,11 @@ inside a Compose project, see [below](#a-database-inside-a-compose-project).
 - A good backup of a PostgreSQL can be shown as broken when the database has a second user.
 :::
 
+It holds the one database that Podnest made. If somebody makes a second database or another user in the
+same server, those are not in it. The backup and its plan then name them, and your team gets a message
+when a planned backup leaves out something new. Move such data into a database of its own, or copy it
+yourself.
+
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
 
 ## Back up now

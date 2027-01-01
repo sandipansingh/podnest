@@ -119,6 +119,7 @@ impl Backups<'_> {
             let made = self.try_make(&row).await;
             let made = match made {
                 Ok((size, checksum)) => {
+                    self.note_left_out(&row).await;
                     self.end(&row.id, BackupState::Done, Some((size, checksum))).await
                 }
                 Err(error) => {

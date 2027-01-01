@@ -150,6 +150,12 @@ export function restoreProblem(backup: Backup): string | undefined {
 export const canBeChecked = (backup: Backup, service: Pick<Source, 'name'> | undefined) =>
   backup.state === 'done' && !isOpen(backup.check) && service !== undefined
 
+/** What else is in the same database server, and in no backup. Nothing if that is not known. */
+export function leftOutText(names: string[] | null | undefined): string | undefined {
+  if (!names?.length) return undefined
+  return `Not in it: ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Podnest copies only the database that it made.`
+}
+
 /** What to do about a backup that failed its check. */
 export function checkWarning(backup: Backup): string | undefined {
   if (backup.state !== 'done' || !backup.verified_at || !backup.verify_result) return undefined

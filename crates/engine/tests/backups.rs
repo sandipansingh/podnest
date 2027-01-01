@@ -1,5 +1,7 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/left_out.rs"]
+mod left_out;
 #[path = "backups/preview_data.rs"]
 mod preview_data;
 #[path = "backups/upgrade.rs"]

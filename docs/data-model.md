@@ -99,7 +99,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
 | `backup_plans` | service_id or `platform`, part (a database inside a Compose project), store_id, schedule, time_zone, keep_count, keep_days, enabled. The days, weeks and months to keep are in `settings`, as `backups.keep:<plan id>`, and when its times were last changed, as `backups.plan_changed:<plan id>` |
-| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
+| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at, left_out (what else the database server held, as a JSON list) |
 
 ## Servers and connections
 
