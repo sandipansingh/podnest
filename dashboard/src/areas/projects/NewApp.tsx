@@ -16,6 +16,7 @@ import { sendFiles } from '../deploys/send'
 import { type Created, createApp, type Plan, type Steps } from './create'
 import { LOCAL_SERVER } from '../domains/tunnel'
 import { useEnvironments, useRefresh } from './data'
+import { EnvFileNotes } from './EnvFileNotes'
 import { readEnvFile } from './env-file'
 import { newText } from './dockerfile'
 import { FieldGroup, Pick } from './parts'
@@ -135,6 +136,7 @@ function NewAppForm({ project, environments, chosen, defaults }: FormProps) {
   )
   const connection = usable?.find((one) => one.id === connectionId)
   const [more, setMore] = useState(false)
+  const [envText, setEnvText] = useState('')
   const [envProblem, setEnvProblem] = useState<string>()
   const navigate = useNavigate()
   const refresh = useRefresh()
@@ -372,9 +374,11 @@ function NewAppForm({ project, environments, chosen, defaults }: FormProps) {
             <TextArea
               label="Env vars"
               name="env"
+              onChange={(event) => setEnvText(event.target.value)}
               placeholder="NAME=value"
               hint="One on each line, or the text of a .env file. They are saved as secrets."
             />
+            <EnvFileNotes text={envText} />
             {envProblem && <Problem error={new Error(envProblem)} />}
           </Panel>
         )}

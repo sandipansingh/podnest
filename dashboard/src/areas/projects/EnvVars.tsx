@@ -14,6 +14,7 @@ import { Window } from '../../ui/Window'
 import { canConnect, partName, useBeside } from '../databases/connecting'
 import { ConnectWindow } from '../databases/ConnectWindow'
 import { useRefresh } from './data'
+import { EnvFileNotes } from './EnvFileNotes'
 import { envLine, readEnvFile } from './env-file'
 import { nounOf } from './noun'
 import { changeOf, isReplaced } from './scopes'
@@ -304,14 +305,17 @@ function Add({ app, project, scopes, close }: AddProps) {
             <StoreFields team_id={project.team_id} error={add.error} />
           </>
         ) : (
-          <TextArea
-            label="Env vars"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="NAME=value"
-            ref={focus}
-            hint="One on each line, or the text of a .env file."
-          />
+          <div className="flex flex-col gap-2">
+            <TextArea
+              label="Env vars"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="NAME=value"
+              ref={focus}
+              hint="One on each line, or the text of a .env file."
+            />
+            <EnvFileNotes text={text} />
+          </div>
         )}
         <Select label="Who gets them" name="scope">
           {scopes.map((scope) => (
