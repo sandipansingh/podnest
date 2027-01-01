@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
 import { type ComposeSettings, type FileRow, hostOf, type PageRow } from './form'
+import { CodeArea } from './CodeArea'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = ['server_folders', 'memory_mb', 'timeout_seconds']
@@ -120,7 +121,7 @@ export function Files(props: RowsProps<FileRow> & { git?: boolean }) {
             value={row.path}
             onChange={(event) => set(at, { path: event.target.value })}
           />
-          <TextArea
+          <CodeArea
             label="Content"
             value={row.text}
             onChange={(event) => set(at, { text: event.target.value })}

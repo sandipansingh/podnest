@@ -145,6 +145,36 @@ test('what is wrong with a file is said, and nothing is lost', async ({ page, po
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
+test('the Compose file is typed like code', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  const text = page.getByLabel('Compose file', { exact: true })
+  await text.focus()
+  await page.keyboard.type('services:')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('web:')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('image: nginx')
+  await expect(text).toHaveValue('services:\n  web:\n    image: nginx')
+  // Several lines move together, and the browser can take it back.
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Tab')
+  await expect(text).toHaveValue('  services:\n    web:\n      image: nginx')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(text).toHaveValue('services:\n  web:\n    image: nginx')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(text).not.toBeFocused()
+
+  await page.getByRole('button', { name: 'Add file' }).click()
+  const content = page.getByRole('group', { name: 'File 1' }).getByLabel('Content')
+  await content.focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('a')
+  await expect(content).toHaveValue('  a')
+})
+
 test('a password that was forgotten is asked for before the first start', async ({
   page,
   podnest,

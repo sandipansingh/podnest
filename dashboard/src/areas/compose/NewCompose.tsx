@@ -13,6 +13,7 @@ import { readEnvFile } from '../projects/env-file'
 import { ServerChoice } from '../projects/ServerChoice'
 import { formOf } from '../projects/settings'
 import { Trail } from '../projects/tabs'
+import { CodeArea } from './CodeArea'
 import { choicesOf, type FileRow, filesOf, type PageRow, textOf } from './form'
 import {
   Card,
@@ -217,7 +218,7 @@ function NewForm({ project, environments, chosen }: FormProps) {
 
         {kind === 'paste' ? (
           <>
-            <TextArea
+            <CodeArea
               label="Compose file"
               name="compose"
               required
