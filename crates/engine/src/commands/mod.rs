@@ -19,7 +19,7 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerSpec, Error, Extras, Result};
 use podnest_db::{
     WriteTx,
-    entities::{command_runs, deploys, jobs},
+    entities::{command_runs, deploys, jobs, services},
     kinds::{CommandState, JobState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
@@ -489,18 +489,24 @@ pub(crate) async fn end_forgotten(
 ) -> Result<()> {
     for state in containers {
         let Some(id) = run_of(state) else { continue };
-        match find(engine, id).await? {
-            Some(row) if !OPEN.contains(&row.state) => {
-                // It must not keep `repair` from the apps. The next round tries again.
-                if let Err(error) = remove(host, id).await {
-                    tracing::warn!("the container of the command {id} stays for now: {error}");
-                }
-            }
-            // Without a row, it may belong to another install that uses the same Docker.
-            _ => {}
+        let over = match find(engine, id).await? {
+            Some(row) => !OPEN.contains(&row.state),
+            // The row is gone with the history of its app, such as after a move to another team.
+            // One of an unknown app may belong to another install that uses the same Docker.
+            None => state.name == id && is_known(engine, state).await?,
+        };
+        // It must not keep `repair` from the apps. The next round tries again.
+        if over && let Err(error) = remove(host, id).await {
+            tracing::warn!("the container of the command {id} stays for now: {error}");
         }
     }
     Ok(())
+}
+
+async fn is_known(engine: &Engine, state: &ContainerState) -> Result<bool> {
+    let Some(service) = state.labels.get(SERVICE) else { return Ok(false) };
+    let row = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+    Ok(row.is_some())
 }
 
 /// The run that a container was made for. An image can have the label too, but `Host` empties it.

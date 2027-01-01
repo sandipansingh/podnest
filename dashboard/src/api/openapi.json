@@ -3225,7 +3225,7 @@
             ]
           },
           "version": {
-            "description": "The newest one that is supported by default. It cannot be changed later",
+            "description": "The newest one that is supported by default. Later you can only change it to a newer one",
             "type": [
               "string",
               "null"
@@ -3369,6 +3369,18 @@
         ],
         "type": "object"
       },
+      "DatabaseGoBack": {
+        "properties": {
+          "volume_id": {
+            "description": "The one in `way_back`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume_id"
+        ],
+        "type": "object"
+      },
       "DatabaseOverview": {
         "properties": {
           "engine": {
@@ -3382,7 +3394,7 @@
             "type": "boolean"
           },
           "problem": {
-            "description": "Why the last change failed",
+            "description": "Why the last change failed. After an update that failed, the version from before goes on",
             "type": [
               "string",
               "null"
@@ -3421,6 +3433,7 @@
         "enum": [
           "starting",
           "downloading",
+          "updating",
           "running",
           "stopped",
           "failed"
@@ -3440,6 +3453,71 @@
         "required": [
           "name",
           "part"
+        ],
+        "type": "object"
+      },
+      "DatabaseVersions": {
+        "properties": {
+          "newer": {
+            "description": "The newer ones that you can update to, the recommended one first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          },
+          "way_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseWayBack",
+                "description": "What the database was before its last change of the version. Empty after 7 days"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "newer"
+        ],
+        "type": "object"
+      },
+      "DatabaseWayBack": {
+        "description": "The version and the data from right before an update",
+        "properties": {
+          "image": {
+            "description": "Its own image, if it had one",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "description": "When the version was changed. What was saved later is not in it",
+            "format": "int64",
+            "type": "integer"
+          },
+          "until": {
+            "description": "When it is gone",
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          },
+          "volume_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume_id",
+          "version",
+          "since",
+          "until"
         ],
         "type": "object"
       },
@@ -5032,6 +5110,10 @@
             "description": "False if this kind has no named databases",
             "type": "boolean"
           },
+          "has_options": {
+            "description": "Whether you can change settings of its own program with `options`",
+            "type": "boolean"
+          },
           "has_username": {
             "description": "False if this kind has no users",
             "type": "boolean"
@@ -5074,6 +5156,7 @@
           "tls",
           "tls_only",
           "least_memory_mb",
+          "has_options",
           "has_username",
           "has_database_name",
           "experimental"
@@ -7152,6 +7235,19 @@
         ],
         "type": "string"
       },
+      "MoveToTeam": {
+        "additionalProperties": false,
+        "properties": {
+          "team_id": {
+            "description": "The team that gets the project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "type": "object"
+      },
       "MyTeam": {
         "description": "One role you have. There can be several for one team, each for another project.",
         "properties": {
@@ -7779,6 +7875,29 @@
         },
         "required": [
           "service_id"
+        ],
+        "type": "object"
+      },
+      "NewDatabaseVersion": {
+        "properties": {
+          "image": {
+            "description": "Your own image in place of the official one. It must be made for the new version",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "store_id": {
+            "description": "The backup place that keeps a copy of the data from before",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "store_id"
         ],
         "type": "object"
       },
@@ -8446,7 +8565,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AppSettings",
-                "description": "For an app: `AppSettings`. For a database: `image`, `memory_mb` and `cpu_milli`. What is\nleft out has its default."
+                "description": "For an app: `AppSettings`. For a database: `image`, `memory_mb`,\n`cpu_milli` and `options`, which holds settings of its own program, such as\n`{\"max_connections\": \"300\"}`. What is left out has its default."
               },
               {
                 "type": "null"
@@ -10369,6 +10488,10 @@
                   "description": "False if this kind has no named databases",
                   "type": "boolean"
                 },
+                "has_options": {
+                  "description": "Whether you can change settings of its own program with `options`",
+                  "type": "boolean"
+                },
                 "has_username": {
                   "description": "False if this kind has no users",
                   "type": "boolean"
@@ -10411,6 +10534,7 @@
                 "tls",
                 "tls_only",
                 "least_memory_mb",
+                "has_options",
                 "has_username",
                 "has_database_name",
                 "experimental"
@@ -16192,6 +16316,80 @@
           "name",
           "slug",
           "require_sso"
+        ],
+        "type": "object"
+      },
+      "TeamMove": {
+        "description": "What a person sees before a project moves.",
+        "properties": {
+          "blockers": {
+            "description": "What somebody has to change first. As long as there is one, the project stays.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prepare": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamMoveCleanUp",
+                "description": "What Podnest has to clean up before. Empty if there is nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparing": {
+            "description": "It is being cleaned up right now.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why the last clean-up failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stays": {
+            "description": "What stays with the old team, or ends.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "What else to know.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "blockers",
+          "preparing",
+          "stays",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "TeamMoveCleanUp": {
+        "properties": {
+          "networks": {
+            "description": "So many environments get a new network. Their apps lose their connections for a moment.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "versions": {
+            "description": "So many earlier versions hold values of the old team, and are removed.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versions",
+          "networks"
         ],
         "type": "object"
       },
@@ -22012,6 +22210,99 @@
         "x-podnest-permission": "databases.update"
       }
     },
+    "/databases/{id}/go-back": {
+      "post": {
+        "description": "What was saved since then is not in it. Podnest keeps that for 7 days, so you can change your mind.",
+        "operationId": "go_back_to_database_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseGoBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Go back to the version and the data from before an update",
+        "x-podnest-action": "databases.go_back",
+        "x-podnest-permission": "databases.update"
+      }
+    },
     "/databases/{id}/password": {
       "post": {
         "operationId": "set_database_password",
@@ -22217,6 +22508,126 @@
           }
         },
         "summary": "Connect to it from your own computer, as a WebSocket"
+      }
+    },
+    "/databases/{id}/version": {
+      "post": {
+        "description": "Podnest makes a backup and tries it with the new version first, while the database runs. Then the\ndatabase is offline until its data is copied. If anything fails, the old version goes on. For 7\ndays you can go back.",
+        "operationId": "update_database_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDatabaseVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Update a database to a newer version",
+        "x-podnest-action": "databases.upgrade",
+        "x-podnest-permission": "databases.update"
+      }
+    },
+    "/databases/{id}/versions": {
+      "get": {
+        "operationId": "read_database_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseVersions"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The versions that a database can change to"
       }
     },
     "/deploys": {
@@ -26979,6 +27390,224 @@
           }
         },
         "summary": "The services and domains of a project, and which service uses which"
+      }
+    },
+    "/projects/{id}/team-move": {
+      "get": {
+        "operationId": "read_team_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The team that gets the project",
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMove"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What stands in the way of moving a project to another team, and what stays behind"
+      },
+      "post": {
+        "operationId": "move_to_team",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveToTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Move a project to another team, with everything in it. Its apps go on running",
+        "x-podnest-action": "team_moves.move",
+        "x-podnest-permission": "projects.delete"
+      }
+    },
+    "/projects/{id}/team-move/prepare": {
+      "post": {
+        "operationId": "prepare_team_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveToTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove what a project must not take along to another team, such as earlier versions with shared\nenv vars",
+        "x-podnest-action": "team_moves.prepare",
+        "x-podnest-permission": "projects.delete"
       }
     },
     "/providers": {

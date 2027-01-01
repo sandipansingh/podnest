@@ -7,12 +7,14 @@ On **Projects**, choose **Import**. You first see what comes over. Nothing is cr
 and you can undo the whole import.
 
 :::caution
-The import is **experimental**. It was not tried against a real Coolify install.
+The import is **experimental**. It was tried with Coolify 4.7.13. Projects, apps, databases, Compose
+projects and values came over, and the apps went live after **Deploy**. Private repositories were
+not tried.
 :::
 
 In Coolify, switch on the API under **Settings**. Then make a token under **Keys & Tokens** as an
 owner or admin, with the permission `read:sensitive`. In Podnest choose **Coolify**, and enter the
-address and the token. Podnest uses the token once and does not save it. You can name only the
+address and the token. The address must be one that Podnest can reach, so not `localhost`. Podnest uses the token once and does not save it. You can name only the
 projects to bring over.
 
 A Dockerfile that you wrote in Coolify itself comes over with its app. You find it in the settings of
@@ -21,12 +23,15 @@ the app. This comes after version 0.1.5-preview.4.
 Values that Coolify locks must be typed in again. One-click services come over as normal Compose
 projects, and do not update from Podnest's list.
 
+**A known fault up to version 0.1.5-preview.4:** a "Redis" database from a new Coolify is really
+Valkey, and it does not start in Podnest. A fix is being made.
+
 ## After the import
 
 - **Nothing is deployed yet.** Check each app, then deploy it from its own page.
 - **Databases start empty.** Move the data yourself, and check the new passwords and addresses.
-- **Domains are not added,** because they still lead to the old server. Add them under
-  [Domains](/docs/domains/own-domain/) when you are ready to switch.
+- **Domains are added, but still lead to the old server.** Each one starts to work here once you
+  [point its name](/docs/domains/own-domain/) to this server.
 - **Volumes and their data do not come over.**
 - Scheduled backups, tags, notifications and earlier deploys do not come over.
 - Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.

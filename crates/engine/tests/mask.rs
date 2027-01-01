@@ -48,6 +48,7 @@ impl Copy {
             memory_mb: 768,
             cpu_milli: None,
             tls: None,
+            options: Default::default(),
         };
         let host = LocalHost::new("/var/run/docker.sock".into(), &Config::default());
         let mut container = open.container(&spec).unwrap();

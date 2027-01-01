@@ -111,7 +111,7 @@ impl WebDav {
             .body(QUESTION);
         let answer = self.http.send(request).await?;
         let status = answer.status();
-        let text = answer.text().await.map_err(|error| self.http.failed(error))?;
+        let text = self.http.text(answer).await?;
         // Any web page would otherwise look like an empty folder.
         let items = (status == StatusCode::MULTI_STATUS).then(|| read_items(&self.folder, &text));
         items.flatten().ok_or_else(|| self.confusing())
@@ -365,7 +365,10 @@ impl BackupStore for WebDav {
         let root = parts(&self.folder);
         let mut found = Vec::new();
         let mut folders = vec![self.folder.clone()];
+        let mut asked = 0;
         while let Some(folder) = folders.pop() {
+            asked += 1;
+            self.http.check_length(asked, found.len() + folders.len())?;
             let parent = parts(&folder);
             for item in self.ask(&folder, "1").await? {
                 if item.path == parent {
@@ -647,6 +650,30 @@ mod tests {
             Mock::given(any()).respond_with(answer).mount(&server).await;
             assert!(webdav(&server.uri()).list().await.is_err(), "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn folders_without_an_end_are_an_error() {
+        let server = MockServer::start().await;
+        // Whatever folder is asked about, one more is in it.
+        let answer = |request: &Request| {
+            let path = request.url.path();
+            let folder = |path: &str| {
+                format!(
+                    "<response><href>{path}</href><propstat><prop><resourcetype><collection/>\
+                     </resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>"
+                )
+            };
+            // A short address each time, or the test would send megabytes.
+            let inside = folder(&format!("{path}a/")).repeat(if path.len() < 30 { 60 } else { 0 });
+            ResponseTemplate::new(207).set_body_string(format!(
+                "<multistatus xmlns=\"DAV:\">{}{inside}</multistatus>",
+                folder(path)
+            ))
+        };
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let error = webdav(&server.uri()).list().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]

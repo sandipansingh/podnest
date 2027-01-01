@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { editFrom, isStopped, limitsOf, newFrom, openFrom } from './form'
+import { editFrom, isStopped, limitsOf, newFrom, openFrom, optionsText, versionFrom } from './form'
 
 const form = (values: Record<string, string>) => {
   const data = new FormData()
@@ -59,7 +59,7 @@ test('everything filled in is sent, with cores as thousandths', () => {
 })
 
 test('limits are read from the settings, whatever they hold', () => {
-  const none = { memory_mb: undefined, cpu_milli: undefined, image: undefined }
+  const none = { memory_mb: undefined, cpu_milli: undefined, image: undefined, options: undefined }
   expect(limitsOf(null)).toEqual(none)
   expect(limitsOf({ memory_mb: 'much', cpu_milli: null, image: null })).toEqual(none)
   expect(limitsOf({ memory_mb: 1024, cpu_milli: 500, image: 'a:1', stopped: false })).toEqual({
@@ -67,6 +67,20 @@ test('limits are read from the settings, whatever they hold', () => {
     cpu_milli: 500,
     image: 'a:1',
   })
+  expect(limitsOf({ options: { work_mem: '8MB', port: 1 } }).options).toEqual({ work_mem: '8MB' })
+  expect(limitsOf({ options: {} }).options).toBeUndefined()
+})
+
+test('settings of the program are lines', () => {
+  const lines = '# note\n\nmax_connections = 300\nsearch_path="a = b"\nalone\n'
+  const options = { max_connections: '300', search_path: '"a = b"', alone: '' }
+  const now = { name: 'a', settings: { options: { b: '2', a: '1' } } }
+  const edit = (text: string) => editFrom(form({ name: 'a', options: text }), now)
+  expect(edit(lines)).toEqual({ settings: { options } })
+  // The order says nothing.
+  expect(edit('a = 1\nb=2')).toBeUndefined()
+  expect(edit(' ')).toEqual({ settings: { options: null } })
+  expect(optionsText({ a: '1', b: '2' })).toBe('a = 1\nb = 2')
 })
 
 test('only what a person stopped counts as stopped', () => {
@@ -89,4 +103,11 @@ test('an edit sends only what is different', () => {
 test('opening asks for TLS as chosen, and for a free port when none is given', () => {
   expect(openFrom(form({ port: '', tls: 'on' }))).toEqual({ enabled: true, tls: true })
   expect(openFrom(form({ port: '15432' }))).toEqual({ enabled: true, port: 15432, tls: false })
+})
+
+test('an update takes the official image if none is filled in', () => {
+  const filled = { version: '18', image: ' ' }
+  expect(versionFrom(form(filled), 'sto_1')).toEqual({ version: '18', store_id: 'sto_1' })
+  const own = { version: '18', image: 'pgvector/pgvector:pg18' }
+  expect(versionFrom(form(own), 'sto_1')).toEqual({ ...own, store_id: 'sto_1' })
 })

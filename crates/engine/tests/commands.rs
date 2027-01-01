@@ -441,3 +441,30 @@ fn an_app_without_a_shell_says_so() {
         assert!(row.message.clone().unwrap().contains("does not have it"), "{row:?}");
     });
 }
+
+#[test]
+fn a_container_without_its_run_goes_if_its_app_is_ours() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let live = deploy(&app, "one").await;
+        let [ours, theirs, wrong] = [(); 3].map(|()| new_id("cmd"));
+        // The last one has the label of another container, which has to stay too.
+        for (name, id, service) in
+            [(&ours, &ours, &*app.id), (&theirs, &theirs, "svc_other"), (&wrong, &live, &*app.id)]
+        {
+            let labels =
+                [format!("dev.podnest.command={id}"), format!("dev.podnest.service={service}")];
+            let [command, service] = &labels;
+            let start = [
+                &["run", "-d", "--name", name, "--label", "dev.podnest.managed=true"][..],
+                &["--label", command, "--label", service, "busybox:1.37", "sleep", "300"],
+            ];
+            docker(&start.concat());
+        }
+        repair(&world.engine).await.unwrap();
+        let there = [&ours, &theirs, &wrong, &live].map(|name| runs(name));
+        docker(&["rm", "-f", &theirs, &wrong]);
+        assert_eq!(there, [None, Some(true), Some(true), Some(true)]);
+    });
+}

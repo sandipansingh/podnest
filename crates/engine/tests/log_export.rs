@@ -617,3 +617,24 @@ async fn targets_that_never_answer_do_not_hold_up_the_others() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_target_gets_nothing_more_right_after_it_is_taken_away() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let app = App::quiet(&install, &shop).await;
+        // It does not look at the settings again in this test.
+        let _engine = install.engine(Pace { look: Duration::from_secs(60), ..FAST });
+        app.say("echo one");
+        loki.wait_for("one").await;
+        // The project may belong to another team now.
+        install.send(&shop, &[]).await;
+        app.say("echo two");
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(loki.lines().await, ["shop out one"]);
+    })
+    .await;
+}

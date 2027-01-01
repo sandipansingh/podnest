@@ -45,3 +45,14 @@ export function find(all: Database[], places: Place[], text: string) {
     )
   })
 }
+
+/** What a person may want to set first, in the way that this kind writes it. */
+const optionExamples: Record<string, string> = {
+  postgres: 'max_connections = 300',
+  mysql: 'max_connections = 300',
+  mariadb: 'max_connections = 300',
+  mongodb: 'storage.wiredTiger.engineConfig.cacheSizeGB = 0.5',
+  clickhouse: 'profiles.default.max_threads = 4',
+}
+
+export const optionExample = (engine: string) => optionExamples[engine] ?? 'maxclients = 500'
