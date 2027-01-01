@@ -8,7 +8,7 @@ use podnest_db::{
 };
 
 use super::{Definition, Fill, Make, Values, Variable, own};
-use crate::areas::compose::{Checked, Stack, Web, address};
+use crate::areas::compose::{Checked, Stack, Web, page_addresses};
 
 /// The newest version in the list. The list has only what was started and tested.
 ///
@@ -58,8 +58,8 @@ pub(super) fn fill(template: &Definition, own: &Own) -> Result<Filled> {
                 "This service needs a web address, and Podnest has no domain for its apps yet.",
             )
         })?;
-        for (number, page) in pages.iter().enumerate() {
-            let address = address(own.slug, apps_domain, page, number).ok_or_else(|| {
+        for address in page_addresses(own.slug, apps_domain, &pages) {
+            let address = address.ok_or_else(|| {
                 let message = "Choose another name. This one gives a web address that cannot work.";
                 Error::invalid("name", message)
             })?;

@@ -108,8 +108,11 @@ test('the file, its files and the pages are changed, and taken back', async ({ p
   await save.click()
   await expect(page.getByRole('alert')).toHaveText('The file has no service website.')
   await first.getByLabel('Service').fill('web')
+  await first.getByLabel('Only for this domain').fill('Shop.com')
+  await expect(first).toContainText('This project has no such domain yet.')
   await save.click()
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(first.getByLabel('Only for this domain')).toHaveValue('shop.com')
 
   await open.click()
   await expect(text).toHaveValue(/nginx:1\.30/)

@@ -12,7 +12,7 @@ use hickory_resolver::proto::rr::{Name, RData, RecordType, rdata};
 use podnest_actions::{
     Actor, Outcome,
     areas::{
-        compose::{CreateCompose, Stack},
+        compose::{ChangeCompose, CreateCompose, Stack, Web},
         deploys::CreateDeploy,
         domains::{
             ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
@@ -570,6 +570,22 @@ fn a_domain_of_a_project_says_which_page_is_missing() {
         right.port = Some(80);
         assert_eq!(added(right).await.problem, None);
         assert_eq!(added(CreateDomain::new(&shop, "any.test")).await.problem, None);
+
+        let second = "    expose: [80]\n  api:\n    image: busybox:1.37\n    init: true\n    \
+                      command: httpd -f -h /etc\n    expose: [80]\n";
+        let two = deployed("two", second).await;
+        let mut change = ChangeCompose::new(&two);
+        change.web = Some(vec![Web::new("web", 80), Web::new("api", 80)]);
+        world.act(change).await;
+        world.act(CreateDeploy::new(&two, None)).await;
+        world.finish().await;
+        let mut either = CreateDomain::new(&two, "either.test");
+        either.port = Some(80);
+        let problem = added(either).await.problem.unwrap();
+        assert!(problem.contains("web, api") && problem.contains("shows web"), "{problem}");
+        let mut chosen = CreateDomain::new(&two, "chosen.test");
+        (chosen.service, chosen.port) = (Some("api".into()), Some(80));
+        assert_eq!(added(chosen).await.problem, None);
     });
 }
 

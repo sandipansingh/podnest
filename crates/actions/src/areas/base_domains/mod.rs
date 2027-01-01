@@ -109,7 +109,7 @@ impl Bases {
         (has_pages && is_own && base.server_id == service.server_id).then_some(&*base.host)
     }
 
-    /// The address of an app. A Compose project can have more, see `compose::address`.
+    /// The address of an app. A Compose project can have more, see `compose::page_addresses`.
     pub fn address(&self, service: &services::Model) -> Option<String> {
         Some(format!("{}.{}", service.slug, self.of(service)?))
     }

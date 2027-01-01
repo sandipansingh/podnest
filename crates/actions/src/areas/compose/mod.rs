@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, env_vars, servers, services},
+    entities::{deploys, domains, env_vars, servers, services},
     kinds::{ConnectionKind, DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -50,10 +50,12 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
-    folders_warning, for_sealing_map, missing_warning,
+    Checked, Content, Stack, StackSettings, Web, check_file, check_server_folders, folders_warning,
+    for_sealing_map, missing_warning, page_addresses,
 };
 pub use state::{PartNow, PartState};
+
+use stack::read_pages;
 
 /// The handler in `engine` that makes the containers of a project what the database says.
 pub const APPLY: &str = "compose.apply";
@@ -178,7 +180,8 @@ impl Action for CreateCompose {
         let team_id = place.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         check_place(server, &team_id)?;
-        let mut checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
+        let stack = Stack { web: read_pages(&self.stack.web)?, ..self.stack.clone() };
+        let mut checked = check_origin(tx, &team_id, self.source.as_ref(), &stack).await?;
         check_registries(tx, &team_id, &self.stack.registries).await?;
         BaseImage::check_connections(&self.stack.base_images, tx, &team_id).await?;
         let name = clean_name(&self.name)?;
@@ -199,7 +202,7 @@ impl Action for CreateCompose {
             "images": checked.images,
             "env_vars": self.stack.env.keys().collect::<Vec<_>>(),
             "files": self.stack.files.keys().collect::<Vec<_>>(),
-            "web": self.stack.web,
+            "web": stack.web,
             "open_ports": self.stack.open_ports,
             "server_folders": self.stack.server_folders,
             "registries": self.stack.registries,
@@ -210,11 +213,11 @@ impl Action for CreateCompose {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let name = clean_name(&self.name)?;
-        let settings = if self.source.is_some() {
-            StackSettings { sealed: None, ..self.stack.seal(cx, &self.id)? }
-        } else {
-            self.stack.seal(cx, &self.id)?
-        };
+        let mut settings = self.stack.seal(cx, &self.id)?;
+        settings.web = read_pages(&self.stack.web)?;
+        if self.source.is_some() {
+            settings.sealed = None;
+        }
         services::Entity::insert(services::ActiveModel {
             id: Set(self.id.clone()),
             environment_id: Set(self.environment_id.clone()),
@@ -304,6 +307,21 @@ async fn check_origin(
     Ok(Checked { warnings, ..Default::default() })
 }
 
+/// A page that waits for a domain nobody added is often a typing error.
+async fn unknown_domains(tx: &WriteTx, service_id: &str, webs: &[Web]) -> Result<Option<String>> {
+    let own = domains::Entity::find().filter(domains::Column::ServiceId.eq(service_id));
+    let own: Vec<String> = own.all(&**tx).await?.into_iter().map(|domain| domain.host).collect();
+    let mut unknown: Vec<&str> = webs.iter().filter_map(|web| web.host.as_deref()).collect();
+    unknown.retain(|host| !own.iter().any(|own| own == host));
+    Ok((!unknown.is_empty()).then(|| {
+        format!(
+            "This project has no domain with this name yet: {}. Check how it is written, or add it \
+             under Domains.",
+            unknown.join(", ")
+        )
+    }))
+}
+
 /// Changes a Compose project. The next deploy uses it.
 #[derive(Serialize, Deserialize)]
 pub struct ChangeCompose {
@@ -386,7 +404,7 @@ impl ChangeCompose {
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {
-            settings.web.clone_from(web);
+            settings.web = read_pages(web)?;
         }
         if let Some(path) = &self.path {
             settings.path = Some(path.clone()).filter(|path| !path.is_empty());
@@ -488,6 +506,9 @@ impl Action for ChangeCompose {
             after["name"] = json!(clean_name(name)?);
         }
         let mut warnings = Vec::new();
+        if self.web.is_some() {
+            warnings.extend(unknown_domains(tx, &self.id, &settings.web).await?);
+        }
         if let Some(source) = &self.source {
             if self.compose.is_some() {
                 return Err(Error::invalid("compose", "The file comes from Git now."));

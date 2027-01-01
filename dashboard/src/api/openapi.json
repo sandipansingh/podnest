@@ -3013,8 +3013,24 @@
               "null"
             ]
           },
+          "more_urls": {
+            "description": "The same for its other pages, if it has several",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
+          },
+          "ports": {
+            "description": "The ports of its pages that visitors can open. A domain can lead to each",
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
           },
           "restarts": {
             "description": "How often it was started again after a crash",
@@ -4333,6 +4349,13 @@
               "null"
             ]
           },
+          "service": {
+            "description": "The service in the Compose file that it leads to. Empty means the one that the settings or\n`port` say",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "star_certificate": {
             "oneOf": [
               {
@@ -4795,6 +4818,13 @@
           },
           "redirect_to": {
             "description": "`null` shows the app again",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "For a Compose project: the service in its file. `null` goes back to what the settings say",
             "type": [
               "string",
               "null"
@@ -8633,6 +8663,13 @@
               "string",
               "null"
             ]
+          },
+          "service": {
+            "description": "For a Compose project: the service in its file that the domain leads to",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -10563,8 +10600,24 @@
                     "null"
                   ]
                 },
+                "more_urls": {
+                  "description": "The same for its other pages, if it has several",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "name": {
                   "type": "string"
+                },
+                "ports": {
+                  "description": "The ports of its pages that visitors can open. A domain can lead to each",
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
                 },
                 "restarts": {
                   "description": "How often it was started again after a crash",
@@ -11157,6 +11210,13 @@
                 },
                 "redirect_to": {
                   "description": "Another domain that visitors are led to",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service": {
+                  "description": "The service in the Compose file that it leads to. Empty means the one that the settings or\n`port` say",
                   "type": [
                     "string",
                     "null"

@@ -7,8 +7,8 @@ type Domain = Record<string, unknown> & {
   status: string
 }
 
-/** An app made through the real API. */
-async function makeApp(page: Page, url: string) {
+/** An app made through the real API, or a Compose project with this file and these pages. */
+async function makeApp(page: Page, url: string, project_of?: { compose: string; web: unknown[] }) {
   const post = async (path: string, data: unknown) => {
     const answer = await page.request.post(`${url}/api/v1${path}`, {
       data,
@@ -25,6 +25,10 @@ async function makeApp(page: Page, url: string) {
   })
   const environments = await get(`/environments?project_id=${project.id}`)
   const environment_id = environments.items[0].id
+  if (project_of) {
+    const made = await post('/compose', { environment_id, name: 'Shop', ...project_of })
+    return { id: made.id, path: `/compose/${made.id}/domains` }
+  }
   const app = await post('/services', {
     environment_id,
     kind: 'app',
@@ -65,6 +69,45 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   })
   return { domains, sent }
 }
+
+test('a domain of a project leads to the page that a person chooses', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url, {
+    compose: 'services: { web: { image: a }, api: { image: b }, db: { image: c } }',
+    web: [
+      { service: 'web', port: 80 },
+      { service: 'api', port: 80 },
+      { service: 'api', port: 81 },
+    ],
+  })
+  const saved = async () =>
+    (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/domains`)).json())
+      .items
+  await page.goto(podnest.url + app.path)
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByLabel('Domain', { exact: true }).fill('api.example')
+  const choice = page.getByLabel('Page', { exact: true })
+  await expect(choice.getByRole('option')).toHaveText([
+    'The first page, or as in the settings',
+    'api, port 80',
+    'api, port 81',
+    'web, port 80',
+  ])
+  await choice.selectOption('api, port 80')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  const window = page.getByRole('dialog', { name: 'api.example' })
+  await window.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByText('api, port 80')).toBeVisible()
+  expect(await saved()).toMatchObject([{ service: 'api', port: 80 }])
+
+  await page.getByRole('button', { name: 'Change api.example' }).click()
+  await expect(page.getByLabel('Port inside')).toHaveCount(0)
+  await expect(choice).toHaveValue('api:80')
+  await choice.selectOption('web, port 80')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('web, port 80')).toBeVisible()
+  expect(await saved()).toMatchObject([{ service: 'web', port: 80 }])
+})
 
 test('a domain is added, changed, removed and brought back through the real routes', async ({
   page,

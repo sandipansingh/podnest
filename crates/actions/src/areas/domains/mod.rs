@@ -67,6 +67,9 @@ pub struct CreateDomain {
     pub service_id: String,
     pub host: String,
     pub path: String,
+    /// The service in the Compose file that it leads to. Empty means what the settings say.
+    #[serde(default)]
+    pub service: Option<String>,
     pub port: Option<i64>,
     pub redirect_to: Option<String>,
     pub headers: BTreeMap<String, String>,
@@ -81,6 +84,7 @@ impl CreateDomain {
             service_id: service_id.into(),
             host: host.into(),
             path: "/".to_owned(),
+            service: None,
             port: None,
             redirect_to: None,
             headers: BTreeMap::new(),
@@ -93,6 +97,7 @@ impl CreateDomain {
         Ok(Wanted {
             host: read_name("host", &self.host)?,
             path: self.path.clone(),
+            service: self.service.clone(),
             port: self.port,
             redirect_to: self.redirect_to.clone(),
             headers: self.headers.clone(),
@@ -158,6 +163,7 @@ impl Action for CreateDomain {
             service_id: Set(self.service_id.clone()),
             host: Set(wanted.host),
             path: Set(wanted.path),
+            service: Set(wanted.service),
             port: Set(wanted.port),
             redirect_to: Set(wanted.redirect_to),
             certificate_id: Set(wanted.certificate_id),
@@ -179,6 +185,9 @@ impl Action for CreateDomain {
 pub struct ChangeDomain {
     id: String,
     pub path: Option<String>,
+    /// The service in the Compose file. `Some(None)` goes back to what the settings say.
+    #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
+    pub service: Option<Option<String>>,
     /// `Some(None)` goes back to the port of the app.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub port: Option<Option<i64>>,
@@ -197,6 +206,7 @@ impl ChangeDomain {
         Self {
             id: id.into(),
             path: None,
+            service: None,
             port: None,
             redirect_to: None,
             headers: None,
@@ -209,6 +219,7 @@ impl ChangeDomain {
         Wanted {
             host: now.host,
             path: self.path.clone().unwrap_or(now.path),
+            service: self.service.clone().unwrap_or(now.service),
             port: self.port.unwrap_or(now.port),
             redirect_to: self.redirect_to.clone().unwrap_or(now.redirect_to),
             headers: self.headers.clone().unwrap_or(now.headers),
@@ -250,9 +261,11 @@ impl Action for ChangeDomain {
         let (before, wanted) = (Wanted::of(&row), self.wanted(&row).checked(tx, &found).await?);
         let mut args = before.describe();
         args["id"] = json!(self.id);
+        args["service"] = json!(before.service);
         let expects = wanted.describe();
         let mut row = row.into_active_model();
         row.path = Set(wanted.path);
+        row.service = Set(wanted.service);
         row.port = Set(wanted.port);
         row.redirect_to = Set(wanted.redirect_to);
         row.headers = Set(Json(json!(wanted.headers)));
@@ -319,6 +332,7 @@ impl Action for DeleteDomain {
             "service_id": row.service_id,
             "host": wanted.host,
             "path": wanted.path,
+            "service": wanted.service,
             "port": wanted.port,
             "redirect_to": wanted.redirect_to,
             "headers": wanted.headers,
@@ -337,6 +351,7 @@ impl Action for DeleteDomain {
 struct Wanted {
     host: String,
     path: String,
+    service: Option<String>,
     port: Option<i64>,
     redirect_to: Option<String>,
     headers: BTreeMap<String, String>,
@@ -348,6 +363,7 @@ impl Wanted {
         Self {
             host: row.host.clone(),
             path: row.path.clone(),
+            service: row.service.clone(),
             port: row.port,
             redirect_to: row.redirect_to.clone(),
             headers: serde_json::from_value(row.headers.0.clone()).unwrap_or_default(),
@@ -356,14 +372,19 @@ impl Wanted {
     }
 
     fn describe(&self) -> Value {
-        json!({
+        let mut all = json!({
             "host": self.host,
             "path": self.path,
             "port": self.port,
             "redirect_to": self.redirect_to,
             "headers": self.headers,
             "certificate_id": self.certificate_id,
-        })
+        });
+        // An undo compares this with what an older version wrote down, which had no service.
+        if let Some(service) = &self.service {
+            all["service"] = json!(service);
+        }
+        all
     }
 
     /// `engine` sends all sites to Caddy at once, so one that Caddy refuses would hold up every
@@ -376,6 +397,17 @@ impl Wanted {
         }
         names::check_path(&self.path)?;
         names::check_headers(&self.headers)?;
+        if let Some(service) = &self.service {
+            if !matches!(found.service.kind, ServiceKind::Compose | ServiceKind::Template) {
+                let message = "Only a Compose project has several services to choose from.";
+                return Err(Error::invalid("service", message));
+            }
+            let fine = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+            if !(1..=255).contains(&service.len()) || !service.bytes().all(fine) {
+                let message = "This is not the name of a service in the Compose file.";
+                return Err(Error::invalid("service", message));
+            }
+        }
         if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {
             return Err(Error::invalid("port", "A port is a number from 1 to 65535."));
         }
