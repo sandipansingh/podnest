@@ -605,10 +605,10 @@ async fn another_app_of_the_team_answers_at_a_path() {
         let refused = async |parts| {
             run(&cx, &team.owner, change(parts)).await.map(drop).unwrap_err().public_message()
         };
-        for path in ["/", "api", "/a/../b", "/.podnest", "/.podnest/gate", "/a b"] {
+        for path in ["/", "api", "/a/../b", "/.podnest", "/.Podnest/gate", "/a b"] {
             refused(vec![part(path, &api)]).await;
         }
-        assert!(refused(vec![part("/a", &api), part("/a/", &api)]).await.contains("twice"));
+        assert!(refused(vec![part("/a", &api), part("/A/", &api)]).await.contains("twice"));
         assert!(refused(vec![part("/a", "svc_x")]).await.contains("does not exist"));
 
         let event = act(&cx, &team.owner, change(vec![part("/api", &api)])).await.1;
@@ -623,16 +623,26 @@ async fn another_app_of_the_team_answers_at_a_path() {
         assert_eq!(needs(vec![part("/api", &api), part("/v2", &api)]).await, 1);
 
         // A login gate leads visitors back to the whole site, not to a part of it.
-        let gate = crate::areas::gate::SetLoginGate { service_id: api.clone(), on: true };
-        act(&cx, &team.owner, gate).await;
+        let gate = async |on| {
+            let gate = crate::areas::gate::SetLoginGate { service_id: api.clone(), on };
+            act(&cx, &team.owner, gate).await;
+        };
+        gate(true).await;
         assert!(refused(vec![part("/v2", &api)]).await.contains("login gate"));
 
-        // Removed and brought back, it has its parts again.
-        let removed = act(&cx, &team.owner, DeleteDomain { id: id.clone() }).await.1;
-        undo(&cx, &team.owner, &removed).await.unwrap();
-        assert_eq!(parts_of(&rows(&db).await[0]), [part("/api", &api)]);
+        // Removed and brought back, it has its parts again, without those that cannot answer now.
+        let back = async || {
+            let removed = act(&cx, &team.owner, DeleteDomain { id: id.clone() }).await.1;
+            undo(&cx, &team.owner, &removed).await.unwrap();
+            parts_of(&rows(&db).await[0])
+        };
+        gate(false).await;
+        assert_eq!(back().await, [part("/api", &api)]);
         undo(&cx, &team.owner, &event).await.unwrap();
         assert!(parts_of(&rows(&db).await[0]).is_empty());
+        act(&cx, &team.owner, change(vec![part("/api", &api)])).await;
+        gate(true).await;
+        assert!(back().await.is_empty());
     })
     .await;
 }

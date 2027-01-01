@@ -68,61 +68,105 @@ impl ChangeParts {
     }
 
     async fn check(&self, tx: &WriteTx, row: &domains::Model) -> Result<()> {
-        if self.parts.len() > MOST {
-            return Err(wrong(&format!("A domain can have at most {MOST} parts.")));
-        }
         if !self.parts.is_empty() && row.redirect_to.is_some() {
             return Err(wrong("This domain leads visitors to another one."));
         }
-        let mut seen = BTreeSet::new();
-        for part in &self.parts {
-            check_path(&part.path)?;
-            let path = part.path.trim_end_matches('/');
-            if path.is_empty() || path == row.path.trim_end_matches('/') {
-                return Err(wrong("This path belongs to the domain's own app."));
-            }
-            if path == OWN || path.starts_with(&format!("{OWN}/")) {
-                return Err(wrong(&format!("{OWN} belongs to Podnest.")));
-            }
-            if !seen.insert(path) {
-                return Err(wrong(&format!("The path {path} is there twice.")));
-            }
-            if part.port == Some(0) {
-                return Err(wrong("A port is a number from 1 to 65535."));
-            }
-        }
+        check_paths(&self.parts, &row.path)?;
         let own = Found::find_active(&**tx, &row.service_id).await?;
         // The others stay as they are, whatever happened to their apps since then.
         for part in self.new_ones(row) {
-            let gone = || wrong("This app does not exist.");
-            let found = Found::find_active(&**tx, &part.service_id).await.map_err(|_| gone())?;
-            if found.place.project.team_id != own.place.project.team_id {
-                return Err(gone());
-            }
-            let name = &found.service.name;
-            if found.service.kind != ServiceKind::App {
-                return Err(wrong(&format!(
-                    "{name} is not an app. Only apps can answer at a path."
-                )));
-            }
-            if found.service.server_id != own.service.server_id {
-                return Err(wrong(&format!(
-                    "{name} runs on another server. All apps of a domain have to run on the same one."
-                )));
-            }
-            if Reach::of(&found.service) != Reach::Public {
-                return Err(wrong(&format!(
-                    "{name} has no address on the internet. Its settings say who can open it."
-                )));
-            }
-            if gate::is_on(&**tx, &part.service_id).await? {
-                return Err(wrong(&format!(
-                    "{name} has a login gate, which works only at an address of its own."
-                )));
-            }
+            check_app(tx, part, &own).await?;
         }
         Ok(())
     }
+}
+
+/// Whether Podnest itself answers there. Caddy takes upper and lower case for the same.
+pub fn is_podnests(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.strip_prefix(OWN).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn check_paths(parts: &[Part], own: &str) -> Result<()> {
+    if parts.len() > MOST {
+        return Err(wrong(&format!("A domain can have at most {MOST} parts.")));
+    }
+    let same = |path: &str| path.trim_end_matches('/').to_ascii_lowercase();
+    let mut seen = BTreeSet::new();
+    for part in parts {
+        check_path(&part.path)?;
+        let path = same(&part.path);
+        if path.is_empty() || path == same(own) {
+            return Err(wrong("This path belongs to the domain's own app."));
+        }
+        if is_podnests(&path) {
+            return Err(wrong(&format!("{OWN} belongs to Podnest.")));
+        }
+        if part.port == Some(0) {
+            return Err(wrong("A port is a number from 1 to 65535."));
+        }
+        if !seen.insert(path) {
+            return Err(wrong(&format!("The path {} is there twice.", part.path)));
+        }
+    }
+    Ok(())
+}
+
+async fn check_app(tx: &WriteTx, part: &Part, own: &Found) -> Result<()> {
+    let gone = || wrong("This app does not exist.");
+    let found = Found::find_active(&**tx, &part.service_id).await.map_err(|_| gone())?;
+    if found.place.project.team_id != own.place.project.team_id {
+        return Err(gone());
+    }
+    let name = &found.service.name;
+    if found.service.kind != ServiceKind::App {
+        return Err(wrong(&format!("{name} is not an app. Only apps can answer at a path.")));
+    }
+    if found.service.server_id != own.service.server_id {
+        return Err(wrong(&format!(
+            "{name} runs on another server. All apps of a domain have to run on the same one."
+        )));
+    }
+    if Reach::of(&found.service) != Reach::Public {
+        return Err(wrong(&format!(
+            "{name} has no address on the internet. Its settings say who can open it."
+        )));
+    }
+    if gate::is_on(&**tx, &part.service_id).await? {
+        return Err(wrong(&format!(
+            "{name} has a login gate, which works only at an address of its own."
+        )));
+    }
+    Ok(())
+}
+
+/// Those that still can answer, for a domain that comes back after it was deleted.
+pub(super) async fn still_fine(tx: &WriteTx, parts: &[Part], path: &str, own: &Found) -> Vec<Part> {
+    let mut fine = Vec::new();
+    if check_paths(parts, path).is_ok() {
+        for part in parts {
+            if check_app(tx, part, own).await.is_ok() {
+                fine.push(part.clone());
+            }
+        }
+    }
+    fine
+}
+
+/// Each new one gives its app an address, like a domain of its own would.
+pub(super) async fn needs<'a>(
+    tx: &WriteTx,
+    domain: &str,
+    parts: impl IntoIterator<Item = &'a Part>,
+) -> Vec<(String, Target)> {
+    let mut needs = Vec::new();
+    for part in parts {
+        // `preview` says what is wrong with one that is not there.
+        if let Ok(found) = Found::find_active(&**tx, &part.service_id).await {
+            needs.push(("domains.create".to_owned(), found.place.target("domain", domain)));
+        }
+    }
+    needs
 }
 
 fn wrong(why: &str) -> Error {
@@ -144,17 +188,9 @@ impl Action for ChangeParts {
         target(tx, &self.id).await
     }
 
-    /// Each new one gives its app an address, like a domain of its own would.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let row = find(tx, &self.id).await?;
-        let mut needs = Vec::new();
-        for part in self.new_ones(&row) {
-            // `preview` says what is wrong with one that is not there.
-            if let Ok(found) = Found::find_active(&**tx, &part.service_id).await {
-                needs.push(("domains.create".to_owned(), found.place.target("domain", &self.id)));
-            }
-        }
-        Ok(needs)
+        Ok(needs(tx, &self.id, self.new_ones(&row)).await)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

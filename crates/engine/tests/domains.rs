@@ -30,8 +30,10 @@ use podnest_db::{
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
+    values::Json,
 };
 use podnest_engine::domains::{Dns, Outside, Silent, look};
+use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
@@ -470,6 +472,26 @@ fn another_app_answers_at_a_path_and_nobody_else_gets_its_visitors() {
             assert_eq!(get(path).await, (200, text.to_owned()), "{path}");
         }
         assert_eq!(get("/apis").await.0, 404);
+
+        // An app's own address stays its own, whatever a domain with that name says.
+        let part =
+            Part { path: "/users".into(), service_id: shop.id.clone(), port: None, strip: true };
+        let domain = domains::ActiveModel {
+            id: Set("dom_taken".into()),
+            service_id: Set(shop.id.clone()),
+            host: Set("api.apps.test".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set(ACTIVE.into()),
+            parts: Set(Json(json!([part]))),
+            ..Default::default()
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_eq!(api.visit("/users").await, (200, "users".to_owned()));
 
         // Whatever happens to the other app, the first one never gets what was meant for it.
         world.act(StopApp { id: api.id.clone() }).await;

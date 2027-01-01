@@ -43,7 +43,7 @@ use crate::{
 pub use check::{Check, checks, forget, save};
 pub(crate) use names::check_path;
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
-pub use parts::{ChangeParts, Part, parts_of};
+pub use parts::{ChangeParts, Part, is_podnests, parts_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
     CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
@@ -144,6 +144,10 @@ impl Action for CreateDomain {
         Ok(place.target("domain", &self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(parts::needs(tx, &self.id, &self.parts).await)
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         has_visitors(found.service.kind)?;
@@ -170,6 +174,7 @@ impl Action for CreateDomain {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         let wanted = self.checked(tx, &found).await?;
         let expects = wanted.describe();
+        let parts = parts::still_fine(tx, &self.parts, &wanted.path, &found).await;
         domains::Entity::insert(domains::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
@@ -183,7 +188,7 @@ impl Action for CreateDomain {
             access_rules: Set(Json(self.access_rules.clone())),
             status: Set(WAITING.to_owned()),
             is_off: Set(self.is_off),
-            parts: Set(Json(json!(self.parts))),
+            parts: Set(Json(json!(parts))),
         })
         .exec_without_returning(&**tx)
         .await?;

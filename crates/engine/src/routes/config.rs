@@ -10,6 +10,7 @@ use hyper::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
+use podnest_actions::areas::domains;
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
@@ -51,6 +52,10 @@ pub(super) struct Places<'a> {
 /// The answer holds the keys of the certificates, so it must never be logged.
 pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
+    // Whatever the database says: the sign-ins of login gates go there.
+    sites.retain(|site| {
+        site.part.is_none() || !site.path.as_deref().is_some_and(domains::is_podnests)
+    });
     // Caddy takes the first match, so exact names come before names with a star.
     // Of one host, the longest path comes first.
     sites.sort_by_key(|site| {
@@ -701,6 +706,23 @@ mod tests {
         }
         for path in ["", "/", "blog", "/a*", "/{env.HOME}"] {
             assert!(made(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn no_other_app_answers_at_podnests_own_path() {
+        let to = || SiteTarget::App {
+            environment_id: "env_1".into(),
+            container: "api".into(),
+            port: 80,
+        };
+        for (path, routes) in [("/api", 2), ("/.podnest", 1), ("/.Podnest", 1), ("/.PODNEST/x", 1)]
+        {
+            let other =
+                Site { path: Some(path.into()), part: Some(true), ..site("shop.test", to()) };
+            let made = config(&[site("shop.test", to()), other], &Tls::Off).unwrap();
+            let all = made["apps"]["http"]["servers"]["main"]["routes"].to_string();
+            assert_eq!(all.matches("shop.test\"]").count(), routes, "{path}: {all}");
         }
     }
 

@@ -73,7 +73,12 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         add(site);
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
-    // dashboard's pass the check of an own domain too.
+    // dashboard's pass the check of an own domain too. Such a domain has no parts either.
+    let mut ours = HashSet::new();
+    let mut add = |site: Site| {
+        ours.insert(site.host.clone());
+        sites.insert(site.host.clone(), site)
+    };
     if let Some(domain) = &engine.config.apps_domain {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
@@ -102,6 +107,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         add(site);
     }
     let mut parts = parts(engine, server_id, &live, &stopped, &guards).await?;
+    parts.retain(|part| !ours.contains(&part.host));
     // Whatever the database says. Browsers may still send their sign-ins to these.
     for host in dashboard_names(engine.cx.db.read()).await? {
         sites.remove(&host);
