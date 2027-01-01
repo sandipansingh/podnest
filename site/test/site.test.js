@@ -215,6 +215,6 @@ test('every script to install something is served as text', () => {
   }
 });
 
-test('no page offers the tab icon without a background, which is invisible in some dark browsers', () => {
+test('every page offers favicon.ico as its only tab icon', () => {
   for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\.svg/, relative(dist, file));
 });
