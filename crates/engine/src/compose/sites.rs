@@ -1,9 +1,10 @@
 //! The addresses of Compose projects.
 
-use podnest_actions::areas::compose::{StackSettings, Web, address};
+use podnest_actions::areas::compose::{StackSettings, Web, page_addresses};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, services},
+    kinds::ServiceKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
@@ -42,7 +43,8 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
 
 /// The page a domain leads to: the one that names it, then the one with its port, then the first.
 fn choose<'a>(webs: &'a [Web], host: &str, port: Option<i64>) -> Option<&'a Web> {
-    let named = webs.iter().find(|web| web.host.as_deref() == Some(host));
+    let named =
+        webs.iter().find(|web| web.host.as_ref().is_some_and(|own| own.eq_ignore_ascii_case(host)));
     let by_port = || webs.iter().find(|web| Some(i64::from(web.port)) == port);
     named.or_else(by_port).or(webs.first())
 }
@@ -50,16 +52,24 @@ fn choose<'a>(webs: &'a [Web], host: &str, port: Option<i64>) -> Option<&'a Web>
 /// What is wrong if a domain leads to no page of the project, or to another than its port says.
 /// The first is true if visitors see nothing at all.
 pub(crate) fn wrong_page(
+    service: &services::Model,
     deploy: &deploys::Model,
     domain: &domains::Model,
 ) -> Option<(bool, String)> {
     if domain.redirect_to.is_some() {
         return None;
     }
-    missing(&pages(deploy), &domain.host, domain.port)
+    // One-click services have no settings for their pages.
+    let can_choose = service.kind == ServiceKind::Compose;
+    missing(&pages(deploy), &domain.host, domain.port, can_choose)
 }
 
-fn missing(webs: &[Web], host: &str, port: Option<i64>) -> Option<(bool, String)> {
+fn missing(
+    webs: &[Web],
+    host: &str,
+    port: Option<i64>,
+    can_choose: bool,
+) -> Option<(bool, String)> {
     let Some(web) = choose(webs, host, port) else {
         let text = format!(
             "This project has no page that visitors can open, so {host} shows nothing. Add the \
@@ -67,7 +77,10 @@ fn missing(webs: &[Web], host: &str, port: Option<i64>) -> Option<(bool, String)
         );
         return Some((true, text));
     };
-    let port = port.filter(|port| *port != i64::from(web.port))?;
+    let port = port?;
+    if port == i64::from(web.port) {
+        return several(webs, web, host, can_choose).map(|text| (false, text));
+    }
     let all: Vec<String> =
         webs.iter().map(|web| format!("{} ({})", web.service, web.port)).collect();
     let text = format!(
@@ -76,6 +89,36 @@ fn missing(webs: &[Web], host: &str, port: Option<i64>) -> Option<(bool, String)
         all.join(", ")
     );
     Some((false, text))
+}
+
+/// A port says nothing if several services have it. Then only the first one gets the visitors.
+fn several(webs: &[Web], shown: &Web, host: &str, can_choose: bool) -> Option<String> {
+    if shown.host.as_ref().is_some_and(|own| own.eq_ignore_ascii_case(host)) {
+        return None;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for web in webs.iter().filter(|web| web.port == shown.port) {
+        if !names.contains(&&*web.service) {
+            names.push(&web.service);
+        }
+    }
+    let how = if can_choose {
+        format!(
+            "To choose, write {host} under \"Only for this domain\" at the right page in the \
+             settings of the project, and deploy again."
+        )
+    } else {
+        "One-click services cannot choose another one yet.".to_owned()
+    };
+    (names.len() > 1).then(|| {
+        format!(
+            "Several services of this project have a page with the port {}: {}. {host} shows {}. \
+             {how}",
+            shown.port,
+            names.join(", "),
+            shown.service
+        )
+    })
 }
 
 /// The domains people added to their projects.
@@ -120,10 +163,10 @@ pub(crate) async fn addresses(
     let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
     let mut sites = Vec::new();
     for (service, deploy) in seen_at(engine, server_id).await? {
-        for (number, web) in pages(&deploy).into_iter().enumerate() {
-            let web = Web { host: None, ..web };
-            if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                let to = target(&service, &deploy, &web);
+        let webs = pages(&deploy);
+        for (web, host) in webs.iter().zip(page_addresses(&service.slug, apps_domain, &webs)) {
+            if let Some(host) = host {
+                let to = target(&service, &deploy, web);
                 sites.push(guards.free_site(&service.id, host, to));
             }
         }
@@ -145,5 +188,26 @@ mod tests {
         assert_eq!(name("a.example.com", Some(1)), Some("web"));
         assert_eq!(name("a.example.com", None), Some("web"));
         assert_eq!(choose(&[], "a", None), None);
+        // As older versions saved it.
+        webs[2].host = Some("Docs.Example.com".into());
+        assert_eq!(choose(&webs, "docs.example.com", Some(80)), Some(&webs[2]));
+    }
+
+    #[test]
+    fn a_port_that_several_services_have_is_said() {
+        let mut webs = vec![Web::new("web", 80), Web::new("api", 80), Web::new("docs", 90)];
+        let said = |webs: &[Web], port| missing(webs, "api.test", port, true);
+        let (nothing, text) = said(&webs, Some(80)).unwrap();
+        assert!(!nothing && text.contains("web, api") && text.contains("api.test shows web"));
+        assert!(text.contains("Only for this domain"), "{text}");
+        assert_eq!(said(&webs, Some(90)), None);
+        assert_eq!(said(&webs, None), None);
+        let (_, text) = missing(&webs, "api.test", Some(80), false).unwrap();
+        assert!(!text.contains("Only for"), "{text}");
+        webs[1].host = Some("API.test".into());
+        assert_eq!(said(&webs, Some(80)), None);
+        // One service that is there twice is still one.
+        let twice = [Web::new("web", 80), Web::new("web", 80)];
+        assert_eq!(said(&twice, Some(80)), None);
     }
 }

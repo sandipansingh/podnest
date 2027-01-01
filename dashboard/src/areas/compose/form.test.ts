@@ -35,6 +35,16 @@ test('empty rows are left out', () => {
   expect(linesOf(' /a \n\n/b:ro\n')).toEqual(['/a', '/b:ro'])
 })
 
+test('the domain of a page is written like those under Domains', () => {
+  const hostOf = (host: string) =>
+    pagesOf([{ service: 'web', port: '80', host, path: '/' }])[0]!.host
+  expect(hostOf(' API.shop.com ')).toBe('api.shop.com')
+  expect(hostOf('https://Shop.com/')).toBe('shop.com')
+  expect(hostOf('bücher.de')).toBe('xn--bcher-kva.de')
+  // The server says what is wrong with it.
+  expect(hostOf('shop')).toBe('shop')
+})
+
 test('a file keeps its spaces, and a path is given only once', () => {
   const text = '  a: 1\n'
   expect(filesOf([{ path: ' conf/a ', text }])).toEqual({ files: { 'conf/a': text } })

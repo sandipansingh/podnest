@@ -164,7 +164,7 @@ pub async fn look(engine: &Arc<Engine>, service_id: Option<&str>) -> Result<()> 
     for row in rows {
         let Some(app) = apps.iter().find(|app| app.id == row.service_id) else { continue };
         let version = versions.iter().find(|version| version.service_id == app.id);
-        let shown = match version.and_then(|version| compose::wrong_page(version, &row)) {
+        let shown = match version.and_then(|version| compose::wrong_page(app, version, &row)) {
             _ if app.live_deploy_id.is_none() => Shown::NotYet,
             None => Shown::Yes,
             Some((true, why)) => Shown::Nothing(why),

@@ -1,4 +1,5 @@
 import type { BaseImage, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
+import { readName } from '../domains/host'
 import { baseImagesOf, editOf as editOfApp, type Form, inOrder } from '../projects/settings'
 
 /** What `Service.settings` holds for a Compose project. */
@@ -31,13 +32,16 @@ export const pageRows = (web: Web[]): PageRow[] =>
     path: path ?? '/',
   }))
 
+/** The domain as it is saved under Domains. One that is wrong stays, and the server says so. */
+export const hostOf = (typed: string) => readName(typed).host ?? typed.trim()
+
 export const pagesOf = (rows: PageRow[]): Web[] =>
   rows
     .filter((row) => row.service.trim() || row.port.trim())
     .map((row) => ({
       service: row.service.trim(),
       port: Number(row.port),
-      host: row.host.trim() || null,
+      host: hostOf(row.host) || null,
       path: row.path.trim() || '/',
     }))
 

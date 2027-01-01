@@ -1,6 +1,6 @@
 //! Compose projects. Their env vars, domains and deploys are those of any other service.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     Json,
@@ -11,7 +11,7 @@ use podnest_actions::{
     areas::{
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
-            StackSettings, Web, address, databases_in,
+            StackSettings, Web, databases_in, page_addresses,
         },
         services::{BaseImage, Found, SourceSpec, free_domain},
         swarm,
@@ -107,6 +107,9 @@ pub struct ComposeService {
     pub restarts: u32,
     /// Where visitors reach it, if it has a page
     pub url: Option<String>,
+    /// The same for its other pages, if it has several
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more_urls: Vec<String>,
 }
 
 /// A database that a project brings itself.
@@ -166,18 +169,25 @@ async fn services(
         names.sort();
         names.dedup();
     }
-    let url = |name: &str| {
-        let at = settings.web.iter().position(|web| web.service == name).filter(|_| is_live)?;
-        let web = Web { host: None, ..settings.web[at].clone() };
-        let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id)?;
-        let host = address(&service.slug, domain, &web, at)?;
-        Some(format!("https://{host}"))
+    let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id);
+    let addresses = match domain.filter(|_| is_live) {
+        Some(domain) => page_addresses(&service.slug, domain, &settings.web),
+        None => Vec::new(),
+    };
+    // Each port once: a page can be there again for another domain.
+    let urls = |name: &str| {
+        let mut ports = BTreeSet::new();
+        let own = settings.web.iter().zip(&addresses).filter(|(web, _)| web.service == name);
+        let own = own.filter(|(web, _)| ports.insert(web.port));
+        own.filter_map(|(_, host)| Some(format!("https://{}", host.as_ref()?))).collect::<Vec<_>>()
     };
     let show = |name: String| {
+        let mut urls = urls(&name).into_iter();
         let part = now.as_ref().map(|now| now.iter().find(|part| part.name == name));
         let part = part.map_err(|_| PartState::Unknown);
         ComposeService {
-            url: url(&name),
+            url: urls.next(),
+            more_urls: urls.collect(),
             state: part
                 .map_or_else(|state| state, |part| part.map_or(PartState::Stopped, |p| p.state)),
             exit_code: part.ok().flatten().and_then(|part| part.exit_code),

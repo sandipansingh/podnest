@@ -3,7 +3,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
-import type { ComposeSettings, FileRow, PageRow } from './form'
+import { type ComposeSettings, type FileRow, hostOf, type PageRow } from './form'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = ['server_folders', 'memory_mb', 'timeout_seconds']
@@ -33,8 +33,8 @@ function useRows<T>({ rows, change }: RowsProps<T>) {
   }
 }
 
-/** Which services are websites. */
-export function Pages(props: RowsProps<PageRow>) {
+/** Which services are websites. `domains` are those of the project, once they are known. */
+export function Pages({ domains, ...props }: RowsProps<PageRow> & { domains?: string[] }) {
   const { set, remove, add } = useRows(props)
   return (
     <fieldset className="flex flex-col items-start gap-3">
@@ -66,7 +66,11 @@ export function Pages(props: RowsProps<PageRow>) {
               label="Only for this domain"
               autoCapitalize="none"
               placeholder="shop.example.com"
-              hint="Can stay empty."
+              hint={
+                row.host.trim() && domains && !domains.includes(hostOf(row.host))
+                  ? 'This project has no such domain yet. Check how it is written, or add it under Domains.'
+                  : 'Can stay empty.'
+              }
               value={row.host}
               onChange={(event) => set(at, { host: event.target.value })}
             />

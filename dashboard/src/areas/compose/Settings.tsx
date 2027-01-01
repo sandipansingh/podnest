@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -9,6 +10,7 @@ import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
+import { domainsOf } from '../domains/data'
 import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
@@ -90,6 +92,7 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
   const [files, setFiles] = useState<FileRow[]>([])
   const [problem, setProblem] = useState<string>()
   const repository = useGit(project)
+  const domains = useQuery(domainsOf(service.id))
   // The file comes from the other place from now on: Git or this page.
   const [moves, setMoves] = useState(repository.cameBack && service.source?.kind === 'inline')
   const refresh = useRefresh()
@@ -243,7 +246,11 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
                   : 'Take the file from Git instead'}
             </Button>
           )}
-          <Pages rows={pages} change={changePages} />
+          <Pages
+            rows={pages}
+            change={changePages}
+            domains={domains.data?.items.map(({ host }) => host)}
+          />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
           <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
         </Card>

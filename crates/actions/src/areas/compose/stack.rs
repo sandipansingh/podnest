@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::file::{From as Source, Project, project_path, read_env_file, server_folder};
-use crate::{Cx, areas::services::BaseImage};
+use crate::{
+    Cx,
+    areas::{domains::read_name, services::BaseImage},
+};
 
 const MOST_FILES: usize = 200;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -40,18 +43,49 @@ impl Web {
     }
 }
 
-/// The address of a page, if it can have one. `number` is its place in the list of pages.
-pub fn address(own_slug: &str, apps_domain: &str, web: &Web, number: usize) -> Option<String> {
-    if let Some(host) = &web.host {
-        return Some(host.clone());
-    }
-    if number == 0 {
-        return Some(format!("{own_slug}.{apps_domain}"));
-    }
+/// The address of each page below the apps domain, if it can have one. They are worked out together,
+/// because a service with two pages needs the port in one of them.
+pub fn page_addresses(own_slug: &str, apps_domain: &str, webs: &[Web]) -> Vec<Option<String>> {
     // A slug never holds two dashes, so this cannot be the address of another service.
-    let name = format!("{own_slug}--{}", slug(&web.service, |_| false));
+    let plain = |web: &Web| format!("{own_slug}--{}", slug(&web.service, |_| false));
+    let id = |web: &Web| (web.service.clone(), web.port);
+    let mut names = vec![None; webs.len()];
+    let mut taken = BTreeMap::new();
+    if let (Some(first), Some(web)) = (names.first_mut(), webs.first()) {
+        *first = Some(own_slug.to_owned());
+        taken.insert(own_slug.to_owned(), id(web));
+    }
+    // First whoever can have the plain name, so that a later clash takes no address away.
+    for (name, web) in names.iter_mut().zip(webs).skip(1) {
+        if *taken.entry(plain(web)).or_insert_with(|| id(web)) == id(web) {
+            *name = Some(plain(web));
+        }
+    }
+    for (name, web) in names.iter_mut().zip(webs).filter(|(name, _)| name.is_none()) {
+        let mut wanted = plain(web);
+        // A name that is too long is left out below, so this ends.
+        while wanted.len() <= 63 && taken.get(&wanted).is_some_and(|there| *there != id(web)) {
+            wanted = format!("{wanted}-{}", web.port);
+        }
+        taken.insert(wanted.clone(), id(web));
+        *name = Some(wanted);
+    }
     // `ab--…` is kept for names in other alphabets, and certificates for it are refused.
-    (own_slug.len() != 2 && name.len() <= 63).then(|| format!("{name}.{apps_domain}"))
+    let fits = |(number, name): (usize, Option<String>)| {
+        name.filter(|name| number == 0 || (own_slug.len() != 2 && name.len() <= 63))
+            .map(|name| format!("{name}.{apps_domain}"))
+    };
+    names.into_iter().enumerate().map(fits).collect()
+}
+
+/// Pages as a person wrote them. Their domains are saved like those under Domains, which they have
+/// to match.
+pub(super) fn read_pages(webs: &[Web]) -> Result<Vec<Web>> {
+    let read = |web: &Web| {
+        let host = web.host.as_deref().map(|host| read_name("web", host)).transpose()?;
+        Ok(Web { host, ..web.clone() })
+    };
+    webs.iter().map(read).collect()
 }
 
 /// Everything a person, a ready-made service or an import gives us for a project.
