@@ -969,7 +969,7 @@ async fn a_port_can_be_opened_to_the_outside() {
     // A port that is free now.
     let server = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
     let mut spec = env.web("db");
-    spec.ports = vec![Port { container: 8080, server, udp: false }];
+    spec.ports = vec![Port { container: 8080, server, ..Port::default() }];
     let id = host.start(&spec).await.unwrap();
     let bindings = inspect(&id, "{{json .HostConfig.PortBindings}}");
     assert!(bindings.contains(&server.to_string()), "{bindings}");
@@ -987,7 +987,7 @@ async fn a_port_can_be_opened_to_the_outside() {
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     for taken in [server, listener.local_addr().unwrap().port()] {
         let mut second = env.web("second");
-        second.ports = vec![Port { container: 8080, server: taken, udp: false }];
+        second.ports = vec![Port { container: 8080, server: taken, ..Port::default() }];
         let error = host.start(&second).await.unwrap_err();
         assert_eq!(error.code(), "conflict");
         assert!(error.public_message().contains(&format!("port {taken} ")), "{error}");
@@ -996,8 +996,45 @@ async fn a_port_can_be_opened_to_the_outside() {
     // Caddy's own, even while Caddy is stopped.
     for port in [0, 80, 443] {
         let mut second = env.web("second");
-        second.ports = vec![Port { container: 8080, server: port, udp: false }];
+        second.ports = vec![Port { container: 8080, server: port, ..Port::default() }];
         assert_eq!(host.start(&second).await.unwrap_err().code(), "invalid", "{port}");
+    }
+}
+
+/// Another container asks the server at its address in Docker's network, so it is a stranger there.
+fn from_outside(port: u16) -> Result<String, String> {
+    let gateway = "ip route | awk '/default/ { print $3 }'";
+    let ask = format!("wget -qO- -T 3 http://$({gateway}):{port}/");
+    try_docker(&["run", "--rm", "busybox:1.37", "sh", "-c", &ask])
+}
+
+#[tokio::test]
+async fn a_port_can_be_open_only_on_the_server() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let server = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+    let port = Port { container: 8080, server, ..Port::default() };
+    let mut spec = env.web("db");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for local_only in [false, true] {
+        spec.ports = vec![Port { local_only, ..port }];
+        host.remove(&spec.name).await.unwrap();
+        host.start(&spec).await.unwrap();
+        eventually("the server itself reaches it", 10, async || {
+            client.get(format!("http://127.0.0.1:{server}/")).send().await.is_ok()
+        })
+        .await;
+        assert_eq!(from_outside(server).is_ok(), !local_only, "{local_only}");
+    }
+
+    // Another program has it, only there or everywhere.
+    for address in ["127.0.0.1:0", "0.0.0.0:0"] {
+        let listener = std::net::TcpListener::bind(address).unwrap();
+        let taken = listener.local_addr().unwrap().port();
+        let mut second = env.web("second");
+        second.ports = vec![Port { server: taken, local_only: true, ..port }];
+        let error = host.start(&second).await.unwrap_err().public_message();
+        assert!(error.contains(&format!("port {taken} ")), "{error}");
     }
 }
 

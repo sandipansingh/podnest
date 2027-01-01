@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Preview, Service } from '../../api/schema'
-import { canHear, linesOf, nameOf, originOf, sourcesFor, stateOf } from './preview'
+import { canHear, linesOf, nameOf, originOf, sourcesFor, stateOf, urlsOf } from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
   id: 'prv_1',
@@ -14,6 +14,7 @@ const preview = (change: Partial<Preview> = {}): Preview => ({
   commit_sha: 'a'.repeat(40),
   needs_approval: false,
   created_at: 1_000,
+  pages: [],
   ...change,
 })
 
@@ -54,6 +55,18 @@ test('only code at a Git host that can send messages gets previews', () => {
 test('a branch and a pull request are named as people do', () => {
   expect(nameOf(preview())).toBe('pull request 7')
   expect(nameOf(preview({ pull_request: null }))).toBe('branch blue')
+})
+
+test('a project shows all its pages, and an app its only one', () => {
+  const url = 'https://shop-pr-7.example.com'
+  const admin = 'https://shop-pr-7--admin.example.com'
+  const pages = [
+    { name: 'web', url },
+    { name: 'admin', url: admin },
+  ]
+  expect(urlsOf(preview({ url, pages }))).toEqual([url, admin])
+  expect(urlsOf(preview({ url }))).toEqual([url])
+  expect(urlsOf(preview())).toEqual([])
 })
 
 test('empty lines are no branch names', () => {

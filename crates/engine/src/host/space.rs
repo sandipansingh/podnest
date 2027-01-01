@@ -124,7 +124,7 @@ async fn sizes(docker: &Docker, of: &SpaceOf<'_>) -> Result<BTreeMap<String, u64
     for old in docker.list_containers(Some(options)).await.internal()? {
         remove(docker, old.id.as_deref().unwrap_or_default()).await;
     }
-    let helper = Helper { docker: docker.clone(), name: new_id(&start) };
+    let helper = Helper::new(docker, new_id(&start));
     let output = timeout(LONGEST + SPARE, run_to_end(&helper, body)).await;
     helper.end().await;
     let output = output.map_err(|_| too_slow())??;

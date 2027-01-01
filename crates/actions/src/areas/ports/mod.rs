@@ -63,11 +63,15 @@ pub enum PortProtocol {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 pub struct AppPort {
-    /// The port of the server that everybody can reach.
+    /// The port of the server.
     pub server: u16,
     /// The port that the app listens on.
     pub container: u16,
     pub protocol: PortProtocol,
+    /// Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody
+    /// can. Left out if not, as in everything saved before there was a choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
 }
 
 /// The ports of an app.
@@ -191,7 +195,7 @@ async fn check(
 }
 
 /// A port as a person asks for it.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WantedPort {
     /// The port that the app listens on.
@@ -201,6 +205,10 @@ pub struct WantedPort {
     pub server: Option<u16>,
     #[serde(default)]
     pub protocol: PortProtocol,
+    /// Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody
+    /// can.
+    #[serde(default)]
+    pub local_only: bool,
 }
 
 /// Replaces all ports of an app. A running app restarts at once, so that a closed port is closed.
@@ -247,7 +255,8 @@ impl SetPorts {
                 return wrong("A port is a number from 1 to 65535.");
             }
             taken.insert((server, protocol));
-            ports.push(AppPort { server, container: wanted.container, protocol });
+            let WantedPort { container, local_only, .. } = *wanted;
+            ports.push(AppPort { server, container, protocol, local_only });
         }
         ports.sort_unstable();
         for (n, port) in ports.iter().enumerate() {
@@ -305,33 +314,41 @@ impl Action for SetPorts {
         if ports != before {
             warnings.push("A running app restarts now, so it is away for a moment.".to_owned());
         }
+        let open = numbers(&ports, false);
+        if let Some(open) = &open {
+            warnings.push(format!(
+                "Everyone on the internet can reach {open}, also past the server's own firewall. \
+                 Podnest does not encrypt what goes through."
+            ));
+        }
+        if let Some(local) = numbers(&ports, true) {
+            warnings.push(format!(
+                "Only the server itself can reach {local}, and so can everyone who may sign in to \
+                 it over SSH."
+            ));
+        }
         if !ports.is_empty() {
-            warnings.push(
-                "Everyone on the internet can reach these ports, also past the server's own \
-                 firewall. Podnest does not encrypt what goes through them."
-                    .to_owned(),
-            );
             warnings.push(
                 "From now on, each new version makes a short pause when it goes live, because only \
                  one version at a time can have a port."
                     .to_owned(),
             );
+        }
+        if let Some(open) = &open {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
             let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
             if Reach::of(&app.service) != Reach::Public {
-                warnings.push(
-                    "This app is set so that visitors cannot open it. Its ports are still open to \
-                     everyone."
-                        .to_owned(),
-                );
+                warnings.push(format!(
+                    "This app is set so that visitors cannot open it. Everyone can still reach \
+                     {open}."
+                ));
             }
             if guarded {
-                warnings.push(
-                    "The login page, the password and the IP rules of its website do not guard these \
-                     ports. Do not open the port of the website itself."
-                        .to_owned(),
-                );
+                warnings.push(format!(
+                    "The login page, the password and the IP rules of its website do not guard \
+                     {open}. Do not open the port of the website itself."
+                ));
             }
         }
         Ok(Change { before: describe(&before), after: describe(&ports), warnings })
@@ -355,14 +372,27 @@ impl Action for SetPorts {
     }
 }
 
+/// The ports of one kind in words, such as `ports 25565, 25566`.
+fn numbers(ports: &[AppPort], local_only: bool) -> Option<String> {
+    // A game often has the same number for TCP and UDP.
+    let all: BTreeSet<u16> =
+        ports.iter().filter(|port| port.local_only == local_only).map(|port| port.server).collect();
+    let word = if all.len() == 1 { "port" } else { "ports" };
+    let all: Vec<_> = all.iter().map(u16::to_string).collect();
+    (!all.is_empty()).then(|| format!("{word} {}", all.join(", ")))
+}
+
+/// The ports of an app that everyone can reach, in words. Whatever closes an app to visitors has to
+/// name them, because it does not close them.
+pub async fn open_to_everyone(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+) -> Result<Option<String>> {
+    Ok(numbers(&of(db, service_id).await?, false))
+}
+
 /// What to say when a guard for the website of an app is switched on.
 pub async fn unguarded(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<String>> {
-    let ports: Vec<_> =
-        of(db, service_id).await?.iter().map(|port| port.server.to_string()).collect();
-    Ok((!ports.is_empty()).then(|| {
-        format!(
-            "It does not guard the ports that this app opens on the server: {}.",
-            ports.join(", ")
-        )
-    }))
+    let open = open_to_everyone(db, service_id).await?;
+    Ok(open.map(|open| format!("It does not guard {open}, which this app opens on the server.")))
 }

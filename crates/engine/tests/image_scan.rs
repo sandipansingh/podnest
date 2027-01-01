@@ -23,9 +23,9 @@ use podnest_db::{
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
-    host::{Apart, FILES, Files, Host, KEPT, LocalHost},
+    host::{AS_FAST_AS_THE_DISK, Apart, FILES, Files, Host, KEPT, LocalHost},
     routes::Caddy,
-    server_safety::{SCANNER, allow, allow_with, scan_with},
+    server_safety::{SCANNER, Scanner, allow, allow_with, scan_with},
     work::Work,
 };
 use tokio::sync::Mutex;
@@ -131,6 +131,7 @@ fn apart(command: &str, files_of: Option<&str>) -> Apart {
     Apart {
         name: new_id("podnest-test-apart"),
         image: "busybox:1.37".into(),
+        start: vec![],
         command: ["sh", "-c", command].map(str::to_owned).to_vec(),
         volume: "podnest-test-apart".into(),
         files: files_of.map(|id| Files::OfContainer(id.to_owned())),
@@ -169,6 +170,40 @@ async fn a_program_apart_only_reads_an_app_and_has_no_network() {
     assert!(address.contains("inet 10.211.127."), "{address}");
     assert!(host.run_apart(&apart("true", Some("nobody"))).await.is_err());
     host.remove_volume("podnest-test-apart").await.unwrap();
+}
+
+/// Otherwise what waits for a slow disk fills its memory, and Linux ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_writes_much_waits_for_the_disk() {
+    let host = local();
+    host.pull_image("busybox:1.37").await.unwrap();
+    let run = async |command: &str| {
+        let start = AS_FAST_AS_THE_DISK.map(str::to_owned).to_vec();
+        let volume = "podnest-test-disk".to_owned();
+        let apart = Apart { start, volume, memory_mb: 512, ..apart(command, None) };
+        let output = host.run_apart(&apart).await.unwrap();
+        (output.exit_code, String::from_utf8_lossy(&output.out).trim().to_owned())
+    };
+    // It ends only after it was seen standing still.
+    let watched = "me=$$; (until grep -q 'T (stopped)' /proc/$me/status; do :; done; echo waited) & \
+                   dd if=/dev/zero of=/kept/big bs=1M count=100 2>/dev/null; wait; exit 7";
+    assert_eq!(run(watched).await, (7, "waited".into()));
+    assert_eq!(run("echo quick").await, (0, "quick".into()));
+    assert_eq!(run("kill -9 $$").await.0, 137);
+    host.remove_volume("podnest-test-disk").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanner_without_enough_memory_says_so() {
+    let _one = ONE.lock().await;
+    let host = local();
+    let dockerfile = "FROM busybox:1.37\nCOPY --chmod=755 trivy /bin/trivy\n";
+    let killed = ("trivy", "#!/bin/sh\nkill -9 $$\n".as_bytes());
+    let image = Image::build("podnest-test-scanner", dockerfile, &[killed]);
+    let scanner = Scanner { host: &host, image: &image.0 };
+    let why = scanner.prepare().await.unwrap_err().public_message();
+    assert!(why.contains("ran out of memory"), "{why}");
+    scanner.clean_up().await.unwrap();
 }
 
 /// The right to read by handle would reach all files of the server, also those that are not mounted.
@@ -339,4 +374,26 @@ async fn a_new_version_with_a_critical_hole_is_refused_only_if_the_owner_wants_t
         assert_eq!(list(), "");
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_apart_that_ends_while_docker_makes_it_leaves_nothing() {
+    let host = local();
+    host.pull_image("busybox:1.37").await.unwrap();
+    let mut names = vec![];
+    for limit in 1..=60 {
+        let volume = "podnest-test-cut-off".to_owned();
+        let one = Apart { limit: Duration::from_millis(limit), volume, ..apart("sleep 60", None) };
+        host.run_apart(&one).await.unwrap_err();
+        names.push(one.name);
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let there = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+    let left: Vec<_> = names.iter().filter(|name| there.contains(name.as_str())).collect();
+    let count = left.len();
+    for name in left {
+        docker(&["rm", "-f", name]);
+    }
+    docker(&["volume", "rm", "podnest-test-cut-off"]);
+    assert_eq!(count, 0, "of {}", names.len());
 }

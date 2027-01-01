@@ -3,7 +3,7 @@
 //! It is a job of its own, so a preview also works if the Git host is slow or refuses comments.
 
 use podnest_actions::areas::{
-    previews::{Details, OF_BRANCH, Wanted, all_details, comment_on, save_comment},
+    previews::{Details, OF_BRANCH, Page, Wanted, all_details, comment_on, pages, save_comment},
     services::{Found, Reach, SourceSpec},
 };
 use podnest_core::{Error, OrInternal, Result};
@@ -137,22 +137,44 @@ async fn text(
         .filter(deploys::Column::ServiceId.eq(&details.copy_id))
         .order_by_desc(deploys::Column::Number);
     let Some(deploy) = deploy.one(db).await? else { return Ok(None) };
-    let url = format!("https://{}.{domain}", copy.service.slug);
     let commit = deploy.commit_sha.as_deref().unwrap_or(&details.commit);
     let commit = format!("`{}`", commit.chars().take(7).collect::<String>());
-    let old = copy.service.live_deploy_id.is_some();
+    let live = match &copy.service.live_deploy_id {
+        Some(live) => deploys::Entity::find_by_id(live).one(db).await?,
+        None => None,
+    };
+    let old = live.is_some();
+    let pages = pages(&copy.service, Some(live.as_ref().unwrap_or(&deploy)), domain)?;
     let state = match deploy.state {
-        DeployState::Ready => format!("Ready: {url}\n\nIt shows commit {commit}."),
-        DeployState::Failed | DeployState::Canceled if old => {
-            format!("Commit {commit} is not live. The version before it is still at {url}")
+        DeployState::Ready => {
+            format!("{}\n\nIt shows commit {commit}.", with_pages("Ready", &pages))
         }
+        DeployState::Failed | DeployState::Canceled if old => with_pages(
+            &format!("Commit {commit} is not live. The version before it is still there"),
+            &pages,
+        ),
         DeployState::Failed | DeployState::Canceled => {
             format!("Commit {commit} could not be deployed. Podnest shows why.")
         }
-        _ if old => {
-            format!("Commit {commit} is on its way. Until then, the version before it is at {url}")
-        }
-        _ => format!("Commit {commit} is on its way. It will be at {url}"),
+        _ if old => with_pages(
+            &format!("Commit {commit} is on its way. Until then, the version before it is there"),
+            &pages,
+        ),
+        // The pages of a Compose project can be in its file, which nobody has read yet.
+        _ if pages.is_empty() => format!("Commit {commit} is on its way."),
+        _ => with_pages(&format!("Commit {commit} is on its way. It will be here"), &pages),
     };
     Ok(Some(format!("**Preview of {name}**\n\n{state}")))
+}
+
+/// Ends a sentence with the addresses.
+fn with_pages(text: &str, pages: &[Page]) -> String {
+    match pages {
+        [] => format!("{text}."),
+        [page] => format!("{text}: https://{}", page.address),
+        // Names in a Compose file have only letters, digits, dots, dashes and underscores.
+        pages => pages.iter().fold(format!("{text}:\n"), |text, Page { name, address }| {
+            format!("{text}\n- `{name}`: https://{address}")
+        }),
+    }
 }

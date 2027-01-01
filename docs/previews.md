@@ -1,6 +1,6 @@
 # Previews of pull requests and branches
 
-Each pull request can get its own copy of an app, at `https://<app>-pr-<number>.<apps domain>`.
+Each pull request can get its own copy of an app or a Compose project, at `https://<app>-pr-<number>.<apps domain>`.
 Previews are off until you switch them on for an app, on its **Previews** tab. The tab also shows the
 open previews, and is where a person approves one from a fork.
 
@@ -16,6 +16,9 @@ open previews, and is where a person approves one from a fork.
   a person approves that commit. Each new commit needs a new approval, and so does a pull request
   that was closed and opened again. Azure DevOps and Bitbucket do not give out the code of forks, so
   they never get a running preview there.
+- Closing or merging the pull request removes the preview. If the message about it gets lost, such as during an
+  update of Podnest, Podnest asks the Git host itself, on every start and once an hour. It removes
+  nothing if the host does not answer or refuses. It cannot ask Azure DevOps, so close the preview by hand there.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
 
@@ -82,6 +85,27 @@ to 10. A branch gets its copy at `https://<app>-git-<branch>.<apps domain>`.
   this: only branches of the repository itself count.
 - Azure DevOps and Bitbucket name only the first branch when one push changes several. The others get
   their preview with their next push. Open ones are always updated.
+
+## Compose projects
+
+A Compose project whose file comes from a Git repository gets previews too, on the **Previews** tab of
+its page. A project that was pasted in has no pull requests, so it has none.
+
+- Each preview runs the whole file of its branch, with containers, a network and volumes of its own.
+  The volumes start empty. Nothing of the live project is read or changed, but an env var with the
+  address of a database elsewhere leads the preview there too.
+- The first page is at `https://<project>-pr-<number>.<apps domain>`, and further ones at
+  `https://<project>-pr-<number>--<service>.<apps domain>`. The comment on the pull request and the tab
+  list all of them.
+- A push keeps the volumes. Closing the pull request removes them with everything else, and there is no
+  way to get them back.
+- A preview opens no ports of the server, does not run on a Docker Swarm, and gets no folders of the
+  server, also if the owner allowed them for the project. A file that needs a folder of the server
+  fails in a preview, with the reason in the log.
+- A pull request from a fork waits for a yes like any other. It gets no env vars and no logins of
+  registries, so a file that needs a private image or a value such as `${PASSWORD:?}` does not start
+  there. Set the value on the preview itself if a stranger's code may have it.
+- A copy of a database with hidden data is only for apps.
 
 ## A copy of the database with hidden data
 

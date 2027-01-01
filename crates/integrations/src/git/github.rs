@@ -28,7 +28,8 @@ use url::Url;
 
 use super::{
     Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
-    PullRequest, Push, PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, Written, moment,
+    PullAnswer, PullRequest, PullState, Push, PushTarget, Repo, StartWorkflow, Workflow,
+    WorkflowEnd, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -534,6 +535,14 @@ impl GitHost for GitHub {
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
 
+    async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
+        let (owner, name) = split(repo)?;
+        let token = self.token_for(owner, name, json!({ "pull_requests": "read" })).await?;
+        let path = ["repos", owner, name, "pulls", &number.to_string()];
+        let request = self.request(Method::GET, &path, &token)?;
+        Ok(self.http.json::<PullAnswer>(request).await?.read())
+    }
+
     async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
         let (owner, name) = split(&comment.repo)?;
         let token = self.token_for(owner, name, json!({ "pull_requests": "write" })).await?;
@@ -572,7 +581,7 @@ mod tests {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::*};
 
     use super::*;
-    use crate::git::tests::comments;
+    use crate::git::tests::{comments, pulls};
     use crate::{git::Runner, open, signature::sign};
 
     pub(super) const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -818,6 +827,16 @@ mod tests {
             json!({ "body": "Removed" }),
         );
         comments(&*github(Some(&server.uri())), &server, "acme/shop", [new, change]).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_only_closed_if_it_says_so() {
+        let wanted =
+            json!({ "repositories": ["shop"], "permissions": { "pull_requests": "read" } });
+        let server = stand_in(wanted).await;
+        let place = "/api/v3/repos/acme/shop/pulls/7";
+        let git = github(Some(&server.uri()));
+        pulls(&*git, &server, "acme/shop", place, ["open", "closed"], "updated_at").await;
     }
 
     #[tokio::test]

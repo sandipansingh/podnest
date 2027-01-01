@@ -64,10 +64,14 @@ impl Writer<'_> {
         let mut all = Vec::new();
         for port in ports::of(self.cx.db.read(), &service.id).await? {
             let end = if port.protocol == PortProtocol::Udp { "/udp" } else { "" };
-            all.push(format!("{}:{}{end}", port.server, port.container));
+            let (address, whom) = match port.local_only {
+                true => ("127.0.0.1:", "only to this computer"),
+                false => ("", "to everyone who can reach this computer"),
+            };
+            all.push(format!("{address}{}:{}{end}", port.server, port.container));
             let _ = writeln!(
                 self.about,
-                "  - It opens port {}{end} to everyone who can reach this computer, as in Podnest",
+                "  - It opens port {}{end} {whom}, as in Podnest",
                 port.server
             );
         }

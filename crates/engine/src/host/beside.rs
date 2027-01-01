@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex, MutexGuard},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
 use anyhow::{Context, anyhow};
@@ -78,7 +78,7 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
         }),
         ..Default::default()
     };
-    let helper = Helper { docker: docker.clone(), name: new_id(&start) };
+    let helper = Helper::new(docker, new_id(&start));
     let _runs = Runs::new(&helper.name);
     let result = run_to_end(&helper, body).await;
     // Not left to `drop`: on another server, the connection may end before that is done.
@@ -90,7 +90,14 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
 pub async fn run_to_end(helper: &Helper, body: ContainerCreateBody) -> Result<ExecOutput> {
     let docker = &helper.docker;
     let options = CreateContainerOptionsBuilder::default().name(&helper.name).build();
-    docker.create_container(Some(options), body).await.internal()?;
+    // In a task of its own, so that it comes to its end when nobody waits for it any more.
+    let making = helper.making.clone().lock_owned().await;
+    let to = docker.clone();
+    let made = tokio::spawn(async move {
+        let _making = making;
+        to.create_container(Some(options), body).await
+    });
+    made.await.internal()?.internal()?;
     docker.start_container(&helper.name, None).await.internal()?;
 
     let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
@@ -112,22 +119,35 @@ pub async fn run_to_end(helper: &Helper, body: ContainerCreateBody) -> Result<Ex
 
 /// Removes the container, also when nobody waits for it any more.
 pub struct Helper {
-    pub docker: Docker,
-    pub name: String,
+    docker: Docker,
+    name: String,
+    /// Held while Docker makes the container. One that is removed too early would stay.
+    making: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Helper {
+    pub fn new(docker: &Docker, name: String) -> Self {
+        Self { docker: docker.clone(), name, making: Arc::default() }
+    }
+
     /// Removes it now, for those who need what it used.
     pub async fn end(mut self) {
-        remove(&self.docker, &std::mem::take(&mut self.name)).await;
+        // Taken only at the end: if nobody waits for this any more, `drop` still removes it.
+        drop(self.making.lock().await);
+        remove(&self.docker, &self.name).await;
+        self.name.clear();
     }
 }
 
 impl Drop for Helper {
     fn drop(&mut self) {
         let (docker, name) = (self.docker.clone(), std::mem::take(&mut self.name));
+        let making = self.making.clone();
         if !name.is_empty() {
-            tokio::spawn(async move { remove(&docker, &name).await });
+            tokio::spawn(async move {
+                drop(making.lock().await);
+                remove(&docker, &name).await;
+            });
         }
     }
 }

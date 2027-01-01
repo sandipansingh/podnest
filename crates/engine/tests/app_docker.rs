@@ -81,8 +81,12 @@ fn films() -> tempfile::TempDir {
 }
 
 fn open(app: &str, ports: &[(u16, u16, PortProtocol)]) -> SetPorts {
-    let port =
-        |&(server, container, protocol)| WantedPort { container, server: Some(server), protocol };
+    let port = |&(server, container, protocol)| WantedPort {
+        container,
+        server: Some(server),
+        protocol,
+        ..Default::default()
+    };
     SetPorts { service_id: app.into(), ports: ports.iter().map(port).collect() }
 }
 
@@ -128,6 +132,50 @@ fn only_the_live_version_has_the_ports() {
         world.finish().await;
         assert_eq!(ask(tcp), None);
         assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+/// Another container asks the server at its address in Docker's network, so it is a stranger there.
+fn ask_from_outside(port: u16) -> String {
+    let ask =
+        format!("nc -w 3 $(ip route | awk '/default/ {{ print $3 }}') {port} </dev/null || true");
+    docker(&["run", "--rm", "busybox:1.37", "sh", "-c", &ask])
+}
+
+#[test]
+fn a_port_can_be_closed_to_everyone_but_the_server() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        app.push(&[("Dockerfile", GAME), ("www/index.html", "hello")]);
+        let id = app.deploy().await.id;
+        let port = free_port();
+        let everyone = open(&app.id, &[(port, 7000, PortProtocol::Tcp)]);
+        let mut local = everyone.clone();
+        local.ports[0].local_only = true;
+        // Each change counts at once, without a new version.
+        for (wanted, outside) in [(&everyone, "hello"), (&local, ""), (&everyone, "hello")] {
+            world.act(wanted.clone()).await;
+            world.finish().await;
+            expect(|| ask(port), "hello");
+            assert_eq!(ask_from_outside(port), outside);
+            assert_eq!(app.live().await.as_ref(), Some(&id));
+        }
+
+        world.act(local).await;
+        world.finish().await;
+        app.push(&[("Dockerfile", GAME), ("www/index.html", "next")]);
+        app.deploy().await;
+        expect(|| ask(port), "next");
+        assert_eq!(ask_from_outside(port), "");
+
+        // What runs already is left alone: nothing about it is new.
+        let started =
+            || docker(&["ps", "-q", "--no-trunc", "--filter", &format!("publish={port}")]);
+        let before = started();
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(started(), before);
     }));
 }
 

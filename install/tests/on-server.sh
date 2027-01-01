@@ -9,6 +9,7 @@
 #   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
 #   install/tests/on-server.sh change-domain       # gives Podnest other domains, and goes back
+#   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -164,6 +165,7 @@ scenario() {
   check "no part that is ours runs as root" is "$(for p in web engine caddy; do docker exec podnest-$p id -u; done | sort -u)" 10001
   check "only engine is in Docker's group" is "$(for p in web caddy engine; do docker exec podnest-$p id -G | tr ' ' '\n' | grep -cx "$(stat -c %g /var/run/docker.sock)"; done | tr -d '\n')" 001
   check "Caddy moves waiting connections to a new config" is "$(docker exec podnest-caddy cat /proc/sys/net/ipv4/tcp_migrate_req)" 1
+  check "engine reaches Caddy's admin" docker exec podnest-engine python3 -c 'import os, socket; socket.socket(socket.AF_UNIX).connect(os.environ["PODNEST_CADDY_SOCKET"])'
   check "engine can write to Caddy's /config" docker exec podnest-caddy sh -c 'mkdir -p /config/podnest && touch /config/podnest/x && rm /config/podnest/x'
   check "the key file is private" is "$(stat -c '%a %u' /var/lib/podnest/data/secret.key)" "600 10001"
   check "web cannot see certificates or update copies" no docker exec podnest-web ls /var/lib/podnest/caddy /var/lib/podnest/updates
@@ -390,7 +392,7 @@ cleanup() {
   rm -f "$work/visiting"
   docker rm -fv shop-of-podnest shop-of-podnest-system other-test-program >/dev/null 2>&1
   docker volume rm other-test-files >/dev/null 2>&1
-  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml podnest-test-cloud >/dev/null 2>&1
+  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml podnest-test-cloud podnest-test-port >/dev/null 2>&1
   ip addr del 169.254.169.254/32 dev lo 2>/dev/null
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
@@ -611,6 +613,57 @@ lost_server() {
   remove_all
 }
 
+sites_are_away() { sleep 2; [ "$(docker inspect -f '{{.State.Running}}' podnest-caddy)" = false ] && ! site app.apps.podnest.test /; }
+stopped_sites() {
+  echo; echo "== sites that are stopped on purpose"
+  newest 0.1.0; forget
+  check "installs" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app
+  check "a hosted app answers" app_answers
+  check "asks first" no admin stop-sites
+  check "and does nothing without an answer" app_answers
+  check "status says nothing about it" admin status
+  check "really" no said "stopped on purpose"
+  check "stops them" admin stop-sites --yes
+  check "says how to go on" said "podnest-admin start-sites"
+  check "nobody can visit" sites_are_away
+  check "status says so" admin status
+  check "with the command" said "stopped on purpose.*start-sites"
+  check "'start' leaves them stopped" admin start
+  check "really" sites_are_away
+  newest 0.2.0
+  check "updates meanwhile" admin update
+  check "to the new version" is "$(docker inspect -f '{{.Config.Image}}' podnest-web)" "$image:0.2.0"
+  check "and leaves them stopped" sites_are_away
+  newest 0.3.0
+  check "an update that fails" no admin update
+  check "leaves them stopped too" sites_are_away
+  check "goes back meanwhile" admin back --yes
+  check "and leaves them stopped" sites_are_away
+  newest 0.5.0; admin update
+  check "does not replace Caddy meanwhile" no admin update --with-caddy --yes
+  check "and says why" said "podnest-admin start-sites"
+  check "nor changes the domains" no admin change-domain --domain new.test --apps-domain apps.new.test --yes
+  check "and says why" said "podnest-admin start-sites"
+  if [ -d /run/systemd/system ]; then
+    systemctl restart docker
+    for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Running}}' podnest-web 2>/dev/null)" = true ] && break; sleep 1; done
+    check "they stay stopped when Docker starts again" sites_are_away
+  fi
+  docker run -d --name podnest-test-port --network host caddy:2.11.9-alpine caddy respond --listen :443 other >/dev/null
+  check "says when they cannot start" no admin start-sites
+  check "with Docker's reason" said "443.*in use"
+  docker rm -f podnest-test-port >/dev/null
+  check "lets visitors in again" admin start-sites
+  check "a hosted app answers" app_answers
+  check "the dashboard too" wait_for_dashboard
+  check "with its data" is "$(notes)" '["first"]'
+  check "Caddy starts with the server again" is "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' podnest-caddy)" unless-stopped
+  check "nothing to do the second time" admin start-sites
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -684,12 +737,17 @@ case ${1:-all} in
     prepare
     change_domain
     ;;
+  stopped-sites)
+    trap cleanup EXIT
+    prepare
+    stopped_sites
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

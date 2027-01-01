@@ -6,7 +6,7 @@
 //! **A fix must never lose anything.** None of them touches a volume of an app, a database, the
 //! firewall, or something that Podnest did not make.
 
-mod caddy;
+pub(crate) mod caddy;
 mod networks;
 mod space;
 
@@ -120,7 +120,10 @@ fn docker() -> Result<Docker> {
     Docker::connect_with_local_defaults().internal()
 }
 
-async fn inspect(docker: &Docker, container: &str) -> Result<Option<ContainerInspectResponse>> {
+pub(crate) async fn inspect(
+    docker: &Docker,
+    container: &str,
+) -> Result<Option<ContainerInspectResponse>> {
     match docker.inspect_container(container, None).await {
         Ok(found) => Ok(Some(found)),
         Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => Ok(None),
