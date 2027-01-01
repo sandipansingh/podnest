@@ -12,7 +12,10 @@ use podnest_actions::{
     areas::{
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
-        previews::{ApprovePreview, BRANCHES, Branches, Details, SetPreviews, all_details},
+        previews::{
+            ApprovePreview, BRANCHES, Branches, Details, SetPreviewVars, SetPreviews, VarValue,
+            WantedVar, all_details,
+        },
         volumes::{CreateFile, WriteConfigFile},
     },
     run as act,
@@ -63,6 +66,32 @@ fn a_preview_can_read_the_config_file_of_its_app() {
         world.act(WriteConfigFile { service_id: id.into(), id: file, content }).await;
         tell(&shop, &change(&shop, "blue two"), &shop.repo, true).await;
         shop.shows_at(ADDRESS, "/config.txt", "color: green").await;
+    });
+}
+
+#[test]
+fn a_preview_builds_with_its_own_address() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        shop.app.env("APP_URL", "https://shop.com").await;
+        let vars = vec![WantedVar {
+            name: "APP_URL".into(),
+            value: Some(VarValue("${PODNEST_URL}/#${PODNEST_PULL_REQUEST}".into())),
+            secret: false,
+            build_time: true,
+        }];
+        world.act(SetPreviewVars { service_id: shop.app.id.clone(), vars }).await;
+        change(&shop, "blue");
+        let build = SPY.replace("RUN env", "RUN --mount=type=secret,id=APP_URL,env=APP_URL env");
+        let commit = shop.app.push(&[("Dockerfile", &build), ("www/index.html", "two")]);
+        tell(&shop, &commit, &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/", "two").await;
+        let env = visit(&shop, "/run.txt").await.1;
+        assert!(env.contains(&format!("APP_URL=https://{ADDRESS}/#7\n")), "{env}");
+        // The first build sees it too, which a frontend needs.
+        let env = visit(&shop, "/build.txt").await.1;
+        assert!(env.contains(&format!("APP_URL=https://{ADDRESS}/#7\n")), "{env}");
     });
 }
 

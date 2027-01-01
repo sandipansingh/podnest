@@ -29,7 +29,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::{copies, find, until};
-use crate::Engine;
+use crate::{Engine, previews};
 
 const AT_ONCE: usize = 8;
 /// For all of them together. Other deploys wait meanwhile.
@@ -44,6 +44,7 @@ pub(super) async fn fill(
     stop: &CancellationToken,
 ) -> Result<deploys::Model> {
     let mut env = open_env(&engine.cx, row)?;
+    let filled = previews::fill_vars(engine, found, &mut env).await?;
     let mut wanted = BTreeMap::new();
     for (name, value) in &env {
         if let Some(store) = &value.store {
@@ -53,7 +54,7 @@ pub(super) async fn fill(
     }
     let connected = env.values().any(|value| value.database.is_some());
     let uses_others = env.values().any(|value| value.template.is_some());
-    if wanted.is_empty() && !connected && !uses_others {
+    if wanted.is_empty() && !connected && !uses_others && !filled {
         return Ok(row.clone());
     }
     let team_id = &found.place.project.team_id;

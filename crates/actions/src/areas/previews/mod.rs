@@ -16,6 +16,7 @@ mod refused;
 mod state;
 #[cfg(test)]
 mod tests;
+mod vars;
 
 use podnest_core::Result;
 use podnest_db::{
@@ -50,6 +51,7 @@ pub use state::{
     comment_on, forget_lost, is_fork, save_comment,
 };
 pub(crate) use state::{all_forks, check_commit, is_of_branch, number_of, open_copies};
+pub use vars::{PreviewVar, SetPreviewVars, VarValue, WantedVar, fill_vars, preview_vars};
 
 /// How many previews one app may have at once, those of branches too, because each needs memory. As
 /// many more pull requests from other repositories can wait for an approval.

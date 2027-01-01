@@ -7,18 +7,19 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::{
-    Ref,
+    Ref, Target,
     areas::{
         base_domains::Bases,
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
-            OF_BRANCH, PreviewsState, Refused, RetryPreviewData, SetPreviewData, SetPreviews,
-            Wanted, all_copied, all_details, hidden_data, pages, refused,
+            OF_BRANCH, PreviewsState, Refused, RetryPreviewData, SetPreviewData, SetPreviewVars,
+            SetPreviews, VarValue, Wanted, WantedVar, all_copied, all_details, hidden_data, pages,
+            preview_vars, refused,
         },
         services::{Found, free_domain},
     },
 };
-use podnest_core::created_at_ms;
+use podnest_core::{Secret, created_at_ms};
 use podnest_db::{
     entities::{deploys, previews, services},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
@@ -195,6 +196,41 @@ impl From<BranchPreviews> for Branches {
     }
 }
 
+/// An env var that only the previews of an app get
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewEnvVar {
+    pub name: String,
+    /// Empty if it is secret. `${PODNEST_URL}` stands for the address of each preview, and
+    /// `${PODNEST_PULL_REQUEST}` for the number of its pull request
+    pub value: Option<String>,
+    pub secret: bool,
+    pub build_time: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewEnvVars {
+    pub items: Vec<PreviewEnvVar>,
+}
+
+/// An env var that only previews get, as it is from now on
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreviewEnvVar {
+    pub name: String,
+    /// Leave it out to keep the saved value
+    #[schema(value_type = Option<String>)]
+    pub value: Option<Secret>,
+    /// On by default. Nobody can see the value again
+    pub secret: Option<bool>,
+    /// On by default. Whether the build sees it too
+    pub build_time: Option<bool>,
+}
+
+/// All of them: one that is left out is removed
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreviewEnvVars {
+    pub items: Vec<NewPreviewEnvVar>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Approval {
     /// The commit you looked at. If the pull request has a newer one, this is refused
@@ -206,6 +242,8 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(settings))
         .change::<SetPreviews>(routes!(set))
+        .read(routes!(vars))
+        .change::<SetPreviewVars>(routes!(set_vars))
         .change::<SetPreviewData>(routes!(set_data))
         .change::<SetPreviewData>(routes!(stop_data))
         .change::<RetryPreviewData>(routes!(retry_data))
@@ -346,6 +384,49 @@ async fn set(
             },
         )
         .await
+}
+
+/// Env vars that only the previews of an app get, by name
+#[utoipa::path(get, path = "/services/{id}/previews/env-vars", operation_id = "list_preview_env_vars",
+    params(("id" = String, Path)), responses((status = 200, body = PreviewEnvVars)))]
+async fn vars(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<PreviewEnvVars> {
+    let db = state.cx.db.read();
+    let target = Found::find_active(db, &id).await?.place.target("env var", "");
+    caller.require("env_vars.read", &Target { id: None, ..target })?;
+    let items = preview_vars(&state.cx, db, &id).await?.into_iter().map(|var| PreviewEnvVar {
+        name: var.name,
+        value: (!var.secret).then(|| var.value.expose().to_owned()),
+        secret: var.secret,
+        build_time: var.build_time,
+    });
+    Ok(Json(PreviewEnvVars { items: items.collect() }))
+}
+
+/// Set the env vars that only the previews of an app get
+///
+/// They go before those of the app. An open preview gets them with the next push. Pull requests from
+/// other repositories never get them.
+#[utoipa::path(put, path = "/services/{id}/previews/env-vars", operation_id = "set_preview_env_vars",
+    params(("id" = String, Path)), request_body = NewPreviewEnvVars,
+    responses((status = 200, body = Changed<Id>)))]
+async fn set_vars(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewPreviewEnvVars>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let vars = new.items.into_iter().map(|var| WantedVar {
+        name: var.name,
+        value: var.value.map(VarValue),
+        secret: var.secret.unwrap_or(true),
+        build_time: var.build_time.unwrap_or(true),
+    });
+    caller.change(&state, plan, SetPreviewVars { service_id: id, vars: vars.collect() }).await
 }
 
 /// Give previews a copy of a database with hidden data. It counts for previews made from now on

@@ -22,6 +22,7 @@ use super::{
     pulls::running,
     refused,
     state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
+    vars::preview_vars,
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -747,7 +748,7 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
 }
 
 /// Fails for what cannot have previews. A Compose project that was pasted in has no pull requests.
-async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
+pub(super) async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
     match service.kind {
         ServiceKind::App => Ok(()),
         ServiceKind::Compose => {
@@ -903,6 +904,25 @@ pub(super) async fn copy_vars(
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;
         above.retain(|var| all.iter().all(|own| own.name != var.name));
         all.extend(above);
+    }
+    // What the app has only for its previews goes before what it has itself.
+    for var in preview_vars(cx, &**tx, &original.service.id).await? {
+        all.retain(|own| own.name != var.name);
+        let id = new_id("var");
+        let sealed = cx.secrets.seal(var.value.expose().as_bytes(), &env_vars::place(&id))?;
+        all.push(vars::Model {
+            id,
+            scope_type: ScopeType::Environment,
+            scope_id: environment_id.clone(),
+            name: var.name,
+            value_sealed: sealed.into(),
+            secret: var.secret,
+            build_time: var.build_time,
+            connection_id: None,
+            store_path: None,
+            database_id: None,
+            database_part: None,
+        });
     }
     for var in all {
         let id = new_id("var");

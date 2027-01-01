@@ -10022,6 +10022,54 @@
         ],
         "type": "object"
       },
+      "NewPreviewEnvVar": {
+        "description": "An env var that only previews get, as it is from now on",
+        "properties": {
+          "build_time": {
+            "description": "On by default. Whether the build sees it too",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "description": "On by default. Nobody can see the value again",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "Leave it out to keep the saved value",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewPreviewEnvVars": {
+        "description": "All of them: one that is left out is removed",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NewPreviewEnvVar"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NewProject": {
         "properties": {
           "name": {
@@ -15698,6 +15746,47 @@
           "failed"
         ],
         "type": "string"
+      },
+      "PreviewEnvVar": {
+        "description": "An env var that only the previews of an app get",
+        "properties": {
+          "build_time": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty if it is secret. `${PODNEST_URL}` stands for the address of each preview, and\n`${PODNEST_PULL_REQUEST}` for the number of its pull request",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "secret",
+          "build_time"
+        ],
+        "type": "object"
+      },
+      "PreviewEnvVars": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewEnvVar"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "PreviewPage": {
         "description": "A page of a Compose project that visitors can open",
@@ -44628,6 +44717,124 @@
         "summary": "Give previews a copy of a database with hidden data. It counts for previews made from now on",
         "x-podnest-action": "previews.set_data",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/previews/env-vars": {
+      "get": {
+        "operationId": "list_preview_env_vars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewEnvVars"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Env vars that only the previews of an app get, by name"
+      },
+      "put": {
+        "description": "They go before those of the app. An open preview gets them with the next push. Pull requests from\nother repositories never get them.",
+        "operationId": "set_preview_env_vars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPreviewEnvVars"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Set the env vars that only the previews of an app get",
+        "x-podnest-action": "previews.set_vars",
+        "x-podnest-permission": "env_vars.update"
       }
     },
     "/services/{id}/previews/settings": {

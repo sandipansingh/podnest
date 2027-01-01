@@ -9,6 +9,8 @@ import {
   sourcesFor,
   stateOf,
   urlsOf,
+  varsWith,
+  varsWithout,
 } from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
@@ -119,4 +121,15 @@ test('the offer to undo names what was switched', () => {
   expect(changedText('Web', { only_touched: true })).toBe(
     'Web gets previews only for pull requests that change what it watches.',
   )
+})
+
+test('the list of env vars for previews is sent whole, without the saved values', () => {
+  const saved = [
+    { name: 'APP_URL', value: 'https://old', secret: false, build_time: true },
+    { name: 'KEY', value: null, secret: true, build_time: false },
+  ]
+  const url = { name: 'APP_URL', value: '${PODNEST_URL}', secret: false, build_time: true }
+  const key = { name: 'KEY', secret: true, build_time: false }
+  expect(varsWith(saved, [url])).toEqual([key, url])
+  expect(varsWithout(saved, 'APP_URL')).toEqual([key])
 })

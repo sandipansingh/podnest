@@ -45,6 +45,20 @@ the app's settings. The tick is off at first, because a frontend may need the pr
 - The state of a preview is shown next to its commit as `podnest/<project>/<environment>/<app>/preview`, with
   the app's own environment. It is the same for every pull request, so GitHub can require it before a merge.
 
+## Env vars only for previews
+
+Under **Env vars only for previews** on the **Previews** tab, a preview gets other values than the app, such
+as the key of a test account. The list is empty at first.
+
+- They go before those of the app. What you set on one preview itself goes before both.
+- `${PODNEST_URL}` in such a value becomes the address of each preview, with `https://`. It is what the
+  preview gets in `PODNEST_URL`, and it is empty if visitors cannot open the preview.
+  `${PODNEST_PULL_REQUEST}` becomes the number, and is empty for a branch. Both are known before the
+  first build. In the app's own env vars they stay as they are written.
+- An open preview gets a change with its next push.
+- A pull request from a fork never gets them.
+- Everyone who can push to the repository can read them in a preview.
+
 ## The number of the pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number, such

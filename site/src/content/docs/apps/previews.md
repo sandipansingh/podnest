@@ -42,6 +42,22 @@ This works from version 0.1.5-preview.10.
   settings. Then tick **Only for pull requests that change what this app watches** on its **Previews**
   tab. A later push that touches the app still brings its preview.
 
+## Give previews other env vars
+
+Under **Env vars only for previews**, add values that only previews get, such as the key of a test
+account. They go before those of the app. This works from version 0.1.5-preview.10.
+
+If the app needs its own address, write:
+
+```
+APP_URL=${PODNEST_URL}
+API_URL=https://api-pr-${PODNEST_PULL_REQUEST}.apps.example.com
+```
+
+Each preview then gets its own address in `APP_URL`, also in its first build, and the number of its pull
+request in `API_URL`. An open preview gets a change with its next push. Pull requests from forks never
+get these values.
+
 ## Merge only if the preview works
 
 Podnest shows the state of each preview next to its commit at your Git host. The name is the same for

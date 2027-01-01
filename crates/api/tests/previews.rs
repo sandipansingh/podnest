@@ -285,3 +285,35 @@ async fn a_pull_request_without_a_preview_is_named() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn env_vars_only_for_previews_are_set_and_read() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, path) = (&shop.web, format!("/services/{}/previews/env-vars", shop.app));
+        let (read, set) = (format!("GET {path}"), format!("PUT {path}"));
+        let none = json!({ "items": [] });
+        assert_eq!(web.call(&shop.owner, &read, Value::Null).await.is(200), none);
+
+        let new = json!({ "items": [
+            { "name": "KEY", "value": "hunter2" },
+            { "name": "APP_URL", "value": "${PODNEST_URL}", "secret": false, "build_time": false },
+        ] });
+        web.call(&shop.member, &set, new.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &set, new).await.is(200);
+        let saved = json!({ "items": [
+            { "name": "APP_URL", "value": "${PODNEST_URL}", "secret": false, "build_time": false },
+            { "name": "KEY", "value": null, "secret": true, "build_time": true },
+        ] });
+        assert_eq!(web.call(&shop.owner, &read, Value::Null).await.is(200), saved);
+
+        // What is left out is removed, and a value that is left out stays.
+        let fewer = json!({ "items": [{ "name": "KEY" }] });
+        web.call(&shop.owner, &set, fewer).await.is(200);
+        let now = web.call(&shop.owner, &read, Value::Null).await.is(200);
+        assert_eq!(now["items"], json!([saved["items"][1]]));
+        let visible = json!({ "items": [{ "name": "KEY", "secret": false }] });
+        web.call(&shop.owner, &set, visible).await.fails(400, "invalid");
+    })
+    .await;
+}

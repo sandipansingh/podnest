@@ -125,7 +125,7 @@ fn commands_among(
 /// The app's oldest own domain, or else the one below the base domain of its project, or else the
 /// address that it has by itself.
 /// None if visitors cannot open it, or if it is on another server and has no domain.
-pub(super) async fn address(
+pub(crate) async fn address(
     engine: &Engine,
     db: &impl ConnectionTrait,
     found: &Found,
