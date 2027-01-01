@@ -9,11 +9,12 @@ Podnest can run without its web pages. The API, the [command line](/docs/tools/c
 [MCP server](/docs/tools/mcp/) and your apps work as before.
 
 Podnest is an early preview, and this part is experimental: it was tested by programs, not yet on a
-real server. It needs version 0.1.5-preview.7 or newer.
+real server. It needs version 0.1.5-preview.8 or newer. An older version starts with the dashboard,
+whatever you choose here.
 
 ## Switch it off or on
 
-For a new server:
+For a new server, from version 0.1.5-preview.8:
 
 ```sh
 curl -fsSL https://podnest.dev/install.sh | sh -s -- --no-dashboard
