@@ -8,6 +8,11 @@ sidebar:
 Open an app, choose **Env vars**, then **Add env vars**. Write one `NAME=value` on each line, or
 paste the text of a `.env` file. The next deploy uses what you change.
 
+A `${NAME}` becomes the value of that name from the same text, such as in
+`DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@db/shop`. This happens once, when you add it, so later
+changes of `DB_USER` do not count. The window says what it filled in and which names it did not find.
+To keep the text, use single quotes or write `\${NAME}`. A `$NAME` without braces always stays.
+
 - **Secret:** nobody can see the value again, only replace it.
 - **The build sees it too:** switch it off for a value that only the running app needs.
 - **Who gets them:** one app, or a wider group so several apps share them: an environment, a project
