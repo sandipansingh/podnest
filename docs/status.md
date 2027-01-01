@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 10:40 IST (05:10 UTC)**, at `main` 45d66546.
+Last refreshed: **1 January 2027, 11:59 IST (06:29 UTC)**, at `main` 9b743d18.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -30,7 +30,7 @@ goes into v1, and is shown as planned until then.
 | Deploys | From a public or private Git repository, a ready image or a local folder (`podnest up`). A Dockerfile pasted into the dashboard. Railpack, a Dockerfile, Nixpacks, Heroku's or Paketo's buildpacks, on the server, on another server that only builds, or on GitHub's machines, with own commands, output folder and a build without the cache, private images from a registry, also as the base of a Dockerfile, files dropped in the browser, a command before going live, settings in `podnest.toml`, file patches, rollback, also together with the database (SQLite too), deploys that undo themselves when errors rise (off by default), an alert when one fails, repair after a restart (16 cases tested), a list of what is saved but not live, a timeline of the app, quiet times without deploys, one planned deploy, and all apps of an environment at once. Every version has its own address, and old ones sleep until somebody visits |
 | Git | Deploys on a push from 7 Git hosts, on a new tag or only for chosen folders, not for a commit that says `[skip ci]`, or by looking for new commits without a webhook (off by default), files from Git LFS, with the result shown at the Git host, and if a person wants it only after the tests at GitHub passed. Private submodules that a person names (not in Compose projects). Connecting GitHub in a few clicks, previews of pull requests and of every branch, also for Compose projects, with a copy of the database in which personal data is hidden, and with a comment on the pull request, a check if a connection works, deploy hooks |
 | Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, one certificate for all addresses below the apps domain, a star such as `*.shop.com` for one app, compressed pages, blocking of bots, Cloudflare Tunnel, DNS records made by Podnest if a person chooses it, leading a path to another place, password, IP rules, headers, maintenance and error pages, login gate |
-| Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL and SQLite, with tunnels to them. Encrypted backups and restores of databases and volumes, also into another service or a copy to work on, to a folder, S3, SFTP, WebDAV, Azure Blob Storage or Google Drive (both experimental), checked by restoring them. A database's own settings, and its update to a newer version with a way back. Also one database inside a Compose project while it runs. Loading a dump from another server and downloading a backup. A database connects to an app in one step. Podnest also backs itself up, keeps good copies of its own SQLite database and notices at the start if it is damaged, and one command brings a lost server back |
+| Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL and SQLite, with tunnels to them. Encrypted backups and restores of databases and volumes, also into another service or a copy to work on, to a folder, S3, SFTP, WebDAV, Azure Blob Storage or Google Drive (both experimental), checked by restoring them, and kept by number, by age, or by day, week and month. A database's own settings, and its update to a newer version with a way back. Also one database inside a Compose project while it runs. Loading a dump from another server and downloading a backup. A database connects to an app in one step. Podnest also backs itself up, keeps good copies of its own SQLite database and notices at the start if it is damaged, and one command brings a lost server back |
 | Apps | A note and an own icon. Public, private to the environment, or without any address (workers, bots). Volumes, ports (also only for the server itself), config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, more of them while it is busy, restart of an app that hangs, newer versions of its image (all three off by default), live logs of databases, older logs that stay searchable for up to 30 days (off by default), the disk space of an app with a message or a stop, a look at files and a terminal in the container, which stays for 2 minutes without its page, graphics cards, sandboxes for code nobody checked (off by default) |
 | Compose | Docker Compose projects from Git or pasted in, with pages, private images (also as the base of a Dockerfile), scheduled jobs, and updates without a stop for pages that keep no data. Export of a project to plain Compose files |
 | One-click | 782 templates that passed a start test, and a team's own ones. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
@@ -57,31 +57,37 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-42` (PR 491) | 489 | Engine batch 35. GitHub's full check runs until about 11:05 IST. **Lands next** |
+| `batch/work-43` (PR 503) | 495, 504 | Engine batch 36. GitHub's full check runs until about 12:50 IST, started again at 11:58 because 504 was added. **Lands next** |
+| Core batch 56, not pushed yet | 498, 499, 501 | Being put together. Lands after engine batch 36 |
+| Engine batch 37, planned | 500 | Waits for the review of 500 |
 
-Engine batch 34 and core batch 54 are in `main`. Two tests failed once before that, and nobody knows why
-yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after
-a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs` (a
-502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. Since 492 they print
-what Podnest, Docker and Caddy saw. If one fails again, read that log before you start it again. Do not
-only make it wait longer.
+Engine batch 35 and core batch 55 are in `main`. Two tests failed once earlier that morning, and nobody
+knows why yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5
+seconds after a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in
+`template_updates.rs` (a 502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15
+times. Since 492 they print what Podnest, Docker and Caddy saw. If one fails again, read that log before
+you start it again. Do not only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed a second time, a draft | Its full checks, then an engine batch. Only if both are done by 3 January |
-| 489 | `u5u2d0` | A second message when more apps get no new certificate | Cleared | Engine batch 35 |
-| 493 | `0ragop` | The website says what the code does: API-only mode is planned, apps have graphs | Only `site/` | Screens Integrator |
+| 495 | `j5nqfz` | The workflow `long` runs most of the skipped tests on GitHub, every night and by hand | All 11 groups passed on 9f470708 | Engine batch 36 |
+| 498 | `yqwt7j` | Deploy keys: an own SSH key for a private Git repository | A fix was asked for at db5e077f | Its author fixes it, then a second look, then core batch 56 |
+| 499 | `tvffq7` | One script tries a rented, empty server: install, restart, power cuts | Read by the Core Integrator | Core batch 56. Never run it on a server that holds anything |
+| 500 | `mnhskl` | One-click services: a daily backup offered at the install, a memory setting, the right version of 12, Metabase and Deluge are back | Asked for | Its author joins the new backup rules of 488, then engine batch 37 |
+| 501 | `undo-shows-warnings` (without the usual start) | "Take back" in the history first shows what it would cost | Only the dashboard | Core batch 56 |
+| 504 | `u5u2d0` | Alerts name the project and link to the app or server | By the Engine Integrator | Engine batch 36 |
 
 ## What is left
 
-**Not built.** The [roadmap](roadmap.md) names these, but the code does not have them:
+**Not in `main` yet.** The [roadmap](roadmap.md) names these, but `main` does not have them:
 
-| What | State on 1 January, 10:40 IST |
+| What | State on 1 January, 12:00 IST |
 |---|---|
-| Deploy keys: an own SSH key for a Git repository | Being built |
-| API-only mode | Built if it stays small, otherwise planned |
-| A backup plan that is made when a one-click service is installed | Being built |
-| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | Being built |
+| Deploy keys: an own SSH key for a Git repository | 498 |
+| A backup plan that is made when a one-click service is installed | 500 |
+| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | Written, for seven features. With all seven off, the browser tests passed. Its full check runs, then the pull request |
+| API-only mode | Being written, as a second pull request after the off switches |
+| Two servers with different kinds of processor: say so before an app moves | Written, its tests run |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
@@ -96,8 +102,6 @@ own, and went to an Integrator after a review.
 All of this list is in `main`. Google Chat, 1Password and DNS at Hetzner and Hostinger are experimental:
 they were never tried with real accounts.
 
-Keeping backups by day, week and month was planned for after the beta, but is already built: 488.
-
 **Also to do:**
 
 - Docker Swarm is in `main`, switched off. The owner paused it on 31 December: it is planned for v1. Do not
@@ -110,23 +114,27 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 
 ## Known gaps
 
-- **GitHub never runs 64 tests**, because they are marked `ignored`: 76 are, and the full check runs 9
-  of them, `buildpacks.yml` three more. Among those it skips are 14 in `second_server.rs` (moving services),
-  13 in `server_safety.rs` (firewall, SSH, updates, CrowdSec), 10 in `spread.rs` (one app on several
-  servers), and 4 in `done.rs`, which are checks of the design's own list (among them low memory and a full
-  disk). So moving services with data, one app on several servers and the safety settings of a server are
-  proven only when somebody starts these tests by hand. They need more Dockers, privileged containers or
-  Debian's package server. A thread runs all of them now, and they must run again on the commit of the
-  feature stop.
+- **GitHub's full check leaves out 64 tests**, because they are marked `ignored`: moving services (14),
+  safety settings of a server (13), one app on several servers (10), a full disk, low memory and others.
+  **On 1 January all of them passed** on 45d66546, on a machine of our own and partly on GitHub, and no
+  fault was found in what the beta switches on. One Docker Swarm test, which is off, failed once in four
+  tries. Four tests were wrong themselves and are corrected in 495. These tests play several servers with
+  Dockers on one machine, so they prove nothing about real distances, a real restart or a power cut. Run
+  all of them again on the commit of the feature stop: the workflow `long`, and by hand those that need
+  containers with full rights.
 - One app on several servers, moves with data and backups of volumes were never tried on real servers. An
   app is offline while its volumes are copied.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
   Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
-- No backup ever went to a real storage account. Updating over several versions at once is being tried now.
-- One-click services were start-tested outside Podnest, mostly on Intel. The 20 most used are now installed
-  through Podnest itself.
+- No backup ever went to a real storage account. Updates from previews 1, 2 and 4 straight to preview 6
+  work in one step, with SQLite and with PostgreSQL, and so does going back. No visit to an app was lost
+  in the update. Going back can cost an app that was deployed after the update about a second. Not tried
+  on ARM or with real certificates.
+- One-click services were start-tested outside Podnest, mostly on Intel. The 20 most used were now
+  installed through Podnest on real Intel and ARM machines: 19 worked on both, Metabase needs more memory
+  (500). A second round runs.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
 - A build on GitHub's machines worked in a real deploy on 1 January: live 39 seconds after the push. It
@@ -156,10 +164,11 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 
 ## What to do next
 
-1. Land engine batch 35.
-2. Run the skipped tests, find the cause of each failure, and let GitHub run the safe ones.
-3. Land deploy keys, the backup plan for one-click services and the off switches, each after a review.
-4. Review 488 and land it. A mistake there deletes good backups.
+1. Land engine batch 36, then core batch 56.
+2. Finish the reviews of 498 and 500, and land the off switches after a review.
+3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The plan is
+   ready in the private pack. Renting costs money, so the owner has to say yes first.
+4. Decide on the evening of 3 January which features are switched off.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.

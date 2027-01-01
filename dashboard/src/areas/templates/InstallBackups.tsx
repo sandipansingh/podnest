@@ -49,7 +49,17 @@ export function InstallBackups(props: {
 }) {
   const { of, wish, error, change } = props
   if (of.isPending) return null
-  if (of.error) return <Problem error={of.error} />
+  if (of.error) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-muted">
+          It gets no backups, because the places for them could not be read. Reload the page to try
+          again, or make a plan later on its Backups tab.
+        </p>
+        <Problem error={of.error} />
+      </div>
+    )
+  }
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-2 font-medium">Backups</legend>

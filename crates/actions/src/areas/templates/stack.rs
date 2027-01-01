@@ -117,9 +117,9 @@ pub fn check(template: &Definition) -> Result<()> {
     sample(template).map(drop)
 }
 
-/// Whether it has volumes, so that there is something to back up.
+/// Whether it has volumes or folders, so that there is something to back up.
 pub fn keeps_data(template: &Definition) -> bool {
-    sample(template).is_ok_and(|checked| !checked.volumes.is_empty())
+    sample(template).is_ok_and(|checked| !checked.data.is_empty())
 }
 
 fn sample(template: &Definition) -> Result<Checked> {
