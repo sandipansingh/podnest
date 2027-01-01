@@ -75,7 +75,8 @@ pub struct Scanner<'a> {
 
 impl Scanner<'_> {
     async fn run(&self, command: &[&str], files: Option<Files>) -> Result<ExecOutput> {
-        let limit = if files.is_some() { LOOK_LIMIT } else { DOWNLOAD_LIMIT };
+        let looks = files.is_some();
+        let limit = if looks { LOOK_LIMIT } else { DOWNLOAD_LIMIT };
         let start: &[&str] = match files {
             Some(_) => &[],
             None => &[&AS_FAST_AS_THE_DISK[..], &["trivy"]].concat(),
@@ -94,9 +95,14 @@ impl Scanner<'_> {
         let output = self.host.run_apart(&apart).await?;
         if output.exit_code == KILLED {
             tracing::warn!("the scanner was killed: {}", String::from_utf8_lossy(&output.err));
+            let why = if looks {
+                "The image of this app may be too large for a check."
+            } else {
+                "Free some memory and try again."
+            };
             return Err(Error::conflict(format!(
-                "The server ended the scanner, most likely because it ran out of memory. It needs \
-                 {MEMORY_MB} MB. Free some memory and try again."
+                "The server ended the scanner, most likely because it ran out of memory. It gets \
+                 at most {MEMORY_MB} MB. {why}"
             )));
         }
         Ok(output)

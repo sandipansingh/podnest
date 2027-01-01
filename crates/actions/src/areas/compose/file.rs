@@ -12,7 +12,10 @@ use std::{
 use podnest_core::{Error, Result, Secret};
 use serde_json::{Map, Value};
 
-use super::{fill::fill, stack::Web};
+use super::{
+    fill::{add_missing, fill},
+    stack::Web,
+};
 
 pub const MOST_BYTES: usize = 1024 * 1024;
 /// All values together that are filled in, counted each time.
@@ -99,6 +102,8 @@ pub struct Project {
     pub files: BTreeMap<String, Secret>,
     /// What was left out, in words for a person.
     pub notes: Vec<String>,
+    /// The variables that have no value, and are empty now.
+    pub missing: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -260,9 +265,32 @@ impl Service {
     }
 }
 
+/// Looks for variables without a value in all texts of a service.
+fn note_missing(
+    raw: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    missing: &RefCell<BTreeSet<String>>,
+) {
+    match raw {
+        Value::String(text) => add_missing(text, env, missing),
+        Value::Array(all) => all.iter().for_each(|one| note_missing(one, env, missing)),
+        Value::Object(all) => all.values().for_each(|one| note_missing(one, env, missing)),
+        _ => {}
+    }
+}
+
 impl Project {
     /// `env` has the values for `${NAME}`.
     pub fn read(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        Self::read_with(text, env, env)
+    }
+
+    /// The same, where `real` knows which values there are, because `env` makes some up.
+    pub(super) fn read_with(
+        text: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+        real: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         // Every value comes through here, so one count is enough for the whole file.
         let left = Cell::new(Some(MOST_FILLED_IN));
         let used = RefCell::new(BTreeSet::new());
@@ -274,14 +302,31 @@ impl Project {
             used.borrow_mut().insert(value.clone());
             Some(value)
         };
-        let project = Self::read_all(text, &counted);
+        // Only whether there is a value matters here. Each one is asked for once and then kept as
+        // one character, because a long value that is used often would be copied every time.
+        let seen = RefCell::new(BTreeMap::new());
+        let short = |name: &str| {
+            left.get()?;
+            if let Some(known) = seen.borrow().get(name) {
+                return Option::clone(known);
+            }
+            let value = real(name).map(|value| value.chars().take(1).collect::<String>());
+            seen.borrow_mut().insert(name.to_owned(), value.clone());
+            value
+        };
+        let project = Self::read_all(text, &counted, &short);
         if left.get().is_none() {
             return Err(wrong("The file is too large with its env vars filled in."));
         }
         project.map_err(|error| wrong(without(error.public_message(), &used.borrow())))
     }
 
-    fn read_all(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+    /// `short` is `env` with only the start of each value, and without the limit.
+    fn read_all(
+        text: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+        short: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         let raw = parse(text)?;
         let raw = raw.as_object().ok_or_else(|| wrong("This is not a Compose file."))?;
         for name in raw.keys() {
@@ -292,6 +337,7 @@ impl Project {
             }
         }
         let mut project = Self::default();
+        let missing = RefCell::new(BTreeSet::new());
         let services = raw.get("services").and_then(Value::as_object);
         let services = services.filter(|all| !all.is_empty());
         let services = services.ok_or_else(|| wrong("The file has no services."))?;
@@ -308,6 +354,9 @@ impl Project {
                 continue;
             }
             if let Some(service) = reader.service(raw)? {
+                let used = raw.as_object().into_iter().flatten();
+                used.filter(|(key, _)| !LEFT_OUT.contains(&key.as_str()) && !key.starts_with("x-"))
+                    .for_each(|(_, value)| note_missing(value, short, &missing));
                 project.services.insert(name.clone(), service);
             }
         }
@@ -316,6 +365,12 @@ impl Project {
         }
         project.check_order(services)?;
         project.mark_tasks();
+        for kind in ["secrets", "configs"] {
+            let all = raw.get(kind).and_then(Value::as_object).into_iter().flatten();
+            all.filter_map(|(_, options)| options.get("content"))
+                .for_each(|text| note_missing(text, short, &missing));
+        }
+        project.missing = missing.into_inner();
         Ok(project)
     }
 

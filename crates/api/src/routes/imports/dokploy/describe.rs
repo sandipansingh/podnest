@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::env::{Env, Room};
-use crate::routes::imports::{BUILT_BY_RAILPACK, add_copies, add_stage};
+use crate::routes::imports::{BUILT_BY_RAILPACK, VALKEY, add_copies, add_stage, is_valkey};
 
 /// The file changes with every version of Dokploy, so nothing in it has to be there.
 #[derive(Default, Deserialize)]
@@ -512,12 +512,14 @@ fn database(
     row: &Row,
     notes: &mut Vec<String>,
 ) -> FoundService {
+    let image = row.owned("dockerImage").unwrap_or_default();
+    let engine = if engine == "redis" && is_valkey(&image) { "valkey" } else { engine };
     let official = match engine {
         "mongodb" => "mongo",
         "libsql" => "ghcr.io/tursodatabase/libsql-server",
+        "valkey" => VALKEY,
         same => same,
     };
-    let image = row.owned("dockerImage").unwrap_or_default();
     let short = image.strip_prefix("docker.io/").unwrap_or(&image);
     let short = short.strip_prefix("library/").unwrap_or(short);
     let (version, image) = match short.strip_prefix(official) {
@@ -562,7 +564,7 @@ fn database(
         version,
         username: match engine {
             // Dokploy has no other user, and its addresses name this one.
-            "redis" => Some("default".into()),
+            "redis" | "valkey" => Some("default".into()),
             _ => row.owned("databaseUser"),
         },
         database_name: row.owned("databaseName"),

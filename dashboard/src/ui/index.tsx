@@ -43,7 +43,19 @@ export function Button({
   className = '',
   ...props
 }: ComponentProps<'button'> & { look?: Look }) {
-  return <button type="button" className={`${buttonLook(look)} ${className}`} {...props} />
+  const { onClick } = props
+  return (
+    <button
+      type="button"
+      className={`${buttonLook(look)} ${className}`}
+      {...props}
+      onClick={(event) => {
+        // The second click of a double click would send a form twice, before it can be disabled.
+        if (props.type === 'submit' && event.detail > 1) event.preventDefault()
+        else onClick?.(event)
+      }}
+    />
+  )
 }
 
 /** The button that sends a form. It turns while it waits, and answers with a green check. */
@@ -199,10 +211,12 @@ export function Screen(props: ScreenProps) {
   )
 }
 
-export function Empty({ children }: { children: ReactNode }) {
+/** `action` is the button for what is missing. */
+export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <Panel>
       <p className="text-muted">{children}</p>
+      {action && <div className="mt-4">{action}</div>}
     </Panel>
   )
 }

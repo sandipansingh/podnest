@@ -19,11 +19,10 @@ use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, unpack},
+    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, tags, unpack},
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use podnest_integrations::network::{Reach, allow_this_machine};
-use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -1357,24 +1356,6 @@ impl GitServer {
         git_in(&self.work, &["rev-parse", "HEAD"])
     }
 
-    /// A new commit in the repository `to`, with these files as they are. Without filters, so
-    /// that nothing turns them into something else.
-    fn with_files(&self, to: &str, files: &[(&str, &str)]) -> String {
-        git_in(&self.work, &["read-tree", &self.first]);
-        for (path, content) in files {
-            let path_in = self.work.join(path);
-            fs::create_dir_all(path_in.parent().unwrap()).unwrap();
-            fs::write(&path_in, content).unwrap();
-            let id = git_in(&self.work, &["hash-object", "-w", "--no-filters", path]);
-            let entry = format!("100644,{id},{path}");
-            git_in(&self.work, &["update-index", "--add", "--cacheinfo", &entry]);
-        }
-        git_in(&self.work, &["commit", "-q", "-m", "files"]);
-        let to = format!("../{to}.git");
-        git_in(&self.work, &["push", "-q", "-f", &to, "HEAD:refs/heads/files"]);
-        git_in(&self.work, &["rev-parse", "HEAD"])
-    }
-
     fn url(&self, token: &str) -> Secret {
         self.url_of("repo", token)
     }
@@ -1619,51 +1600,6 @@ fn a_redirect_is_followed_only_where_the_address_itself_may_lead() {
     });
 }
 
-/// What Git holds in place of a file that is kept in Git LFS.
-fn pointer(content: &str) -> String {
-    let id = hex::encode(Sha256::digest(content));
-    let size = content.len();
-    format!("version https://git-lfs.github.com/spec/v1\noid sha256:{id}\nsize {size}\n")
-}
-
-const LFS: (&str, &str) = (".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
-
-#[test]
-fn it_says_which_files_are_missing_because_they_are_in_git_lfs() {
-    run(async {
-        let server = GitServer::start().await;
-        let get = async |commit: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            let got = fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true), &[]).await;
-            got.unwrap().notes
-        };
-        let picture = pointer("a picture");
-        let files = [
-            LFS,
-            ("img/a b\n.png", &*picture),
-            ("img/c.png", &*picture),
-            // One that somebody added without Git LFS is all there.
-            ("img/real.png", "a real picture"),
-            // Nobody asked for LFS here, so it is only a text about it.
-            ("docs/example.txt", &*picture),
-        ];
-        let commit = server.with_files("repo", &files);
-        let notes = get(&commit).await;
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains("2 files") && notes[0].contains("Git LFS"), "{notes:?}");
-        assert!(notes[0].contains(r#""img/a b\n.png""#), "{notes:?}");
-
-        // Also inside a submodule.
-        let inner = server.with_files("public", &[LFS, ("c.png", &picture)]);
-        let commit = server.with_submodules("repo", &[("sub", "../public.git", &inner)]);
-        let notes = get(&commit).await;
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains(r#""sub/c.png""#), "{notes:?}");
-
-        assert!(get(&server.latest).await.is_empty());
-    });
-}
-
 /// Whoever writes the commit chooses the address, so Podnest's own access is not for it.
 #[test]
 fn only_a_public_submodule_is_fetched() {
@@ -1809,5 +1745,32 @@ fn other_teams_do_not_see_what_the_server_said() {
         assert!(all.contains("418"), "{all}");
         let (_, all) = refused(newest(&url, None, Reach::new(false)).await);
         assert!(!all.contains("418") && all.contains("Could not get"), "{all}");
+    });
+}
+
+/// Whoever runs a Git server chooses how long its answer is.
+#[test]
+fn a_list_without_end_is_not_read_to_its_end() {
+    run(async {
+        let listed = async |count: usize| {
+            // The list of a Git server that only gives out files.
+            let id = "1".repeat(40);
+            let lines = (0..count).map(|n| format!("{id}\trefs/tags/v1.{n}\n"));
+            let body: String = lines.collect();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let url = Secret::from(format!("http://{}/repo.git", answer_all(answer).await));
+            (tags(&url, Reach::new(true)).await, newest(&url, Some("main"), Reach::new(true)).await)
+        };
+        let (all, main) = listed(1000).await;
+        // The highest version, and not the one that is listed last.
+        assert_eq!(all.unwrap()[0].branch, "v1.999");
+        assert!(main.unwrap_err().public_message().contains("no branch"));
+        // A part of the list could end before the newest version, so there is no answer then.
+        let error = listed(100_000).await.0.unwrap_err();
+        assert!(error.public_message().contains("too many tags"), "{error}");
     });
 }

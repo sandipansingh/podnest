@@ -229,7 +229,8 @@ function Copy(props: {
           {warning}
         </p>
       )}
-      <Problem error={check.error} />
+      {/* A check that was on its way already is no longer a problem once it has passed. */}
+      <Problem error={status.look === 'live' ? undefined : check.error} />
       {asks === 'restore' && source && <Restore backup={backup} source={source} close={close} />}
       {asks === 'elsewhere' && (
         <RestoreElsewhere

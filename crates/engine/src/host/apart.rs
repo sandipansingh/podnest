@@ -27,14 +27,16 @@ pub const OWNER: &str = "podnest";
 ///
 /// What waits for the disk counts as memory of the container. A download is often faster than the
 /// disk, and some servers do not slow it down: they end it as soon as it reaches its limit. So the
-/// command is stopped five times a second until all that it wrote is on the disk.
+/// command may write for a twentieth of a second, and is then stopped until all of it is on the disk.
+/// Only its own files, not the whole disk, or it would wait for what a busy database next to it
+/// writes. With longer turns, a fast network left half of the scanner's 512 MB waiting.
 pub const AS_FAST_AS_THE_DISK: [&str; 4] = [
     "/bin/sh",
     "-c",
     r#""$@" &
 program=$!
-while sleep 0.2 && kill -STOP $program 2>/dev/null; do
-  sync -f /kept
+while sleep 0.05 && kill -STOP $program 2>/dev/null; do
+  find /kept -type f -exec sync {} +
   kill -CONT $program
 done
 wait $program"#,

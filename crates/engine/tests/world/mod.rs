@@ -37,7 +37,7 @@ use podnest_db::{
     Db,
     entities::{
         build_logs, connections, deploys, domains, env_vars, environments, jobs,
-        notification_targets, request_logs, services,
+        notification_targets, request_logs, services, settings,
     },
     kinds::{ConnectionKind, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
@@ -128,6 +128,21 @@ pub struct World {
     pub work: Work,
 }
 
+/// Or it starts by itself in every test on a machine with a full disk. `make_room.rs` switches it on.
+async fn never_make_room(cx: &Cx) {
+    let tx = cx.db.begin_write().await.unwrap();
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set("make_room".into()),
+        value: Set(Some(Json(json!({ "kept": 10, "automatic": false, "percent": 85 })))),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 impl World {
     pub async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -162,6 +177,7 @@ impl World {
         };
         fs::create_dir(&config.data_dir).unwrap();
         let (cx, team) = Team::new(db).await;
+        never_make_room(&cx).await;
         let project = CreateProject::new(&team.id, "My Shop");
         let Outcome::Done { value: output, .. } = act(&cx, &team.owner, project).await.unwrap()
         else {

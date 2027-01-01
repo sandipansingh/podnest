@@ -7,6 +7,9 @@ test('actions are said in words', () => {
   expect(actionInWords('api_keys.delete_own')).toBe('API key deleted')
   expect(actionInWords('settings.change')).toBe('Settings changed')
   expect(actionInWords('sso.update')).toBe('Company login changed')
+  expect(actionInWords('deploys.create_all')).toBe(
+    'Deploy created for everything in an environment',
+  )
   expect(actionInWords('deploys.rollback')).toBe('Deploy rolled back')
 })
 

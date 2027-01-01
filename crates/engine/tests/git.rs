@@ -23,6 +23,7 @@ use podnest_db::{
     testing::both,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use world::{World, docker, git, run};
 
 async fn deploys_a_push(provider: &'static str) {
@@ -599,25 +600,31 @@ fn a_commit_at_bitbucket_can_say_that_it_is_not_deployed() {
 }
 
 #[test]
-fn the_log_says_that_files_are_in_git_lfs() {
+fn visitors_see_a_picture_that_is_in_git_lfs() {
     run(async {
-        let world = World::new().await;
-        let shop = Shop::new(&world, "gitlab").await;
-        let pointer = format!(
-            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 9\n",
-            "a".repeat(64)
-        );
-        let commit = shop.app.push(&[
-            ("Dockerfile", world::SITE),
-            ("www/index.html", "one"),
-            ("www/a.png", &pointer),
-            (".gitattributes", "*.png filter=lfs\n"),
-        ]);
-        shop.pushed(&commit).await;
-        let deploy = shop.deploys().await.pop().unwrap();
-        let log = world.log(&deploy.id).await.join("\n");
-        assert_eq!(deploy.state, DeployState::Ready, "{log}");
-        assert!(log.contains("Git LFS") && log.contains("\"www/a.png\""), "{log}");
-        shop.shows("/", "one").await;
+        for provider in ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab"] {
+            let world = World::new().await;
+            let shop = Shop::new(&world, provider).await;
+            let id = hex::encode(Sha256::digest("a picture"));
+            let store = shop.app.folder.parent().unwrap().join("lfs");
+            fs::create_dir(&store).unwrap();
+            fs::write(store.join(&id), "a picture").unwrap();
+            let pointer =
+                format!("version https://git-lfs.github.com/spec/v1\noid sha256:{id}\nsize 9\n");
+            // GitHub's machine would get only the pointer.
+            shop.app.set("build_on", json!("github")).await;
+            let commit = shop.app.push(&[
+                ("Dockerfile", world::SITE),
+                ("www/index.html", "one"),
+                ("www/a.png", &pointer),
+                (".gitattributes", "*.png filter=lfs\n"),
+            ]);
+            shop.pushed(&commit).await;
+            let deploy = shop.deploys().await.pop().unwrap();
+            let log = world.log(&deploy.id).await.join("\n");
+            assert_eq!(deploy.state, DeployState::Ready, "{provider}: {:?}\n{log}", deploy.reason);
+            assert!(log.contains("Got 1 file from Git LFS") && !log.contains(TOKEN), "{log}");
+            shop.shows("/a.png", "a picture").await;
+        }
     });
 }

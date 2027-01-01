@@ -36,6 +36,19 @@ test('the search needs every word, in any place', () => {
   expect(groupsOf(all)).toEqual(['Websites', 'Media'])
 })
 
+test('a service with the word in its name comes first', () => {
+  const all = [
+    template('Beszel', { tags: ['uptime'] }),
+    template('Uptime Kuma'),
+    template('Statping', { description: 'Shows the uptime of sites' }),
+  ]
+  expect(find(all, 'uptime', '').map((one) => one.name)).toEqual([
+    'Uptime Kuma',
+    'Beszel',
+    'Statping',
+  ])
+})
+
 test('a category that nobody knows goes to the others', () => {
   expect(groupOf({ category: 'RSS' })).toBe('Media')
   expect(groupOf({ category: 'something new' })).toBe('Other')

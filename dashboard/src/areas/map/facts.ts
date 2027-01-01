@@ -55,7 +55,7 @@ function whatOf({ kind, engine }: MapService) {
 /** Only what has deploys has a state. About the others, the map knows nothing. */
 export function statusOf({ kind, live, last_deploy: last }: MapService): Status | undefined {
   if (!last && !live) {
-    return kind === 'app' ? { word: 'Not deployed', look: 'asleep' } : undefined
+    return kind === 'database' ? undefined : { word: 'Not deployed', look: 'asleep' }
   }
   switch (last?.state) {
     case 'queued':

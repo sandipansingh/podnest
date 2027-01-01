@@ -120,6 +120,34 @@ async fn a_wrong_file_makes_nothing() {
 }
 
 #[tokio::test]
+async fn a_look_first_names_the_variables_without_a_value() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let stack = Stack::new(
+            "services: { db: { image: 'mariadb:11', environment: ['A=${DB_PASSWORD}'] } }",
+        );
+        let owner = &shop.team.owner;
+        let told = async |stack: &Stack| {
+            let plan = preview(&shop.cx, owner, shop.create(stack.clone())).await.unwrap();
+            plan.warnings.iter().any(|text| text.contains("DB_PASSWORD"))
+        };
+        assert!(told(&stack).await);
+        let with = Stack { env: [("DB_PASSWORD".to_owned(), "a".into())].into(), ..stack.clone() };
+        assert!(!told(&with).await);
+        let files = [(".env".to_owned(), "DB_PASSWORD=a".into())].into();
+        assert!(!told(&Stack { files, ..stack.clone() }).await);
+        // Also if the file cannot be read yet without another one.
+        let text = "services: { db: { image: '${IMAGE}', environment: ['A=${DB_PASSWORD}'] } }";
+        assert!(told(&Stack::new(text)).await);
+        // One from around the project is as good.
+        let var = CreateEnvVar::new(ScopeType::Team, &shop.team.id, "DB_PASSWORD", "a".into());
+        done(run(&shop.cx, owner, var).await);
+        assert!(!told(&stack).await);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_the_owner_of_the_install_may_use_folders_of_the_server() {
     both(|db| async move {
         let shop = Shop::new(db).await;

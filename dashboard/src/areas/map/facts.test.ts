@@ -83,7 +83,10 @@ test('the state says what visitors see and how the last deploy went', () => {
 
 test('nothing is said about the state of what has no deploys', () => {
   expect(statusOf(service('db', { kind: 'database' }))).toBeUndefined()
-  expect(statusOf(service('stack', { kind: 'compose' }))).toBeUndefined()
+})
+
+test('a Compose project says that it was never deployed, as an app does', () => {
+  expect(statusOf(service('stack', { kind: 'compose' }))?.word).toBe('Not deployed')
 })
 
 test('a search keeps what matches and what is connected to it', () => {

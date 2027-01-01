@@ -1,4 +1,4 @@
-import { Globe, KeyRound, RefreshCw, SlidersHorizontal } from 'lucide-react'
+import { Globe, HardDrive, KeyRound, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { codeOf } from '../../api/client'
 import { Empty, Screen } from '../../ui'
@@ -8,6 +8,7 @@ const tabs = [
   { to: '/settings', title: 'General', icon: SlidersHorizontal },
   { to: '/settings/domains', title: 'Domains', icon: Globe },
   { to: '/settings/sign-in', title: 'Sign-in', icon: KeyRound },
+  { to: '/settings/disk', title: 'Disk', icon: HardDrive },
   { to: '/settings/updates', title: 'Updates', icon: RefreshCw },
 ]
 

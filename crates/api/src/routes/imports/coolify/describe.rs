@@ -24,7 +24,9 @@ use super::{
     client::{Install, Row},
     env,
 };
-use crate::routes::imports::{BUILT_BY_RAILPACK, add_copies, add_stage, dokploy::without_login};
+use crate::routes::imports::{
+    BUILT_BY_RAILPACK, VALKEY, add_copies, add_stage, dokploy::without_login, is_valkey,
+};
 
 /// One long text could otherwise be copied into hundreds of services or domains.
 const LONGEST_ADDRESS: usize = 2_000;
@@ -891,7 +893,12 @@ fn database(row: &Row) -> FoundService {
         // The one in every address that Coolify shows for it.
         username.get_or_insert_with(|| "default".into());
     }
-    let (version, image) = version(row.text("image").unwrap_or_default(), kind.image);
+    let image = row.text("image").unwrap_or_default();
+    let (engine, official) = match kind.engine {
+        "redis" if is_valkey(image) => ("valkey", VALKEY),
+        same => (same, kind.image),
+    };
+    let (version, image) = version(image, official);
     let (memory, cpu_milli) = limits(row, 64, &mut notes);
     let memory_mb = memory.unwrap_or(Limits::default().memory_mb);
     let there = |field: &str| row.text(field).is_some();
@@ -928,7 +935,7 @@ fn database(row: &Row) -> FoundService {
     let mut found = FoundService::new(
         name(row),
         What::Database {
-            engine: kind.engine.into(),
+            engine: engine.into(),
             version,
             username,
             database_name: row.owned(kind.database),

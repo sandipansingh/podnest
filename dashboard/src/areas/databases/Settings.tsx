@@ -7,7 +7,7 @@ import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
-import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
+import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
@@ -119,6 +119,7 @@ function Change({ database }: { database: Database }) {
 
 function Delete({ database: { id, name, database } }: { database: Database }) {
   const [asks, setAsks] = useState(false)
+  const apps = useConnection(id, asks).data?.apps ?? []
   const navigate = useNavigate()
   const changed = useChanged()
   const remove = api.useMutation('delete', '/services/{id}', {
@@ -156,7 +157,9 @@ function Delete({ database: { id, name, database } }: { database: Database }) {
           onConfirm={() => remove.mutate({ params: { path: { id } } })}
           close={() => setAsks(false)}
         >
-          {!database.is_file && 'It stops, and apps that use it stop working. '}
+          {apps.length > 0
+            ? `It stops, and these apps lose their data: ${apps.map(({ app }) => app).join(', ')}. `
+            : !database.is_file && 'It stops, and apps that use it stop working. '}
           Its data stays in the bin for 7 days, and you can restore it until then.
         </Confirm>
       )}

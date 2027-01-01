@@ -278,6 +278,26 @@ fn versions_and_other_images_are_told_apart() {
     }
 }
 
+/// A Coolify since 2026 makes Valkey when a person asks for Redis.
+#[test]
+fn valkey_that_is_called_redis_stays_valkey() {
+    for (image, engine, version) in [
+        ("valkey/valkey:9-alpine", "valkey", "9-alpine"),
+        ("docker.io/valkey/valkey:8.1", "valkey", "8.1"),
+        ("redis:7.2", "redis", "7.2"),
+    ] {
+        let service = database_with(json!({
+            "database_type": "standalone-redis", "redis_password": "x", "image": image,
+        }));
+        let What::Database { engine: got, version: tag, limits, username, .. } = &service.what
+        else {
+            panic!("{service:?}")
+        };
+        assert_eq!((got.as_str(), tag.as_deref()), (engine, Some(version)), "{image}");
+        assert_eq!((limits.image.as_deref(), username.as_deref()), (None, Some("default")));
+    }
+}
+
 #[test]
 fn a_database_without_a_readable_password_is_left_out() {
     for fields in [
