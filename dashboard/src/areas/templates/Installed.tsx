@@ -91,7 +91,11 @@ function Page(props: Props) {
       <Trail
         steps={[
           { to: '/projects', title: 'Projects' },
-          { to: `/projects/${project.id}`, title: project.name },
+          {
+            to: `/projects/${project.id}`,
+            title: project.name,
+            search: { environment: service.environment_id },
+          },
         ]}
       />
       <Screen
@@ -584,7 +588,10 @@ function Delete({ service }: { service: Service }) {
     onSuccess: async (answer) => {
       offerUndo(`${service.name} was deleted.`, answer)
       // First away from here, because this page is gone when it is read again.
-      await navigate({ to: `/projects/${service.project_id}` })
+      await navigate({
+        to: `/projects/${service.project_id}`,
+        search: { environment: service.environment_id },
+      })
       await refresh()
     },
   })
