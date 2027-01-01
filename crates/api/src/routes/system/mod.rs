@@ -77,6 +77,14 @@ pub struct UpdateStatus {
 }
 
 impl UpdateStatus {
+    /// Of the last update. One that failed is over once its version runs: an update in a terminal does
+    /// not write the file.
+    fn of_update(folder: &Path) -> Option<Self> {
+        let runs_now = |update: &Self| update.tried == env!("CARGO_PKG_VERSION");
+        Self::read(folder, "update", "update")
+            .filter(|update| !(update.state == "failed" && runs_now(update)))
+    }
+
     /// From the two files that engine and the server exchange next to engine's socket, such as
     /// `update-request` and `update-status.json`. `what` is what starts, in plain words.
     fn read(folder: &Path, name: &str, what: &str) -> Option<Self> {
@@ -114,11 +122,7 @@ async fn version(State(state): State<AppState>, _: Caller) -> Answer<Version> {
     Ok(Json(Version {
         version: running.to_owned(),
         engine: engine.health().await,
-        update: state
-            .config
-            .engine_socket
-            .parent()
-            .and_then(|folder| UpdateStatus::read(folder, "update", "update")),
+        update: state.config.engine_socket.parent().and_then(UpdateStatus::of_update),
         newest: newest(&state).await?.filter(|newest| is_newer(newest, running)),
     }))
 }
