@@ -65,7 +65,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     backups::with_deploy,
-    build::{BuildRequest, Commit, Method},
+    build::{BuildRequest, Commit, Method, builds_dockerfile},
     build_servers::{self, Turn},
     compose,
     engine::BUILDS,
@@ -475,7 +475,9 @@ async fn build(
         let commit = row.commit_sha.as_deref();
         let get = async {
             let private = source::submodules(engine, found, &submodules).await?;
-            source::get(engine, found, &source, commit, known, &private, code.path()).await
+            let way =
+                source::Fetching { trusted: known, private: &private, keep_git: settings.keep_git };
+            source::get(engine, found, &source, commit, way, code.path()).await
         };
         until(stop, get).await?
     };
@@ -506,6 +508,16 @@ async fn build(
     let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
     if !names.is_empty() {
         log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
+    if settings.keep_git && has_commit {
+        let inside = source.root_dir.trim_matches(['.', '/']);
+        let folder = code.path().join(inside);
+        if !builds_dockerfile(&method(&settings.build), &folder) {
+            tokio::fs::remove_dir_all(code.path().join(".git")).await?;
+            log.say("The Git folder is left out, because it is only kept for a Dockerfile").await;
+        } else if !inside.is_empty() {
+            log.say("The Git folder is above the app's folder, so the build does not see it").await;
+        }
     }
     // Uploaded files have no commit, so GitHub does not have them.
     let possible = has_commit && github_builds::is_possible(&source);

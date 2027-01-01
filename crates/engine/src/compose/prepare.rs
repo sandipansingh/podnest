@@ -82,8 +82,8 @@ pub(super) async fn prepare(
     if let Some(from) = &from {
         log.say("Getting the source code").await;
         let known = ran_before(engine, &row).await?;
-        let get =
-            source::get(engine, found, from, row.commit_sha.as_deref(), known, &[], code.path());
+        let way = source::Fetching { trusted: known, ..Default::default() };
+        let get = source::get(engine, found, from, row.commit_sha.as_deref(), way, code.path());
         let commit = until(stop, get).await?;
         for note in &commit.notes {
             log.say(note).await;

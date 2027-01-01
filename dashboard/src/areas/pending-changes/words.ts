@@ -23,6 +23,7 @@ const SETTINGS: Record<string, string> = {
   cpu_milli: 'Processor cores',
   copies: 'Copies',
   most_copies: 'Most copies when busy',
+  keep_git: 'Keep the Git folder for the build',
   save_database: 'Save the database before each new version',
   only_jobs: 'Only scheduled jobs',
   gpus: 'Graphics cards',
