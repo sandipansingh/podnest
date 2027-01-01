@@ -1,5 +1,9 @@
 use podnest_core::Secret;
-use podnest_db::{entities::jobs, sea_orm::ActiveModelTrait, testing::both};
+use podnest_db::{
+    entities::jobs,
+    sea_orm::{ActiveModelTrait, prelude::Expr},
+    testing::both,
+};
 
 use super::*;
 use crate::{
@@ -280,6 +284,36 @@ async fn only_people_who_may_change_the_apps_choose_and_damage_closes() {
         // A person can repair it.
         shop.act(shop.of_staging(password("guest"))).await;
         assert_eq!(shop.name(&shop.test).await.as_deref(), Some("guest"));
+    })
+    .await;
+}
+
+/// The settings of a Compose project can be megabytes, and every new set of routes asks this.
+#[tokio::test]
+async fn the_settings_of_other_services_are_not_read() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        shop.act(shop.of_staging(password("guest"))).await;
+        let other = app(&shop.cx, &shop.team.owner, &shop.staging, "other").await;
+        // Whoever reads the whole row fails.
+        let tx = db.begin_write().await.unwrap();
+        services::Entity::update_many()
+            .col_expr(services::Column::Settings, Expr::value("no json"))
+            .filter(services::Column::Id.eq(&other))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        services::Entity::find_by_id(&other).one(db.read()).await.unwrap_err();
+
+        assert_eq!(shop.name(&shop.test).await.as_deref(), Some("guest"));
+        assert_eq!(shop.name(&other).await.as_deref(), Some("guest"));
+        let mut single = DuplicateService::new(&shop.test, "single");
+        single.environment_id = Some(shop.production.clone());
+        let single = shop.act(single).await.0.id;
+        assert_eq!(shop.name(&single).await.as_deref(), Some("guest"));
+        shop.act(shop.of_staging(Some(Access::SignIn))).await;
+        assert!(shop.signs_in(&other).await);
     })
     .await;
 }

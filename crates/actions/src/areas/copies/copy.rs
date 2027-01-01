@@ -1,7 +1,7 @@
 //! Copies services with their settings. A copy shares nothing with its original: it has its own
 //! address and empty storage, and it never answers for the original's domains.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
@@ -194,6 +194,8 @@ pub struct Copy {
     renamed: Renamed,
     /// The scopes whose env vars are still missing.
     scopes: Vec<Scope>,
+    /// What keeps the copies closed, for each pair of environments that apps go from and to.
+    kept: HashMap<(String, String), visitor_access::Kept>,
 }
 
 struct Scope {
@@ -283,7 +285,16 @@ impl Copy {
         // Without these, everyone could open the copy of an app that keeps people out.
         gate::save(tx, id, gate::is_own_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
-        visitor_access::keep_closed(cx, tx, &old.id, id).await?;
+        let way = (old.environment_id.clone(), environment_id.to_owned());
+        let kept = match self.kept.get(&way) {
+            Some(kept) => kept.clone(),
+            None => {
+                let kept = visitor_access::to_keep(cx, tx, &way.0, &way.1).await?;
+                self.kept.insert(way, kept.clone());
+                kept
+            }
+        };
+        visitor_access::keep_closed(cx, tx, kept, id).await?;
         deploy_waits::copy(tx, &old.id, id).await?;
         deploy_keys::copy(cx, tx, &old.id, id).await?;
         deploy_times::copy(tx, &old.id, id).await?;

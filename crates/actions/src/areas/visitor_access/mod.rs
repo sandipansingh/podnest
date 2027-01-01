@@ -20,6 +20,7 @@ use podnest_db::{
     kinds::{EnvironmentKind, ServiceKind},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter,
+        QuerySelect, Select,
     },
     values::Json,
 };
@@ -127,6 +128,13 @@ pub async fn chosen(db: &impl ConnectionTrait, id: &str) -> Result<Option<Shared
     Ok(row.as_ref().map(shown))
 }
 
+/// All choices, by the ID of the project or environment.
+async fn rows(db: &impl ConnectionTrait) -> Result<HashMap<String, settings::Model>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
+    let named = |row: settings::Model| Some((row.key.strip_prefix(KEY)?.to_owned(), row));
+    Ok(rows.all(db).await?.into_iter().filter_map(named).collect())
+}
+
 /// What holds for services, by their ID. One that nobody closed is left out.
 #[derive(Debug, Default)]
 pub struct All {
@@ -137,29 +145,26 @@ pub struct All {
 impl All {
     /// With `service_id`, only for this one.
     pub async fn load(db: &impl ConnectionTrait, service_id: Option<&str>) -> Result<Self> {
-        let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
-        let rows: HashMap<String, settings::Model> = rows
-            .all(db)
-            .await?
-            .into_iter()
-            .filter_map(|row| Some((row.key.strip_prefix(KEY)?.to_owned(), row)))
-            .collect();
+        let rows = rows(db).await?;
         // Nobody uses it, so this is all that it costs.
         if rows.is_empty() {
             return Ok(Self::default());
         }
-        let wanted = services::Entity::find();
+        // Only what is needed: the settings of a Compose project can be megabytes.
+        let wanted = services::Entity::find()
+            .select_only()
+            .columns([services::Column::Id, services::Column::EnvironmentId]);
         let wanted = match service_id {
             Some(id) => wanted.filter(services::Column::Id.eq(id)),
             None => wanted.filter(services::Column::DeletedAt.is_null()),
         };
-        let wanted = wanted.all(db).await?;
-        let only = service_id.and(wanted.first()).map(|service| &*service.environment_id);
+        let wanted: Vec<(String, String)> = wanted.into_tuple().all(db).await?;
+        let only = service_id.and(wanted.first()).map(|(_, environment_id)| &**environment_id);
         let places = Self::environments(db, &rows, only).await?;
-        let of = wanted.into_iter().filter_map(|service| {
-            let scope = places.get(&service.environment_id)?;
+        let of = wanted.into_iter().filter_map(|(id, environment_id)| {
+            let scope = places.get(&environment_id)?;
             let shared = shown(rows.get(scope.id())?);
-            (shared != Shared::Open).then(|| (service.id, (scope.clone(), shared)))
+            (shared != Shared::Open).then(|| (id, (scope.clone(), shared)))
         });
         Ok(Self { of: of.collect(), rows })
     }
@@ -170,7 +175,7 @@ impl All {
         rows: &HashMap<String, settings::Model>,
         only: Option<&str>,
     ) -> Result<HashMap<String, Scope>> {
-        let all = environments::Entity::find();
+        let all = light_environments();
         let all = match only {
             Some(id) => all.filter(environments::Column::Id.eq(id)),
             None => all.filter(
@@ -179,19 +184,19 @@ impl All {
                     .or(environments::Column::Kind.eq(EnvironmentKind::Preview)),
             ),
         };
-        let all = all.all(db).await?;
+        let all: Vec<Light> = all.into_tuple().all(db).await?;
         let originals = originals(db, &all).await?;
-        let scope = |row: environments::Model| {
+        let scope = |(id, project_id, _): Light| {
             // A preview shows the same app, so it follows the environment of that.
-            let from = originals.get(&row.id).unwrap_or(&row.id);
+            let from = originals.get(&id).unwrap_or(&id);
             let scope = if rows.contains_key(from) {
                 Scope::Environment(from.clone())
-            } else if rows.contains_key(&row.project_id) {
-                Scope::Project(row.project_id)
+            } else if rows.contains_key(&project_id) {
+                Scope::Project(project_id)
             } else {
                 return None;
             };
-            Some((row.id, scope))
+            Some((id, scope))
         };
         Ok(all.into_iter().filter_map(scope).collect())
     }
@@ -221,19 +226,33 @@ impl All {
     }
 }
 
+/// The ID of an environment, that of its project, and its kind.
+type Light = (String, String, EnvironmentKind);
+
+fn light_environments() -> Select<environments::Entity> {
+    use environments::Column::{Id, Kind, ProjectId};
+    environments::Entity::find().select_only().columns([Id, ProjectId, Kind])
+}
+
 /// The environment of the app that each of these shows a change of.
-async fn originals(
-    db: &impl ConnectionTrait,
-    rows: &[environments::Model],
-) -> Result<HashMap<String, String>> {
-    let ids = rows.iter().filter(|row| row.kind == EnvironmentKind::Preview).map(|row| &*row.id);
-    let previews = previews::Entity::find().filter(previews::Column::EnvironmentId.is_in(ids));
-    let previews = previews.all(db).await?;
-    let apps = services::Entity::find()
-        .filter(services::Column::Id.is_in(previews.iter().map(|row| &*row.service_id)));
-    let apps: HashMap<String, String> =
-        apps.all(db).await?.into_iter().map(|app| (app.id, app.environment_id)).collect();
-    let of = |row: previews::Model| Some((row.environment_id, apps.get(&row.service_id)?.clone()));
+async fn originals(db: &impl ConnectionTrait, rows: &[Light]) -> Result<HashMap<String, String>> {
+    let ids = rows.iter().filter(|(_, _, kind)| *kind == EnvironmentKind::Preview);
+    let previews: Vec<(String, String)> = previews::Entity::find()
+        .select_only()
+        .columns([previews::Column::EnvironmentId, previews::Column::ServiceId])
+        .filter(previews::Column::EnvironmentId.is_in(ids.map(|(id, ..)| &**id)))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let apps: Vec<(String, String)> = services::Entity::find()
+        .select_only()
+        .columns([services::Column::Id, services::Column::EnvironmentId])
+        .filter(services::Column::Id.is_in(previews.iter().map(|(_, app)| &**app)))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let apps: HashMap<String, String> = apps.into_iter().collect();
+    let of = |(id, app): (String, String)| Some((id, apps.get(&app)?.clone()));
     Ok(previews.into_iter().filter_map(of).collect())
 }
 
@@ -279,18 +298,49 @@ pub(super) async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<
     save(cx, tx, to, Some(&access)).await
 }
 
-/// For a copy of an app, after its own rules. In another environment, where the shared choice is
-/// not the same, it gets what its original has now as its own.
-pub(super) async fn keep_closed(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
-    let all = All::load(&**tx, None).await?;
-    let Some((scope, shared)) = all.of(from) else { return Ok(()) };
-    if all.of(to).is_some_and(|(_, there)| there == shared) {
-        return Ok(());
+/// What a copy of an app needs as its own, because the shared choice where it goes is not the same.
+#[derive(Clone)]
+pub(super) enum Kept {
+    Nothing,
+    SignIn,
+    Login(Login),
+}
+
+/// For all apps that are copied from one environment to another, so it is asked only once for them.
+pub(super) async fn to_keep(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<Kept> {
+    let Some((scope, shared, row)) = of_environment(tx, from).await? else {
+        return Ok(Kept::Nothing);
+    };
+    if of_environment(tx, to).await?.is_some_and(|(_, there, _)| there == shared) {
+        return Ok(Kept::Nothing);
     }
-    match shared {
-        Shared::Open => Ok(()),
-        Shared::SignIn => gate::save(tx, to, true).await,
-        Shared::Password { .. } => site_rules::give_login(cx, tx, to, all.login(cx, scope)?).await,
+    Ok(match open(cx, scope.id(), &row)? {
+        Access::Open => Kept::Nothing,
+        Access::SignIn => Kept::SignIn,
+        Access::Password { login } => Kept::Login(login),
+    })
+}
+
+/// What holds in one environment.
+async fn of_environment(
+    tx: &WriteTx,
+    id: &str,
+) -> Result<Option<(Scope, Shared, settings::Model)>> {
+    let mut rows = rows(&**tx).await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let scope = All::environments(&**tx, &rows, Some(id)).await?.remove(id);
+    let found = scope.and_then(|scope| Some((rows.remove(scope.id())?, scope)));
+    Ok(found.map(|(row, scope)| (scope, shown(&row), row)))
+}
+
+/// For a copy of an app, after its own rules.
+pub(super) async fn keep_closed(cx: &Cx, tx: &WriteTx, kept: Kept, to: &str) -> Result<()> {
+    match kept {
+        Kept::Nothing => Ok(()),
+        Kept::SignIn => gate::save(tx, to, true).await,
+        Kept::Login(login) => site_rules::give_login(cx, tx, to, login).await,
     }
 }
 
@@ -315,9 +365,9 @@ impl SetVisitorAccess {
         Ok(self.access.as_ref().filter(|access| !(is_project && **access == Access::Open)))
     }
 
-    /// The services that this can touch.
-    async fn services(&self, db: &impl ConnectionTrait) -> Result<Vec<services::Model>> {
-        let environments = environments::Entity::find();
+    /// The IDs and names of the services that this can touch.
+    async fn services(&self, db: &impl ConnectionTrait) -> Result<Vec<(String, String)>> {
+        let environments = light_environments();
         let of = match &self.scope {
             Scope::Project(id) => environments.filter(environments::Column::ProjectId.eq(id)),
             // Its previews are environments of their own.
@@ -326,17 +376,19 @@ impl SetVisitorAccess {
                 environments.filter(environments::Column::ProjectId.eq(project))
             }
         };
-        let of = of.all(db).await?;
+        let of: Vec<Light> = of.into_tuple().all(db).await?;
         let originals = originals(db, &of).await?;
-        let of = of.into_iter().map(|row| row.id).filter(|id| match &self.scope {
+        let of = of.into_iter().map(|(id, ..)| id).filter(|id| match &self.scope {
             Scope::Project(_) => true,
             Scope::Environment(own) => originals.get(id).unwrap_or(id) == own,
         });
         let services = services::Entity::find()
+            .select_only()
+            .columns([services::Column::Id, services::Column::Name])
             .filter(services::Column::EnvironmentId.is_in(of))
             .filter(services::Column::Kind.ne(ServiceKind::Database))
             .filter(services::Column::DeletedAt.is_null());
-        Ok(services.all(db).await?)
+        Ok(services.into_tuple().all(db).await?)
     }
 }
 
@@ -396,9 +448,9 @@ impl Action for SetVisitorAccess {
             });
         }
         if will.is_some() && will != was {
-            for service in self.services(&**tx).await? {
-                if let Some(open) = super::ports::unguarded(&**tx, &service.id).await? {
-                    warnings.push(format!("{}: {open}", service.name));
+            for (id, name) in self.services(&**tx).await? {
+                if let Some(open) = super::ports::unguarded(&**tx, &id).await? {
+                    warnings.push(format!("{name}: {open}"));
                 }
             }
         }
@@ -426,8 +478,8 @@ impl Action for SetVisitorAccess {
         };
         // One for each, because only the service says which servers its visitors come through: in a
         // cluster or right after a move there are several.
-        for service in self.services(&**tx).await? {
-            gate::apply_routes(cx, tx, &service.id).await?;
+        for (id, _) in self.services(&**tx).await? {
+            gate::apply_routes(cx, tx, &id).await?;
         }
         Ok((Ref { id: id.to_owned() }, undo))
     }
