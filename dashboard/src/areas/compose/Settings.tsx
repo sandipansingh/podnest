@@ -10,6 +10,7 @@ import { List, Row } from '../../ui/Table'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
+import { BuildPlace } from '../projects/BuildPlace'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
@@ -46,9 +47,9 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds } =
+  const { path, web, open_ports, server_folders, registries, build_on, memory_mb, timeout_seconds } =
     settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
+  const chosen = { path, web, open_ports, server_folders, registries, build_on, memory_mb, timeout_seconds }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   return (
@@ -225,11 +226,18 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           <Pages rows={pages} change={setPages} />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
           <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
+          <BuildPlace
+            saved={settings.build_on ?? 'server'}
+            github={false}
+            teamId={project.team_id}
+            runsOn={service.server_id}
+            error={error}
+          />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
           <Problem error={problem ? new Error(problem) : undefined} />
-          <Problem error={error} fields={['name', ...own, ...shownSettings]} />
+          <Problem error={error} fields={['name', 'build_on', ...own, ...shownSettings]} />
           {mayEdit && (
             <Button type="submit" disabled={save.isPending} className="self-start">
               Save settings

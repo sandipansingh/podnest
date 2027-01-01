@@ -11,7 +11,10 @@ use super::{
     env_file::{read_env_file, read_old_env_file},
     file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
 };
-use crate::{Cx, areas::services::BaseImage};
+use crate::{
+    Cx,
+    areas::services::{BaseImage, BuildPlace},
+};
 
 const MOST_FILES: usize = 200;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -329,6 +332,9 @@ pub struct StackSettings {
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub base_images: Vec<BaseImage>,
+    /// Where its services with a `build` are built.
+    #[serde(skip_serializing_if = "is_usual_place")]
+    pub build_on: BuildPlace,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
     /// What the whole file may use, for the limits of a team. Empty until it is known: a file from
@@ -388,6 +394,10 @@ pub struct StackSettings {
     pub doors: BTreeMap<String, String>,
 }
 
+fn is_usual_place(place: &BuildPlace) -> bool {
+    *place == BuildPlace::Server
+}
+
 impl Default for StackSettings {
     fn default() -> Self {
         Self {
@@ -398,6 +408,7 @@ impl Default for StackSettings {
             server_folders: Vec::new(),
             registries: Vec::new(),
             base_images: Vec::new(),
+            build_on: BuildPlace::Server,
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
@@ -516,6 +527,9 @@ impl StackSettings {
             return Err(Error::invalid("path", "The file must be inside the repo."));
         }
         check_server_folders(&self.server_folders)?;
+        if self.build_on == BuildPlace::Github {
+            return Err(Error::invalid("build_on", "GitHub builds only apps, not projects."));
+        }
         BaseImage::check(&self.base_images)?;
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {

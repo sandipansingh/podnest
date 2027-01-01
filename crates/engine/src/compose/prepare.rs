@@ -13,7 +13,7 @@ use podnest_actions::areas::{
     },
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
-    services::{Found, SourceSpec},
+    services::{BuildPlace, Found, SourceSpec},
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
@@ -182,7 +182,8 @@ pub(super) async fn prepare(
     let mut place = Place::Here;
     if version.project.services.values().any(|service| service.build.is_some()) {
         let host = engine.host(&found.service.server_id).await?;
-        match build_servers::place(engine, found, &row, false, &*host, turn, log).await? {
+        let elsewhere = version.settings.build_on == BuildPlace::BuildServer;
+        match build_servers::place(engine, found, &row, elsewhere, &*host, turn, log).await? {
             Some(found) => place = found,
             None => return Ok(None),
         }

@@ -605,6 +605,28 @@ async fn private_images_need_the_right_to_use_their_connection() {
 
 /// They are named one by one, so only a new one needs the right.
 #[tokio::test]
+async fn a_build_server_is_chosen_and_taken_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let place =
+            async || StackSettings::read(&shop.service(&id).await.settings.0).unwrap().build_on;
+        let change = |place| {
+            let mut change = ChangeCompose::new(&id);
+            change.build_on = Some(place);
+            run(&shop.cx, &shop.team.owner, change)
+        };
+        assert_eq!(place().await, BuildPlace::Server);
+        let (_, event) = done(change(BuildPlace::BuildServer).await);
+        assert_eq!(place().await, BuildPlace::BuildServer);
+        assert_eq!(change(BuildPlace::Github).await.unwrap_err().code(), "invalid");
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+        assert_eq!(place().await, BuildPlace::Server);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn private_base_images_need_the_right_to_use_their_connection() {
     both(|db| async move {
         let shop = Shop::new(db).await;

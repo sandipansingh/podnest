@@ -13,7 +13,7 @@ use podnest_actions::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, RestartCompose, ShowCompose,
             Shown, Stack, StackSettings, Web, address, databases_in,
         },
-        services::{BaseImage, Found, SourceSpec},
+        services::{BaseImage, BuildPlace, Found, SourceSpec},
         swarm,
     },
 };
@@ -92,6 +92,8 @@ pub struct EditCompose {
     pub registries: Option<Vec<String>>,
     /// Replaces all of them
     pub base_images: Option<Vec<BaseImage>>,
+    /// Where its services with a `build` are built: `server` or `build_server`
+    pub build_on: Option<BuildPlace>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
 }
@@ -277,6 +279,7 @@ async fn change(
     action.server_folders = edit.server_folders;
     action.registries = edit.registries;
     action.base_images = edit.base_images;
+    action.build_on = edit.build_on;
     action.memory_mb = edit.memory_mb;
     action.timeout_seconds = edit.timeout_seconds;
     caller.change(&state, plan, action).await
