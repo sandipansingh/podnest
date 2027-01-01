@@ -114,7 +114,7 @@ function MainMenu() {
   const menu = useRef<HTMLElement>(null)
   useSlide(menu, 'Main', '::before')
   return (
-    <nav ref={menu} aria-label="Main" className="flex flex-1 flex-col gap-0.5">
+    <nav ref={menu} aria-label="Main" className="isolate flex flex-1 flex-col gap-0.5">
       {linked('main').map((area) => (
         <Item key={area.path} to={area.path} icon={area.icon}>
           {area.title}
@@ -139,7 +139,7 @@ function SettingsMenu() {
       <Item to="/projects" icon={ArrowLeft}>
         Back to dashboard
       </Item>
-      <nav ref={menu} aria-label="Settings" className="flex flex-1 flex-col gap-4">
+      <nav ref={menu} aria-label="Settings" className="isolate flex flex-1 flex-col gap-4">
         {groups.map((group) => (
           <div key={group} className="flex flex-col gap-0.5">
             <p className="px-3 py-1.5 text-[13px] text-asleep/70">{group}</p>
@@ -166,7 +166,7 @@ function Item(props: { to: string; icon?: LucideIcon | undefined; children: stri
   return (
     <Link
       to={props.to}
-      className="relative isolate flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
+      className="relative flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
       activeProps={{ className: `text-text ${mark}` }}
       inactiveProps={{ className: 'text-muted hover:bg-raised hover:text-text' }}
     >
