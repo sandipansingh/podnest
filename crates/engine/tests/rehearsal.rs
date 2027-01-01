@@ -96,10 +96,8 @@ impl<'a> Shop<'a> {
             app.env(key, value).await;
         }
         // It never has to answer: only a command that worked comes that far.
-        let file = format!(
-            "FROM {}\nENTRYPOINT []\nCMD sleep 1000\nLABEL shop={name}\n",
-            kind.image
-        );
+        let file =
+            format!("FROM {}\nENTRYPOINT []\nCMD sleep 1000\nLABEL shop={name}\n", kind.image);
         app.push(&[("Dockerfile", &file)]);
         app.set("reach", json!("nobody")).await;
 

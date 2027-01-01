@@ -125,7 +125,8 @@ fn is_address(key: &str, value: &str, start: usize, end: usize, real: &Real<'_>)
         return Some(!other || KEYS.iter().any(|one| key.contains(one)));
     }
     let port = format!(":{}", real.port);
-    let has_port = after.strip_prefix(&port).is_some_and(|rest| !rest.starts_with(char::is_numeric));
+    let has_port =
+        after.strip_prefix(&port).is_some_and(|rest| !rest.starts_with(char::is_numeric));
     if has_port && (before.is_empty() || before.ends_with([',', ' '])) {
         return Some(true);
     }
@@ -169,7 +170,11 @@ mod tests {
             ("DB", "jdbc:postgresql://shop:5432/shop", "jdbc:postgresql://127.0.0.1:5432/shop"),
             ("DB", "shop:secret@tcp(shop:3306)/shop", "shop:secret@tcp(127.0.0.1:3306)/shop"),
             ("DB", "host=shop user=shop dbname=shop", "host=127.0.0.1 user=shop dbname=shop"),
-            ("DB", r#"{"host": "shop", "user": "shop"}"#, r#"{"host": "127.0.0.1", "user": "shop"}"#),
+            (
+                "DB",
+                r#"{"host": "shop", "user": "shop"}"#,
+                r#"{"host": "127.0.0.1", "user": "shop"}"#,
+            ),
             ("DB", "Server=shop;Database=shop", "Server=127.0.0.1;Database=shop"),
             ("DB", "a://shop.podnest-env_1:5432/b", "a://127.0.0.1:5432/b"),
             ("PGHOST", "shop", "127.0.0.1"),

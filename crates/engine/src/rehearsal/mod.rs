@@ -18,8 +18,8 @@ use podnest_actions::areas::{
     deploys::{RUNNING, open_env},
     previews::newest_backup,
     rehearsal::{
-        KINDS, REHEARSE, Rehearsal, RehearsalJob, RehearsalState, end, forget, is_on, is_open, last,
-        rehearse_later,
+        KINDS, REHEARSE, Rehearsal, RehearsalJob, RehearsalState, end, forget, is_on, is_open,
+        last, rehearse_later,
     },
     services::{AppSettings, Found},
 };
@@ -374,13 +374,16 @@ async fn wait_for(host: &dyn Host, name: &str) -> Result<Option<i64>> {
 
 /// A time for people, such as "2 minutes and 5 seconds".
 fn took(ms: i64) -> String {
-    let many = |count: i64, what: &str| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
+    let many =
+        |count: i64, what: &str| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
     let seconds = (ms + 500) / 1000;
     match (seconds / 60, seconds % 60) {
         (0, 0) => "less than a second".to_owned(),
         (0, seconds) => many(seconds, "second"),
         (minutes, 0) => many(minutes, "minute"),
-        (minutes, seconds) => format!("{} and {}", many(minutes, "minute"), many(seconds, "second")),
+        (minutes, seconds) => {
+            format!("{} and {}", many(minutes, "minute"), many(seconds, "second"))
+        }
     }
 }
 
