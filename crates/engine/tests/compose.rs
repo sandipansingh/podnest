@@ -365,10 +365,12 @@ services:
     build: { context: ./app, args: { WORD: "${WORD}" } }
     init: true
     env_file: .env
+    environment: { AT: "${PODNEST_COMMIT} ${PODNEST_BRANCH} ${PODNEST_URL}" }
     ports: [ "8080:80" ]
     volumes: [ "./conf:/conf", "./data:/data" ]
 "#;
         let dockerfile = "FROM busybox:1.37\nARG WORD\nCOPY . /www\nRUN echo $WORD > /www/word\n\
+                          ARG PODNEST_COMMIT\nRUN echo $PODNEST_COMMIT > /www/commit\n\
                           CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
         let push = |page: &str, conf: &str, more: &[(&str, &str)]| {
             let files = [
@@ -394,7 +396,11 @@ services:
         let shop = Shop::from(&world, new).await;
 
         let first = shop.works().await;
-        assert_eq!(first.commit_sha, Some(commit));
+        assert_eq!(first.commit_sha.as_ref(), Some(&commit));
+        assert_eq!(shop.visit("/commit").await, ok(&commit));
+        let at = format!("{commit} main https://shop.apps.test");
+        assert_eq!(shop.sh("web", "echo $AT"), at);
+        assert_eq!(shop.sh("web", "env | grep ^PODNEST_ | wc -l"), "0", "not without being named");
         // Only a deploy knows what a file from Git may use. The limits of a team count it.
         let row = services::Entity::find_by_id(&shop.id).one(world.cx.db.read()).await;
         assert_eq!(row.unwrap().unwrap().settings.0["total_memory_mb"], json!(1024));

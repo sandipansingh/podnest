@@ -34,7 +34,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
     build_servers::{self, Place, Turn},
-    deploy::{advance, build_memory_mb, find, log, ran_before, source, until, values},
+    deploy::{advance, build_memory_mb, facts, find, log, ran_before, source, until, values},
     engine::BUILDS,
 };
 
@@ -73,6 +73,8 @@ pub(super) async fn prepare(
     let from = from.filter(|from| from.kind != SourceKind::Inline);
 
     let mut change = row.clone().into_active_model();
+    // With the commit, once it is known.
+    let mut told = row.clone();
     let base;
     let mut content;
     if let Some(from) = &from {
@@ -88,8 +90,10 @@ pub(super) async fn prepare(
             change.commit_message = Set(Some(commit.message));
         }
         if !commit.branch.is_empty() {
+            told.branch = Some(commit.branch.clone());
             change.branch = Set(Some(commit.branch));
         }
+        told.commit_sha = Some(commit.id.clone());
         change.commit_sha = Set(Some(commit.id));
         let root = folder(code.path(), &from.root_dir)?;
         let (path, text) = compose_file(&root, settings.path.as_deref())?;
@@ -101,6 +105,7 @@ pub(super) async fn prepare(
         content = settings.open(&engine.cx, service_id)?;
     }
 
+    settings.facts = facts_of(engine, found, &told, env, &settings).await?;
     let version = Version::read(&row.id, settings.clone(), &content, values(env))?;
     let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
     let web = &settings.web;
@@ -232,6 +237,7 @@ async fn images(
     let no_cache = is_without_cache(engine.cx.db.read(), &row).await?;
     // Those of a `.env` file in the project are for the build too.
     let mut for_build = version.env.clone();
+    for_build.retain(|name, _| !version.facts.contains_key(name));
     for_build.retain(|name, _| env.get(name).is_none_or(|value| value.build_time));
     let mut ids = BTreeMap::new();
     log.is_about(version.project.services.keys().cloned());
@@ -279,7 +285,7 @@ async fn images(
             method,
             args: build.args.clone(),
             env,
-            facts: BTreeMap::new(),
+            facts: version.facts.clone(),
             no_cache,
             login: None,
             // A login can end after an hour, so each build gets a new one.
@@ -296,6 +302,24 @@ async fn images(
         })?;
     }
     Ok(ids)
+}
+
+/// What Podnest tells about a version: its address, commit and branch, if they are known.
+async fn facts_of(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+    env: &DeployEnv,
+    settings: &StackSettings,
+) -> Result<BTreeMap<String, String>> {
+    let mut all = facts::of(engine, found, row, env).await?;
+    // The first page is the one that the address of the project leads to.
+    if let Some(host) = settings.web.first().and_then(|web| web.host.as_ref())
+        && let Some(url) = all.get_mut(facts::URL)
+    {
+        *url = format!("https://{host}");
+    }
+    Ok(all)
 }
 
 /// A file whose text a build gets as a secret.
