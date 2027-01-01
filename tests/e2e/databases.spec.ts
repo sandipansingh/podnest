@@ -313,3 +313,38 @@ test('an app gets the file of a SQLite database', async ({ page, podnest }) => {
   await question.getByRole('button', { name: 'Take away' }).click()
   await expect(page.getByText('No app has this file yet.')).toBeVisible()
 })
+
+test('a database is emptied, and its data comes back', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await create(page)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  const question = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Empty', exact: true }).click()
+  await expect(question).toContainText('Empty Shop DB?')
+  await expect(question).toContainText('For 7 days you can go back')
+  // There is no `engine` here, so it never started.
+  await question.getByRole('button', { name: 'Empty' }).click()
+  await expect(question).toContainText('has not started yet, so it is still empty')
+
+  // The rest is what an emptied one would answer.
+  const [since, until] = [Date.now() - 60_000, Date.now() + 600_000_000]
+  await page.route(/\/empty$/, (route) =>
+    route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } }),
+  )
+  await page.route(/\/versions$/, (route) =>
+    route.fulfill({
+      json: {
+        version: '17',
+        newer: ['18'],
+        way_back: { volume_id: 'vol_1', version: '17', image: null, since, until },
+      },
+    }),
+  )
+  await question.getByRole('button', { name: 'Empty' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Shop DB was emptied.')).toBeVisible()
+  await expect(page.getByText('is still there.')).toBeVisible()
+  await page.getByRole('button', { name: 'Go back' }).click()
+  await expect(question).toContainText('Bring back the data of Shop DB?')
+})

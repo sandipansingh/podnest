@@ -12,8 +12,8 @@ use podnest_actions::{
     Access, ActorKind, LOCAL_SERVER, Ref, Target,
     areas::{
         databases::{
-            self, ChangeDatabase, ConnectApp, CreateDatabase, GoBackToVersion, Limits, NewDatabase,
-            OpenTunnel, SetPassword, SetPublicAccess, UpgradeDatabase,
+            self, ChangeDatabase, ConnectApp, CreateDatabase, EmptyDatabase, GoBackToVersion,
+            Limits, NewDatabase, OpenTunnel, SetPassword, SetPublicAccess, UpgradeDatabase,
         },
         env_vars::{ConnectDatabase, DatabasePart, DisconnectDatabase},
         services::Found,
@@ -47,6 +47,7 @@ pub fn routes() -> Routes {
         .read(routes!(versions))
         .change::<UpgradeDatabase>(routes!(update_version))
         .change::<GoBackToVersion>(routes!(go_back))
+        .change::<EmptyDatabase>(routes!(empty))
         .change::<ConnectDatabase>(routes!(connect_database))
         .change::<DisconnectDatabase>(routes!(disconnect_database))
 }
@@ -402,18 +403,18 @@ pub struct DatabaseVersions {
     pub version: String,
     /// The newer ones that you can update to, the recommended one first
     pub newer: Vec<String>,
-    /// What the database was before its last change of the version. Empty after 7 days
+    /// What the database was before its last update, or before it was emptied. Empty after 7 days
     pub way_back: Option<DatabaseWayBack>,
 }
 
-/// The version and the data from right before an update
+/// The version and the data from right before an update, or before the database was emptied
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseWayBack {
     pub volume_id: String,
     pub version: String,
     /// Its own image, if it had one
     pub image: Option<String>,
-    /// When the version was changed. What was saved later is not in it
+    /// When that was. What was saved later is not in it
     pub since: i64,
     /// When it is gone
     pub until: i64,
@@ -477,7 +478,7 @@ pub struct DatabaseGoBack {
     pub volume_id: String,
 }
 
-/// Go back to the version and the data from before an update
+/// Go back to the version and the data from before an update, or from before it was emptied
 ///
 /// What was saved since then is not in it. Podnest keeps that for 7 days, so you can change your mind.
 #[utoipa::path(post, path = "/databases/{id}/go-back", operation_id = "go_back_to_database_version",
@@ -491,6 +492,21 @@ async fn go_back(
     Body(DatabaseGoBack { volume_id }): Body<DatabaseGoBack>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, GoBackToVersion { id, volume_id }).await
+}
+
+/// Empty a database
+///
+/// It starts again without any data. Its address, password, version and settings stay, and so do its
+/// backups. For 7 days you can go back to the data from before.
+#[utoipa::path(post, path = "/databases/{id}/empty", operation_id = "empty_database",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn empty(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, EmptyDatabase::new(id)).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
