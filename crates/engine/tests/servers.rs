@@ -126,6 +126,12 @@ async fn runs_an_app(host: &dyn Host) {
     let big = ["head", "-c", "20000000", "/dev/zero"].map(str::to_owned);
     assert_eq!(host.exec(&id, &big).await.unwrap().out.len(), 20_000_000);
 
+    // As many old lines as somebody can ask for.
+    let many = ["sh", "-c", "seq 45000 > /proc/1/fd/1"].map(str::to_owned);
+    assert_eq!(host.exec(&id, &many).await.unwrap().exit_code, 0);
+    let last = host.last_logs(&id, 40_000).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert_eq!((last.len(), &*last[0].text, &*last[39_999].text), (40_000, "5001", "45000"));
+
     let disk = host.disk().await.unwrap();
     assert!(disk.free_bytes > 0 && disk.free_bytes < disk.total_bytes, "{disk:?}");
 

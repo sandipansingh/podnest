@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Download, Pause, Play, Search } from 'lucide-react'
-import { type ReactNode, useEffect, useReducer, useState } from 'react'
+import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
 import { client, codeOf } from '../../api/client'
 import type { Stream } from '../../api/schema'
 import { Button, Planned, Problem } from '../../ui'
@@ -10,7 +10,7 @@ import { download } from './download'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
-import { startText } from './start'
+import { FIRST, moreThan, startText } from './start'
 
 type Props = {
   /**
@@ -77,7 +77,7 @@ function Copies({ copies = 1, ...props }: Props) {
 type ViewProps = Omit<Props, 'copies'> & { copy: number; choice: ReactNode }
 
 const opener =
-  (of: Props['of'], copy: number): Open =>
+  (of: Props['of'], copy: number, asked: number): Open =>
   async ({ lastId, signal }) => {
     const options = {
       parseAs: 'stream',
@@ -90,7 +90,11 @@ const opener =
             ...options,
             params: {
               path: { id: of.service },
-              query: { service: of.part, ...(copy > 1 && { copy }) },
+              query: {
+                service: of.part,
+                ...(copy > 1 && { copy }),
+                ...(asked > FIRST && { lines: asked }),
+              },
             },
           })
         : await client.GET('/deploys/{id}/logs', {
@@ -105,7 +109,10 @@ const opener =
 function useLog(of: Props['of'], copy: number) {
   const queries = useQueryClient()
   const [lines] = useState(() => new LogLines())
-  const [open, setOpen] = useState(() => opener(of, copy))
+  const [asked, setAsked] = useState(FIRST)
+  const [open, setOpen] = useState(() => opener(of, copy, FIRST))
+  /** The lines here stay until the same log comes from further back. */
+  const replaces = useRef(false)
   const [connection, setConnection] = useState<Connection>({ state: 'connecting' })
   const [, draw] = useReducer((count: number) => count + 1, 0)
 
@@ -126,7 +133,11 @@ function useLog(of: Props['of'], copy: number) {
   useEffect(() => {
     lines.connectedAgain()
     return follow(open, {
-      add: (some) => lines.add(some),
+      add: (some) => {
+        if (replaces.current) lines.restart()
+        replaces.current = false
+        lines.add(some)
+      },
       connectedAgain: () => lines.connectedAgain(),
       change: (now) => {
         setConnection(now)
@@ -138,11 +149,25 @@ function useLog(of: Props['of'], copy: number) {
     })
   }, [lines, open, queries])
 
-  return { lines, connection, tryAgain: () => setOpen(() => opener(of, copy)), draw }
+  const read = (count: number) => {
+    setAsked(count)
+    setOpen(() => opener(of, copy, count))
+  }
+  return {
+    lines,
+    connection,
+    asked,
+    tryAgain: () => read(asked),
+    loadOlder: (count: number) => {
+      replaces.current = true
+      read(count)
+    },
+    draw,
+  }
 }
 
 function View({ of, name, fill, copy, choice }: ViewProps) {
-  const { lines, connection, tryAgain, draw } = useLog(of, copy)
+  const { lines, connection, asked, tryAgain, loadOlder, draw } = useLog(of, copy)
   const [filter, setFilter] = useState<Filter>({
     search: '',
     stream: null,
@@ -159,7 +184,8 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
   }
 
   // A build log is always here from its start.
-  const start = 'service' in of ? startText(lines, filter) : undefined
+  const start = 'service' in of ? startText(lines, filter, asked) : undefined
+  const more = moreThan(asked)
 
   if (state === 'refused' && codeOf(connection.error) === 'not_built_yet') return <Planned />
   return (
@@ -244,9 +270,23 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
           </Button>
         </div>
         {start && (
-          <p className="border-b border-line px-4 py-2 text-muted">
-            {start} Podnest can keep them: see Older logs.
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-2 text-muted">
+            <p>{start} Podnest can keep them: see Older logs.</p>
+            {more && (
+              <Button
+                look="plain"
+                className="h-9"
+                disabled={state !== 'live'}
+                onClick={() => {
+                  loadOlder(more)
+                  // Another filter object, so that the view starts at the newest line again.
+                  change({})
+                }}
+              >
+                Load older lines
+              </Button>
+            )}
+          </div>
         )}
         <LogRows
           lines={lines}

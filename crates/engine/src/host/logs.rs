@@ -11,11 +11,15 @@ use super::Host;
 /// A longer line is cut into pieces, so that one app cannot fill engine's memory.
 const LONGEST_LINE: usize = 256 * 1024;
 
+/// What the newest lines of a log may have together in memory, in bytes.
+const MOST_KEPT: usize = 16 * 1024 * 1024;
+
 /// How long the last lines may take. They only help to explain something.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// The newest lines of a container, oldest first. If reading them fails or takes too long, those that
-/// came until then. The server may be another one, so it is not trusted to send only so many.
+/// The newest lines of a container, oldest first, and fewer if they are very long. If reading them
+/// fails or takes too long, those that came until then. The server may be another one, so it is not
+/// trusted to send only so many.
 pub(crate) async fn newest_lines(host: &dyn Host, id: &str, count: usize) -> Vec<LogLine> {
     let mut last = VecDeque::new();
     let read = async {
@@ -33,13 +37,31 @@ async fn keep_newest(
     count: usize,
     last: &mut VecDeque<LogLine>,
 ) -> Result<()> {
+    let mut size = 0;
     while let Some(line) = lines.try_next().await? {
+        size += size_of(&line);
         last.push_back(line);
-        if last.len() > count {
-            last.pop_front();
+        while last.len() > count || size > MOST_KEPT {
+            let Some(gone) = last.pop_front() else { break };
+            size -= size_of(&gone);
         }
     }
     Ok(())
+}
+
+/// Drops the oldest lines of a sorted list, as `newest_lines` does.
+pub(crate) fn drop_oldest(lines: &mut Vec<LogLine>, count: usize) {
+    let mut size = 0;
+    let kept = lines.iter().rev().take(count).take_while(|line| {
+        size += size_of(line);
+        size <= MOST_KEPT
+    });
+    let too_many = lines.len() - kept.count();
+    lines.drain(..too_many);
+}
+
+fn size_of(line: &LogLine) -> usize {
+    line.text.len() + line.source.len()
 }
 
 /// Docker cuts lines longer than 16 KB into parts, and sends the parts of both streams mixed.
@@ -132,6 +154,30 @@ mod tests {
         let broken = [Ok(line(1)), Err(podnest_core::Error::conflict("gone"))];
         assert!(keep_newest(futures_util::stream::iter(broken), 3, &mut last).await.is_err());
         assert_eq!(texts(last), ["1"]);
+    }
+
+    #[tokio::test]
+    async fn very_long_lines_do_not_fill_the_memory() {
+        let line = |text: usize| LogLine {
+            at_ms: text as i64,
+            source: String::new(),
+            stream: Stream::Out,
+            text: "x".repeat(LONGEST_LINE),
+        };
+        let fit = MOST_KEPT / LONGEST_LINE;
+        let times = |lines: &[LogLine]| (lines.len(), lines.last().map(|line| line.at_ms));
+        let mut last = VecDeque::new();
+        let lines = futures_util::stream::iter((0..fit + 9).map(|text| Ok(line(text))));
+        keep_newest(lines, 40_000, &mut last).await.unwrap();
+        assert_eq!(times(&Vec::from(last)), (fit, Some(fit as i64 + 8)));
+
+        let mut lines: Vec<_> = (0..fit + 9).map(line).collect();
+        drop_oldest(&mut lines, 40_000);
+        assert_eq!(times(&lines), (fit, Some(fit as i64 + 8)));
+        drop_oldest(&mut lines, 2);
+        assert_eq!(times(&lines), (2, Some(fit as i64 + 8)));
+        drop_oldest(&mut lines, 2);
+        assert_eq!(lines.len(), 2);
     }
 
     const AT: &str = "2026-12-31T00:00:01.234567891Z ";

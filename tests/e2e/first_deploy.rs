@@ -96,6 +96,13 @@ async fn from_git_to_live_and_back() {
         docker(&["exec", &one, "sh", "-c", "echo hello, the key is $SHOP_KEY > /proc/1/fd/1"]);
         let log = podnest.live_log(&format!("/services/{app}/logs"), "hello, the key is ***").await;
         assert!(!log.contains(SECRET), "{log}");
+        // Too far back for the last 1,000 lines, but not for somebody who asks for more.
+        docker(&["exec", &one, "sh", "-c", "seq 39000 | sed 's/.*/line &./' > /proc/1/fd/1"]);
+        let log = podnest.live_log(&format!("/services/{app}/logs"), "line 39000.").await;
+        assert!(!log.contains("hello, the key"), "only the last lines come first");
+        let more = format!("/services/{app}/logs?lines=40000");
+        let log = podnest.live_log(&more, "line 39000.").await;
+        assert!(log.contains("hello, the key is ***") && !log.contains(SECRET));
 
         // A new version, while visitors use the site.
         push("version two");
@@ -368,9 +375,13 @@ impl Podnest {
         let mut answer = request.header("cookie", &self.cookie).send().await.unwrap();
         assert_eq!(answer.headers()["content-type"], "text/event-stream", "{path}");
         let mut seen = String::new();
-        let wait = |seen: &str| Duration::from_secs(if seen.contains(wanted) { 2 } else { 10 });
-        while let Ok(Ok(Some(part))) = timeout(wait(&seen), answer.chunk()).await {
+        let mut came = false;
+        let wait = |came| Duration::from_secs(if came { 2 } else { 10 });
+        while let Ok(Ok(Some(part))) = timeout(wait(came), answer.chunk()).await {
             seen.push_str(std::str::from_utf8(&part).unwrap());
+            // Only what is new, because a log can be long.
+            let new = seen.len().saturating_sub(part.len() + wanted.len());
+            came |= seen.as_bytes()[new..].windows(wanted.len()).any(|at| at == wanted.as_bytes());
         }
         assert!(seen.contains(wanted), "{path}: {seen}\n{}", self.log());
         seen

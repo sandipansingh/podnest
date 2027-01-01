@@ -10,6 +10,10 @@ sidebar:
 **Logs** shows what the app writes, as it comes. You can search it, show only error output or a time
 range, pause, and download. The build log of each version is under **Deploys**.
 
+It starts with the last 1,000 lines. If you search or choose a time that reaches further back,
+**Load older lines** gets more, up to 40,000. An app that writes very much has older ones only under
+**Older logs**.
+
 ## Older logs
 
 The live log holds only what the running version still has. To keep lines longer, open **Logs**,

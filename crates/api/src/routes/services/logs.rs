@@ -39,6 +39,8 @@ use utoipa::IntoParams;
 use crate::{ApiError, AppState, Caller, Query, answer, engine_client::ON_SWARM};
 
 const FIRST_LINES: u32 = 1000;
+/// A browser keeps 50,000, so new lines still fit. `MOST` in dashboard/src/areas/logs/start.ts.
+const MOST_LINES: u32 = 40_000;
 /// Handled together at most. A line can have 256 KB.
 const MOST_AT_ONCE: usize = 50;
 /// How soon a new version is followed, or a container that was away.
@@ -53,12 +55,15 @@ pub struct Which {
     service: Option<String>,
     /// Only for an app with several copies: the number of one, from 1 on. Without it, the first
     copy: Option<u16>,
+    /// How many of the last lines to start with, from 1 to 40,000. Without it, 1,000
+    #[param(minimum = 1, maximum = 40_000)]
+    lines: Option<u32>,
 }
 
 /// The log of an app or a database as it is written
 ///
 /// Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000
-/// lines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
+/// lines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
 ///
 /// A database writes data of failed queries to its log, so that one needs `databases.update` as
 /// well, and an AI cannot read it.
@@ -76,6 +81,10 @@ pub async fn logs(
     let place = place.and_then(|id| Position::read(id.to_str().ok()?)).unwrap_or_default();
     let found = Found::find_active(state.cx.db.read(), &id).await?;
     may_read(&caller, &found)?;
+    let first = which.lines.unwrap_or(FIRST_LINES);
+    if !(1..=MOST_LINES).contains(&first) {
+        return Err(Error::invalid("lines", "Choose from 1 to 40,000 lines.").into());
+    }
     let is_database = found.service.kind == ServiceKind::Database;
     if is_database {
         if caller.actor.kind == ActorKind::Mcp {
@@ -99,6 +108,7 @@ pub async fn logs(
         source: part.clone().unwrap_or_else(|| found.service.slug.clone()),
         part,
         copy: which.copy.unwrap_or(1).max(1),
+        first,
         database: is_database.then_some(found.service.slug),
         server_id: String::new(),
         place,
@@ -198,6 +208,8 @@ struct Log {
     part: Option<String>,
     /// Which copy of an app, from 1 on.
     copy: u16,
+    /// How many old lines to start with.
+    first: u32,
     /// The container of a database, which has no deploys.
     database: Option<String>,
     /// The name people know, instead of the container's.
@@ -371,7 +383,7 @@ impl Log {
                 .map(|lines| Box::pin(lines) as _)
         } else {
             engine
-                .last_logs(&self.server_id, &container, of, FIRST_LINES)
+                .last_logs(&self.server_id, &container, of, self.first)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         };

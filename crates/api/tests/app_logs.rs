@@ -224,6 +224,34 @@ async fn old_lines_come_first_then_new_ones_and_the_next_version() {
 }
 
 #[tokio::test]
+async fn a_reader_can_ask_for_more_old_lines_up_to_a_limit() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = app(&web, &team).await;
+        let deploy = go_live(&web, &db, &owner, &service).await;
+        engine.write(&deploy, 1, "one");
+        let line = format!("GET /services/{service}/logs");
+        let mut log = Events::open_at(&web, &owner, &format!("{line}?lines=40000"), None).await;
+        let (place, _) = log.next().await;
+        assert_eq!(engine.asked.lock().unwrap()[0], format!("{deploy}?last=40000"));
+        for wrong in ["0", "40001"] {
+            let line = format!("{line}?lines={wrong}");
+            web.call(&owner, &line, Value::Null).await.fails(400, "invalid");
+        }
+        // Someone who comes back gets only what is new, however many they asked for before.
+        engine.write(&deploy, 2, "two");
+        let line = format!("{line}?lines=40000");
+        let mut back = Events::open_at(&web, &owner, &line, Some(&place)).await;
+        assert_eq!(back.texts(1).await, ["two"]);
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_lost_connection_goes_on_after_the_last_line() {
     both(|db| async move {
         let (web, team) = Web::with_team(db.clone()).await;
@@ -317,9 +345,14 @@ async fn secret_values_are_hidden_on_another_server_too() {
             .unwrap();
         tx.commit().await.unwrap();
         engine.write(&deploy, 1, "the key is sk-the-key");
-        let mut log = Events::open(&web, &owner, &service, None).await;
-        assert_eq!(log.texts(1).await, ["the key is ***"]);
-        assert_eq!(engine.servers.lock().unwrap()[0], "srv_second");
+        for (query, last) in [("", 1000), ("?lines=40000", 40_000)] {
+            let line = format!("GET /services/{service}/logs{query}");
+            let mut log = Events::open_at(&web, &owner, &line, None).await;
+            assert_eq!(log.texts(1).await, ["the key is ***"]);
+            let asked = engine.asked.lock().unwrap().clone();
+            assert!(asked.contains(&format!("{deploy}?last={last}")), "{asked:?}");
+        }
+        assert!(engine.servers.lock().unwrap().iter().all(|server| server == "srv_second"));
     })
     .await;
 }

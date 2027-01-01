@@ -26,7 +26,10 @@ use super::SWARM;
 use crate::{
     compose::{COMPOSE, part_state},
     deploy::SERVICE,
-    host::{ContainerState, Host, logs::newest_lines},
+    host::{
+        ContainerState, Host,
+        logs::{drop_oldest, newest_lines},
+    },
     monitoring::Hosts,
     start::{refusal, to_json},
 };
@@ -169,10 +172,11 @@ async fn last_lines(look: &Look, servers: &str, name: &str, last: u32) -> Result
     let mut all = Vec::new();
     for copy in copies(look, servers, name).await? {
         all.extend(newest_lines(&*copy.host, &copy.id, last as usize).await);
+        // After each copy, so that many of them do not fill the memory.
+        all.sort_by_key(|line| line.at_ms);
+        drop_oldest(&mut all, last as usize);
     }
-    all.sort_by_key(|line| line.at_ms);
-    let too_many = all.len().saturating_sub(last as usize);
-    Ok(stream::iter(all.into_iter().skip(too_many).map(Ok)).boxed())
+    Ok(stream::iter(all.into_iter().map(Ok)).boxed())
 }
 
 /// The lines of all copies as they come. It ends when there are other copies than at its start, and
