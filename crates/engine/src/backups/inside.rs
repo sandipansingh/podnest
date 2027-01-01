@@ -35,7 +35,7 @@ use crate::{
 };
 
 const END: &[u8] = b"podnest-end";
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 /// `about` names every database and account of the server.
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(180);
@@ -125,15 +125,35 @@ async fn copy_of(
 }
 
 /// The rest of a backup, one part after the other.
-struct Pieces {
+pub(super) struct Pieces {
     data: BoxRead,
     /// Whether the part that is read now is at its end.
     ended: bool,
 }
 
+/// The names of the databases in a backup, and their data.
+pub(super) async fn opened(data: BoxRead) -> Result<(Inside, Vec<String>, Pieces)> {
+    let (contents, kind, data) = Contents::read(data).await?;
+    Ok((kind, kind.parts(&contents.about)?, Pieces { data, ended: false }))
+}
+
 impl Pieces {
+    pub fn next_part(&mut self) {
+        self.ended = false;
+    }
+
+    /// After the last part. Fails if the backup is not whole.
+    pub async fn end(&mut self) -> Result<()> {
+        let mut end = Vec::new();
+        self.data.read_to_end(&mut end).await?;
+        if end != END {
+            return Err(Error::conflict("The backup is not complete."));
+        }
+        Ok(())
+    }
+
     /// Nothing at the end of the part.
-    async fn next(&mut self) -> io::Result<Option<Bytes>> {
+    pub async fn next(&mut self) -> io::Result<Option<Bytes>> {
         if self.ended {
             return Ok(None);
         }
@@ -202,7 +222,7 @@ async fn fill(
     ask(host, container, &begin).await?;
     let pieces = Arc::new(Mutex::new(Pieces { data, ended: false }));
     for (number, part) in parts.iter().enumerate() {
-        pieces.lock().await.ended = false;
+        pieces.lock().await.next_part();
         let command = kind.load(about, number, part);
         let data = part_of(pieces.clone());
         let mut output = host.exec_stream_with(container, &command, Some(data)).await?;
@@ -212,11 +232,7 @@ async fn fill(
         let mut pieces = pieces.lock().await;
         while pieces.next().await?.is_some() {}
     }
-    let mut end = Vec::new();
-    pieces.lock().await.data.read_to_end(&mut end).await?;
-    if end != END {
-        return Err(Error::conflict("The backup is not complete."));
-    }
+    pieces.lock().await.end().await?;
     ask(host, container, &kind.finish(about)).await?;
     ask(host, container, &kind.check(about)).await.map_err(|error| {
         let reason = error.public_message();

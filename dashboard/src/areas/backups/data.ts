@@ -185,7 +185,7 @@ export function mayMove(can: Can, at: At) {
 export function mayDownload(can: Can, at: At) {
   const needs =
     'kind' in at
-      ? [hasFiles(at) ? 'volumes.update' : 'databases.update']
+      ? [at.kind === 'database' ? 'databases.update' : 'volumes.update']
       : ['databases.update', 'volumes.update']
   return ['backups.restore', ...needs].every((permission) => can(permission, at))
 }

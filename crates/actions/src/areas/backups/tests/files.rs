@@ -38,12 +38,6 @@ async fn a_download_needs_the_rights_to_the_data_and_is_written_down() {
         assert_eq!(needs, [("databases.update".into(), None), ("volumes.update".into(), None)]);
         let change = action.preview(&tx).await.unwrap();
         assert_eq!(change.after["file"], "shop-db-2027-01-01T03-00Z.backup");
-        // No other program can read the copy of a database inside a project.
-        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
-        row.part = Set(Some("db".into()));
-        row.update(&*tx).await.unwrap();
-        let error = action.preview(&tx).await.unwrap_err().public_message();
-        assert!(error.contains("inside a project"), "{error}");
         drop(tx);
 
         // Podnest's own data is that of all teams.
@@ -91,6 +85,42 @@ async fn a_file_becomes_a_backup_and_the_database_stays_as_it_is() {
         // A place of another team is not known here.
         let elsewhere = BackupFromFile::new(&shop.service, "bst_other");
         assert_eq!(field(shop.fails(elsewhere).await), "store_id");
+    })
+    .await;
+}
+
+/// One database inside a project is a file of its own tools. Only `engine` knows which.
+#[tokio::test]
+async fn a_database_inside_a_project_is_downloaded_too() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.update(&*tx).await.unwrap();
+        let row = backups::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(BackupState::Done);
+        row.part = Set(Some("my db".into()));
+        row.location = Set(Some(format!("blog.my-db.db/2027-01-01T03-00Z-{id}.backup")));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        let action = DownloadBackup { id };
+        shop.may(member, &[(&project, &["backups.restore", "databases.update"])]).await;
+        shop.refuses(member, action.clone(), "volumes.update").await;
+        shop.may(member, &[(&project, &["backups.restore", "volumes.update"])]).await;
+        let change = crate::preview(&shop.cx, member, action).await.unwrap();
+        let name = change.after["file"].as_str().unwrap();
+        assert_eq!(name, "blog-my-db-2027-01-01T03-00Z.backup");
+        assert_eq!(with_ending(name, Some("sql.gz")), "blog-my-db-2027-01-01T03-00Z.sql.gz");
+        for odd in [None, Some("a\"b"), Some("../x")] {
+            assert_eq!(with_ending(name, odd), name);
+        }
+        assert_eq!(with_ending("shop.dump", Some("zip")), "shop.dump");
     })
     .await;
 }

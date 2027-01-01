@@ -66,9 +66,14 @@ const reads: Record<string, Reads> = {
 
 /** Nothing if the service is gone, because then nobody knows what the file is. */
 export function readHint(
-  source: { kind: string; engine?: string | undefined } | undefined,
+  source: { kind: string; engine?: string | undefined; part?: string | undefined } | undefined,
 ): Reads | undefined {
   if (!source) return undefined
+  if (source.part) {
+    return {
+      what: "It is a file of the database's own program: .dump of pg_dump, .sql.gz of mysqldump or mariadb-dump, .archive.gz of mongodump. If the server holds several databases, it is a .zip file with one for each.",
+    }
+  }
   if (source.kind === 'database') return reads[source.engine ?? '']
   return {
     what: 'It is a tar archive with a folder for each volume. To unpack it:',

@@ -40,7 +40,7 @@ use crate::{
 
 pub use calls::{call_url, parse as parse_call_url, plans_that_call};
 pub use check_store::{CHECK_STORE, CheckStore, StoreChecked, check_soon, store_problems};
-pub use download::{DownloadBackup, file_name};
+pub use download::{DownloadBackup, FILE_ENDING, file_name, with_ending};
 pub use import::{
     BackupFromFile, FILES_GROUP, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps,
 };

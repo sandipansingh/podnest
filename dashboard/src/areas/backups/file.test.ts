@@ -13,6 +13,7 @@ test('a download says what the file is and how to read it', () => {
   expect(of('postgres')?.command).toContain('pg_restore')
   expect(readHint({ kind: 'app' })?.command).toContain('tar')
   expect(readHint({ kind: 'compose' })?.command).toContain('tar')
+  expect(readHint({ kind: 'compose', part: 'db' })?.what).toContain('.sql.gz')
   expect(of('something-new')).toBeUndefined()
   expect(readHint(undefined)).toBeUndefined()
 })

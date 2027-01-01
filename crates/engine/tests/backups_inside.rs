@@ -20,7 +20,10 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::backups::Backups;
-use tokio::time::{Duration, sleep, timeout};
+use tokio::{
+    io::AsyncReadExt,
+    time::{Duration, sleep, timeout},
+};
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
@@ -206,6 +209,15 @@ impl<'a> Shop<'a> {
         self.rows().await.pop().unwrap()
     }
 
+    /// What a person gets who downloads it, and what its name ends with.
+    async fn download(&self, id: &str) -> (&'static str, Vec<u8>) {
+        let backups = Backups::new(&self.world.engine);
+        let (ending, mut data) = backups.for_people(id).await.unwrap();
+        let mut all = Vec::new();
+        data.read_to_end(&mut all).await.unwrap();
+        (ending.unwrap(), all)
+    }
+
     /// Returns what is wrong with a backup.
     async fn check(&self, id: &str) -> Option<String> {
         // Podnest checks new backups by itself too, and may be a moment faster.
@@ -249,6 +261,16 @@ async fn comes_back(world: &World, sample: &'static Sample) {
     let bytes = fs::read(shop.places.path().join(place)).unwrap();
     assert!(!bytes.windows(16).any(|part| part == b"podnest_database"), "it is not encrypted");
     assert_eq!(shop.check(&made.id).await, None);
+
+    // For a person's computer, it is a file of the database's own program.
+    let (ending, file) = shop.download(&made.id).await;
+    let (wanted, start): (_, &[u8]) = match sample.program {
+        "pg_dump" => ("dump", b"PGDMP"),
+        "mongodump" => ("archive.gz", b"\x1f\x8b"),
+        _ => ("sql.gz", b"\x1f\x8b"),
+    };
+    assert_eq!(ending, wanted);
+    assert!(file.starts_with(start));
 
     shop.write(id, "second");
     assert_eq!(shop.restore(&made.id, None).await, None);
@@ -306,6 +328,25 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
         let id = &*shop.id;
         shop.write(id, "first");
         let made = shop.backup().await;
+
+        // With two databases in it, a download is an archive. The program of PostgreSQL reads both.
+        shop.sh(id, "psql -U postgres -c 'CREATE DATABASE \"my blog\"'");
+        shop.sh(id, "psql -U postgres -d 'my blog' -c 'CREATE TABLE posts (v text)'");
+        let two = shop.backup().await;
+        let (ending, file) = shop.download(&two.id).await;
+        assert_eq!(ending, "zip");
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("two.zip"), file).unwrap();
+        let unzip = ["-m", "zipfile", "-e", "two.zip", "."];
+        let out = Command::new("python3").args(unzip).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for (name, table) in [("my-blog", "posts"), ("postgres", "t")] {
+            let file = folder.path().join(format!("{name}.dump"));
+            docker(&["cp", file.to_str().unwrap(), &format!("{id}-db:/tmp/{name}.dump")]);
+            let holds = shop.sh(id, &format!("pg_restore --list /tmp/{name}.dump"));
+            assert!(holds.contains(&format!("TABLE public {table} ")), "{holds}");
+        }
+        shop.sh(id, "psql -U postgres -c 'DROP DATABASE \"my blog\"'");
 
         // Another project with the same kind of database, and one with another kind.
         let copy = shop.project("copy", &POSTGRES).await;
