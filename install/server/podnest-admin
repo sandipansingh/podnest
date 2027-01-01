@@ -410,13 +410,13 @@ update_caddy() {
     return 0
   fi
   if [ "$1" = 0 ]; then
-    say "$new Installing it pauses all sites for a few seconds."
+    say "$new Installing it pauses all sites for a few seconds, also those on your other servers."
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
   ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   docker pull -q "$wanted" >/dev/null || fail "Could not download $wanted. Caddy was not changed."
-  confirm "Replace Caddy now? All sites pause for a few seconds."
+  confirm "Replace Caddy now? All sites pause for a few seconds. Your other servers follow within minutes."
   networks=$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-caddy)
   if replace_caddy "$wanted" "$networks"; then
     say "Caddy is updated."
