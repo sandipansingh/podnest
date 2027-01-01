@@ -59,7 +59,7 @@ That is normal. Put the name of your file in place of `backup`:
 
 Use programs of the same version as the database, or newer.
 
-From version 0.1.5-preview.9, you can also download a backup of one database inside a Compose project.
+From version 0.1.5-preview.10, you can also download a backup of one database inside a Compose project.
 If its server holds several databases, you get a `.zip` file with one dump for each. MySQL and MariaDB
 put them all into one `.sql.gz` file, which also creates them: `gunzip -c backup.sql.gz | mysql`. Accounts
 and their passwords are not in the file.
