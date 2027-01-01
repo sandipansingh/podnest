@@ -99,6 +99,27 @@ going live, a copy is made before it whenever there is a place for one.
 
 This lets you [go back together with the data](/docs/databases/restore/#go-back-with-the-database).
 
+## What you would lose
+
+**Backups**, then **What you would lose** answers one question: if a server breaks now, what is gone?
+It lists every app and database with data, the worst first:
+
+- **Not safe:** there is no good backup outside its server, so all its data would be gone.
+- **Place fails:** the place with its backups did not work at its last check.
+- **Partly safe:** the backup leaves something out, and the page names it. Or only the databases inside
+  a project have a backup.
+- **Look yourself:** it uses a folder of the server. Podnest does not back up such folders.
+- **Gets old:** no plan makes new copies, or the plan made none for over a week.
+- **Not checked:** there is a copy, but it was never tried out.
+- **Has a copy:** you would only lose what changed since the last one. The page names its place.
+
+Podnest notices a place on the same server if it is a folder there, or if its address is one of your
+servers or domains. It cannot notice every case, such as a name that somebody else gave to your server.
+So check that the places it names stand somewhere else.
+
+The page only reads. It comes after version 0.1.5-preview.8. You also need
+[the recovery file](/docs/operate/lost-server/) to open the backups on a new server.
+
 ## A database inside a Compose project
 
 Open the project's **Backups** tab. Under **What of it**, choose the files of all its volumes, or only
