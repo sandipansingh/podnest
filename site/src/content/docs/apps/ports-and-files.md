@@ -98,5 +98,15 @@ In the app's **Settings**, choose **Show options** under **Docker options**. The
 user, the working folder, the stop signal, shared memory, limits, kernel settings of the network,
 more host names and a read-only file system.
 
+**Seconds to stop** is how long the app has to end well, 10 if it is empty. A queue worker that needs 15
+minutes for one task gets them with `900`, and the most is an hour (`3600`):
+
+- The new version runs at once. The old one gets its stop signal, finishes its task and ends.
+- Both use memory meanwhile. Three old versions at most get more than a minute.
+- With a volume, both versions can write to the same files for that long.
+- If you go back to a version that is still ending, it is cut off and starts anew.
+- A minute is the most when you stop the app, when it has open ports on the server, when a backup
+  needs its files, and for its copies on other servers.
+
 The list is short on purpose. An app never gets a privileged container, the host's network, devices or
 the Docker socket.

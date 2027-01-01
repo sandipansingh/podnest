@@ -1191,6 +1191,14 @@ mod tests {
     }
 
     #[test]
+    fn docker_gets_the_whole_time_to_stop() {
+        let mut spec = ContainerSpec::default();
+        spec.extras.stop_seconds = Some(600);
+        let body = body(&spec, String::new(), HashMap::new(), None);
+        assert_eq!(body.stop_timeout, Some(600));
+    }
+
+    #[test]
     fn an_app_cannot_name_other_cards_than_its_own() {
         let mut spec = ContainerSpec::default();
         spec.env.insert("NVIDIA_VISIBLE_DEVICES".into(), "all".into());

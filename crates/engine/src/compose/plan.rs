@@ -329,6 +329,13 @@ mod tests {
     }
 
     #[test]
+    fn a_service_keeps_all_of_its_time_to_stop() {
+        let text = "services: {db: {image: postgres, stop_grace_period: 5m}}";
+        let file = podnest_actions::areas::compose::Project::read(text, &|_| None).unwrap();
+        assert_eq!(extras(&file.services["db"]).stop_seconds, Some(300));
+    }
+
+    #[test]
     fn a_fingerprint_stays_the_same_and_sees_the_borders() {
         let of = |value: &[&str]| {
             let mut hash = Fingerprint::default();
