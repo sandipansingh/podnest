@@ -111,7 +111,7 @@ test('colors come from the design tokens', () => {
 test('pages show the logo and browser icons', () => {
   const html = page('');
   assert.match(html, /<img[^>]*src="[^"]*logo-white[^"]*\.svg"/);
-  assert.match(html, /<link rel="shortcut icon" href="\/favicon\.svg"/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico"/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/app-icon-180\.png"/);
   for (const name of ['favicon.svg', 'app-icon-180.png']) {
     assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(design, 'logo', name))), `${name} differs from dashboard/design`);
@@ -190,7 +190,7 @@ test('every page has the icons, a picture for links and one address', () => {
   for (const file of htmlFiles()) {
     const html = readFileSync(file, 'utf8');
     const name = relative(dist, file);
-    for (const what of [/href="\/favicon\.ico"/, /href="\/favicon\.svg"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
+    for (const what of [/href="\/favicon\.ico"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
       assert.equal((html.match(new RegExp(what, 'g')) ?? []).length, 1, `${name}: ${what}`);
     }
     assert.match(html, name === '404.html' ? /name="robots" content="noindex"/ : /rel="canonical" href="https:\/\/podnest\.dev\//, name);
@@ -225,4 +225,8 @@ test('the build keeps the movement of the pictures readable for browsers', () =>
   const css = walk(join(dist, '_astro')).filter((file) => file.endsWith('.css')).map((file) => readFileSync(file, 'utf8')).join('');
   assert.match(css, /animation-timeline:\s*view\(inline\)[;}]/);
   assert.doesNotMatch(css, /animation:[^;}]*view\(/);
+});
+
+test('no page offers the tab icon without a background, which is invisible in some dark browsers', () => {
+  for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\.svg/, relative(dist, file));
 });
