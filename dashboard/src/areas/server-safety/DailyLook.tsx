@@ -6,10 +6,10 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { useRefresh } from '../projects/data'
 import { Part } from './Part'
 
-type Props = { serverId: string; on: boolean; canUpdate: boolean }
+type Props = { serverId: string; on: boolean; possible: boolean }
 
 /** Whether Podnest looks every day, and tells what waits. */
-export function DailyLook({ serverId, on, canUpdate }: Props) {
+export function DailyLook({ serverId, on, possible }: Props) {
   const refresh = useRefresh()
   const { has } = useFeatures()
   const [asking, ask] = useState(false)
@@ -21,7 +21,7 @@ export function DailyLook({ serverId, on, canUpdate }: Props) {
       await refresh()
     },
   })
-  if (!on && !(canUpdate && has('system_updates'))) return null
+  if (!on && !(possible && has('system_updates'))) return null
   const set = () => change.mutate({ params, body: { on: !on } })
   return (
     <Part title={`Look every day: ${on ? 'on' : 'off'}`}>

@@ -72,7 +72,11 @@ export default function ServerSafety() {
               <Problem error={look.error ?? (problem ? new Error(problem) : undefined)} />
               {report && <Report report={report} busy={busy} ask={ask} />}
               {report && (
-                <DailyLook serverId={serverId} on={daily_look} canUpdate={report.can_update} />
+                <DailyLook
+                  serverId={serverId}
+                  on={daily_look}
+                  possible={report.can_change && report.can_update}
+                />
               )}
             </>
           )

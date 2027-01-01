@@ -374,9 +374,13 @@ async fn a_daily_look_is_a_persons_choice_and_can_be_undone() {
         let orders = async || jobs::Entity::find().count(cx.db.read()).await.unwrap();
         let why = refused(run(&cx, &team.owner, daily_look(SECOND, true)).await);
         assert!(why.contains("Look at the safety"), "{why}");
-        found(&cx, &Report { can_update: false, ..report() }).await;
-        let why = refused(run(&cx, &team.owner, daily_look(SECOND, true)).await);
-        assert!(why.contains("Ubuntu and Debian"), "{why}");
+        for cannot in
+            [Report { can_update: false, ..report() }, Report { can_change: false, ..report() }]
+        {
+            found(&cx, &cannot).await;
+            let why = refused(run(&cx, &team.owner, daily_look(SECOND, true)).await);
+            assert!(why.contains("Ubuntu and Debian"), "{why}");
+        }
         found(&cx, &report()).await;
         for other in [&team.admin, &team.member] {
             assert!(run(&cx, other, daily_look(SECOND, true)).await.is_err());

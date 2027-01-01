@@ -115,7 +115,7 @@ async fn a_daily_look_is_switched_on_and_off() {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
         let id = second(&web, &owner).await;
-        found(&web, &id, Report { can_update: true, ..Default::default() }).await;
+        found(&web, &id, Report { can_change: true, can_update: true, ..Default::default() }).await;
         let put = line("PUT", &id, "/daily-look");
         let plan = format!("{put}?plan=true");
         let shown = web.call(&owner, &plan, json!({ "on": true })).await.is(200);

@@ -3408,6 +3408,17 @@
         ],
         "type": "object"
       },
+      "DailyLook": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "DatabaseChoice": {
         "description": "What to run, for a new service of the kind `database`",
         "properties": {
@@ -15784,6 +15795,10 @@
       },
       "ServerSafety": {
         "properties": {
+          "daily_look": {
+            "description": "Whether Podnest looks every day, and tells when security updates or a restart wait.",
+            "type": "boolean"
+          },
           "problem": {
             "description": "Why the last look or change failed, for people.",
             "type": [
@@ -15808,7 +15823,8 @@
           }
         },
         "required": [
-          "working"
+          "working",
+          "daily_look"
         ],
         "type": "object"
       },
@@ -32536,6 +32552,98 @@
         },
         "summary": "Change the firewall, SSH, Fail2ban or updates. A new firewall and SSH without passwords take\nthemselves back after 10 minutes unless they are kept",
         "x-podnest-action": "server_safety.change",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
+    "/servers/{id}/safety/daily-look": {
+      "put": {
+        "operationId": "set_daily_server_look",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DailyLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look at a server every day, and send a message when security updates have waited for 3 days or\nwhen it needs a restart. It installs nothing",
+        "x-podnest-action": "server_safety.daily_look",
         "x-podnest-permission": "servers.protect"
       }
     },

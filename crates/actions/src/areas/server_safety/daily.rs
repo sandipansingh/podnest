@@ -148,8 +148,10 @@ impl Action for SetDailyLook {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let mut warnings = Vec::new();
         if self.on {
-            if !known(tx, &self.server_id).await?.can_update {
-                return Err(Error::conflict("This works only on Ubuntu and Debian."));
+            let report = known(tx, &self.server_id).await?;
+            // Without systemd the server cannot be asked, and every look would fail.
+            if !(report.can_update && report.can_change) {
+                return Err(Error::conflict("This works only on Ubuntu and Debian with systemd."));
             }
             warnings.push(
                 "Once a day, Podnest asks the server which updates there are. You get a message when \
