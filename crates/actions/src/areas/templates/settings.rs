@@ -17,7 +17,8 @@ pub struct TemplateSettings {
     /// The connections to registries whose images it may use, by their IDs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub registries: Vec<String>,
-    /// How much memory each container without a limit of its own gets, if a person chose it.
+    /// How much memory each container gets at least, if a person chose it. A higher limit in the
+    /// template stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
     /// There from right before the data is copied until the update has ended, so a crash in between

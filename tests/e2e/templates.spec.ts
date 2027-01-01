@@ -209,7 +209,7 @@ test("an install says how much memory it needs, and warns if the server has less
   });
   const warning = page.getByText(/this server has less than that free/);
   await page.goto(`${podnest.url}/templates/blog`);
-  await expect(page.getByText("About 1.5 GB")).toBeVisible();
+  await expect(page.getByText("About 1.5 GB at the start")).toBeVisible();
   await expect(warning).toBeVisible();
   expect(asked[0]).toMatch(/^\?server_id=./);
   // It is only a warning.
@@ -217,7 +217,7 @@ test("an install says how much memory it needs, and warns if the server has less
 
   too_little = false;
   await page.reload();
-  await expect(page.getByText("About 1.5 GB")).toBeVisible();
+  await expect(page.getByText("About 1.5 GB at the start")).toBeVisible();
   await expect.poll(() => asked.length).toBeGreaterThan(1);
   await expect(warning).toHaveCount(0);
 
@@ -350,9 +350,15 @@ test("an update to a version of the team says what it runs", async ({
   await page.route(/\/api\/v1\/services\/svc_1\/update(\?|$)/, (route) => {
     const { search } = new URL(route.request().url());
     sent.push(search);
-    const after = { images: { app: "example/blog:2" }, open_ports: true };
+    const before = { total_memory_mb: 1024 };
+    const after = {
+      images: { app: "example/blog:2" },
+      open_ports: true,
+      total_memory_mb: 7168,
+      too_little_memory: true,
+    };
     const json = search
-      ? { plan_id: "plan_1", change: { before: {}, after, warnings: [] } }
+      ? { plan_id: "plan_1", change: { before, after, warnings: [] } }
       : { id: "svc_1", audit_event_id: "evt_2" };
     return route.fulfill({ json });
   });
@@ -361,6 +367,10 @@ test("an update to a version of the team says what it runs", async ({
   const question = page.getByRole("dialog");
   await expect(question.getByText("app: example/blog:2")).toBeVisible();
   await expect(question.getByText(/opens ports on the server/)).toBeVisible();
+  await expect(
+    question.getByText(/up to 7 GB of memory. Now it is 1 GB/),
+  ).toBeVisible();
+  await expect(question.getByText(/too little memory free/)).toBeVisible();
   expect(sent).toEqual(["?plan=true"]);
   await question.getByRole("button", { name: "Update to 2.0" }).click();
   await expect(question).toHaveCount(0);

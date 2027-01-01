@@ -17558,7 +17558,7 @@
       "TemplateMemory": {
         "properties": {
           "memory_mb": {
-            "description": "For each container without a limit of its own. Left out, it is what the template says",
+            "description": "For each container. A higher limit in the template stays. Left out, it is what the template\nsays",
             "format": "int64",
             "minimum": 0,
             "type": [

@@ -51,7 +51,7 @@ export function useTeamsForTemplates() {
     .map(([id, name]) => ({ id, name }))
 }
 
-/** Asks what the next version of a service made from a team's own template brings. */
+/** Asks what the next version of an installed service brings. */
 export const useUpdatePlan = (id: string) =>
   useMutation({
     mutationFn: async () => {
@@ -59,7 +59,16 @@ export const useUpdatePlan = (id: string) =>
         params: { path: { id }, query: { plan: true } },
       })
       if (!data || !('change' in data)) throw new Error('Podnest did not say what it brings.')
-      return data.change.after as { images: Record<string, string>; open_ports: boolean }
+      return {
+        ...(data.change.after as {
+          /** Only for a team's own template. */
+          images?: Record<string, string>
+          open_ports?: boolean
+          total_memory_mb?: number | null
+          too_little_memory?: boolean
+        }),
+        memory_before: (data.change.before as { total_memory_mb?: number | null }).total_memory_mb,
+      }
     },
   })
 

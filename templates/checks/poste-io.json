@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:08:43.544Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T11:52:52.000Z",
+  "seconds": 60,
+  "memory_mb": {
+    "mailserver": 1422
+  }
 }

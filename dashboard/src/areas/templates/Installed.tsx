@@ -27,6 +27,7 @@ import {
   isOwn,
   isStopped,
   memoryOf,
+  memoryText,
   registriesOf,
   stateOf,
   templateOf,
@@ -368,7 +369,7 @@ const Restart = (props: Props) =>
 function WhatItBrings({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
   if (!plan.data)
     return plan.error ? <Problem error={plan.error} /> : <p>Reading what it brings.</p>
-  const { images, open_ports } = plan.data
+  const { images = {}, open_ports } = plan.data
   return (
     <>
       <p>Your team wrote this version, and Podnest has not tested it. It runs:</p>
@@ -380,6 +381,24 @@ function WhatItBrings({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
         ))}
       </ul>
       {open_ports && <p>It opens ports on the server that anyone can reach.</p>}
+    </>
+  )
+}
+
+/** A new version can have other limits. Nobody should learn that from a full server. */
+function MemoryOfNext({ plan }: { plan: ReturnType<typeof useUpdatePlan> }) {
+  const { total_memory_mb: next, memory_before: now, too_little_memory } = plan.data ?? {}
+  return (
+    <>
+      {next && now && next !== now && (
+        <p>
+          All its containers together may use up to {memoryText(next)} of memory. Now it is{' '}
+          {memoryText(now)}.
+        </p>
+      )}
+      {too_little_memory && (
+        <p>The server has too little memory free for it. It and other apps there may stop.</p>
+      )}
     </>
   )
 }
@@ -408,7 +427,7 @@ function Start(own: Props & { action: string; look?: Look }) {
         look={look}
         disabled={start.isPending}
         onClick={() => {
-          if (ours) plan.mutate()
+          if (runs || ours) plan.mutate()
           if (runs || ours) setAsking(true)
           else go()
         }}
@@ -421,7 +440,8 @@ function Start(own: Props & { action: string; look?: Look }) {
           look="warn"
           title={`${action}: ${service.name}?`}
           action={action}
-          pending={start.isPending || (ours && !plan.isSuccess)}
+          // If the plan of a tested one cannot be read, the update itself says why.
+          pending={start.isPending || plan.isPending || (ours && !plan.isSuccess)}
           error={start.error}
           onConfirm={go}
           close={() => {
@@ -436,6 +456,7 @@ function Start(own: Props & { action: string; look?: Look }) {
             </p>
           )}
           {ours && <WhatItBrings plan={plan} />}
+          <MemoryOfNext plan={plan} />
         </Confirm>
       )}
     </>
@@ -531,7 +552,7 @@ function Memory({ service, may }: { service: Service; may: boolean }) {
         disabled={!may}
         defaultValue={memoryOf(service) ?? ''}
         placeholder="1024"
-        hint="Raise it if the service stops because it needs more. Empty means the usual amount. A container with a limit in the template keeps that one."
+        hint="Raise it if the service stops because it needs more. Empty means the usual amount. A container with a higher limit in the template keeps that one."
         error={save.error}
       />
       <Problem error={save.error} fields={['memory_mb']} />

@@ -7,7 +7,7 @@ use axum::{
 use podnest_actions::{LOCAL_SERVER, areas::templates::Definition};
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{servers, templates as rows, usage_samples},
+    entities::{servers, services, templates as rows, usage_samples},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
@@ -64,16 +64,38 @@ pub(super) async fn free_mb(state: &AppState, server_id: &str) -> Result<Option<
     if server_id == LOCAL_SERVER {
         return Ok(std::fs::read_to_string("/proc/meminfo").ok().and_then(|text| available(&text)));
     }
-    let newest = usage_samples::Entity::find()
-        .filter(usage_samples::Column::ServerId.eq(server_id))
-        .filter(usage_samples::Column::At.gte(state.cx.clock.now_ms() - FRESH_MS))
-        .order_by_desc(usage_samples::Column::Id)
-        .one(state.cx.db.usage())
-        .await?;
+    let newest = newest(state, usage_samples::Column::ServerId, server_id).await?;
     Ok(newest.and_then(|row| {
         let free = row.memory_total_bytes?.saturating_sub(row.memory_bytes);
         u64::try_from(free / 1024 / 1024).ok()
     }))
+}
+
+/// What is free, and what the version that runs now gives back. Without monitoring nobody knows how
+/// much that is.
+pub(super) async fn free_for_update(state: &AppState, service_id: &str) -> Result<Option<u64>> {
+    let service = services::Entity::find_by_id(service_id).one(state.cx.db.read()).await?;
+    let Some(service) = service else { return Ok(None) };
+    let free = free_mb(state, &service.server_id).await?;
+    if service.live_deploy_id.is_none() {
+        return Ok(free);
+    }
+    let used = newest(state, usage_samples::Column::ServiceId, service_id).await?;
+    let used = used.and_then(|row| u64::try_from(row.memory_bytes / 1024 / 1024).ok());
+    Ok(free.zip(used).map(|(free, used)| free + used))
+}
+
+async fn newest(
+    state: &AppState,
+    of: usage_samples::Column,
+    id: &str,
+) -> Result<Option<usage_samples::Model>> {
+    Ok(usage_samples::Entity::find()
+        .filter(of.eq(id))
+        .filter(usage_samples::Column::At.gte(state.cx.clock.now_ms() - FRESH_MS))
+        .order_by_desc(usage_samples::Column::Id)
+        .one(state.cx.db.usage())
+        .await?)
 }
 
 /// `text` is `/proc/meminfo`, which shows the whole server also inside a container.

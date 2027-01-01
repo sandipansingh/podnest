@@ -160,6 +160,13 @@ impl InstallTemplate {
     }
 }
 
+pub(super) fn too_little_memory(uses_mb: u64) -> String {
+    format!(
+        "It uses about {uses_mb} MB of memory right after its start, and its server has less than \
+         that free. It and other apps there may stop."
+    )
+}
+
 pub(super) const OPENS_PORTS: &str = "It opens ports on the server that anyone can reach.";
 
 register_action!(InstallTemplate);
@@ -223,10 +230,7 @@ impl Action for InstallTemplate {
         if let (Some(uses), Some(free)) = (template.uses_mb, self.free_mb)
             && free < uses
         {
-            warnings.push(format!(
-                "It uses about {uses} MB of memory right after its start, and its server has less \
-                 than that free. It and other apps there may stop."
-            ));
+            warnings.push(too_little_memory(uses));
         }
         let backups = match &self.backups {
             Some(_) if data.is_empty() => {

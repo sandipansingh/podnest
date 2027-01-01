@@ -104,6 +104,12 @@ impl Install {
         run(&self.cx, &self.team.admin, action).await
     }
 
+    async fn plan_of_update(&self, id: &str) -> Change {
+        let mut action = UpdateTemplateService::new(&self.cx, id);
+        action.free_mb = Some(1000);
+        preview(&self.cx, &self.team.admin, action).await.unwrap()
+    }
+
     async fn service(&self) -> services::Model {
         services::Entity::find().one(self.cx.db.read()).await.unwrap().unwrap()
     }
@@ -735,6 +741,77 @@ async fn the_memory_of_an_installed_service_can_be_raised() {
         assert_eq!(TemplateSettings::of(&install.service().await).unwrap().memory_mb, None);
         done(install.update(&id).await);
         assert_eq!(newest().await, 1024);
+    })
+    .await;
+}
+
+fn with_limit(version: &str, limit: &str) -> Definition {
+    let mut blog = blog(version, json!([]));
+    let limit = format!("    {limit}\n    environment:");
+    blog.compose = blog.compose.replace("    environment:", &limit);
+    blog
+}
+
+#[tokio::test]
+async fn a_chosen_memory_wins_over_a_lower_limit_of_the_template() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let change = |memory_mb| ChangeTemplateMemory { id: id.clone(), memory_mb };
+        done(run(&install.cx, &install.team.admin, change(Some(4096))).await);
+        let total = async || install.service().await.settings.0["total_memory_mb"].clone();
+        for (version, limit, expected) in [
+            ("2", "mem_limit: 2g", 4096),
+            ("3", "deploy: { resources: { limits: { memory: 2g, cpus: '0.5' } } }", 4096),
+            // A higher one of the template stays.
+            ("4", "mem_limit: 6g", 6144),
+        ] {
+            install.list(&with_limit(version, limit)).await;
+            let plan = install.plan_of_update(&id).await;
+            assert_eq!(plan.after["total_memory_mb"], expected, "{limit}");
+            done(install.update(&id).await);
+            install.goes_live().await;
+            assert_eq!(total().await, expected, "{limit}");
+            // Its env vars and files are still there.
+            assert_eq!(install.env().await["MAIL"].expose(), "me@example.com");
+        }
+        // And it can still be raised.
+        done(run(&install.cx, &install.team.admin, change(Some(8192))).await);
+        done(install.update(&id).await);
+        assert_eq!(total().await, 8192);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_says_old_and_new_memory() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        install.list(&blog("2", json!([]))).await;
+        let plan = install.plan_of_update(&id).await;
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+
+        let mut large = with_limit("2", "mem_limit: 7g");
+        large.uses_mb = Some(1001);
+        install.list(&large).await;
+        let plan = install.plan_of_update(&id).await;
+        let totals = (&plan.before["total_memory_mb"], &plan.after["total_memory_mb"]);
+        assert_eq!(totals, (&json!(1024), &json!(7168)));
+        assert_eq!(plan.after["too_little_memory"], true);
+        let text = plan.warnings.join(" ");
+        assert!(text.contains("up to 7168 MB of memory. Now it is 1024 MB."), "{text}");
+        assert!(text.contains("less than that free"), "{text}");
+
+        // A team at its limit hears it before anything stops.
+        let amounts = Amounts { memory_mb: Some(1500), ..Default::default() };
+        let limit = CreateLimit::new(ScopeType::Team, &install.team.id, amounts);
+        done(run(&install.cx, &install.team.owner, limit).await);
+        let refused = error(install.update(&id).await);
+        assert!(refused.public_message().contains("1500 MB of memory"), "{refused}");
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 1024);
     })
     .await;
 }

@@ -100,7 +100,12 @@ start, restart and rename work from the service's page. A deleted service can be
 If a service stops because it needs more memory, raise **Memory in MB for each container** on its
 **Settings** tab (from version 0.1.5-preview.7), then update the service or try the install again.
 Each container gets at most 1024 MB, unless its template says otherwise. Large services such as GitLab
-get more.
+get more. Your own number wins over a lower one of the template, also after an update.
+
+A new version can come with more memory than the one you have. Podnest shows the old and the new amount
+before the update starts. If your team or project has a [memory limit](/docs/teams/limits/) and the new
+version does not fit in it, the update is refused and the old version keeps running. Raise the limit
+first.
 
 Up to 0.1.5-preview.6, an install sets up no backups. Make a plan on its **Backups** tab.
 

@@ -1,12 +1,12 @@
 {
   "ok": true,
   "version": "12.1-0",
-  "checked_at": "2027-01-01T10:22:04.464Z",
-  "seconds": 157,
+  "checked_at": "2027-01-01T12:06:39.000Z",
+  "seconds": 126,
   "memory_mb": {
     "database": 56,
-    "memcached": 7,
-    "rabbitmq": 171,
+    "memcached": 6,
+    "rabbitmq": 175,
     "redis": 7,
     "zulip": 2932
   }

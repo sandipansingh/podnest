@@ -123,7 +123,8 @@ pub struct TemplateRegistries {
 
 #[derive(Deserialize, ToSchema)]
 pub struct TemplateMemory {
-    /// For each container without a limit of its own. Left out, it is what the template says
+    /// For each container. A higher limit in the template stays. Left out, it is what the template
+    /// says
     pub memory_mb: Option<u64>,
 }
 
@@ -324,6 +325,7 @@ async fn update(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = UpdateTemplateService::new(&state.cx, id);
+    action.free_mb = memory::free_for_update(&state, &action.id).await?;
     action.apps_domain.clone_from(&state.config.apps_domain);
     caller.change(&state, plan, action).await
 }

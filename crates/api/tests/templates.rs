@@ -8,8 +8,9 @@ use podnest_api::{EngineClient, app};
 use podnest_core::Config;
 use podnest_db::{
     Db,
-    entities::{templates, usage_samples},
-    sea_orm::{ActiveValue::Set, EntityTrait},
+    entities::{deploys, jobs, services, templates, usage_samples},
+    kinds::{DeployState, JobState},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -292,6 +293,80 @@ async fn the_memory_of_another_server_comes_from_monitoring() {
         // Another team does not learn that this server exists.
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_counts_the_memory_that_the_old_version_gives_back() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        add_with(&db, "ghost", "Ghost", "cms", json!(500)).await;
+        let owner = web.session(&team.owner).await;
+        let new = json!({ "team_id": team.id, "name": "Second", "host": "203.0.113.7" });
+        let server = web.call(&owner, "POST /servers", new).await.is(200)["id"].clone();
+        let server = server.as_str().unwrap();
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let all = web.call(&owner, &line, Value::Null).await.is(200);
+        let new = json!({ "environment_id": all["items"][0]["id"], "name": "Blog",
+            "variables": { "MAIL": "me@example.com" } });
+        let done = web.call(&owner, "POST /templates/ghost/install", new).await.is(200);
+        let id = done["id"].as_str().unwrap();
+
+        // It runs on the second server, and its template has a newer version.
+        let deploy = deploys::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let job = jobs::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let service = services::Entity::find_by_id(id).one(db.read()).await.unwrap().unwrap();
+        let template = templates::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let definition = template.definition.replace(r#""version":"1.2""#, r#""version":"1.3""#);
+        let tx = db.begin_write().await.unwrap();
+        let mut service = service.into_active_model();
+        service.server_id = Set(server.to_owned());
+        service.live_deploy_id = Set(Some(deploy.id.clone()));
+        service.version = Set(Some("1.2".to_owned()));
+        service.update(&*tx).await.unwrap();
+        let mut deploy = deploy.into_active_model();
+        deploy.state = Set(DeployState::Ready);
+        deploy.update(&*tx).await.unwrap();
+        let mut job = job.into_active_model();
+        job.state = Set(JobState::Done);
+        job.update(&*tx).await.unwrap();
+        let mut template = template.into_active_model();
+        template.version = Set("1.3".to_owned());
+        template.definition = Set(definition);
+        template.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let line = format!("POST /services/{id}/update?plan=true");
+        let plan = async || web.call(&owner, &line, Value::Null).await.is(200)["change"].clone();
+        let measured = async |row: &str, of_server: bool, memory_mb: i64| {
+            let sample = usage_samples::ActiveModel {
+                id: Set(row.to_owned()),
+                server_id: Set(of_server.then(|| server.to_owned())),
+                service_id: Set((!of_server).then(|| id.to_owned())),
+                at: Set(web.cx.clock.now_ms()),
+                cpu_milli: Set(0),
+                memory_bytes: Set(memory_mb * 1024 * 1024),
+                disk_bytes: Set(0),
+                net_in: Set(0),
+                net_out: Set(0),
+                cpu_total_milli: Set(None),
+                memory_total_bytes: Set(of_server.then_some(2000 * 1024 * 1024)),
+                disk_total_bytes: Set(None),
+            };
+            let insert = usage_samples::Entity::insert(sample);
+            insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
+        };
+        // 100 MB are free, but nobody knows yet what the old version gives back.
+        measured("use_1", true, 1900).await;
+        assert_eq!(plan().await["after"]["too_little_memory"], false);
+        measured("use_2", false, 399).await;
+        let short = plan().await;
+        assert_eq!(short["after"]["too_little_memory"], true, "{short}");
+        assert!(short["warnings"].to_string().contains("500 MB of memory"), "{short}");
+        measured("use_3", false, 400).await;
+        assert_eq!(plan().await["after"]["too_little_memory"], false);
     })
     .await;
 }
