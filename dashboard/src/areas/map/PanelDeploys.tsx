@@ -6,7 +6,7 @@ import { buttonLook, Empty, Load } from '../../ui'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { useDeploys } from '../deploys/data'
-import { ago, isRunning, lasted, statusOf, summaryOf, waitOf } from '../deploys/words'
+import { ago, isRunning, lasted, statusOf, summaryOf, troubleOf, waitOf } from '../deploys/words'
 import { StateLine } from '../../ui/State'
 
 const HISTORY = 8
@@ -103,6 +103,7 @@ function Past({ deploy, title }: LineProps) {
 function Line({ deploy, title, children }: LineProps & { children: ReactNode }) {
   const { word, look } = statusOf(deploy)
   const now = useNow()
+  const trouble = troubleOf(deploy)
   return (
     <div className="flex items-center gap-4 px-5 py-4">
       <span className="w-20 shrink-0 max-md:hidden">
@@ -115,6 +116,7 @@ function Line({ deploy, title, children }: LineProps & { children: ReactNode }) 
         </div>
         <p className="truncate font-medium">{title}</p>
         <p className="truncate text-[13px] text-muted">
+          {trouble && <span className="text-failed">{trouble} · </span>}
           {ago(deploy.created_at, now)}
           {deploy.commit_sha && (
             <>

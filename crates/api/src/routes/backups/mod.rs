@@ -142,6 +142,8 @@ async fn add_jobs(db: &impl ConnectionTrait, backups: &mut [Backup]) -> Result<(
         .filter(
             Condition::any()
                 .add(jobs::Column::GroupKey.is_in(groups))
+                // A file that a person sent waits in the line of its server.
+                .add(jobs::Column::GroupKey.starts_with(area::FILES_GROUP))
                 .add(jobs::Column::Kind.eq(JobKind::Restore)),
         )
         .filter(jobs::Column::Id.gt(oldest))

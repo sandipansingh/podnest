@@ -251,6 +251,22 @@ fn databases_keep_their_version_or_image() {
 }
 
 #[test]
+fn valkey_that_is_called_redis_stays_valkey() {
+    for (image, engine, version, own) in [
+        ("valkey/valkey:9-alpine", "valkey", Some("9-alpine"), None),
+        ("r.example.com/valkey:9", "valkey", Some("9"), Some("r.example.com/valkey:9")),
+        ("redis:8", "redis", Some("8"), None),
+    ] {
+        let found = one(json!({ "kind": "redis", "dockerImage": image, "databasePassword": "x" }));
+        let What::Database { engine: got, version: tag, limits, username, .. } = &found.what else {
+            panic!()
+        };
+        assert_eq!((got.as_str(), username.as_deref()), (engine, Some("default")), "{image}");
+        assert_eq!((tag.as_deref(), limits.image.as_deref()), (version, own), "{image}");
+    }
+}
+
+#[test]
 fn odd_files_do_not_stop_it() {
     assert_eq!(
         describe(&Export::default()).unwrap().projects[0].environments[0].name,

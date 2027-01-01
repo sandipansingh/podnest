@@ -342,6 +342,8 @@ test('the tab of an app offers to resume after going back', async ({ page, podne
     return route.fulfill({ json: { id: app, audit_event_id: 'evt_1' } })
   })
   await page.goto(`${podnest.url}/deploys/dep_2`)
+  // Whoever pressed Deploy lands here, and has to know why visitors do not see it.
+  await expect(page.getByText('Automatic deploys are paused')).toBeVisible()
   const trail = page.getByRole('navigation', { name: 'Breadcrumb' })
   await trail.getByRole('link', { name: 'my-shop' }).click()
   await expect(page.getByRole('list', { name: 'Now' })).toContainText('Change 1')
