@@ -3,6 +3,8 @@ import {
   certificateOf,
   changesOf,
   detailsOf,
+  pageChoices,
+  pagesOf,
   problemOf,
   type Domain,
   readHeaders,
@@ -74,6 +76,35 @@ test('sends only what changed, and null for what was emptied', () => {
   expect(changesOf(domain, { ...same, headers: {} })).toEqual({ headers: {} })
   expect(changesOf({ ...domain, redirect_to: 'a.com' }, same)).toEqual({ redirect_to: null })
   expect(changesOf(domain, { ...same, path: '' })).toEqual({})
+})
+
+test('a domain of a project leads to a page from a list', () => {
+  const pages = pagesOf([
+    { name: 'api', state: 'running', restarts: 0, ports: [80] },
+    { name: 'db', state: 'running', restarts: 0 },
+    { name: 'minio', state: 'running', restarts: 0, ports: [9000, 9001] },
+  ])
+  const names = (now?: { service?: string; port?: number }) => {
+    const choices = pageChoices(pages, now as Domain | undefined)
+    return [choices.now, ...choices.all.map(({ name }) => name)]
+  }
+  const all = ['api, port 80', 'minio, port 9000', 'minio, port 9001']
+  const usual = 'The first page, or as in the settings'
+  expect(names()).toEqual(['', usual, ...all])
+  expect(names({ service: 'minio', port: 9001 })).toEqual(['minio:9001', usual, ...all])
+  // Only the port is known, and several pages can have it.
+  expect(names({ port: 80 })).toEqual(['', 'Not chosen (port 80)', ...all])
+  expect(names({ service: 'old', port: 1 })).toEqual(['old:1', usual, ...all, 'old, port 1'])
+
+  const same = { path: '/', redirect_to: '', headers: { 'X-A': '1' } }
+  const now: Domain = { ...domain, headers: same.headers }
+  expect(changesOf(now, same)).toEqual({})
+  expect(changesOf(now, { ...same, page: 'api:3000' })).toEqual({ service: 'api' })
+  expect(changesOf({ ...now, service: 'api' }, { ...same, page: '' })).toEqual({
+    service: null,
+    port: null,
+  })
+  expect(detailsOf({ ...now, headers: {}, service: 'api' })).toEqual(['api, port 3000'])
 })
 
 test('says who looks after the certificate', () => {

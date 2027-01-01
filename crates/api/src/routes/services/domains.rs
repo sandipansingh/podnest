@@ -42,6 +42,9 @@ pub struct Domain {
     pub host: String,
     /// Only this part of the domain leads to the app. `/` means all of it
     pub path: String,
+    /// The service in the Compose file that it leads to. Empty means the one that the settings or
+    /// `port` say
+    pub service: Option<String>,
     /// Empty means the port of the app
     pub port: Option<i64>,
     /// Another domain that visitors are led to
@@ -151,6 +154,8 @@ impl DomainDns {
 pub struct NewDomain {
     pub host: String,
     pub path: Option<String>,
+    /// For a Compose project: the service in its file that the domain leads to
+    pub service: Option<String>,
     pub port: Option<i64>,
     pub redirect_to: Option<String>,
 }
@@ -158,6 +163,10 @@ pub struct NewDomain {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct EditDomain {
     pub path: Option<String>,
+    /// For a Compose project: the service in its file. `null` goes back to what the settings say
+    #[serde(default, deserialize_with = "or_null")]
+    #[schema(value_type = Option<String>)]
+    pub service: Option<Option<String>>,
     /// `null` goes back to the port of the app
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<i64>)]
@@ -205,6 +214,7 @@ impl Domain {
             id: row.id,
             host: row.host,
             path: row.path,
+            service: row.service,
             port: row.port,
             redirect_to: row.redirect_to,
             certificate_id: row.certificate_id,
@@ -300,6 +310,7 @@ pub async fn create(
     if let Some(path) = new.path {
         action.path = path;
     }
+    action.service = new.service;
     action.port = new.port;
     action.redirect_to = new.redirect_to;
     caller.change(&state, plan, action).await
@@ -321,6 +332,7 @@ pub async fn change(
     }
     let mut action = ChangeDomain::new(item);
     action.path = edit.path;
+    action.service = edit.service;
     action.port = edit.port;
     action.redirect_to = edit.redirect_to;
     action.headers = edit.headers;

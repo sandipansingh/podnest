@@ -69,7 +69,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version (of the installed one-click service) |
 | `service_servers` | service_id, server_id, replicas. For apps on several servers |
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
-| `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
+| `domains` | service_id, host (unique among active ones), path, service (of a Compose project), port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
 | `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there), database_id and database_part (then it is a part of the address of a database, the service of the database and `url`, `host`, `port`, `username`, `password` or `name`). Unique per scope and name |
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |

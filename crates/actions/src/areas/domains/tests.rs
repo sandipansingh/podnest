@@ -266,6 +266,52 @@ async fn compose_projects_have_domains_and_databases_do_not() {
     .await;
 }
 
+#[tokio::test]
+async fn a_domain_of_a_project_keeps_the_service_that_somebody_chose() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = app(&cx, &team, "shop").await;
+        let wish = |service: &str| {
+            let mut new = CreateDomain::new(&id, "shop.com");
+            (new.service, new.port) = (Some(service.into()), Some(80));
+            new
+        };
+        let error = preview(&cx, &team.owner, wish("api")).await.unwrap_err();
+        assert!(matches!(error, Error::Invalid { ref field, .. } if field == "service"));
+        let tx = db.begin_write().await.unwrap();
+        let mut row = Found::find(&*tx, &id).await.unwrap().service.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(preview(&cx, &team.owner, wish("a b")).await.is_err());
+
+        let domain = act(&cx, &team.owner, wish("api")).await.0.id;
+        let saved = async || rows(&db).await[0].service.clone();
+        assert_eq!(saved().await.as_deref(), Some("api"));
+        let change = |service: Option<&str>| {
+            let mut change = ChangeDomain::new(&domain);
+            change.service = Some(service.map(str::to_owned));
+            change
+        };
+        let event = act(&cx, &team.owner, change(None)).await.1;
+        assert_eq!(saved().await, None);
+        // An older version wrote no service down, and its changes can still be taken back.
+        assert!(!Wanted::of(&rows(&db).await[0]).describe().to_string().contains("service"));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(saved().await.as_deref(), Some("api"));
+        act(&cx, &team.owner, change(None)).await;
+        let event = act(&cx, &team.owner, change(Some("web"))).await.1;
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(saved().await, None);
+
+        act(&cx, &team.owner, change(Some("web"))).await;
+        let event = act(&cx, &team.owner, DeleteDomain { id: domain.clone() }).await.1;
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(saved().await.as_deref(), Some("web"));
+    })
+    .await;
+}
+
 /// As if `engine` had looked: the name leads nowhere, and an account of the team holds it.
 async fn offer(db: &Db, id: &str) {
     let account = DnsAccount {

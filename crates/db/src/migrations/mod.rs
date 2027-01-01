@@ -40,6 +40,10 @@ pub const MAIN: &[Step] = &[
     Step { name: "m0010_command_runs", sql: |_| include_str!("m0010_command_runs.sql").to_owned() },
     Step { name: "m0011_build_limits", sql: |_| include_str!("m0011_build_limits.sql").to_owned() },
     Step {
+        name: "m0013_domain_service",
+        sql: |_| include_str!("m0013_domain_service.sql").to_owned(),
+    },
+    Step {
         name: "m0014_backup_left_out",
         sql: |_| include_str!("m0014_backup_left_out.sql").to_owned(),
     },
