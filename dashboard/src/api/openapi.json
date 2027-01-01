@@ -460,6 +460,16 @@
               "null"
             ]
           },
+          "before_live_minutes": {
+            "default": null,
+            "description": "After how many minutes `before_live_command` is stopped and the deploy fails, 1 to 1440. Empty\nmeans 60.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "build": {
             "$ref": "#/components/schemas/BuildMethod",
             "default": {

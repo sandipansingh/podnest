@@ -22,6 +22,7 @@ export const SETTINGS = [
   'reach',
   'start_command',
   'before_live_command',
+  'before_live_minutes',
   'after_live_command',
   'port',
   'health_path',
@@ -114,6 +115,16 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           name="before_live_command"
           defaultValue={settings.before_live_command ?? ''}
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
+          error={error}
+        />
+        <Field
+          label="Minutes the command before going live may take"
+          name="before_live_minutes"
+          type="number"
+          min={1}
+          max={1440}
+          defaultValue={settings.before_live_minutes ?? ''}
+          hint="Empty means 60. At the limit it is stopped, and the old version stays."
           error={error}
         />
         <Field

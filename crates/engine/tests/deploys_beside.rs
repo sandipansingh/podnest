@@ -173,6 +173,11 @@ fn a_long_command_after_going_live_does_not_hold_up_the_others() {
     a_long_command_holds_up_nobody("after_live_command", DeployState::Ready);
 }
 
+#[test]
+fn a_long_command_before_going_live_does_not_hold_up_the_others() {
+    a_long_command_holds_up_nobody("before_live_command", DeployState::Starting);
+}
+
 fn a_long_command_holds_up_nobody(setting: &'static str, state: DeployState) {
     run(async move {
         let world = World::new().await;
@@ -188,8 +193,12 @@ fn a_long_command_holds_up_nobody(setting: &'static str, state: DeployState) {
         }
         let (_, good) = new_app(&world, &world.team, &world.environment, "good", ANSWERS).await;
         until(&world, &[(&slow, state), (&good, DeployState::Ready)]).await;
-        // This fails if the command is over, so the other app did not wait for it.
-        docker(&["exec", &slow, "killall", "sleep"]);
+        if state == DeployState::Ready {
+            // This fails if the command is over, so the other app did not wait for it.
+            docker(&["exec", &slow, "killall", "sleep"]);
+        } else {
+            world.act(CancelDeploy { id: slow }).await;
+        }
         world.finish().await;
     });
 }

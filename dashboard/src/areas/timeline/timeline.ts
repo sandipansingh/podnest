@@ -86,6 +86,7 @@ const FIELDS: Record<string, string> = {
   health_timeout_seconds: 'Time for the health check',
   start_command: 'Start command',
   before_live_command: 'Command before it goes live',
+  before_live_minutes: 'Time for the command before it goes live',
   after_live_command: 'Command after it went live',
   build: 'Build method',
   build_on: 'Where it is built',

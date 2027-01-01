@@ -58,6 +58,10 @@ pub struct AppSettings {
     /// Runs once in each new version before it goes live, such as database migrations. If it fails,
     /// the old version stays. It runs in a shell, with the app's env vars and network.
     pub before_live_command: Option<String>,
+    /// After how many minutes `before_live_command` is stopped and the deploy fails, 1 to 1440. Empty
+    /// means 60.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_live_minutes: Option<u32>,
     /// Runs once in each new version right after it went live, such as to fill a cache. If it fails,
     /// the version stays live and its deploy says so. Not when going back. It runs in a shell inside
     /// the app's container.
@@ -257,6 +261,7 @@ impl Default for AppSettings {
             start_command: None,
             start_arguments: None,
             before_live_command: None,
+            before_live_minutes: None,
             after_live_command: None,
             port: None,
             https_inside: false,
@@ -359,6 +364,12 @@ impl AppSettings {
         }
         if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
+        }
+        if self.before_live_minutes.is_some_and(|minutes| !(1..=1440).contains(&minutes)) {
+            return Err(wrong(
+                "before_live_minutes",
+                "It must be between 1 and 1440, which is a day.",
+            ));
         }
         if self.after_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("after_live_command", "It is empty. Remove it to run nothing."));

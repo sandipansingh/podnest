@@ -25,6 +25,7 @@ const app: Service = {
     patch: null,
     start_command: null,
     before_live_command: null,
+    before_live_minutes: null,
     port: null,
     health_path: '/',
     health_timeout_seconds: 60,
@@ -101,6 +102,9 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, stop_first: 'on' })).toEqual({ settings: { stop_first: true } })
   expect(editOf(app, { ...form, after_live_command: 'npm run warm' })).toEqual({
     settings: { after_live_command: 'npm run warm' },
+  })
+  expect(editOf(app, { ...form, before_live_minutes: '180' })).toEqual({
+    settings: { before_live_minutes: 180 },
   })
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },

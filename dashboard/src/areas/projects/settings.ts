@@ -75,6 +75,7 @@ export function settingsOf(form: Form) {
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
+    before_live_minutes: number(form.before_live_minutes),
     after_live_command: form.after_live_command || null,
     port: number(form.port),
     https_inside: form.https_inside ? true : null,
