@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.18.0",
-  "checked_at": "2026-12-31T07:34:50.937Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:26:36.776Z",
+  "seconds": 35,
+  "memory_mb": {
+    "mcp-inspector": 60,
+    "proxy": 11
+  }
 }

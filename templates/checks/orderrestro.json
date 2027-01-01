@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.49.0",
-  "checked_at": "2026-12-31T08:02:48.725Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T07:54:12.884Z",
+  "seconds": 58,
+  "memory_mb": {
+    "backend": 117,
+    "db": 40,
+    "orderrestro": 54
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.6.27",
-  "checked_at": "2026-12-30T23:10:05.244Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:19:11.690Z",
+  "seconds": 81,
+  "memory_mb": {
+    "calibre-web": 183
+  }
 }

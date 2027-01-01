@@ -1,6 +1,21 @@
 {
   "ok": true,
   "version": "v1.4.3",
-  "checked_at": "2026-12-31T08:05:50.354Z",
-  "seconds": 76
+  "checked_at": "2027-01-01T07:30:58.683Z",
+  "seconds": 74,
+  "memory_mb": {
+    "admin": 5,
+    "api": 141,
+    "beat-worker": 141,
+    "live": 158,
+    "migrator": 161,
+    "plane-db": 73,
+    "plane-minio": 78,
+    "plane-mq": 166,
+    "plane-redis": 4,
+    "proxy": 14,
+    "space": 107,
+    "web": 5,
+    "worker": 141
+  }
 }

@@ -196,7 +196,7 @@ fn labels(labels: &[(&str, &str)]) -> String {
 #[derive(Clone, Copy)]
 enum Kind {
     Gauge,
-    /// Starts again at 0 with a new container, which Prometheus expects.
+    /// Starts again at 0 when `engine` does, which Prometheus expects.
     Counter,
 }
 

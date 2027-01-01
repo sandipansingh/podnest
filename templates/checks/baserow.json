@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.25.2",
-  "checked_at": "2026-12-30T22:57:02.973Z",
-  "seconds": 96
+  "checked_at": "2027-01-01T11:32:34.929Z",
+  "seconds": 132,
+  "memory_mb": {
+    "baserow": 1535
+  }
 }

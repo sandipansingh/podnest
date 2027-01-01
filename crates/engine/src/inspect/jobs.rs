@@ -1,7 +1,9 @@
 //! Changes to files, which people ask for through actions.
 
 use anyhow::Context;
-use podnest_actions::areas::inspect::{DELETE, FilePath, FoundVolume, WRITE, open_content};
+use podnest_actions::areas::inspect::{
+    DELETE, FilePath, FoundVolume, MAKE_FOLDER, RENAME, WRITE, open_content,
+};
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::jobs,
@@ -32,6 +34,33 @@ inventory::submit! {
         kind: JobKind::Check,
         name: DELETE,
         run: |engine, job, _| Box::pin(async move { delete(&engine, &job).await }),
+    }
+}
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Check,
+        name: MAKE_FOLDER,
+        run: |engine, job, _| Box::pin(async move {
+            let (found, path) = find(&engine, &job).await?;
+            let host = engine.host(&found.service.service.server_id).await?;
+            let volume = (&*found.volume.id, &*found.service.service.environment_id);
+            files::make_folder(&*host, volume, &path, job.tries > 1).await
+        }),
+    }
+}
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Check,
+        name: RENAME,
+        run: |engine, job, _| Box::pin(async move {
+            let (found, path) = find(&engine, &job).await?;
+            let to = FilePath::parse(text(&job, "name")?)?;
+            let host = engine.host(&found.service.service.server_id).await?;
+            let volume = (&*found.volume.id, &*found.service.service.environment_id);
+            files::rename(&*host, volume, &path, &to, job.tries > 1).await
+        }),
     }
 }
 

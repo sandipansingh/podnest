@@ -17,7 +17,6 @@ use super::{
     super::{
         compose::{
             After, Content, EnvFile, From, OpenTo, Project, Restart, Service, StackSettings, Web,
-            read_env_file,
         },
         deploys::open_env,
     },
@@ -50,8 +49,18 @@ struct Stack<'a> {
     project: Project,
     /// The files next to it. `None` is one that is not text.
     files: BTreeMap<String, Option<String>>,
+    /// Those that were pasted, without values filled in.
+    pasted: BTreeMap<String, Secret>,
     /// By the numbers in the marks.
     vars: Vec<(String, Var)>,
+}
+
+impl Stack<'_> {
+    /// An env file fills in its values itself, so it must not have them already.
+    fn env_text(&self, path: &str) -> Option<&str> {
+        let pasted = self.pasted.get(path).filter(|_| self.settings.fills_env_files);
+        pasted.map(Secret::expose).or_else(|| self.files.get(path)?.as_deref())
+    }
 }
 
 impl Writer<'_> {
@@ -104,12 +113,14 @@ impl Writer<'_> {
         let settings = StackSettings::read(&live.settings.0)?;
         let content = settings.open(self.cx, &service.id)?;
         // A file `.env` next to it has values too. The person's own win.
+        let own: BTreeMap<String, Secret> =
+            open_env(self.cx, live)?.into_iter().map(|(name, var)| (name, var.value)).collect();
         let mut values = BTreeMap::new();
         if let Some(text) = content.raw.get(".env") {
             let bytes = BASE64_STANDARD.decode(text.expose()).internal()?;
-            values = read_env_file(&String::from_utf8_lossy(&bytes));
+            values = settings.read_env_file(&String::from_utf8_lossy(&bytes), &own)?;
         }
-        values.extend(open_env(self.cx, live)?.into_iter().map(|(name, var)| (name, var.value)));
+        values.extend(own);
         let vars: Vec<(String, Var)> = values
             .into_iter()
             .map(|(name, value)| {
@@ -148,7 +159,7 @@ impl Writer<'_> {
         let Some((project, files)) = works(&marked) else {
             return Ok(Err("its file can only be read with its secret values".to_owned()));
         };
-        Ok(Ok(Stack { service, settings, project, files, vars }))
+        Ok(Ok(Stack { service, settings, project, files, pasted: content.files, vars }))
     }
 
     /// One service of the file.
@@ -271,8 +282,12 @@ impl Writer<'_> {
             if path == ".env" {
                 let all = stack.vars.iter().enumerate();
                 env.extend(all.map(|(n, (name, var))| (name.clone(), self.mark(n, var))));
-            } else if let Some(Some(text)) = stack.files.get(path) {
-                let all = read_env_file(text).into_iter();
+            } else if let Some(text) = stack.env_text(path) {
+                let marks = stack.vars.iter().enumerate();
+                let marks = marks.map(|(n, (name, var))| (name.clone(), self.mark(n, var).into()));
+                // It was read before the version went live.
+                let all = stack.settings.read_env_file(text, &marks.collect()).unwrap_or_default();
+                let all = all.into_iter();
                 env.extend(all.map(|(name, value)| (name, value.expose().to_owned())));
             }
         }
@@ -455,6 +470,10 @@ impl Writer<'_> {
         }
         for port in service.ports.iter().filter(|_| stack.settings.open_ports) {
             let Some(server) = port.opens() else { continue };
+            if port.udp && !stack.settings.opens_all_ports {
+                continue;
+            }
+            let end = if port.udp { "/udp" } else { "" };
             let (address, whom) = match port.open_to {
                 OpenTo::Everyone => ("", "to everyone who can reach this computer"),
                 OpenTo::Server => ("127.0.0.1:", "only to this computer"),
@@ -462,14 +481,15 @@ impl Writer<'_> {
                 OpenTo::Other => {
                     let _ = writeln!(
                         self.about,
-                        "  - `{name}` does not open port {server} here, because its address in \
+                        "  - `{name}` does not open port {server}{end} here, because its address in \
                          the file is not known. Add it to `ports` if you need it"
                     );
                     continue;
                 }
             };
-            ports.push(format!("{address}{server}:{}", port.container));
-            let _ = writeln!(self.about, "  - `{name}` opens port {server} {whom}, as in Podnest");
+            ports.push(format!("{address}{server}:{}{end}", port.container));
+            let _ =
+                writeln!(self.about, "  - `{name}` opens port {server}{end} {whom}, as in Podnest");
         }
         out.texts("ports", ports);
     }

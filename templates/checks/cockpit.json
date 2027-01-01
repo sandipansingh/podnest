@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "core-2.14.1",
-  "checked_at": "2026-12-30T23:20:50.809Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:46:07.121Z",
+  "seconds": 44,
+  "memory_mb": {
+    "cockpit": 38
+  }
 }

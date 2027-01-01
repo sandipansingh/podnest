@@ -18,6 +18,8 @@ use crate::{
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
 const CRASHES_ALLOWED: u32 = 3;
+/// How the reason begins if a new version does not keep running.
+pub(super) const CRASHED: &str = "The app stopped right after it started";
 const LAST_LINES: usize = 10;
 /// An app without a port works if it ran for this long without a break.
 const STEADY: Duration = Duration::from_secs(10);
@@ -25,6 +27,7 @@ const STEADY: Duration = Duration::from_secs(10);
 /// Asks for a page again and again until the answer is below 500 or the time is over. Prints the
 /// last status, then what the container listens on. The address is not 127.0.0.1, because visitors
 /// do not come from there. With a fourth value, an open port is enough if it does not speak HTTP.
+/// If that value is `guess`, it also says whether the port answers with something else.
 pub(crate) const SCRIPT: &str = r#"
 port=$1 path=$2 end=$(($(date +%s) + $3)) status=
 ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
@@ -37,6 +40,11 @@ while :; do
   [ "$(date +%s)" -lt "$end" ] || break
   sleep 0.3
 done
+if [ "$4" = guess ] && [ -z "$status" ]; then
+  said=$(printf 'GET %s HTTP/1.0\r\n\r\n' "$path" | timeout 5 nc -w 3 "$ip" "$port" 2>/dev/null |
+    head -c 5 | tr '\000' 0)
+  case "$said" in "" | HTTP/) ;; *) echo other ;; esac
+fi
 echo "status $status"
 cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 "#;
@@ -191,7 +199,7 @@ pub(crate) async fn explain_crash(
     }
     let killed = code == Some(KILLED);
     let code = code.map_or_else(String::new, |code| format!(" with exit code {code}"));
-    let mut reason = format!("The app stopped right after it started{code}.");
+    let mut reason = format!("{CRASHED}{code}.");
     if killed {
         // Docker does not always say why.
         reason.push_str(&format!(
@@ -213,6 +221,8 @@ pub(crate) async fn explain_crash(
 /// What the script printed.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Seen {
+    /// The port answered, but not in HTTP.
+    pub is_other: bool,
     pub status: Option<u16>,
     /// Open to visitors.
     pub open: Vec<u16>,
@@ -224,6 +234,10 @@ impl Seen {
     pub fn read(text: &str) -> Self {
         let mut seen = Self::default();
         for line in text.lines() {
+            if line == "other" {
+                seen.is_other = true;
+                continue;
+            }
             if let Some(status) = line.strip_prefix("status ") {
                 seen.status = status.trim().parse().ok();
                 continue;
@@ -297,7 +311,7 @@ mod tests {
 
     #[test]
     fn finds_what_an_app_listens_on() {
-        let seen = Seen { status: None, open: vec![9999], inside: vec![8080, 80] };
+        let seen = Seen { is_other: false, status: None, open: vec![9999], inside: vec![8080, 80] };
         assert_eq!(Seen::read(TABLE), seen);
         assert_eq!(Seen::read("status 404\n").status, Some(404));
     }

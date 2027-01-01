@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:55:25.172Z",
-  "seconds": 111
+  "checked_at": "2027-01-01T07:53:21.838Z",
+  "seconds": 225,
+  "memory_mb": {
+    "flowise": 586,
+    "flowise-worker": 701,
+    "redis": 7
+  }
 }

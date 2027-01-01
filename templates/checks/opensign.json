@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v3.3.3",
-  "checked_at": "2026-12-31T07:59:53.655Z",
-  "seconds": 82
+  "checked_at": "2027-01-01T06:59:07.049Z",
+  "seconds": 101,
+  "memory_mb": {
+    "opensign-client": 38,
+    "opensign-ingress": 12,
+    "opensign-mongo": 75,
+    "opensign-server": 231
+  }
 }

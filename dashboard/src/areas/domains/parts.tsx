@@ -1,4 +1,4 @@
-import { Globe, Pencil, Trash2, Waypoints } from 'lucide-react'
+import { Globe, Pencil, Power, Trash2, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '../../ui'
 import { Status } from '../../ui/Status'
@@ -44,11 +44,12 @@ export function Address({ href, name, problem, children }: AddressProps) {
 /** The state, and while something is left to do, the way to it. */
 export function State({ domain, open }: { domain: Domain; open: () => void }) {
   const { look, word, step } = stateOf(domain.status)
+  const off = domain.is_off
   const done = step === 'done' || step === 'certificate'
   const link = done && !domain.proof_record ? 'Details' : 'What to do'
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:flex-nowrap">
-      <Status look={look}>{word}</Status>
+      <Status look={off ? 'asleep' : look}>{off ? 'Switched off' : word}</Status>
       {(step !== 'done' || domain.proof_record || domain.dns_account) && (
         <button
           type="button"
@@ -67,14 +68,30 @@ export const Certificate = ({ children }: { children: string }) => (
   <span className="whitespace-nowrap text-muted">{children}</span>
 )
 
-type RowButtonsProps = { host: string; change?: () => void; remove?: () => void }
+type RowButtonsProps = {
+  host: string
+  off: boolean
+  change?: () => void
+  power?: () => void
+  remove?: () => void
+}
 
-export function RowButtons({ host, change, remove }: RowButtonsProps) {
+export function RowButtons({ host, off, change, power, remove }: RowButtonsProps) {
   return (
     <>
       {change && (
         <Button look="plain" aria-label={`Change ${host}`} title="Change" onClick={change}>
           <Pencil size={16} className="my-0.5" />
+        </Button>
+      )}
+      {power && (
+        <Button
+          look={off ? 'go-soft' : 'plain'}
+          aria-label={`Switch ${host} ${off ? 'on' : 'off'}`}
+          title={off ? 'Switch on' : 'Switch off'}
+          onClick={power}
+        >
+          <Power size={16} className="my-0.5" />
         </Button>
       )}
       {remove && (

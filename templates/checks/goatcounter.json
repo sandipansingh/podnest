@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.7.0",
-  "checked_at": "2026-12-31T07:17:12.585Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:55:45.935Z",
+  "seconds": 45,
+  "memory_mb": {
+    "goatcounter": 42,
+    "postgres": 38
+  }
 }

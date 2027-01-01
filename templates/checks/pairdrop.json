@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.11.2",
-  "checked_at": "2026-12-30T23:48:16.922Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T06:58:02.146Z",
+  "seconds": 27,
+  "memory_mb": {
+    "pairdrop": 42
+  }
 }

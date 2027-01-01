@@ -21,6 +21,7 @@ import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
+import { LOCAL_SERVER } from '../domains/tunnel'
 import { AppPower } from '../deploys/AppPower'
 import { useStartDeploy } from '../deploys/parts'
 import { isRunning } from '../deploys/words'
@@ -197,6 +198,14 @@ function Details({ app, address, project, base }: OverviewProps) {
         {reachOf(app) !== 'public' && (
           <Item icon={Globe} title="Address">
             <NoAddress app={app} />
+          </Item>
+        )}
+        {reachOf(app) === 'public' && !address && app.server_id !== LOCAL_SERVER && (
+          <Item icon={Globe} title="Address">
+            <Link to={`${base}/domains`} className="hover:underline">
+              Only its own domains
+            </Link>
+            <p className="text-muted">It runs on another server, so Podnest gives it no address.</p>
           </Item>
         )}
         {address && (

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.2.59",
-  "checked_at": "2026-12-30T22:34:52.606Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:12:07.249Z",
+  "seconds": 71,
+  "memory_mb": {
+    "almyty": 222,
+    "postgres": 50,
+    "redis": 11
+  }
 }

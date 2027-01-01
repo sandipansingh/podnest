@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:34:12.710Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T07:57:16.919Z",
+  "seconds": 30,
+  "memory_mb": {
+    "gamja": 3,
+    "soju": 3
+  }
 }

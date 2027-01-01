@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.16.0",
-  "checked_at": "2026-12-31T09:30:37.745Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:54:17.965Z",
+  "seconds": 25,
+  "memory_mb": {
+    "fmd-server": 6
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.9.0",
-  "checked_at": "2026-12-31T08:28:41.896Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:56:35.380Z",
+  "seconds": 29,
+  "memory_mb": {
+    "serangkai": 54
+  }
 }

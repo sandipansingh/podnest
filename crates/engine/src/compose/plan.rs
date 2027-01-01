@@ -106,8 +106,13 @@ fn planned(
             // Refused before a deploy. A version from before stays closed there, not wider open.
             OpenTo::Other => continue,
         };
-        if !ports.iter().any(|other| other.container == port.container) {
-            ports.push(Port { container: port.container, server, local_only, udp: false });
+        let all = settings.opens_all_ports;
+        let twice = |other: &Port| match all {
+            true => (other.server, other.udp) == (server, port.udp),
+            false => other.container == port.container,
+        };
+        if (all || !port.udp) && !ports.iter().any(twice) {
+            ports.push(Port { container: port.container, server, local_only, udp: port.udp });
         }
     }
     let mut spec = ContainerSpec {
@@ -132,18 +137,20 @@ fn planned(
         restart: service.restart != Restart::Never,
         extras: Extras { links: links(found, version, name), parts, ..extras(service) },
     };
-    if settings.web.first().is_some_and(|web| web.service == name) {
+    // Also if it is no website: then its container was made before that was known.
+    let mut pages = settings.web.iter().chain(&settings.not_a_website);
+    if pages.clone().next().is_some_and(|web| web.service == name) {
         spec.aliases.push(found.service.slug.clone());
     }
     // The same image has another name in each version.
     let image = settings.image_ids.get(name).unwrap_or(&spec.image);
-    let made_from = fingerprint(&spec, image, service, version);
+    let made_from = fingerprint((name, service), &spec, image, version);
     spec.labels.insert(MADE_FROM.to_owned(), made_from);
     spec.labels.insert(FILES.to_owned(), files_seen(service, version));
     if let Some(door) = settings.doors.get(name) {
         open_door(&mut spec, door);
     }
-    let is_page = settings.web.iter().any(|web| web.service == name);
+    let is_page = pages.any(|web| web.service == name);
     let keeps_nothing = service.mounts.iter().all(|mount| match &mount.from {
         From::Project(path) => mount.read_only || version.files.contains_key(path),
         From::Volume(_) | From::Server(_) => false,
@@ -231,7 +238,12 @@ fn extras(service: &Service) -> Extras {
 }
 
 /// Changes when the container must be made again.
-fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &Version) -> String {
+fn fingerprint(
+    (part, service): (&str, &Service),
+    spec: &ContainerSpec,
+    image: &str,
+    version: &Version,
+) -> String {
     let mut hash = Fingerprint::default();
     let ContainerSpec {
         name,
@@ -266,10 +278,16 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
         if port.local_only {
             hash.add(&"local_only");
         }
+        if port.udp {
+            hash.add(&"udp");
+        }
     }
     add_files(&mut hash, service, version);
     if let Some(at) = version.restarted_at {
         hash.add(&at);
+    }
+    if let Some(at) = version.parts_restarted_at.get(part) {
+        hash.add(&("part", at));
     }
     hex(&hash.0.finalize())
 }

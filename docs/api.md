@@ -42,7 +42,7 @@ Errors always have one shape:
 ## Routes
 
 `CRUD` means list, create, read, change and delete. Invites, SCIM tokens
-and deploy hooks cannot be changed, only made, listed and deleted. Files have no ID, so they are read,
+and deploy hooks are only made, listed and deleted (of a deploy hook, `PUT` says whether it may choose the version). Files have no ID, so they are read,
 saved and deleted with `?path=`.
 
 | Area | Routes |
@@ -53,19 +53,20 @@ saved and deleted with `?path=`.
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/{id}/export`, which adds Compose projects and, if a person asks, secret values · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/usage/history` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` · `GET /services/{id}/pending-changes` (what is saved but not in the live version) |
-| Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · `GET /compose/{id}/services` (the state of each container) · `GET /compose/{id}/databases` (those that can be backed up on their own) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` (`dns_account` tells whether a DNS account of the team can create the records; `POST` and `DELETE …/{item}/records` do and undo it; for a star such as `*.shop.com`, the same at `…/{item}/certificate` gets its certificate through that account) · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `GET` and `POST /services/{id}/commands` (one command in a fresh copy of an app), `GET …/{item}` with its output and `POST …/{item}/stop` · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` (password, IP rules, bots, redirects of paths, compression, search engines, headers, pages) · `GET` and `PUT /services/{id}/servers` (copies on other servers) · `GET /services/{id}/copies-now` |
+| Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, or the own files of a project from Git, written to the audit log) · `GET /compose/{id}/services` (the state of each container), `POST …/{name}/restart` (one of them alone) · `GET /compose/{id}/databases` (those that can be backed up on their own) · `GET /compose/{id}/volumes` (which service uses which) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` (`dns_account` tells whether a DNS account of the team can create the records; `POST` and `DELETE …/{item}/records` do and undo it; for a star such as `*.shop.com`, the same at `…/{item}/certificate` gets its certificate through that account) · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run`, `GET …/{item}/runs` and `POST …/{item}/runs/{run}/stop`; `GET /crons` lists those of everything you can see) · `GET` and `POST /services/{id}/commands` (one command in a fresh copy of an app), `GET …/{item}` with its output and `POST …/{item}/stop` · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` (password, IP rules, bots, redirects of paths, compression, search engines, headers, pages) · `GET` and `PUT /services/{id}/servers` (copies on other servers) · `GET /services/{id}/copies-now` |
 | Own certificates of a team | CRUD `/certificates`. A domain uses one through its `certificate_id`. One that also names the dashboard needs `settings.update` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `POST /environments/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `GET /services/{id}/deploy-wait` · `PUT /services/{id}/deploy-wait` · `GET` and `PUT /services/{id}/git-poll` (looks for new commits without a webhook) · `GET`, `POST` and `DELETE /services/{id}/deploy-key` (an SSH key for one private repository) · `POST /services/{id}/deploy-key/forget-server` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` · `POST /databases/{id}/folders` (gives an app the folder of a SQLite database) · `POST /databases/{id}/apps` and `DELETE /databases/{id}/apps/{item}` (connects an app, which then gets the address and password as env vars, and disconnects it) |
 | Backups | CRUD `/backup-stores` · `POST /backup-stores/{id}/check` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` · `GET /backups/{id}/download` · `POST /databases/{id}/backup-from-file` · `part` in a backup or plan names one database inside a Compose project |
-| Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` · `PUT /services/{id}/registries` |
+| Templates | `GET /templates` · `GET /templates/{slug}` · `GET /templates/{slug}/memory` · `POST /templates/{slug}/install` · `POST /services/{id}/update` · `PUT /services/{id}/registries` |
 | A team's own templates | `GET POST /team-templates` · `GET PUT DELETE /team-templates/{id}`. `GET /templates/{slug}` and its `install` take their ID too |
 | Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/usage/history` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
+| Programs outside Podnest | `GET` and `POST /outside-sites` · `PATCH` and `DELETE /outside-sites/{id}` (a domain that leads to an address of another machine, only for an Owner of the install. The list says in `active` whether visitors get in, and in `problem` why not) |
 | Status pages | CRUD `/status-pages` · `POST /status-pages/{id}/notes` · `PUT` and `DELETE /status-pages/{id}/notes/{note}` · `GET /status/{id}`, which everyone can read without signing in while the page is on |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
 | Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/features` (what this version leaves out) · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
@@ -112,6 +113,25 @@ back together with its database, and after that until automatic deploys are resu
 - **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
   address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
   go to `POST /me/email/confirm` within 15 minutes.
+- **Deleting an account:** `DELETE /me` deletes one's own, and `DELETE /people/{user_id}` one that is
+  in no team, as listed by `GET /people/without-team`. The second needs every right in the first
+  team. Both need a sign-in from the last 10 minutes and cannot be undone. They are refused for the
+  last Owner of a team and for accounts that a company manages. The history keeps what the person
+  did, and the event of the deletion keeps their name and email.
+- **Joining with a company login:** `join_role_id` of a company login is the role of people who sign
+  in there for the first time without an invite. It is empty at first, so they need one. Only an
+  email counts that the provider has checked, of one of its domains, and that has no account here.
+  It cannot be a role with every right, or a domain of a public mail service.
+- **Helping somebody who cannot sign in:** `POST /people/{user_id}/password-link` gives a link for a
+  new password, which works once, for a day. `POST /people/{user_id}/reset-two-factor` switches off
+  the codes and removes the passkeys. Both need every right in the first team and in each team of
+  that person, and a sign-in from the last 10 minutes. They are refused for Owners and for accounts
+  that a company manages.
+- **Invites by email:** `POST /invites` with `send_email` also sends the link to the person. It needs
+  `PUT /account-mail` and a domain for the dashboard. `GET /invites?expired=true` also lists those
+  whose link is too old.
+- **How long a sign-in lasts:** `GET` and `PUT /sign-in-days` with `days`: 1, 7, 30 (the usual) or
+  90, for the whole install. A shorter time also counts for who is signed in now.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target

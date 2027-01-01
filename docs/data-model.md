@@ -69,14 +69,14 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version (of the installed one-click service) |
 | `service_servers` | service_id, server_id, replicas. For apps on several servers |
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
-| `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
+| `domains` | service_id, host (unique among active ones), path, service (of a Compose project), port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
 | `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there), database_id and database_part (then it is a part of the address of a database, the service of the database and `url`, `host`, `port`, `username`, `password` or `name`). Unique per scope and name |
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
-| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
+| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at, run_as (the user inside the container) |
 | `command_runs` | service_id, job_id, command, limit_minutes, state (`waiting`, `running`, `stopping`, `done`, `failed`, `stopped`), version (the number of the deploy it was made from), created_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
-| `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
+| `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `stopping`, `done`, `failed`, `skipped`, `stopped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
 | `sandboxes` | team_id, server_id, image, internet, memory_mb, minutes, state (`waiting`, `running`, `ending`, `ended`), isolation (`gvisor`, `container`), network_subnet, created_at, started_at, ends_at, ended_at, message. Deleted a day after the end |
 | `sandbox_runs` | sandbox_id, kind (`command`, `write`, `read`), what (the command or path), input (the file to write, until it is done), seconds, state (`waiting`, `running`, `done`, `failed`), started_at, finished_at, exit_code, message, output (the last 32 KB, or the file), is_base64 |
 
@@ -129,7 +129,7 @@ nowhere else.
 
 | Table | Main columns |
 |---|---|
-| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out, and for a server what it has: cpu_total_milli, memory_total_bytes, disk_total_bytes |
+| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out, and for a server what it has: cpu_total_milli, memory_total_bytes, disk_total_bytes, swap_bytes, swap_total_bytes |
 | `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
 | `uptime_checks` | service_id, at, ok, duration_ms |
 | `visitor_counts` | service_id, day, kind, name, count |

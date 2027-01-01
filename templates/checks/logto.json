@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.46.0",
-  "checked_at": "2026-12-31T07:30:27.981Z",
-  "seconds": 77
+  "checked_at": "2027-01-01T07:59:32.683Z",
+  "seconds": 86,
+  "memory_mb": {
+    "logto": 270,
+    "postgres": 43
+  }
 }

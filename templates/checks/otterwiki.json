@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2",
-  "checked_at": "2026-12-31T08:02:56.378Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:15:47.965Z",
+  "seconds": 41,
+  "memory_mb": {
+    "otterwiki": 103
+  }
 }

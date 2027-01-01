@@ -34,6 +34,11 @@ pub fn collect(folder: &Path) -> Result<Vec<String>, String> {
         }
         template["compose"] = text(&own.join("compose.yaml"))?.into();
         template["checked_at"] = check["checked_at"].clone();
+        let memory = check["memory_mb"].as_object();
+        let uses = memory.map_or(0, |parts| parts.values().filter_map(Value::as_u64).sum::<u64>());
+        if uses > 0 {
+            template["uses_mb"] = uses.into();
+        }
         listed.push(template.to_string());
     }
     Ok(listed)

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Actor, Cx,
     areas::{
-        compose::{StackSettings, Web, address},
+        compose::{StackSettings, Web, page_addresses},
         connections::is_github_com,
         services::{Found, Reach},
     },
@@ -175,11 +175,10 @@ pub fn pages(
     // Only a version knows them, if nobody chose them.
     let settings = version.map_or(&copy.settings, |version| &version.settings);
     let web = StackSettings::read(&settings.0)?.web;
-    let page = |(number, web): (usize, &Web)| {
-        let address = address(&copy.slug, apps_domain, web, number)?;
-        Some(Page { name: web.service.clone(), address })
-    };
-    Ok(web.iter().enumerate().filter_map(page).collect())
+    let addresses = page_addresses(&copy.slug, apps_domain, &web);
+    let page =
+        |(web, address): (Web, Option<String>)| Some(Page { name: web.service, address: address? });
+    Ok(web.into_iter().zip(addresses).filter_map(page).collect())
 }
 
 async fn newest(cx: &Cx, service_id: &str, number: u64) -> Result<Option<previews::Model>> {

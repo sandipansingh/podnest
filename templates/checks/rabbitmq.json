@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4-management",
-  "checked_at": "2026-12-30T22:26:35.247Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:50:38.859Z",
+  "seconds": 29,
+  "memory_mb": {
+    "rabbitmq": 155
+  }
 }

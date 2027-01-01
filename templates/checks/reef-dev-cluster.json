@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1",
-  "checked_at": "2026-12-31T08:20:25.591Z",
-  "seconds": 89
+  "checked_at": "2027-01-01T10:13:18.065Z",
+  "seconds": 80,
+  "memory_mb": {
+    "reef-dev-cluster": 1897,
+    "reef-dev-cluster-eth-rpc": 7
+  }
 }

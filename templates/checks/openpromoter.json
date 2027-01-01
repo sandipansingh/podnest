@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.1.3",
-  "checked_at": "2026-12-31T07:58:05.062Z",
-  "seconds": 35
+  "checked_at": "2027-01-01T08:32:36.158Z",
+  "seconds": 41,
+  "memory_mb": {
+    "openpromoter": 91,
+    "postgres": 36
+  }
 }

@@ -1,6 +1,7 @@
 //! Deploys, their logs, and going back to an earlier one.
 
 mod all;
+pub(super) mod commits;
 mod logs;
 pub(super) mod upload;
 mod waits;
@@ -16,21 +17,23 @@ use podnest_actions::{
     areas::{
         backups::GoBackWithDatabase,
         deploys::{
-            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, UploadDeploy,
+            Addresses, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys, Rollback,
+            UploadDeploy, message,
         },
         services::Found,
     },
 };
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
-    entities::{deploys, services},
+    entities::{deploys, service_servers, services},
     kinds::{DeployState, DeployTrigger},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
+use self::commits::CommitPages;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
@@ -55,6 +58,10 @@ pub struct Deploy {
     pub waits_for: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
+    /// The page of the commit at its Git host. Empty if Podnest does not know it, such as for a
+    /// repository with a deploy key, or if you may not read the connection to an own Git server
+    #[serde(default)]
+    pub commit_url: Option<String>,
     pub branch: Option<String>,
     /// Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it
     #[serde(default)]
@@ -76,6 +83,10 @@ pub struct NewDeploy {
     pub commit_sha: Option<String>,
     /// Build everything again, instead of using what earlier builds left
     pub no_cache: Option<bool>,
+    /// What the list of deploys shows for it, in place of the commit's message. Up to 1000
+    /// characters
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -107,6 +118,7 @@ pub fn routes() -> Routes {
 impl Deploy {
     fn new(
         addresses: &Addresses,
+        commits: &CommitPages,
         row: deploys::Model,
         service: &services::Model,
         waits_for: Option<String>,
@@ -124,6 +136,7 @@ impl Deploy {
             reason: row.reason,
             failed_step: row.failed_step,
             waits_for,
+            commit_url: row.commit_sha.as_ref().and_then(|sha| commits.of(&service.id, sha)),
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,
@@ -136,29 +149,72 @@ impl Deploy {
     }
 }
 
-/// Only the deploys of one service.
+/// Which deploys are wanted. Together they all count.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-struct OfService {
+struct Wanted {
+    /// Only those of one service
     service_id: Option<String>,
+    /// Only those of one project
+    project_id: Option<String>,
+    /// Only those of services that are on this server now
+    server_id: Option<String>,
+    /// Only those that are not over yet, or only those that failed
+    #[param(inline)]
+    state: Option<WantedState>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum WantedState {
+    Running,
+    Failed,
+}
+
+/// The deploys of services on this server, also of those that run on several.
+fn on_server(server_id: &str) -> Condition {
+    let own = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .filter(services::Column::ServerId.eq(server_id));
+    let spread = service_servers::Entity::find()
+        .select_only()
+        .column(service_servers::Column::ServiceId)
+        .filter(service_servers::Column::ServerId.eq(server_id));
+    Condition::any()
+        .add(deploys::Column::ServiceId.in_subquery(own.into_query()))
+        .add(deploys::Column::ServiceId.in_subquery(spread.into_query()))
 }
 
 /// Deploys, newest first
 #[utoipa::path(get, path = "/deploys", operation_id = "list_deploys",
-    params(PageQuery, OfService), responses((status = 200, body = Page<Deploy>)))]
+    params(PageQuery, Wanted), responses((status = 200, body = Page<Deploy>)))]
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(page): Query<PageQuery>,
-    Query(of): Query<OfService>,
+    Query(wanted): Query<Wanted>,
 ) -> Answer<Page<Deploy>> {
     let db = state.cx.db.read();
     let places = Places::load(db, &caller.access).await?;
-    let seen = Places::services(places.with(&caller.access, "deploys.read", "deploy"));
+    let mut environments = places.with(&caller.access, "deploys.read", "deploy");
+    if let Some(project_id) = wanted.project_id {
+        environments
+            .retain(|id| places.get(id).is_some_and(|place| place.project.id == project_id));
+    }
+    let seen = Places::services(environments);
     let mut rows = deploys::Entity::find().filter(deploys::Column::ServiceId.in_subquery(seen));
-    if let Some(service_id) = of.service_id {
+    if let Some(service_id) = wanted.service_id {
         rows = rows.filter(deploys::Column::ServiceId.eq(service_id));
     }
+    if let Some(server_id) = wanted.server_id {
+        rows = rows.filter(on_server(&server_id));
+    }
+    rows = match wanted.state {
+        Some(WantedState::Running) => rows.filter(deploys::Column::State.is_in(RUNNING)),
+        Some(WantedState::Failed) => rows.filter(deploys::Column::State.eq(DeployState::Failed)),
+        None => rows,
+    };
     let id_of = |row: &deploys::Model| row.id.clone();
     let page = page.read(db, rows, deploys::Column::Id, Order::NewestFirst, id_of, Some).await?;
     let ids = page.items.iter().map(|row| &*row.service_id);
@@ -167,12 +223,13 @@ async fn list(
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
             .await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, services.keys().copied()).await?;
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &page.items).await?;
     // One that is gone since the first question is left out.
     let items = page.items.into_iter().filter_map(|row| {
         let service = services.get(&*row.service_id)?;
         let waits_for = waits.remove(&row.id);
-        Some(Deploy::new(&addresses, row, service, waits_for))
+        Some(Deploy::new(&addresses, &commits, row, service, waits_for))
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -192,11 +249,12 @@ async fn read(
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, [&*deploy.service_id]).await?;
     let rows = [deploy];
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &rows).await?;
     let [deploy] = rows;
     let waits_for = waits.remove(&id);
-    Ok(Json(Deploy::new(&addresses, deploy, &found.service, waits_for)))
+    Ok(Json(Deploy::new(&addresses, &commits, deploy, &found.service, waits_for)))
 }
 
 /// Deploy a service
@@ -212,6 +270,7 @@ async fn create(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateDeploy::new(id, new.commit_sha);
     action.no_cache = new.no_cache.unwrap_or_default();
+    action.commit_message = message(new.message)?;
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;

@@ -43,7 +43,7 @@ use super::{
     deploys::scopes,
     env_vars::open,
     environments::Place,
-    services::{AppSettings, Found, Reach, SourceSpec},
+    services::{AppSettings, Found, Reach, SourceSpec, start_line},
 };
 use crate::Cx;
 
@@ -301,6 +301,7 @@ impl<'a> Writer<'a> {
         }
         if let Some(command) = &settings.start_command {
             entries.push(("entrypoint".to_owned(), Yaml::texts(["/bin/sh", "-c"])));
+            let command = &start_line(command);
             let command = if self.known.is_in(command) {
                 let id = format!("start command of {}", service.id);
                 let about = format!(
@@ -317,6 +318,27 @@ impl<'a> Writer<'a> {
                 plain(command)
             };
             entries.push(("command".to_owned(), Yaml::texts([command])));
+        }
+        if let Some(arguments) = settings.arguments() {
+            let mut texts = Vec::new();
+            for (at, argument) in arguments.iter().enumerate() {
+                texts.push(if self.known.is_in(argument) {
+                    let at = at + 1;
+                    self.asked(
+                        &format!("argument {at} of {}", service.id),
+                        &format!("{}_ARGUMENT_{at}", prefix(&service.slug)),
+                        &format!(
+                            "Argument {at} that {} starts with. It has a secret in it. Copy it from \
+                             the settings",
+                            service.slug
+                        ),
+                        &Secret::from(&**argument),
+                    )
+                } else {
+                    plain(argument)
+                });
+            }
+            entries.push(("command".to_owned(), Yaml::texts(texts)));
         }
         let mut env = self.env_of(&service).await?;
         env.retain(|(name, _)| name != "PORT");

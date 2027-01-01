@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "613c6a96390d7a624cf30b946955705d632423cc",
-  "checked_at": "2026-12-31T00:00:02.893Z",
-  "seconds": 64
+  "checked_at": "2027-01-01T07:50:02.154Z",
+  "seconds": 75,
+  "memory_mb": {
+    "albums": 8,
+    "minio": 133,
+    "minio-init": 0,
+    "museum": 30,
+    "postgres": 46,
+    "web": 8
+  }
 }

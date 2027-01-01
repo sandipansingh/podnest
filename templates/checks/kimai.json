@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.72.0",
-  "checked_at": "2026-12-31T00:03:03.726Z",
-  "seconds": 65
+  "checked_at": "2027-01-01T07:28:58.994Z",
+  "seconds": 97,
+  "memory_mb": {
+    "kimai": 90,
+    "mysql": 463
+  }
 }

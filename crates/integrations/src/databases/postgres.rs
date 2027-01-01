@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Extras, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
@@ -295,6 +295,12 @@ exec docker-entrypoint.sh postgres -c ssl=on \
     -c hba_file="$folder/pg_hba.conf" "$@"
 "#;
 
+/// Docker gives 64 MB, which large queries and the indexes of pgvector do not fit into. It uses memory
+/// only when it is needed, and counts in the limit of the container.
+fn shared_bytes(memory_mb: u64) -> u64 {
+    (memory_mb / 4).max(64) * 1024 * 1024
+}
+
 impl Postgres {
     fn script(script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
         ContainerCommand::new(["sh", "-c", script, name, &db.username, &db.database])
@@ -397,6 +403,7 @@ impl DatabaseEngine for Postgres {
             memory_mb: db.memory_mb,
             cpu_milli: db.cpu_milli,
             restart: true,
+            extras: Extras { shm_bytes: Some(shared_bytes(db.memory_mb)), ..Default::default() },
             ..Default::default()
         })
     }
@@ -929,6 +936,14 @@ mod tests {
         }
         // This ends the app's connections, and so its locks.
         container.ok(&Postgres.restore(&db), &copy);
+    }
+
+    #[test]
+    fn it_shares_a_quarter_of_its_memory() {
+        for (memory_mb, shared_mb) in [(128, 64), (256, 64), (512, 128), (2048, 512)] {
+            let spec = Postgres.container(&DbSpec { memory_mb, ..sample("17") }).unwrap();
+            assert_eq!(spec.extras.shm_bytes, Some(shared_mb * 1024 * 1024), "{memory_mb}");
+        }
     }
 
     #[test]

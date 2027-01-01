@@ -145,7 +145,7 @@ services:
       - "/bin/sh"
       - "-c"
     command:
-      - "serve --port $$PORT"
+      - "exec serve --port $$PORT"
     environment:
       API_KEY: "${APP_WEB_API_KEY?Fill in APP_WEB_API_KEY in .env}"
       MOTTO: "5$$ off \"today\""
@@ -392,6 +392,9 @@ async fn a_secret_in_another_text_stays_out() {
         let api = shop.app("API", Some("nginx:1"), json!({ "start_command": "serve" })).await;
         shop.var(ScopeType::Service, &api, "TOKEN", "hidden+1", true).await;
 
+        let run = json!({ "start_arguments": "tunnel run --token 'hidden+1' --note $A" });
+        shop.app("Tunnel", Some("nginx:1"), run).await;
+
         // The live version was made with an env var that is deleted by now.
         let deploy = deploys::Entity::find().one(shop.cx.db.read()).await.unwrap().unwrap();
         let old = json!({ "OLD": { "value": "old-hidden", "build_time": false } }).to_string();
@@ -412,7 +415,9 @@ async fn a_secret_in_another_text_stays_out() {
             assert!(compose.contains(&wanted), "{compose}");
             assert!(files["production/.env.example"].contains(&format!("\nAPP_WEB_{name}=\n")));
         }
-        assert!(compose.contains("- \"serve\"\n"), "{compose}");
+        assert!(compose.contains("- \"exec serve\"\n"), "{compose}");
+        assert!(compose.contains("- \"run\"\n") && compose.contains("- \"$$A\"\n"), "{compose}");
+        assert!(compose.contains("${APP_TUNNEL_ARGUMENT_4?"), "{compose}");
     })
     .await;
 }

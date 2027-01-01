@@ -166,6 +166,7 @@ impl LocalHost {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             cmd: Some(command.args.clone()),
+            user: command.user.clone(),
             env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
@@ -823,12 +824,14 @@ fn body(
         .iter()
         .filter(|(name, _)| others(name))
         .map(|(name, value)| format!("{name}={}", value.expose()));
-    let ports = spec.ports.iter().map(|port| {
+    let mut ports: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
+    for port in &spec.ports {
         let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
         let protocol = if port.udp { "udp" } else { "tcp" };
-        (format!("{}/{protocol}", port.container), Some(vec![binding]))
-    });
+        let of_container = ports.entry(format!("{}/{protocol}", port.container)).or_default();
+        of_container.get_or_insert_default().push(binding);
+    }
     let extras = &spec.extras;
     let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
     let endpoint = EndpointSettings {
@@ -858,14 +861,14 @@ fn body(
         open_stdin: Some(extras.stdin),
         stop_signal: extras.stop_signal.clone(),
         stop_timeout: extras.stop_seconds.map(Into::into),
-        exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
+        exposed_ports: Some(ports.keys().cloned().collect()),
         host_config: Some(HostConfig {
             network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
             mounts: Some(mounts.collect()),
-            port_bindings: Some(ports.clone().collect()),
+            port_bindings: Some(ports.clone()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
             cap_drop: Some(drop_rights),

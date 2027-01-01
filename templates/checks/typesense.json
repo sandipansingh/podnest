@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "30.2",
-  "checked_at": "2026-12-30T22:54:21.751Z",
-  "seconds": 60
+  "checked_at": "2027-01-01T08:39:16.924Z",
+  "seconds": 65,
+  "memory_mb": {
+    "typesense": 34
+  }
 }

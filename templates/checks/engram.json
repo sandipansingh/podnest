@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.7.2",
-  "checked_at": "2026-12-30T23:58:20.718Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T07:44:49.320Z",
+  "seconds": 39,
+  "memory_mb": {
+    "engram": 4,
+    "postgresql": 35
+  }
 }

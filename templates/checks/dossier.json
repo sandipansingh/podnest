@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.16.0",
-  "checked_at": "2026-12-30T23:48:12.833Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T07:40:39.786Z",
+  "seconds": 51,
+  "memory_mb": {
+    "dossier": 254,
+    "dossier-postgres": 46
+  }
 }

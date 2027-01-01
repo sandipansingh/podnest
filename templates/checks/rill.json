@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.93.7",
-  "checked_at": "2026-12-31T09:45:41.973Z",
-  "seconds": 55
+  "checked_at": "2027-01-01T07:02:24.303Z",
+  "seconds": 72,
+  "memory_mb": {
+    "proxy": 11,
+    "rill": 35,
+    "rill-init": 0
+  }
 }

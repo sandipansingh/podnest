@@ -179,6 +179,8 @@ impl World {
             engine_socket: dir.path().join("engine.sock"),
             apps_domain: Some("apps.test".into()),
             tls_internal: true,
+            certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         fs::create_dir(&config.data_dir).unwrap();
@@ -312,9 +314,16 @@ impl World {
     /// Saves a connection to a registry. Not with the action, because that refuses the address of
     /// this machine.
     pub async fn connect(&self, address: &str, password: &str) -> String {
+        self.connect_for(address, password, "").await
+    }
+
+    /// Only for images that start with this.
+    pub async fn connect_for(&self, address: &str, password: &str, only_for: &str) -> String {
         let id = new_id("con");
-        let settings =
-            json!({ "address": address, "username": registry::USERNAME, "password": password });
+        let settings = json!({
+            "address": address, "username": registry::USERNAME, "password": password,
+            "only_for": only_for,
+        });
         let settings = settings.to_string();
         let sealed = self.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
         let row = connections::ActiveModel {

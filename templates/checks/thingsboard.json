@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "4.3.1.1",
-  "checked_at": "2026-12-31T08:49:50.799Z",
-  "seconds": 116
+  "checked_at": "2027-01-01T11:42:33.496Z",
+  "seconds": 151,
+  "memory_mb": {
+    "thingsboard": 1003,
+    "thingsboard-db": 120,
+    "thingsboard-init": 0
+  }
 }

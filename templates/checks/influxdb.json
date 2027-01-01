@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.9-alpine",
-  "checked_at": "2026-12-30T23:40:34.080Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T07:56:49.690Z",
+  "seconds": 29,
+  "memory_mb": {
+    "influxdb": 47
+  }
 }

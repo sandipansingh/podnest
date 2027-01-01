@@ -41,5 +41,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/open-webui"
-  }
+  },
+  "fixed": true
 }

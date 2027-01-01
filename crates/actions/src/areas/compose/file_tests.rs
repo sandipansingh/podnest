@@ -15,7 +15,7 @@ fn read(text: &str) -> Project {
 fn refused(lines: &str) -> String {
     let lines = lines.replace('\n', "\n    ");
     let text = format!("services:\n  app:\n    image: app:1\n    {lines}\n");
-    match read_with(&text, &[]) {
+    match read_with(&text, &[]).and_then(|project| project.check_inside(0)) {
         Err(error) => error.public_message(),
         Ok(_) => panic!("it was accepted: {lines}"),
     }
@@ -386,8 +386,9 @@ fn a_port_keeps_the_address_in_front_of_it() {
     let error = read("'192.0.2.7:8080:80'").check_ports().unwrap_err().public_message();
     assert!(error.contains("port 80") && error.contains("127.0.0.1"), "{error}");
     assert!(!error.contains("192.0.2.7"), "{error}");
+    assert!(read("'192.0.2.7:8080:80/udp'").check_ports().is_err());
     // None of these is opened, so nothing is wrong.
-    for port in ["'192.0.2.7:8080:80/udp'", "'192.0.2.7::80'", "'8080:80'", "'[::1]:8080:80'"] {
+    for port in ["'192.0.2.7:443:80/udp'", "'192.0.2.7::80'", "'8080:80'", "'[::1]:8080:80'"] {
         read(port).check_ports().unwrap();
     }
 }
@@ -462,6 +463,37 @@ fn limits_give_no_power_over_the_server() {
     }
     let project = read("services: { a: { image: x, ulimits: { nofile: 65536, memlock: -1 } } }");
     assert_eq!(project.services["a"].ulimits.len(), 2);
+}
+
+#[test]
+fn a_build_has_a_stage_and_secrets_by_name() {
+    let file = r#"
+services:
+  web:
+    build:
+      context: .
+      target: ${STAGE}
+      secrets: [ token, { source: note, target: other } ]
+secrets:
+  token: { environment: TOKEN }
+  note: { file: ./note.txt }
+  away: { external: true }
+"#;
+    let of = |text: &str| read_with(text, &[("TOKEN", "abc"), ("STAGE", "web-1.2")]);
+    let mut project = of(file).unwrap();
+    let build = project.services.remove("web").unwrap().build.unwrap();
+    assert_eq!(build.target.as_deref(), Some("web-1.2"));
+    assert!(matches!(&build.secrets["token"], BuildSecret::Text(text) if text.expose() == "abc"));
+    assert!(matches!(&build.secrets["other"], BuildSecret::Path(path) if path == "note.txt"));
+    for (from, to, why) in [
+        ("${STAGE}", "--opt", "target"),
+        ("target: other", "target: \"a,src=/etc/x\"", "secrets"),
+        ("[ token,", "[ away,", "external"),
+        ("[ token,", "[ nobody,", "nobody"),
+    ] {
+        let error = of(&file.replace(from, to)).unwrap_err().public_message();
+        assert!(error.contains(why), "{error}");
+    }
 }
 
 #[test]
@@ -616,4 +648,140 @@ services:
     for own in ["web", "second", "older", "other", "plain", "prod", "nobody"] {
         assert_eq!(project.built_by(own), None, "{own}");
     }
+}
+
+#[test]
+fn a_service_need_not_wait_for_one_that_is_left_out() {
+    let file = r#"
+services:
+  web:
+    image: a
+    depends_on:
+      db: { condition: service_started }
+      mail: { condition: service_healthy, required: false }
+      gone: { required: false }
+  db: { image: a }
+  mail: { image: a, profiles: [dev, test] }
+"#;
+    let without = read(file);
+    assert_eq!(without.services["web"].after.keys().collect::<Vec<_>>(), ["db"]);
+    assert!(!without.services.contains_key("mail"));
+    for chosen in ["dev", "other, test", "*"] {
+        let with = read_with(file, &[("COMPOSE_PROFILES", chosen)]).unwrap();
+        assert_eq!(with.services["web"].after["mail"], After::Healthy, "{chosen}");
+        assert!(with.notes.is_empty(), "{:?}", with.notes);
+    }
+    assert!(!read_with(file, &[("COMPOSE_PROFILES", "de")]).unwrap().services.contains_key("mail"));
+    // One that it does need.
+    let needs = file.replace(", required: false }", " }");
+    assert!(read_with(&needs, &[]).unwrap_err().public_message().contains("left out"));
+}
+
+#[test]
+fn a_path_can_lead_above_the_file_as_far_as_the_repository_goes() {
+    let project = read(
+        r#"
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: [ ../app.env, a/../own.env ]
+    volumes: [ "../../conf/./x:/conf", "./own:/own" ]
+  second: { build: { context: ../app, dockerfile: ../docker/Dockerfile } }
+  third: { build: { context: ./app, dockerfile: ../Dockerfile.app } }
+  fourth: { build: { dockerfile_inline: "FROM a" } }
+"#,
+    );
+    let build = |name: &str| project.services[name].build.as_ref().unwrap();
+    assert_eq!(shown_path(&build("web").context), "..");
+    assert_eq!(build("web").dockerfile, Dockerfile::Context("deploy/Dockerfile".into()));
+    let Dockerfile::Project(path) = &build("second").dockerfile else { panic!("not outside") };
+    assert_eq!(shown_path(path), "../docker/Dockerfile");
+    assert_eq!(build("third").dockerfile, Dockerfile::Project("Dockerfile.app".into()));
+    assert_eq!(build("fourth").dockerfile, Dockerfile::Text("FROM a".into()));
+    let web = &project.services["web"];
+    let files: Vec<_> = web.env_files.iter().map(|file| shown_path(&file.path)).collect();
+    assert_eq!(files, ["../app.env", "./own.env"]);
+    assert!(
+        matches!(&web.mounts[0].from, From::Project(path) if above(path) == Some((2, "conf/x")))
+    );
+    assert!(project.check_inside(2).is_ok());
+    for levels in [0, 1] {
+        let error = project.check_inside(levels).unwrap_err().public_message();
+        assert!(error.contains("outside the project"), "{error}");
+    }
+    // Who writes the inner form by hand gets no further.
+    let by_hand = read("services: { web: { image: a, volumes: ['./.podnest/above/1/x:/x'] } }");
+    assert!(by_hand.check_inside(0).is_err());
+}
+
+#[test]
+fn only_a_service_nobody_connects_to_may_run_once() {
+    let mut project = read(
+        r#"
+services:
+  task: { image: a }
+  says: { image: a, restart: always }
+  port: { image: a, ports: ["80:80"] }
+  test: { image: a, healthcheck: { test: "true" } }
+"#,
+    );
+    let names: Vec<String> = project.services.keys().cloned().collect();
+    project.run_once(&names);
+    let once = |name: &str| project.services[name].restart == Restart::OnFailure;
+    assert!(once("task"));
+    assert!(!once("says") && !once("port") && !once("test"));
+}
+
+#[test]
+fn a_volume_without_a_name_is_never_a_named_one() {
+    let places = |project: &Project, name: &str| {
+        let mounts = project.services[name].mounts.iter();
+        mounts.map(|mount| (mount.target.clone(), mount.from.clone())).collect::<Vec<_>>()
+    };
+    let volume = |target: &str, name: &str| (target.to_owned(), From::Volume(name.to_owned()));
+    let plain = read("services: { app: { image: x, volumes: [/data, /data] } }");
+    assert_eq!(places(&plain, "app"), [volume("/data", "app-data")]);
+    assert!(!plain.shares_volumes());
+
+    let mut both = read(
+        "services: { app: { image: x, volumes: ['app-data:/lib', /data, /a/b, /a-b] } }\n\
+         volumes: { app-data: }",
+    );
+    let names: BTreeSet<_> =
+        places(&both, "app").into_iter().map(|(_, from)| from_name(from)).collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(names.contains("app-data") && names.contains("app-a-b"), "{names:?}");
+    assert_eq!(names, both.volumes);
+    assert!(both.shares_volumes());
+    // A version from before keeps its data where it is.
+    both.share_volumes();
+    assert_eq!(both.volumes, ["app-a-b", "app-data"].map(str::to_owned).into());
+    assert_eq!(places(&both, "app")[1], volume("/data", "app-data"));
+}
+
+fn from_name(from: From) -> String {
+    match from {
+        From::Volume(name) => name,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn networks_that_have_no_effect_are_named() {
+    let notes = |services: &str, networks: &str| {
+        read(&format!("services: {{ {services} }}\nnetworks: {{ {networks} }}")).notes.join("\n")
+    };
+    let all = "a: { image: x, networks: [one] }, b: { image: x, networks: { one: , two: } }";
+    assert_eq!(notes(all, "one: , two: { internal: false }"), "");
+    assert_eq!(
+        notes("a: { image: x }, b: { image: x }", "one: { internal: true }"),
+        "",
+        "not used"
+    );
+    assert!(notes(all, "one: { internal: true }").contains("reach the internet"));
+    assert!(notes(all, "one: { external: true }").contains("\"external\" of the network one"));
+    let fixed = "a: { image: x, networks: { one: { ipv4_address: 10.0.0.2 } } }";
+    assert!(notes(fixed, "one: ").contains("ipv4_address of the service a"));
+    let apart = "a: { image: x }, b: { image: x, networks: [one] }";
+    assert!(notes(apart, "one: ").contains("can reach each other"));
 }

@@ -303,6 +303,7 @@ fn site(host: &str, to: SiteTarget) -> Site {
     Site {
         host: host.into(),
         path: None,
+        below: Vec::new(),
         to,
         headers: BTreeMap::new(),
         gate: None,
@@ -651,6 +652,7 @@ async fn text_from_people_stays_text() {
     let sites = [Site {
         host: "site.test".into(),
         path: None,
+        below: Vec::new(),
         to: page(text),
         headers,
         gate: None,
@@ -748,14 +750,28 @@ async fn https_works_and_http_leads_to_it() {
 
 /// Asks Caddy from inside a container. Returns the status, where it leads to, and the body.
 fn ask_from(world: &World, app: &str, host: &str, path: &str, headers: &[(&str, &str)]) -> String {
+    let connection = format!("HTTPConnection('{}', 80, timeout=10)", world.caddy_name());
+    ask_over(world, app, &connection, host, path, headers)
+}
+
+/// `connection` is Python, and `http.client` is there.
+fn ask_over(
+    world: &World,
+    app: &str,
+    connection: &str,
+    host: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> String {
     let headers: BTreeMap<_, _> = headers.iter().copied().chain([("Host", host)]).collect();
     let ask = format!(
-        "import http.client
-c = http.client.HTTPConnection('{}', 80, timeout=10)
+        "import ssl
+from http.client import *
+c = {connection}
 c.request('GET', '{path}', headers={headers:?})
 a = c.getresponse()
-print(a.status, a.getheader('Location'), a.read().decode())",
-        world.caddy_name()
+print(a.status, a.getheader('Location'), a.read().decode())
+print('alt-svc:', a.getheader('Alt-Svc'))"
     );
     docker(&["exec", &format!("{}-{app}", world.id), "python", "-c", &ask])
 }
@@ -918,6 +934,85 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     apply("198.51.100.0/24").await;
     let told = told_with_https(&world, "behind.test", &[visitor]).await;
     assert_eq!(address_in(&told, "x-forwarded-for"), real);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_listed_proxy_is_believed_about_its_visitors() {
+    let world = world_with("one").await;
+    world.add_environment("front");
+    let network = format!("podnest-{}", world.environment("front"));
+    let subnet =
+        docker(&["network", "inspect", &network, "-f", "{{(index .IPAM.Config 0).Subnet}}"]);
+    let (start, last) = subnet.split_once('/').unwrap().0.rsplit_once('.').unwrap();
+    let address = format!("{start}.{}", last.parse::<u8>().unwrap() + 9);
+    world.start_app("front", "proxy", &["--ip", &address]).await;
+    world.start_app("front", "neighbour", &[]).await;
+    world.caddy.join(&world.environment("front")).await.unwrap();
+    // The proxy is another machine, so its address is in none of Docker's networks.
+    let caddy_name = world.caddy_name();
+    let proxy = format!("{}-proxy", world.id);
+    let outside = "198.51.100.7";
+    let own = format!("ip address add {outside}/32 dev eth0 && echo $0 site.test >>/etc/hosts");
+    let caddy_in_front = docker(&[
+        "inspect",
+        &caddy_name,
+        "-f",
+        &format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}"),
+    ]);
+    docker(&["exec", "--privileged", &proxy, "sh", "-c", &own, &caddy_in_front]);
+    let back = ["ip", "route", "add", outside, "via", &address];
+    docker(&[&["exec", "--privileged", "--user", "0", &caddy_name][..], &back].concat());
+    let from_proxy = |path: &str, headers: &[(&str, &str)]| {
+        let connection =
+            format!("HTTPConnection('site.test', 80, timeout=10, source_address=('{outside}', 0))");
+        ask_over(&world, "proxy", &connection, "site.test", path, headers)
+    };
+    let sites = [world.app("site.test", "prod", "one")];
+    let caddy = world.caddy.clone().with_proxies(vec![outside.into()]);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+
+    // A visitor wrote the first address, and the proxy added the second.
+    let visitor = ("X-Forwarded-For", "6.6.6.6, 203.0.113.7");
+    let https = [visitor, ("X-Forwarded-Proto", "https")];
+    let seen = from_proxy("/headers", &https).to_lowercase();
+    assert!(seen.starts_with("200 none "), "{seen}");
+    for line in ["x-forwarded-for: 203.0.113.7", "x-forwarded-proto: https"] {
+        assert!(seen.lines().any(|seen| seen.ends_with(line)), "{line} is missing in {seen}");
+    }
+    assert!(!seen.contains("6.6.6.6"), "{seen}");
+    let http = [visitor, ("X-Forwarded-Proto", "http")];
+    let seen = from_proxy("/a?b=c", &http);
+    assert!(seen.starts_with("308 https://site.test/a?b=c"), "{seen}");
+
+    // The same words from others.
+    let seen = ask_from(&world, "neighbour", "site.test", "/headers", &https);
+    assert!(seen.starts_with("308 https://site.test/headers"), "{seen}");
+    told_with_https(&world, "site.test", &[]).await;
+
+    // The check of a domain: this proxy makes no circle, and one that is not listed does.
+    let here = "/.well-known/podnest";
+    let seen = from_proxy(here, &https);
+    assert!(seen.starts_with("200 None \n"), "{seen}");
+    let seen = ask_from(&world, "neighbour", "site.test", here, &https);
+    assert!(seen.starts_with("200 None  without https\n"), "{seen}");
+
+    // A proxy that asks with HTTPS. The first range holds all of Docker's networks here.
+    let wide = vec!["10.212.0.0/16".into(), "198.51.100.0/24".into()];
+    let caddy = world.caddy.clone().with_proxies(wide);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let connection = format!(
+        "HTTPSConnection('site.test', 443, timeout=10, source_address=('{outside}', 0), \
+         context=ssl._create_unverified_context())"
+    );
+    let told = ask_over(&world, "proxy", &connection, "site.test", "/headers", &[visitor]);
+    assert!(told.contains("alt-svc: None"), "the proxy may offer HTTP/3 itself: {told}");
+    let told = told.to_lowercase();
+    assert!(told.contains("x-forwarded-for: 203.0.113.7") && !told.contains("6.6.6.6"), "{told}");
+
+    // Others on the server, and whoever comes through a gateway of Docker.
+    let seen = ask_from(&world, "neighbour", "site.test", "/headers", &https);
+    assert!(seen.starts_with("308 https://site.test/headers"), "{seen}");
+    told_with_https(&world, "site.test", &[]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

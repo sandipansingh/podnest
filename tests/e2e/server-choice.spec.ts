@@ -56,6 +56,11 @@ test('an app is made on the chosen server', async ({ page, podnest }) => {
     'href',
     `/servers/${paris}`,
   )
+
+  // The address from Podnest would lead to Podnest's own server, so there is none.
+  await page.getByRole('link', { name: 'Only its own domains' }).click()
+  await expect(page.getByText('This app has no address of its own')).toBeVisible()
+  await expect(page.getByText('Add a domain of your own that leads to that server.')).toBeVisible()
 })
 
 test('a database is made on the chosen server', async ({ page, podnest }) => {

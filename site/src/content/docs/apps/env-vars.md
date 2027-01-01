@@ -48,7 +48,7 @@ The app gets these when it runs, and so does its build:
 
 | Name | Value |
 |---|---|
-| `PODNEST_URL` | The app's address, such as `https://shop.com`. Its oldest own domain, or else the address that every app has |
+| `PODNEST_URL` | The app's address, such as `https://shop.com`. Its oldest own domain, or else its address from Podnest. An app on another server has it only with an own domain |
 | `PODNEST_COMMIT` | The full ID of the commit |
 | `PODNEST_BRANCH` | The branch or tag |
 
@@ -61,7 +61,9 @@ The running app also gets `PORT`, where it must listen, unless it opens no port.
 - If a new commit changes no file of the app, the build uses what it kept, with the old commit and
   branch in it. The running app always gets the new ones.
 - After you add a domain, deploy again so that the app sees the new address.
-- Compose projects do not get them.
+- Compose projects get them only where the file names them, as in `VERSION: ${PODNEST_COMMIT}`.
+  The containers that do so start again with each deploy. `PODNEST_URL` is the address of the first
+  page.
 
 A value can also come from a [secret store](/docs/apps/secret-stores/), such as Vault or Infisical.
 

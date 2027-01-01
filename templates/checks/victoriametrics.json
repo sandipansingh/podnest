@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.108.1",
-  "checked_at": "2026-12-31T08:55:02.918Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T08:40:39.445Z",
+  "seconds": 20,
+  "memory_mb": {
+    "victoriametrics": 8
+  }
 }

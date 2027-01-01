@@ -31,7 +31,7 @@ use crate::{
         env_vars::CreateEnvVar,
         environments::Place,
         servers::check_place,
-        services::{Found, free_slug},
+        services::{Found, free_domain, free_slug},
         teams::limits,
     },
     register_action,
@@ -60,6 +60,9 @@ pub struct InstallTemplate {
     pub registries: Vec<String>,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
+    /// How much memory is free on its server, if the caller knows it.
+    #[serde(default)]
+    pub free_mb: Option<u64>,
     /// Backups that are made from the start, with a plan like any other.
     #[serde(default)]
     backups: Option<CreatePlan>,
@@ -115,6 +118,7 @@ impl InstallTemplate {
             variables: Values::new(),
             registries: Vec::new(),
             apps_domain: None,
+            free_mb: None,
             backups: None,
         }
     }
@@ -154,6 +158,13 @@ impl InstallTemplate {
         let filled = fill(&template, &own)?;
         Ok((template, slug, filled))
     }
+}
+
+pub(super) fn too_little_memory(uses_mb: u64) -> String {
+    format!(
+        "It uses about {uses_mb} MB of memory right after its start, and its server has less than \
+         that free. It and other apps there may stop."
+    )
 }
 
 pub(super) const OPENS_PORTS: &str = "It opens ports on the server that anyone can reach.";
@@ -213,8 +224,22 @@ impl Action for InstallTemplate {
         }
         let Checked { images, data, .. } = stack.check()?;
         let mut warnings = Vec::new();
+        let is_reached = free_domain(Some(""), &self.server_id).is_some();
+        let addresses = if is_reached { addresses } else { Vec::new() };
+        if !is_reached && !stack.web.is_empty() {
+            warnings.push(
+                "It runs on another server, so Podnest gives it no address that works. Add a \
+                 domain of your own after the install, and choose it there as the main address."
+                    .to_owned(),
+            );
+        }
         if stack.open_ports {
             warnings.push(OPENS_PORTS.to_owned());
+        }
+        if let (Some(uses), Some(free)) = (template.uses_mb, self.free_mb)
+            && free < uses
+        {
+            warnings.push(too_little_memory(uses));
         }
         let backups = match &self.backups {
             Some(_) if data.is_empty() => {

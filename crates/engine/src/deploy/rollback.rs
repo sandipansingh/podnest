@@ -13,7 +13,7 @@ use podnest_db::{
 };
 
 use super::{
-    STORAGE, check, copies, deploy_id, find, log, spec, start_these, stores,
+    STORAGE, check, copies, deploy_id, find, log, spec, start_these, stop_first, stores,
     switch::{Who, switch_to},
     values,
 };
@@ -83,6 +83,14 @@ pub(super) async fn wake_one(
     deploy_id: &str,
     goal: &str,
 ) -> Result<deploys::Model> {
+    let db = engine.cx.db.read();
+    let found = Found::find_active(db, &find(engine, deploy_id).await?.service_id).await?;
+    if stop_first::is_on(&found) && found.service.live_deploy_id.as_deref() != Some(deploy_id) {
+        return Err(Error::conflict(
+            "Only one version of this app may run at a time, as its settings say. This one runs \
+             again if you go back to it.",
+        ));
+    }
     wake_if(engine, deploy_id, goal, false, 1).await
 }
 
@@ -135,7 +143,13 @@ async fn wake_if(
             missing.push(name.clone());
         }
     }
+    // One that runs already has its place.
+    let alone = stop_first::is_on(&found) && !is_live && !missing.is_empty();
+    let instead = if alone { stop_first::live_beside(engine, &*host, &row).await? } else { None };
     let result = async {
+        if alone {
+            stop_first::stop_others(engine, &*host, &row).await?;
+        }
         if !missing.is_empty() {
             row = stores::renew_for(engine, &found, &row, &missing).await?;
             start_these(engine, &found, &row, &missing, &held).await?;
@@ -154,5 +168,8 @@ async fn wake_if(
     log.say(&format!("It could not {goal}: {reason}")).await;
     log.finish().await;
     copies::remove(&*host, &missing).await.ok();
+    if let Some(live) = instead {
+        stop_first::bring_back(engine, &live, &held).await;
+    }
     Err(if matches!(error, Error::Internal(_)) { error } else { Error::conflict(reason) })
 }

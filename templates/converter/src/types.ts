@@ -17,7 +17,7 @@ export interface Variable {
   at?: string;
 }
 
-export interface Route { service: string; port: number; domain: string; path: string }
+export interface Route { service: string; port: number; domain: string; path: string; /** The service does not get the path. */ strip?: true }
 export interface File { path: string; content: string }
 export interface Source { collection: "dokploy" | "coolify"; path: string; commit: string; license: string }
 

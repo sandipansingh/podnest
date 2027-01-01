@@ -126,5 +126,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/infisical"
-  }
+  },
+  "fixed": true
 }

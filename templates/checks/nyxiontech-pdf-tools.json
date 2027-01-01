@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.2.0",
-  "checked_at": "2026-12-31T07:50:54.775Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T08:31:47.432Z",
+  "seconds": 54,
+  "memory_mb": {
+    "nyxiontech-pdf-tools": 6
+  }
 }

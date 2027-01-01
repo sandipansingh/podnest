@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.35.0",
-  "checked_at": "2026-12-30T23:59:39.838Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:26:32.171Z",
+  "seconds": 56,
+  "memory_mb": {
+    "kaneo": 194,
+    "postgres": 35
+  }
 }

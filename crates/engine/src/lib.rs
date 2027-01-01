@@ -33,6 +33,7 @@ pub mod monitoring;
 pub mod moves;
 pub mod network;
 pub mod old_logs;
+pub mod outside_sites;
 mod patches;
 pub mod previews;
 pub mod purge;

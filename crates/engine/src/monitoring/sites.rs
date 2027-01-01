@@ -9,7 +9,11 @@ use std::{
 use futures_util::{StreamExt, stream};
 use podnest_actions::{
     areas::{
-        app_sleep::asleep_apps, deploys::stopped_apps, gate, services::Reach as OpenTo, site_rules,
+        app_sleep::asleep_apps,
+        deploys::stopped_apps,
+        gate,
+        services::{Reach as OpenTo, free_domain},
+        site_rules,
     },
     instance_team,
 };
@@ -161,6 +165,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
         .order_by_asc(domains::Column::Id);
     for domain in domains.all(db).await? {
         if !domain.host.starts_with('*') {
@@ -218,7 +223,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         let (host, path, port) = match own {
             Some(own) => (own.host, own.path, own.port),
             None if is_app => {
-                let domain = watch.apps_domain.as_ref()?;
+                let domain = free_domain(watch.apps_domain.as_deref(), &service.server_id)?;
                 (format!("{}.{domain}", service.slug), "/".to_owned(), None)
             }
             None => return None,

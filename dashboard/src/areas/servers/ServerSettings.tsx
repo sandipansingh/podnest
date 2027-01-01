@@ -303,6 +303,12 @@ function Forget({ server }: { server: ServerDetails }) {
           }}
         >
           <p>{text}</p>
+          {server.status === 'offline' && (
+            <p className="mt-2">
+              Podnest cannot reach it now. If something moved away from it lately, what is left of
+              that stays on the server.
+            </p>
+          )}
         </Confirm>
       )}
     </Step>

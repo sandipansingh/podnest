@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.9.10",
-  "checked_at": "2026-12-31T07:47:21.248Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:27:37.948Z",
+  "seconds": 20,
+  "memory_mb": {
+    "nezha": 17
+  }
 }

@@ -15,6 +15,7 @@ const { values, positionals } = parseArgs({
     coolify: { type: "string" },
     letters: { type: "string" },
     timeout: { type: "string" },
+    memory: { type: "string" },
     "prune-images": { type: "boolean" },
   },
 });
@@ -46,10 +47,11 @@ if (command === "convert" && values.dokploy && values.coolify) {
     const dir = join(templates, "catalog", slug);
     if (!existsSync(dir)) throw new Error(`no template called ${slug}`);
     const template = { ...JSON.parse(readFileSync(join(dir, "template.json"), "utf8")), compose: parse(readFileSync(join(dir, "compose.yaml"), "utf8")) };
-    const result = await check(template, { timeoutSeconds: values.timeout ? Number(values.timeout) : undefined });
+    const result = await check(template, { timeoutSeconds: values.timeout ? Number(values.timeout) : undefined, memoryMb: values.memory ? Number(values.memory) : undefined });
     writeFileSync(join(templates, "checks", `${slug}.json`), JSON.stringify(result, null, 2) + "\n");
     if (result.ok) passed++;
     console.log(`${result.ok ? "ok  " : "FAIL"} ${slug} ${result.seconds}s ${result.reason ?? ""}`);
+    if (result.memory_mb) console.log(`     MB: ${JSON.stringify(result.memory_mb)}${result.out_of_memory ? ` out of memory: ${result.out_of_memory.join(", ")}` : ""}`);
     if (values["prune-images"]) execFileSync("docker", ["image", "prune", "-af"], { stdio: "ignore" });
   }
   console.log(`${passed} of ${wanted.length} passed`);

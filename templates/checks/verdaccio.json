@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "6",
-  "checked_at": "2026-12-31T08:54:26.953Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:31:43.343Z",
+  "seconds": 33,
+  "memory_mb": {
+    "verdaccio": 99
+  }
 }

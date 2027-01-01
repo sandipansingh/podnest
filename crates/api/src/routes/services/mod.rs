@@ -2,12 +2,13 @@
 
 mod domains;
 mod logs;
+pub mod trouble;
 mod usage;
 pub mod usage_history;
 mod volumes;
 mod wildcard;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -24,15 +25,16 @@ use podnest_actions::{
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
         domains::{
-            ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate, RemoveRecords,
-            StopCertificate,
+            ChangeDomain, CheckAgain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate,
+            RemoveRecords, StopCertificate, SwitchDomain, UseAnyway,
         },
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
         services::{
             AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
-            ShownDockerfile, SourceSpec,
+            ShownDockerfile, SourceSpec, free_domain,
         },
+        spread,
         templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
@@ -47,6 +49,7 @@ use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
+use self::trouble::Trouble;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
@@ -61,10 +64,14 @@ pub struct Service {
     pub environment_id: String,
     pub project_id: String,
     pub server_id: String,
+    /// The other servers that run a copy of an app
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies_on: Vec<String>,
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
-    /// The address that always shows the live deploy. Empty if visitors may not open it
+    /// The address that always shows the live deploy. Empty if visitors may not open
+    /// it, and on another server, where it needs a domain of its own
     pub url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +86,12 @@ pub struct Service {
     /// A person stopped it
     #[serde(default)]
     pub stopped: bool,
+    /// Its live version crashes again and again
+    #[serde(default)]
+    pub crashing: bool,
+    /// No server it runs on answers
+    #[serde(default)]
+    pub server_lost: bool,
     /// If set, new deploys do not go live by themselves. Only the very first one does, if it is not from
     /// a push.
     pub auto_deploy_paused_at: Option<i64>,
@@ -220,11 +233,14 @@ pub fn routes() -> Routes {
         .read(routes!(domains::read))
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
+        .change::<SwitchDomain>(routes!(domains::switch))
         .change::<DeleteDomain>(routes!(domains::delete))
         .change::<CreateRecords>(routes!(domains::create_records))
         .change::<RemoveRecords>(routes!(domains::remove_records))
         .change::<GetCertificate>(routes!(domains::get_certificate))
         .change::<StopCertificate>(routes!(domains::stop_certificate))
+        .change::<UseAnyway>(routes!(domains::use_anyway))
+        .change::<CheckAgain>(routes!(domains::check_again))
 }
 
 impl Service {
@@ -234,9 +250,11 @@ impl Service {
         source: Option<SourceSpec>,
         database: Option<Overview>,
         stopped: &HashSet<String>,
+        trouble: &Trouble,
         went_back: &HashSet<String>,
     ) -> Self {
         let Found { service, place } = found;
+        let (crashing, server_lost) = (trouble.is_crashing(&service), trouble.is_lost(&service));
         // Those that are no app keep it in their settings.
         let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
@@ -245,7 +263,7 @@ impl Service {
             ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
             ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
-        let domain = state.config.apps_domain.as_ref();
+        let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id);
         let why = if went_back.contains(&service.id) {
             PausedWhy::WentBack
         } else {
@@ -261,6 +279,7 @@ impl Service {
             environment_id: service.environment_id,
             project_id: place.project.id,
             server_id: service.server_id,
+            copies_on: Vec::new(),
             kind: service.kind,
             name: service.name,
             slug: service.slug,
@@ -270,6 +289,8 @@ impl Service {
             live_deploy_id: service.live_deploy_id,
             version: service.version,
             stopped: is_stopped,
+            crashing,
+            server_lost,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
             auto_deploy_paused_why: service.auto_deploy_paused_at.map(|_| why),
         }
@@ -313,12 +334,19 @@ async fn list(
     let stopped = stopped_apps(db).await?;
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
+    let trouble = Trouble::load(db, &all, state.cx.clock.now_ms()).await?;
     let back = went_back(db, all).await?;
+    let mut copies: HashMap<String, Vec<String>> = HashMap::new();
+    for (service_id, server_id) in spread::all(db).await? {
+        copies.entry(service_id).or_default().push(server_id);
+    }
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database, &stopped, &back));
+        let copies_on = copies.remove(&found.service.id).unwrap_or_default();
+        let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+        items.push(Service { copies_on, ..service });
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -337,8 +365,11 @@ async fn read(
     let source = SourceSpec::find(db, &id).await?;
     let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
+    let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
-    Ok(Json(Service::new(&state, found, source, database, &stopped, &back)))
+    let copies_on = spread::copies_of(db, &id).await?;
+    let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+    Ok(Json(Service { copies_on, ..service }))
 }
 
 /// Create a service. Only apps and databases for now
@@ -506,7 +537,7 @@ async fn restart(
         return caller.change(&state, plan, RestartDatabase { id }).await;
     }
     if is_stack(&state, &id).await? {
-        return caller.change(&state, plan, RestartCompose { id }).await;
+        return caller.change(&state, plan, RestartCompose::new(id)).await;
     }
     caller.change(&state, plan, RestartApp { id }).await
 }

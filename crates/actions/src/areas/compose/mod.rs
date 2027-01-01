@@ -3,6 +3,7 @@
 //! The actions only save what should run. `podnest_engine::compose` runs it, as a deploy.
 
 mod databases;
+mod env_file;
 mod file;
 mod fill;
 mod power;
@@ -15,7 +16,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, env_vars, servers, services},
+    entities::{deploys, domains, env_vars, servers, services},
     kinds::{ConnectionKind, DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -38,22 +39,25 @@ use crate::{
         environments::Place,
         git_polls,
         servers::check_place,
-        services::{BaseImage, Found, SourceSpec, free_slug, move_to},
+        services::{BaseImage, BuildPlace, Found, SourceSpec, free_slug, move_to},
         teams::limits,
         volumes,
     },
     instance_team, register_action,
 };
 
-pub use databases::databases_in;
+pub use databases::{UsedVolume, databases_in, volumes_in};
+pub use env_file::{read_env_file, read_old_env_file};
 pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
-    folders_warning, for_sealing_map, missing_warning,
+    Checked, Content, Shares, Stack, StackSettings, Web, check_file, check_server_folders,
+    folders_warning, for_sealing_map, missing_warning, page_addresses,
 };
 pub use state::{PartNow, PartState};
+
+use stack::read_pages;
 
 /// The handler in `engine` that makes the containers of a project what the database says.
 pub const APPLY: &str = "compose.apply";
@@ -178,7 +182,8 @@ impl Action for CreateCompose {
         let team_id = place.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         check_place(server, &team_id)?;
-        let mut checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
+        let stack = Stack { web: read_pages(&self.stack.web)?, ..self.stack.clone() };
+        let mut checked = check_origin(tx, &team_id, self.source.as_ref(), &stack).await?;
         check_registries(tx, &team_id, &self.stack.registries).await?;
         BaseImage::check_connections(&self.stack.base_images, tx, &team_id).await?;
         let name = clean_name(&self.name)?;
@@ -199,7 +204,7 @@ impl Action for CreateCompose {
             "images": checked.images,
             "env_vars": self.stack.env.keys().collect::<Vec<_>>(),
             "files": self.stack.files.keys().collect::<Vec<_>>(),
-            "web": self.stack.web,
+            "web": stack.web,
             "open_ports": self.stack.open_ports,
             "server_folders": self.stack.server_folders,
             "registries": self.stack.registries,
@@ -210,11 +215,12 @@ impl Action for CreateCompose {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let name = clean_name(&self.name)?;
-        let settings = if self.source.is_some() {
-            StackSettings { sealed: None, ..self.stack.seal(cx, &self.id)? }
-        } else {
-            self.stack.seal(cx, &self.id)?
-        };
+        let mut settings = self.stack.seal(cx, &self.id)?;
+        settings.web = read_pages(&self.stack.web)?;
+        if self.source.is_some() {
+            settings.sealed = None;
+            settings.seal_own_files(cx, &self.id, &self.stack.files)?;
+        }
         services::Entity::insert(services::ActiveModel {
             id: Set(self.id.clone()),
             environment_id: Set(self.environment_id.clone()),
@@ -291,7 +297,7 @@ async fn check_origin(
     if !matches!(source.kind, SourceKind::Git | SourceKind::Github) {
         return Err(Error::invalid("source", "A Compose file comes from Git or is pasted in."));
     }
-    if !stack.compose.expose().is_empty() || !stack.files.is_empty() {
+    if !stack.compose.expose().is_empty() {
         return Err(Error::invalid("compose", "The file comes from Git, so leave this empty."));
     }
     source.check(tx, team_id).await?;
@@ -302,6 +308,21 @@ async fn check_origin(
     settings.check()?;
     let warnings = folders_warning("project", &stack.server_folders).into_iter().collect();
     Ok(Checked { warnings, ..Default::default() })
+}
+
+/// A page that waits for a domain nobody added is often a typing error.
+async fn unknown_domains(tx: &WriteTx, service_id: &str, webs: &[Web]) -> Result<Option<String>> {
+    let own = domains::Entity::find().filter(domains::Column::ServiceId.eq(service_id));
+    let own: Vec<String> = own.all(&**tx).await?.into_iter().map(|domain| domain.host).collect();
+    let mut unknown: Vec<&str> = webs.iter().filter_map(|web| web.host.as_deref()).collect();
+    unknown.retain(|host| !own.iter().any(|own| own == host));
+    Ok((!unknown.is_empty()).then(|| {
+        format!(
+            "This project has no domain with this name yet: {}. Check how it is written, or add it \
+             under Domains.",
+            unknown.join(", ")
+        )
+    }))
 }
 
 /// Changes a Compose project. The next deploy uses it.
@@ -325,6 +346,8 @@ pub struct ChangeCompose {
     /// Replaces all of them.
     #[serde(default)]
     pub base_images: Option<Vec<BaseImage>>,
+    #[serde(default)]
+    pub build_on: Option<BuildPlace>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
@@ -349,6 +372,7 @@ impl ChangeCompose {
             server_folders: None,
             registries: None,
             base_images: None,
+            build_on: None,
             memory_mb: None,
             timeout_seconds: None,
             back_to: None,
@@ -366,6 +390,7 @@ impl ChangeCompose {
             && self.server_folders.is_none()
             && self.registries.is_none()
             && self.base_images.is_none()
+            && self.build_on.is_none()
             && self.memory_mb.is_none()
             && self.timeout_seconds.is_none()
             && self.back_to.is_none()
@@ -376,17 +401,18 @@ impl ChangeCompose {
         if let Some(back) = &self.back_to {
             // Whether it runs is not part of the change that is taken back.
             let now = StackSettings::read(&service.settings.0)?;
-            let StackSettings { swarm, stopped, restarted_at, .. } = now;
+            let StackSettings { swarm, stopped, restarted_at, parts_restarted_at, .. } = now;
             return Ok(StackSettings {
                 swarm,
                 stopped,
                 restarted_at,
+                parts_restarted_at,
                 ..StackSettings::read(back)?
             });
         }
         let mut settings = StackSettings::read(&service.settings.0)?;
         if let Some(web) = &self.web {
-            settings.web.clone_from(web);
+            settings.web = read_pages(web)?;
         }
         if let Some(path) = &self.path {
             settings.path = Some(path.clone()).filter(|path| !path.is_empty());
@@ -401,6 +427,7 @@ impl ChangeCompose {
         if let Some(images) = &self.base_images {
             settings.base_images.clone_from(images);
         }
+        settings.build_on = self.build_on.unwrap_or(settings.build_on);
         settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
         settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
         Ok(settings)
@@ -488,6 +515,9 @@ impl Action for ChangeCompose {
             after["name"] = json!(clean_name(name)?);
         }
         let mut warnings = Vec::new();
+        if self.web.is_some() {
+            warnings.extend(unknown_domains(tx, &self.id, &settings.web).await?);
+        }
         if let Some(source) = &self.source {
             if self.compose.is_some() {
                 return Err(Error::invalid("compose", "The file comes from Git now."));
@@ -502,7 +532,8 @@ impl Action for ChangeCompose {
         }
         if let Some(text) = &self.compose {
             let (web, folders) = (&settings.web, &settings.server_folders);
-            let checked = check_file(text.expose(), web, folders, settings.open_ports, &|_| None)?;
+            let checked =
+                check_file(text.expose(), web, folders, settings.open_ports, 0, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
             // Its env vars are sealed, so it is not known here which are missing.
@@ -545,7 +576,18 @@ impl Action for ChangeCompose {
             args["source"] = Value::Null;
         }
         let mut settings = self.settings(&found.service)?;
-        if self.back_to.is_none() && (self.compose.is_some() || self.files.is_some()) {
+        let is_git = |source: &SourceSpec| source.kind != SourceKind::Inline;
+        let was_git = old.as_ref().is_some_and(is_git);
+        if self.back_to.is_some() {
+            // It has its files again as they were.
+        } else if self.compose.is_none() && (self.source.is_some() || was_git) {
+            // What is left of a file that was pasted in before counts no more.
+            if let Some(files) = &self.files {
+                settings.seal_own_files(cx, &self.id, files)?;
+            } else if !was_git {
+                settings.sealed = None;
+            }
+        } else if self.compose.is_some() || self.files.is_some() {
             let mut content = settings.open(cx, &self.id)?;
             if let Some(text) = &self.compose {
                 content.compose = text.clone();
@@ -594,9 +636,9 @@ pub struct ShowCompose {
     pub id: String,
 }
 
-/// Empty if the project comes from Git.
 #[derive(Serialize, ToSchema)]
 pub struct Shown {
+    /// Empty if the project comes from Git. The files are then its own, next to those from there.
     pub compose: String,
     pub files: std::collections::BTreeMap<String, String>,
 }
@@ -622,7 +664,13 @@ impl Action for ShowCompose {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Shown, Undo)> {
         let service = compose(tx, &self.id, false).await?.service;
-        let content = StackSettings::read(&service.settings.0)?.open(cx, &self.id)?;
+        let settings = StackSettings::read(&service.settings.0)?;
+        let source = SourceSpec::find(&**tx, &self.id).await?;
+        let content = if source.is_some_and(|source| source.kind != SourceKind::Inline) {
+            Content { files: settings.own_files(cx, &self.id)?, ..Default::default() }
+        } else {
+            settings.open(cx, &self.id)?
+        };
         let files = content.files.iter();
         let shown = Shown {
             compose: content.compose.expose().to_owned(),
@@ -789,6 +837,7 @@ pub async fn save_version(
             (name.clone(), value)
         })
         .collect();
+    let settings = StackSettings { reads_profiles: true, ..stack.seal(cx, service_id)? };
     let id = new_id("dep");
     deploys::Entity::insert(deploys::ActiveModel {
         id: Set(id.clone()),
@@ -799,7 +848,7 @@ pub async fn save_version(
         reason: Set(Some("It has not been started.".to_owned())),
         url_id: Set(new_url_id()),
         env_sealed: Set(Some(seal_env(cx, &id, &env)?)),
-        settings: Set(Json(stack.seal(cx, service_id)?.to_json())),
+        settings: Set(Json(settings.to_json())),
         trigger: Set(DeployTrigger::Manual),
         ..Default::default()
     })

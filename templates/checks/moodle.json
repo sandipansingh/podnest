@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "5.3",
-  "checked_at": "2026-12-31T07:41:42.507Z",
-  "seconds": 160
+  "checked_at": "2027-01-01T07:00:13.624Z",
+  "seconds": 169,
+  "memory_mb": {
+    "db": 68,
+    "moodle": 158
+  }
 }

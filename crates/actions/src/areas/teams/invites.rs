@@ -37,7 +37,7 @@ impl std::fmt::Debug for MadeInvite {
 }
 
 /// Makes a link for one person. An earlier one for the same person and place stops working.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CreateInvite {
     id: String,
     pub team_id: String,
@@ -47,6 +47,9 @@ pub struct CreateInvite {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// Only for the audit log. Whoever runs this sends the email.
+    #[serde(default)]
+    pub send_email: bool,
     /// The whole link, with the token in it.
     #[serde(with = "for_sealing")]
     url: Secret,
@@ -68,6 +71,7 @@ impl CreateInvite {
             role_id: role_id.into(),
             project_id: None,
             environment_id: None,
+            send_email: false,
             url: Secret::from(url.into()),
             token_hash: token_hash.into(),
         }
@@ -119,7 +123,11 @@ impl Action for CreateInvite {
         } else {
             vec!["The earlier invite for this person stops working.".to_owned()]
         };
-        Ok(Change { after: after.await?, warnings, ..Default::default() })
+        let mut after = after.await?;
+        if self.send_email {
+            after["email_sent"] = json!(true);
+        }
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(MadeInvite, Undo)> {
@@ -147,6 +155,11 @@ impl Action for CreateInvite {
 }
 
 impl CreateInvite {
+    /// The whole link. Only the invited person may see it.
+    pub fn url(&self) -> &str {
+        self.url.expose()
+    }
+
     async fn earlier(&self, tx: &WriteTx) -> Result<Vec<invites::Model>> {
         let mut open = invites::Entity::find()
             .filter(invites::Column::TeamId.eq(&*self.team_id))

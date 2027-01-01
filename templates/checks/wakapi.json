@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.18.2",
-  "checked_at": "2026-12-31T08:55:13.550Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:09:08.840Z",
+  "seconds": 42,
+  "memory_mb": {
+    "postgres": 45,
+    "wakapi": 26
+  }
 }

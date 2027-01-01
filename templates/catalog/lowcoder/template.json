@@ -60,5 +60,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/lowcoder"
-  }
+  },
+  "fixed": true
 }

@@ -643,6 +643,9 @@ async fn a_database_keeps_its_data() {
         assert_ne!(shop.container().await.unwrap(), first);
         let memory = docker(&["inspect", "-f", "{{.HostConfig.Memory}}", &shop.name]).unwrap();
         assert_eq!(memory, (300 * 1024 * 1024).to_string());
+        // Apps need it for large queries, and Docker gives 64 MB.
+        let shared = docker(&["exec", &shop.name, "df", "-m", "/dev/shm"]).unwrap();
+        assert!(shared.contains(" 75 "), "{shared}");
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
 
         // A person asked for a restart.
@@ -990,6 +993,9 @@ async fn whole_life(sample: &'static Sample) {
     shop.apply().await.unwrap();
     shop.write(FIRST).await;
     let first = shop.container().await.unwrap();
+    // For when the server restarts, and Docker stops it instead of Podnest.
+    let grace = docker(&["inspect", "-f", "{{.Config.StopTimeout}}", &shop.name]).unwrap();
+    assert_eq!(grace, "60");
 
     docker(&["restart", &shop.name]).unwrap();
     shop.apply().await.unwrap();

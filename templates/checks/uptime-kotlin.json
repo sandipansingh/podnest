@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.5.0",
-  "checked_at": "2026-12-31T08:51:26.221Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:35:25.591Z",
+  "seconds": 67,
+  "memory_mb": {
+    "postgres": 48,
+    "uptime-kotlin": 61
+  }
 }
