@@ -95,8 +95,8 @@ other program calls it with `POST`:
 curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN
 ```
 
-Anyone who has the address can deploy the app, so keep it private. Compose projects can have deploy
-hooks too.
+Anyone who has the address can deploy the app, so keep it private. Compose projects have deploy hooks
+in their **Settings** too.
 
 The program can say what the deploy is. The list of deploys then shows that message:
 
