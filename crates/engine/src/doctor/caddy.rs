@@ -186,7 +186,10 @@ fn why(error: &str) -> String {
         .filter_map(|word| {
             let address = word.trim_end_matches(':');
             let address = address.trim_end_matches("/tcp").trim_end_matches("/udp");
-            address.rsplit_once(':')?.1.parse::<u16>().ok()
+            // Some versions of Docker write the container's own address and port behind it.
+            let (_, first) = address.split_once("]:").or_else(|| address.split_once(':'))?;
+            let first = first.split(':').next()?.parse::<u16>().ok();
+            first.or_else(|| address.rsplit_once(':')?.1.parse().ok())
         })
         .next_back();
     match port {
@@ -210,6 +213,10 @@ mod tests {
             "failed to bind host port 0.0.0.0:443/tcp: address already in use",
             "failed to bind host port for 0.0.0.0:443:172.18.0.2:443/tcp: address already in use",
             "listen tcp4 0.0.0.0:443: bind: address already in use",
+            "failed to bind host port for 0.0.0.0:443:172.18.0.2:8443/tcp: address already in use",
+            "failed to bind host port for [::]:443:[fd00::3]:8443/tcp: address already in use",
+            "Bind for :::443 failed: port is already allocated",
+            "Bind for [::]:443 failed: port is already allocated",
         ] {
             assert!(why(error).contains("uses port 443."), "{}", why(error));
         }
