@@ -37,6 +37,8 @@ function Page({ project, data }: { project: Project; data: Data }) {
   const all = useMemo(() => places(project.id, data), [project.id, data])
   const base = `/projects/${project.id}`
   const place = all.find(({ id }) => id === environment) ?? all[0]
+  // What is made from here goes to the environment on the screen.
+  const here = place ? { environment: place.id } : {}
   const tab = projectTabs.find((one) => one.path === path)
   const mayAdd = all.some(({ id }) =>
     can('services.create', { ...project, project_id: project.id, environment_id: id }),
@@ -74,19 +76,19 @@ function Page({ project, data }: { project: Project; data: Data }) {
                   </Link>
                 )}
                 {mayAddDatabase && (
-                  <Link to="/databases/new" search={{ environment: place.id }} className={moreLook}>
+                  <Link to="/databases/new" search={here} className={moreLook}>
                     New database
                   </Link>
                 )}
                 {mayAdd && (
-                  <Link to={`/compose/new/${project.id}`} className={moreLook}>
+                  <Link to={`/compose/new/${project.id}`} search={here} className={moreLook}>
                     New Compose project
                   </Link>
                 )}
               </More>
             )}
             {mayAdd && (
-              <Link to={`${base}/new-app`} className={buttonLook()}>
+              <Link to={`${base}/new-app`} search={here} className={buttonLook()}>
                 <Plus size={16} />
                 New app
               </Link>

@@ -267,8 +267,17 @@ fn code_that_uses_too_much_is_stopped() {
         let slow = world.sh_for(&sandbox, command, 2).await;
         assert!(slow.message.unwrap().contains("longer than 2 seconds"));
         assert!(start.elapsed() < Duration::from_secs(20));
-        let left = docker(&["top", &container(&sandbox)]);
-        assert!(!left.contains("while"), "{left}");
+        // A killed process stays listed until it gets the processor once more, and these have used up
+        // what the sandbox may use. They must still go.
+        let killed = Instant::now();
+        loop {
+            let left = docker(&["top", &container(&sandbox)]);
+            if !left.contains("while") {
+                break;
+            }
+            assert!(killed.elapsed() < Duration::from_secs(5), "{left}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
 
         // Output.
         let much = world.sh(&sandbox, "yes").await;
