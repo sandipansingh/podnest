@@ -92,6 +92,11 @@ pub fn port(row: &deploys::Model) -> u16 {
     row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
 }
 
+/// Whether the app of a deploy speaks only HTTPS at `port`.
+pub fn is_https(row: &deploys::Model) -> bool {
+    row.settings.0["https_inside"] == true
+}
+
 /// The env vars that a deploy was made with. Only for `engine`.
 pub fn open_env(cx: &Cx, deploy: &deploys::Model) -> Result<DeployEnv> {
     let Some(sealed) = &deploy.env_sealed else { return Ok(DeployEnv::new()) };

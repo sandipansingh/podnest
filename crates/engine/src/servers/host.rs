@@ -246,6 +246,12 @@ impl Host for SshHost {
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_beside_with_https(id, command)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
     async fn run_apart(&self, apart: &Apart) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
         let output = self.there(host.run_apart(apart)).await;

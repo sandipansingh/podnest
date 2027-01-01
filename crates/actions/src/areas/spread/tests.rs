@@ -110,6 +110,24 @@ fn done(result: Result<Outcome<Ref>>) -> Ref {
 }
 
 #[tokio::test]
+async fn an_app_that_speaks_https_inside_stays_on_one_server() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let https = async |on: bool| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("https_inside".to_owned(), json!(on))].into();
+            run(&shop.cx, &shop.team.owner, change).await.map(|_| ())
+        };
+        https(true).await.unwrap();
+        assert!(shop.refused(&["srv_b"]).await.contains("HTTPS inside"));
+        https(false).await.unwrap();
+        done(shop.to(&["srv_b"]).await);
+        assert!(https(true).await.unwrap_err().public_message().contains("several servers"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_server_without_copies_gets_a_new_key_next_time() {
     both(|db| async move {
         let shop = Shop::new(db).await;

@@ -26,7 +26,7 @@ use crate::{
     Engine,
     deploy::{
         SERVICE,
-        check::{SCRIPT, Seen, explain_crash},
+        check::{SCRIPT, Seen, ask_beside, explain_crash},
         log, source,
     },
     host::{ContainerState, Health, Host},
@@ -542,7 +542,7 @@ async fn page(
         let (wait, how) = guess.how(left);
         let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), path, &wait, how];
         let asked_at = Instant::now();
-        let asked = host.run_beside(&container, &command.map(str::to_owned)).await;
+        let asked = ask_beside(host, &container, web.https, &command.map(str::to_owned)).await;
         let seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
         if seen.as_ref().is_ok_and(|seen| seen.status.is_some_and(|status| status < 500)) {
             return Ok(true);

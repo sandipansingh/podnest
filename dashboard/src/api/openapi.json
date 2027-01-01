@@ -352,6 +352,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "https_inside": {
+            "default": false,
+            "description": "The app speaks only HTTPS at its port, so Podnest asks it over HTTPS too. Its certificate is\nnot checked, because nobody outside of the server can come between the two. Only with one copy.",
+            "type": "boolean"
+          },
           "install_command": {
             "default": null,
             "description": "Replaces the command that installs what the app needs. This one, `build_command` and\n`output_dir` are for builds without a Dockerfile, with Railpack or Nixpacks.",
@@ -19840,6 +19845,10 @@
               "string",
               "null"
             ]
+          },
+          "https": {
+            "description": "It speaks only HTTPS there. Its certificate is not checked.",
+            "type": "boolean"
           },
           "path": {
             "description": "The page that must answer before a new version counts as working",

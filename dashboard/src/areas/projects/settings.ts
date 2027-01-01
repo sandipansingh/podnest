@@ -72,6 +72,7 @@ export function settingsOf(form: Form) {
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
     port: number(form.port),
+    https_inside: form.https_inside ? true : null,
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),

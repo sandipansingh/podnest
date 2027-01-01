@@ -128,6 +128,10 @@ pub trait Host: Send + Sync {
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
+    /// The same with a `wget` that can speak every kind of HTTPS.
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.run_beside(id, command).await
+    }
     /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
     /// by itself.
     async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {

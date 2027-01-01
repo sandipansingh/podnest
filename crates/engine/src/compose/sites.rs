@@ -37,17 +37,17 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
         let door = settings.doors.get(&web.service).cloned();
         (&service.environment_id, door.unwrap_or_else(name))
     };
-    SiteTarget::App { environment_id: network.clone(), container, port: web.port }
+    SiteTarget::App { environment_id: network.clone(), container, port: web.port, https: web.https }
 }
 
 /// The other pages that answer a part of this one's address.
 fn below(service: &services::Model, live: &deploys::Model, webs: &[Web], main: &Web) -> Vec<Below> {
     let sharing = |web: &Web| {
         let shares = web.shares.as_ref().filter(|shares| shares.with(main))?;
-        let SiteTarget::App { container, port, .. } = target(service, live, web) else {
+        let SiteTarget::App { container, port, https, .. } = target(service, live, web) else {
             return None;
         };
-        Some(Below { path: web.path.clone(), strip: shares.strip, container, port })
+        Some(Below { path: web.path.clone(), strip: shares.strip, container, port, https })
     };
     webs.iter().filter_map(sharing).collect()
 }

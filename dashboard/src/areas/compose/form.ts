@@ -22,16 +22,17 @@ export type ComposeSettings = {
 export const settingsOf = (service: Service) => service.settings as unknown as ComposeSettings
 
 /** One page that visitors can open, as a person writes it. */
-export type PageRow = { service: string; port: string; host: string; path: string }
+export type PageRow = { service: string; port: string; host: string; path: string; https?: boolean }
 /** A file next to the Compose file. */
 export type FileRow = { path: string; text: string }
 
 export const pageRows = (web: Web[]): PageRow[] =>
-  web.map(({ service, port, host, path }) => ({
+  web.map(({ service, port, host, path, https }) => ({
     service,
     port: String(port),
     host: host ?? '',
     path: path ?? '/',
+    ...(https && { https }),
   }))
 
 /** The domain as it is saved under Domains. One that is wrong stays, and the server says so. */
@@ -45,6 +46,7 @@ export const pagesOf = (rows: PageRow[]): Web[] =>
       port: Number(row.port),
       host: hostOf(row.host) || null,
       path: row.path.trim() || '/',
+      ...(row.https && { https: true }),
     }))
 
 export const linesOf = (text: string) =>

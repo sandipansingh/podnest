@@ -185,6 +185,7 @@ impl World {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),
                 port: 8080,
+                https: false,
             },
             headers: BTreeMap::new(),
             gate: None,
