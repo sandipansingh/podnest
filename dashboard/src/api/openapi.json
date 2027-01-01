@@ -419,6 +419,11 @@
               "null"
             ]
           },
+          "stop_first": {
+            "default": false,
+            "description": "Stops the live version before a new one starts, for an app that locks its files or may run only\nonce. The app is offline meanwhile. If the new version does not work, the live one starts again.",
+            "type": "boolean"
+          },
           "submodules": {
             "default": [],
             "description": "The private repositories that the Git submodules of the app's code may come from. Podnest signs\nin for no others, because whoever can push writes the addresses. Everyone who can push to the\napp's repository can read these too.",

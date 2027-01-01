@@ -75,6 +75,9 @@ pub struct AppSettings {
     /// database that it runs in the same environment. With another one, leave this off if new
     /// versions change the structure.
     pub undo_on_errors: bool,
+    /// Stops the live version before a new one starts, for an app that locks its files or may run only
+    /// once. The app is offline meanwhile. If the new version does not work, the live one starts again.
+    pub stop_first: bool,
     #[serde(skip_serializing_if = "is_usual")]
     pub docker: Box<DockerOptions>,
 }
@@ -235,6 +238,7 @@ impl Default for AppSettings {
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
+            stop_first: false,
         }
     }
 }

@@ -94,6 +94,7 @@ test('only what changed is sent', () => {
   const undoing = { ...app, settings: { ...(app.settings as object), undo_on_errors: true } }
   expect(editOf(undoing, { ...form, undo_on_errors: 'on' })).toBeUndefined()
   expect(editOf(undoing, form)).toEqual({ settings: { undo_on_errors: null } })
+  expect(editOf(app, { ...form, stop_first: 'on' })).toEqual({ settings: { stop_first: true } })
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },
   })
