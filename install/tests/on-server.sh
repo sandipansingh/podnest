@@ -860,7 +860,14 @@ broken_updates() {
   check "going back that breaks is reported" no breaks "$copy" admin back --yes
   check "it did fail there" really_broke
   check "and changes nothing" all_is_well 0.2.0 '["first", "second"]'
+  if [ "$db" = sqlite ]; then
+    check "a PostgreSQL that cannot be removed is reported" no breaks "docker\\ compose\\ *rm\\ -sf\\ postgres" admin back --yes
+    check "it did fail there" really_broke
+    check "with Docker's reason" said "docker: broken on purpose"
+    check "and changes nothing" all_is_well 0.2.0 '["first", "second"]'
+  fi
   check "goes back when nothing breaks" admin back --yes
+  check "without Docker's note that there was nothing to remove" no said "stopped containers"
   check "really" all_is_well 0.1.0 '["first"]'
   if [ "$db" = sqlite ]; then
     check "a move to PostgreSQL that breaks is reported" no breaks "$copy" admin use-postgres --yes

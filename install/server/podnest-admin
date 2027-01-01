@@ -352,7 +352,9 @@ put_copy_back() { # name
     docker exec -i podnest-postgres pg_restore -U podnest -d podnest --exit-on-error <"$dir/podnest.dump"
   else
     use_database sqlite
-    compose --progress quiet --profile postgres rm -sf postgres >/dev/null
+    # Mostly there is none, and Docker has a line for that, which would only confuse.
+    compose --progress quiet --profile postgres rm -sf postgres 2>&1 >/dev/null |
+      sed '/^No stopped containers$/d' >&2
   fi
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"
