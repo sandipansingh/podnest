@@ -2,14 +2,14 @@
 """Backs up and restores an app with a large volume, and measures it. Only for a throwaway machine, as root.
 
   cargo build --release -p podnest-server
-  scripts/large-backup.py 20      # GB. Try 1 first. It needs about 3 times as much free disk.
+  scripts/large-backup.py 20      # GB. Try 1 first. It needs about 2.5 times as much free disk.
 
 It runs the real web, engine and Caddy, and RustFS as the S3 storage. The volume holds a few large files and
 many small ones of random data. Each step is checked by the checksum, owner, mode and time of every file:
   1. a backup   2. the data is spoiled, and restored   3. engine is killed in a backup, and in a restore
-Everything is removed at the end, unless KEEP=1. SLOW=20 lets the storage take only 20 MB a second.
+Everything is removed at the end, unless KEEP=1.
 """
-import hashlib, http.client, json, os, random, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import hashlib, http.client, json, os, random, shutil, signal, socket, ssl, stat, subprocess, sys, threading, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -70,7 +70,7 @@ def look(path):
     else:
         with open(path, "rb") as file:
             content = hashlib.file_digest(file, "sha256").hexdigest()
-    when = None if os.path.isdir(path) else int(about.st_mtime)  # busybox's tar gives folders the time of now
+    when = int(about.st_mtime) if stat.S_ISREG(about.st_mode) else None  # busybox's tar gives others the time of now
     return path, (content, oct(about.st_mode), about.st_uid, about.st_gid, when, about.st_nlink)
 
 
@@ -190,7 +190,6 @@ def main():
     KEPT.mkdir()
     KEPT.chmod(0o777)
     podnest, pool = Podnest(), ProcessPoolExecutor()
-    service = None
     try:
         caddy = (ROOT / "install/server/caddy.json").read_text()
         caddy = caddy.replace("@DASHBOARD_DOMAIN@", "podnest.localhost").replace("@ISSUERS@", '{ "module": "internal" }')
@@ -216,6 +215,8 @@ def main():
             subprocess.run(["docker", "rm", "-fv", *MADE, *ours], capture_output=True)
             volumes = (DATA / "volume").read_text().split() if (DATA / "volume").exists() else []
             subprocess.run(["docker", "volume", "rm", "-f", *volumes], capture_output=True)
+            pool.shutdown()
+            shutil.rmtree(WORK, ignore_errors=True)
 
 
 def storage():

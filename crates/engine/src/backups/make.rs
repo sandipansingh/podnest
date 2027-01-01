@@ -228,9 +228,11 @@ impl Backups<'_> {
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
         let removed = timeout(PATIENCE, store.remove(&name)).await;
-        if let Of::Files(_) = &of {
-            // A place that does not answer now would only be noticed once the app is offline.
-            removed.map_err(|_| Error::conflict("The place for backups does not answer."))??;
+        if matches!(of, Of::Files(_)) && !matches!(removed, Ok(Ok(()))) {
+            // A place that is away would only be noticed once the app is offline. One that only forbids
+            // to delete is still good.
+            let listed = timeout(PATIENCE, store.list()).await;
+            listed.map_err(|_| Error::conflict("The place for backups does not answer."))??;
         }
 
         match &of {

@@ -508,7 +508,7 @@ fn an_app_keeps_running_if_its_files_do_not_fit() {
         };
 
         // It is all hole, so it takes nothing here. In a backup it would be as long as it says.
-        inside(&one, "echo cat > picture; truncate -s 15T holes");
+        inside(&one, "echo cat > picture; truncate -s 15000G holes");
         let before = started();
         world.act(CreateBackup::new(&app.id, &store).offline(true)).await;
         world.finish().await;
@@ -543,22 +543,33 @@ fn an_app_keeps_running_if_its_files_do_not_fit() {
         // A place that takes long to finish a file keeps the app offline only until it is read.
         let slow = slow_place(&world).await;
         world.act(CreateBackup::new(&app.id, &slow).offline(true)).await;
-        let tx = world.cx.db.begin_write().await.unwrap();
-        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
-        tx.commit().await.unwrap();
+        let forget_jobs = async || {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        forget_jobs().await;
         let (late, stop) = (newest().await.id, CancellationToken::new());
         let backups = Backups::new(&world.engine).busy_at_most(Duration::from_secs(20));
-        let (before, runs_again) = (started(), async {
-            sleep(Duration::from_secs(12)).await;
-            world.finish().await;
+        let before = started();
+        let runs_again = async {
+            while started() == before {
+                sleep(Duration::from_secs(1)).await;
+                world.finish().await;
+            }
             (runs(&one), started(), newest().await.state)
-        });
-        let (made_late, (up, after, state)) = tokio::join!(backups.make(&late, &stop), runs_again);
+        };
+        let making = async {
+            let made = backups.make(&late, &stop).await;
+            made.unwrap_err().public_message()
+        };
+        let (error, (up, after, state)) = tokio::join!(making, runs_again);
+        assert!(error.contains("took more than"), "{error}");
         assert_eq!((up, state), (Some(true), BackupState::Running));
         assert_ne!(after, before, "it was stopped while its files were read");
-        assert!(made_late.unwrap_err().public_message().contains("took more than"));
         assert_eq!(newest().await.state, BackupState::Failed);
-        world.finish().await;
+        // The check of this place would wait for it too.
+        forget_jobs().await;
 
         let size = async |bytes: i64| {
             let tx = world.cx.db.begin_write().await.unwrap();
