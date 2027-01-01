@@ -1040,7 +1040,7 @@ async fn a_plan_makes_missed_backups_once_and_keeps_the_wanted_number() {
             assert_eq!(shop.files(), left);
         }
         let left: Vec<_> = shop.rows().await.into_iter().map(|row| row.id).collect();
-        assert_eq!(left, [newest.id.clone()]);
+        assert_eq!(left, std::slice::from_ref(&newest.id));
     })
     .await;
 }
