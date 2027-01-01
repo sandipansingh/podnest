@@ -32,7 +32,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use crate::{
-    Access, Action, Actor, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    Access, Action, Actor, Change, Cx, GIVE_ACCESS, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{crons as crons_area, projects as projects_area, teams::limits},
     audit::record_at,
     register_action,
@@ -169,7 +169,9 @@ macro_rules! place {
                     .into_iter()
                     .chain(has.database.then_some("databases.update"))
                     .chain(has.file.then_some("volumes.update"))
-                    .chain(has.plan.then_some("backups.delete"));
+                    .chain(has.plan.then_some("backups.delete"))
+                    // Or somebody could take the project with them before their last day.
+                    .chain([GIVE_ACCESS]);
                 let new = ["projects.create", "services.create", "env_vars.create"]
                     .into_iter()
                     .chain(has.database.then_some("databases.create"))

@@ -4,21 +4,31 @@ use podnest_core::{Error, Secret, new_id};
 use podnest_db::{
     Db,
     entities::*,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    kinds::SsoKind,
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr,
+    },
     testing::both,
 };
 
 use super::{
+    CreateTeam,
     ends::{TOLD_BEFORE_MS, tidy},
     invites::{self, CreateInvite},
-    members::{AddMember, ChangeMember, Membership, RemoveMember},
+    members::{AddMember, ChangeMember, Membership, RemoveMember, join},
+    roles::{ChangeRole, CreateRole},
 };
 use crate::{
     Access, Actor, Cx, Outcome, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
     areas::{
+        account::{HelpWithLostPhone, HelpWithPassword},
         keys::{CreateApiKey, CreateTeamKey},
         notifications::{CreateNotificationTarget, Fields},
+        password::strict_teams,
         projects::CreateProject,
+        scim::{CreateScimGroup, CreateScimToken, GroupEdit, SetScimGroupRole},
+        sso::CreateConnection,
+        team_moves::PrepareMove,
     },
     run,
     testing::Team,
@@ -285,6 +295,96 @@ async fn whoever_leaves_on_a_day_cannot_stay_or_bring_others() {
             for_ai: false,
         };
         assert_eq!(refused(run(&cx, &team.admin, key).await), own);
+    })
+    .await;
+}
+
+/// The Owners who stay can repair a broken company login, so nobody else gets around it.
+#[tokio::test]
+async fn only_an_owner_who_stays_gets_around_the_company_login() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = row(&db, &team.admin).await.id;
+        let owner =
+            ChangeMember { role_id: Some(ROLE_OWNER.into()), ..ChangeMember::new(id.clone()) };
+        run(&cx, &team.owner, owner).await.unwrap();
+        let tx = db.begin_write().await.unwrap();
+        let strict = teams::Column::RequireSso;
+        let all = teams::Entity::update_many().col_expr(strict, Expr::value(true));
+        all.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let strict = async || strict_teams(db.read(), &team.admin.id).await.unwrap();
+        assert!(strict().await.is_empty());
+
+        let soon = Some(cx.clock.now_ms() + DAY);
+        let leaves = ChangeMember { ends_at: Some(soon), ..ChangeMember::new(id) };
+        run(&cx, &team.owner, leaves).await.unwrap();
+        assert_eq!(strict().await, [team.id.clone()]);
+        assert!(strict_teams(db.read(), &team.owner.id).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+/// Each of these opens a way in that would still be there after the last day.
+#[tokio::test]
+async fn an_owner_who_leaves_on_a_day_opens_no_other_way_in() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let other = Team::add(&cx, "other").await;
+        let system = Actor::system("test");
+        let Outcome::Done { value: project, .. } =
+            run(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.unwrap()
+        else {
+            panic!("it waits")
+        };
+        let id = row(&db, &team.admin).await.id;
+        let soon = Some(cx.clock.now_ms() + DAY);
+        let owner = ChangeMember {
+            role_id: Some(ROLE_OWNER.into()),
+            ends_at: Some(soon),
+            ..ChangeMember::new(id)
+        };
+        run(&cx, &team.owner, owner).await.unwrap();
+        let tx = db.begin_write().await.unwrap();
+        let there = Membership::new(&other.id, &team.admin.id, ROLE_OWNER);
+        join(&tx, &there).await.unwrap();
+        tx.commit().await.unwrap();
+        let role = CreateRole::new(&team.id, "Look", vec!["projects.read".into()]);
+        let Outcome::Done { value: role, .. } = run(&cx, &team.owner, role).await.unwrap() else {
+            panic!("it waits")
+        };
+        let group = GroupEdit { name: Some("Staff".into()), ..Default::default() };
+        let group = CreateScimGroup::new(&team.id, group);
+        let group_id = group.id.clone();
+        run(&cx, &system, group).await.unwrap();
+
+        let own = "Your own access here ends by itself, so you cannot give any to others.";
+        let (who, member) = (&team.admin, team.member.id.clone());
+        let password = HelpWithPassword { user_id: member.clone() };
+        assert_eq!(refused(run(&cx, who, password).await), own);
+        let phone = HelpWithLostPhone { user_id: member };
+        assert_eq!(refused(run(&cx, who, phone).await), own);
+        let token = CreateScimToken::new(&team.id, "token".to_owned().into(), "hash".into());
+        assert_eq!(refused(run(&cx, who, token).await), own);
+        let login = CreateConnection {
+            id: new_id("sso"),
+            team_id: team.id.clone(),
+            kind: SsoKind::Oidc,
+            name: "Login".into(),
+            domains: vec!["example.com".into()],
+            enabled: true,
+            settings: "{}".to_owned().into(),
+        };
+        assert_eq!(refused(run(&cx, who, login).await), own);
+        let group = SetScimGroupRole { id: group_id, role_id: Some(ROLE_ADMIN.into()) };
+        assert_eq!(refused(run(&cx, who, group).await), own);
+        let more = ChangeRole { permissions: Some(vec!["*".into()]), ..ChangeRole::new(role.id) };
+        assert_eq!(refused(run(&cx, who, more).await), own);
+        assert_eq!(refused(run(&cx, who, CreateTeam::new("Mine", &who.id)).await), own);
+        assert_eq!(
+            refused(run(&cx, who, PrepareMove { project_id: project.id, team_id: other.id }).await),
+            own
+        );
     })
     .await;
 }

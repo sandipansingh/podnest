@@ -236,7 +236,8 @@ impl Action for SetAccountMail {
 /// with an email.
 ///
 /// SCIM may change the email of an account that it made. With a link to that address, a stolen SCIM
-/// token would lead into the account. It cannot change the one of an Owner.
+/// token would lead into the account. It cannot change the one of an Owner
+/// who stays.
 pub async fn is_run_by_company(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
     if needs_company_login(db, user_id).await? {
         return Ok(true);
@@ -253,6 +254,7 @@ pub async fn is_run_by_company(db: &impl ConnectionTrait, user_id: &str) -> Resu
         .filter(members::Column::UserId.eq(user_id))
         .filter(members::Column::RoleId.eq(ROLE_OWNER))
         .filter(members::Column::ProjectId.is_null())
+        .filter(members::Column::EndsAt.is_null())
         .all(db)
         .await?;
     Ok(made.iter().any(|person| !owns.iter().any(|member| member.team_id == person.team_id)))

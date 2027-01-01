@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{team_target, undo_with};
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, GIVE_ACCESS, Ref, Risk, Target, Undo, register_action};
 
 const MOST_PERMISSIONS: usize = 200;
 
@@ -208,6 +208,8 @@ impl Action for ChangeRole {
         let (role, team_id) = find_own(tx, &self.id).await?;
         let mut all = permissions(&role)?;
         all.extend(clean(self.permissions.as_deref().unwrap_or_default())?);
+        // Everyone who has the role gets what is new in it.
+        all.push(GIVE_ACCESS.to_owned());
         Ok(needs(all, &team_target(team_id, "role", &self.id)))
     }
 

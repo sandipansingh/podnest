@@ -31,8 +31,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, areas::settings::Logo, instance_team,
-    mark, register_action,
+    Action, Change, Cx, GIVE_ACCESS, ROLE_OWNER, Ref, Risk, Target, Undo, areas::settings::Logo,
+    instance_team, mark, register_action,
 };
 
 const MOST_COLORS: usize = 30;
@@ -68,6 +68,10 @@ impl Action for CreateTeam {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(team_target(instance_team(&**tx).await?, "team", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(vec![(GIVE_ACCESS.to_owned(), self.target(tx).await?)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

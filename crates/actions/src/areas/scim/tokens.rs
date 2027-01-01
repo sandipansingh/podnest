@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{ScimRef, target};
-use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, GIVE_ACCESS, Risk, Target, Undo, register_action};
 
 /// Makes a token with which a company's login provider can send people to one team.
 #[derive(Serialize, Deserialize)]
@@ -50,7 +50,8 @@ impl Action for CreateScimToken {
     /// Whoever holds the token has power over everyone in the team: it can put people into any
     /// group, change the email of an account, and take the role of an Owner away.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+        let target = self.target(tx).await?;
+        Ok(vec![("*".to_owned(), target.clone()), (GIVE_ACCESS.to_owned(), target)])
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {

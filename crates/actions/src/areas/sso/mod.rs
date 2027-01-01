@@ -19,7 +19,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, GIVE_ACCESS, Ref, Risk, Target, Undo, mark, register_action};
 
 /// What the provider and Podnest know about each other, by name.
 pub type Settings = BTreeMap<String, Secret>;
@@ -350,7 +350,7 @@ pub async fn check_cannot_join_again(cx: &Cx, tx: &WriteTx, email: &str) -> Resu
 /// Whoever chooses the provider can let it name anyone in the team, also an Owner. So this takes
 /// everything that an Owner may do, and a role with only `sso.*` cannot make itself one.
 fn everything(target: Target) -> Result<Vec<(String, Target)>> {
-    Ok(vec![("*".to_owned(), target)])
+    Ok(vec![("*".to_owned(), target.clone()), (GIVE_ACCESS.to_owned(), target)])
 }
 
 /// People who let this provider open all their teams decided that about the old one. Without this,

@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::is_run_by_company;
 use crate::{
-    Access, Action, Actor, Change, Cx, Risk, Target, Undo,
+    Access, Action, Actor, Change, Cx, GIVE_ACCESS, Risk, Target, Undo,
     areas::{
         password::{AccountRef, account, find_user},
         sign_in_with::works,
@@ -26,7 +26,8 @@ use crate::{
     instance_team, register_action,
 };
 
-/// Every right, in the first team and wherever the person has a role.
+/// Every right, in the first team and wherever the person has a role. And none that ends by itself,
+/// because whoever makes the link could keep the account after their last day.
 async fn every_right(db: &impl ConnectionTrait, user_id: &str) -> Result<Vec<(String, Target)>> {
     let first = instance_team(db).await?;
     let joined =
@@ -42,7 +43,8 @@ async fn every_right(db: &impl ConnectionTrait, user_id: &str) -> Result<Vec<(St
         kind: "user",
         id: Some(user_id.to_owned()),
     };
-    Ok(teams.into_iter().map(|team| ("*".to_owned(), whole(team))).collect())
+    let needs = |team: String| ["*", GIVE_ACCESS].map(|all| (all.to_owned(), whole(team.clone())));
+    Ok(teams.into_iter().flat_map(needs).collect())
 }
 
 /// Refuses for whoever has every right somewhere, for an account of a company, and for one that is

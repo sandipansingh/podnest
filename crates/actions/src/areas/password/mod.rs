@@ -47,6 +47,7 @@ pub async fn needs_company_login(db: &impl ConnectionTrait, user_id: &str) -> Re
 /// The IDs of the teams that let this person in only with their company login.
 ///
 /// An Owner of such a team is let in anyway, or nobody could repair a company login that is broken.
+/// Not one whose access ends by itself: every team also has an Owner who stays.
 pub async fn strict_teams(db: &impl ConnectionTrait, user_id: &str) -> Result<Vec<String>> {
     let joined =
         members::Entity::find().filter(members::Column::UserId.eq(user_id)).all(db).await?;
@@ -57,7 +58,9 @@ pub async fn strict_teams(db: &impl ConnectionTrait, user_id: &str) -> Result<Ve
         .await?;
     let owns = |team: &teams::Model| {
         let mut own = joined.iter().filter(|member| member.team_id == team.id);
-        own.any(|member| member.role_id == ROLE_OWNER && member.project_id.is_none())
+        own.any(|member| {
+            member.role_id == ROLE_OWNER && member.project_id.is_none() && member.ends_at.is_none()
+        })
     };
     Ok(strict.into_iter().filter(|team| !owns(team)).map(|team| team.id).collect())
 }
