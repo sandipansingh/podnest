@@ -50,3 +50,16 @@ sudo podnest-admin reset-password you@example.com
 sudo podnest-admin reset-two-factor you@example.com
 sudo podnest-admin change-email old@example.com new@example.com
 ```
+
+## Delete an account
+
+Under **Leave Podnest**, choose **Delete account**. You leave all your teams, and your API keys and
+passkeys are deleted. Projects stay with the team, and so does the history of what you did, with your
+name and email in the entry about the deletion. It cannot be undone.
+
+- If you are the last owner of a team, make somebody else an owner first, or delete the team.
+- An account that your company manages can only be deleted there.
+
+Somebody who was removed from their last team still has an account, but can reach nothing. The owner
+of the install finds these accounts on the **Teams** page, under **People without a team**, and can
+delete them. Afterwards the same email can be invited again.

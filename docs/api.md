@@ -112,6 +112,11 @@ back together with its database, and after that until automatic deploys are resu
 - **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
   address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
   go to `POST /me/email/confirm` within 15 minutes.
+- **Deleting an account:** `DELETE /me` deletes one's own, and `DELETE /people/{user_id}` one that is
+  in no team, as listed by `GET /people/without-team`. The second needs every right in the first
+  team. Both need a sign-in from the last 10 minutes and cannot be undone. They are refused for the
+  last Owner of a team and for accounts that a company manages. The history keeps what the person
+  did, and the event of the deletion keeps their name and email.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target
