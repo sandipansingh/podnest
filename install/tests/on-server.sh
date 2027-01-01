@@ -192,7 +192,8 @@ scenario() {
   check "an app could get them without the rules" is "$(app_gets http://169.254.169.254:8099)" keys
   iptables -t mangle -D FORWARD -j ACCEPT; iptables -t mangle -D INPUT -j ACCEPT
   check "but not with them" app_is_kept_out
-  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -vc -- '-i podnest-+ ')" 0
+  # podnest-size is only there where the network takes smaller packets. It says so, and keeps nobody out.
+  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -v -- '--comment podnest-size ' | grep -vc -- '-i podnest-+ ')" 0
   if [ -d /run/systemd/system ]; then
     check "the rules come back after a restart" systemctl is-enabled podnest-firewall.service podnest-firewall.path podnest-firewall.timer
     check "it watches for a full disk" systemctl is-enabled podnest-room-boot.service podnest-room.timer
