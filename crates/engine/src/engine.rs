@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
@@ -32,6 +33,9 @@ pub struct Engine {
     pub worker: String,
     /// How the domains of apps are checked. Tests put a stand-in here.
     pub outside: Outside,
+    /// Another time after which a build is stopped. Only tests set it.
+    #[doc(hidden)]
+    pub longest_build: OnceLock<Duration>,
     pub(crate) tunnel: Follower,
     /// Podnest's own server and all others.
     pub servers: Servers,
@@ -76,6 +80,7 @@ impl Engine {
             builder,
             worker,
             outside: Outside::default(),
+            longest_build: OnceLock::new(),
             servers,
             tunnel,
             memory: Memory::default(),

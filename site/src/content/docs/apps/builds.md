@@ -41,6 +41,8 @@ For a repository with several apps, set **Folder of the app**, such as `apps/web
 
 ## Where to build
 
+A server builds one app at a time, and the others wait, so a build is stopped after one hour.
+
 Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
 choose another place:
 
@@ -59,8 +61,7 @@ choose another place:
 - **Use only a server that you trust.** Its administrators can read the code, the env vars of the
   build and the logins for private base images.
 - The code still passes through Podnest's own server first.
-- If the build server is lost, the deploy fails and the live version stays. A build there ends after
-  one hour.
+- If the build server is lost, the deploy fails and the live version stays.
 - If Podnest's own server has **Builds apps** switched off, a build server builds every app and
   Compose project.
 

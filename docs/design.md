@@ -249,7 +249,7 @@ are styled.
    the dashboard. Why a deploy failed is not sent.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
-   can also stop a running build. A deploy that only waits for its app to answer gives its place
+   can also stop a running build, and after an hour Podnest stops it. A deploy that only waits for its app to answer gives its place
    to the next one, so an app that hangs does not stop the others. The deploys of one app still
    run one after the other. If 3 deploys of one team wait for their apps on a server (or as
    many as it builds at once, if that is more), its next ones wait too, so one team cannot take

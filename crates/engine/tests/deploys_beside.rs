@@ -25,9 +25,10 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{World, run};
+use world::{World, docker, run};
 
 const HANGS: &str = "FROM busybox:1.37\nCMD exec sleep 600\n";
+const BUILD_HANGS: &str = "FROM busybox:1.37\nRUN sleep 654321\n";
 const ANSWERS: &str =
     "FROM busybox:1.37\nRUN echo hello > /index.html\nCMD exec httpd -f -p $PORT -h /\n";
 
@@ -121,6 +122,28 @@ fn an_app_that_does_not_answer_does_not_hold_up_the_others() {
             assert!(start.elapsed() < Duration::from_secs(20));
             sleep(Duration::from_millis(100)).await;
         }
+    }));
+}
+
+#[test]
+fn a_build_that_never_ends_does_not_hold_up_the_others() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.engine.longest_build.set(Duration::from_secs(20)).unwrap();
+        let (team, env) = (&world.team, &world.environment);
+        let (_, hangs) = new_app(&world, team, env, "hangs", BUILD_HANGS).await;
+        let (_, good) = new_app(&world, team, env, "good", ANSWERS).await;
+        until(&world, &[(&hangs, DeployState::Building), (&good, DeployState::Queued)]).await;
+        until(&world, &[(&hangs, DeployState::Failed), (&good, DeployState::Ready)]).await;
+        let reason = world.deploy(&hangs).await.reason.unwrap();
+        assert!(reason.contains("it was stopped"), "{reason}");
+        // It also ended inside the builder, which would otherwise never sleep.
+        let start = Instant::now();
+        while docker(&["exec", world.buildkit(), "ps"]).contains("sleep 654321") {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(100)).await;
+        }
+        world.finish().await;
     }));
 }
 

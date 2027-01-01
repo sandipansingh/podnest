@@ -51,7 +51,7 @@ use crate::{
 
 /// In the payload of a deploy's job: the build server that has a place for it.
 pub(crate) const ON: &str = "build_on";
-/// A server that never ends a build must not keep its place.
+/// A build that never ends must not keep its place, because all others on that server wait for it.
 const LONGEST_BUILD: Duration = Duration::from_secs(60 * 60);
 /// A server that needs longer than this to say something counts as lost.
 const ANSWER: Duration = Duration::from_secs(45);
@@ -173,8 +173,16 @@ impl Place {
         log: &log::Writer,
         stop: &CancellationToken,
     ) -> Result<Built> {
+        let longest = engine.longest_build.get().copied().unwrap_or(LONGEST_BUILD);
         let Self::There(server, ssh) = self else {
-            return engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+            // Dropping the build ends it, also inside BuildKit.
+            let work = engine.builder.build(host, &request, log.sender(), stop.clone());
+            return timeout(longest, work).await.unwrap_or_else(|_| {
+                Err(Error::conflict(
+                    "The build was not done after an hour, so it was stopped. Look in the log for \
+                     the step that hangs.",
+                ))
+            });
         };
         let name = &server.name;
         log.say(&format!("{name} builds this version")).await;
@@ -189,7 +197,7 @@ impl Place {
             let builder = until(stop, ready).await?;
             builder.build(host, &request, log.sender(), stop.clone()).await
         };
-        let result = timeout(LONGEST_BUILD, work).await.unwrap_or_else(|_| {
+        let result = timeout(longest, work).await.unwrap_or_else(|_| {
             Err(Error::conflict(format!(
                 "The build server {name} was not done after an hour, so the build was stopped."
             )))
