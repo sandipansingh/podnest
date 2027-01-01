@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     Engine,
-    git::{AGAIN_MS, host},
+    git::{AGAIN_MS, host, show_soon},
     work::Handler,
 };
 
@@ -53,7 +53,9 @@ async fn later(engine: &Engine, service_id: &str) -> Result<()> {
         .filter(previews::Column::EnvironmentId.eq(&copy.service.environment_id))
         .filter(previews::Column::PullRequest.ne(OF_BRANCH));
     let Some(row) = row.one(db).await? else { return Ok(()) };
-    save(engine, &copy.service.server_id, &CommentJob { preview_id: row.id, tries: 0 }, 0).await
+    let job = CommentJob { preview_id: row.id, tries: 0 };
+    save(engine, &copy.service.server_id, &job, 0).await?;
+    show_soon(engine, &copy, &job.preview_id).await
 }
 
 async fn save(engine: &Engine, server_id: &str, job: &CommentJob, wait_ms: i64) -> Result<()> {

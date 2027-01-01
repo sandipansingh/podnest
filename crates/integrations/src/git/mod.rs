@@ -40,6 +40,12 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// Shows where a pull request runs, in a place of its own beside the comment. Does nothing if the
+    /// host has none. `Error::Invalid` if the account may not do it.
+    async fn show_preview(&self, _preview: &ShownPreview) -> Result<()> {
+        Ok(())
+    }
+
     /// Whether a pull request is open. `None` if the host cannot say it for certain. One that is not
     /// there, or that the account may not read, is an error and never a closed one.
     async fn pull_request(&self, _repo: &str, _number: u64) -> Result<Option<PullState>> {
@@ -264,6 +270,26 @@ pub struct Comment {
     pub id: Option<String>,
     /// Markdown.
     pub text: String,
+}
+
+/// Where a pull request runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownPreview {
+    pub repo: String,
+    /// Never changes, and no other preview has it.
+    pub id: String,
+    /// What people read as the name of the place, such as `Preview of shop/web`.
+    pub place: String,
+    /// `None` if it is gone.
+    pub live: Option<LivePreview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivePreview {
+    pub commit: String,
+    pub url: String,
+    /// Where people with an account at Podnest can read more.
+    pub log: Option<String>,
 }
 
 /// What a host answers after it wrote a comment.
