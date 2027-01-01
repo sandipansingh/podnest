@@ -26,6 +26,7 @@ async fn look(world: &World) {
         hosts: &world.engine.servers,
         tls: Tls::Off,
         apps_domain: None,
+        dashboard_domain: None,
     };
     space::check(&watch, &world.cx).await.unwrap();
 }

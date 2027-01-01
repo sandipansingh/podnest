@@ -62,6 +62,14 @@ pub struct Watch<'a> {
     pub tls: Tls,
     /// Such as `apps.example.com`. Apps without an own domain are asked at `<slug>.<apps domain>`.
     pub apps_domain: Option<String>,
+    /// For the links in messages.
+    pub dashboard_domain: Option<String>,
+}
+
+impl Watch<'_> {
+    fn dashboard(&self) -> Option<&str> {
+        self.dashboard_domain.as_deref()
+    }
 }
 
 /// Looks at everything once. A part that fails does not keep the others from being checked.
