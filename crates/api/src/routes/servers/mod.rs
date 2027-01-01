@@ -1,6 +1,7 @@
 //! Servers, and what runs on them.
 
 mod cloud;
+mod heaviest;
 mod tunnel;
 
 use std::collections::{BTreeSet, HashMap};
@@ -40,6 +41,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .read(routes!(usage))
         .read(routes!(usage_history))
+        .read(routes!(heaviest::heaviest))
         .change::<AddServer>(routes!(create))
         .change::<UpdateServer>(routes!(change))
         .change::<DeleteServer>(routes!(delete))
@@ -124,6 +126,11 @@ fn without_address(server: Server) -> Server {
     Server { host: None, port: None, username: None, ..server }
 }
 
+async fn find(db: &impl ConnectionTrait, id: &str) -> Result<servers::Model> {
+    let row = servers::Entity::find_by_id(id).one(db).await?;
+    row.ok_or_else(|| Error::not_found("server"))
+}
+
 /// The names of those servers that the caller may see, by ID.
 pub(super) async fn names(
     db: &impl ConnectionTrait,
@@ -177,8 +184,7 @@ async fn read(
     Path(id): Path<String>,
 ) -> Answer<ServerDetails> {
     let db = state.cx.db.read();
-    let row = servers::Entity::find_by_id(id).one(db).await?;
-    let row = row.ok_or_else(|| Error::not_found("server"))?;
+    let row = find(db, &id).await?;
     let allowed = caller.require("servers.read", &target(&row, &instance_team(db).await?));
     if allowed.is_err() && may_use(&caller, &row) {
         return Ok(Json(ServerDetails {

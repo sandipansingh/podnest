@@ -35,6 +35,15 @@ export const useUsage = (id: string, limit: number, enabled = true) =>
     { refetchInterval: 60_000, enabled },
   )
 
+/** What each service on a server uses now, the one with the most memory first. */
+export const useHeaviest = (id: string) =>
+  api.useQuery(
+    'get',
+    '/servers/{id}/heaviest',
+    { params: { path: { id } } },
+    { refetchInterval: 60_000 },
+  )
+
 /** Reads again what is known about servers. */
 export function useRefreshServers() {
   const queries = useQueryClient()

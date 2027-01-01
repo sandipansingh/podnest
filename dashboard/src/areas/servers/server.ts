@@ -1,4 +1,4 @@
-import type { EditServer, NewServer, Server, Service } from '../../api/schema'
+import type { EditServer, NewServer, Server, Service, ServiceUsageNow } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
@@ -77,9 +77,19 @@ export function finds(server: Server, text: string): boolean {
   return [server.name, addressOf(server)].some((one) => one?.toLowerCase().includes(wanted))
 }
 
-/** What runs on a server: the services that belong to it, and copies of apps of other servers. */
-export const runsOn = (server_id: string, services: Service[]) =>
-  services.flatMap((service) => {
+/**
+ * What runs on a server: the services that belong to it, and copies of apps of other servers. Those
+ * that use the most come first, and those that are not measured last.
+ */
+export function runsOn(server_id: string, services: Service[], heaviest: ServiceUsageNow[] = []) {
+  const here = services.flatMap((service) => {
     const copy = service.server_id !== server_id
-    return !copy || service.copies_on?.includes(server_id) ? [{ service, copy }] : []
+    if (copy && !service.copies_on?.includes(server_id)) return []
+    return [{ service, copy, usage: heaviest.find((one) => one.service_id === service.id) }]
   })
+  const place = ({ service }: (typeof here)[number]) => {
+    const at = heaviest.findIndex((one) => one.service_id === service.id)
+    return at < 0 ? heaviest.length : at
+  }
+  return here.sort((one, other) => place(one) - place(other))
+}
