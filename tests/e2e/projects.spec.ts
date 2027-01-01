@@ -261,12 +261,24 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('row', { name: /KEY.*Saved, hidden.*Build and app/ })).toBeVisible()
 
-  // The same name again is refused, and the message says which one.
-  await page.getByRole('button', { name: 'Add env vars' }).click()
-  await page.getByRole('textbox', { name: 'Env vars' }).fill('KEY=again')
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('KEY is already set here.')
-  await page.getByRole('button', { name: 'Cancel' }).click()
+  // An updated file: nothing changes before the choice, and one undo takes all back.
+  const file = 'KEY=again\nPLAIN=hello\nHOST=db\nURL=http://${HOST}/${GONE}'
+  for (const choice of ['Cancel', 'Add and replace']) {
+    await page.getByRole('button', { name: 'Add env vars' }).click()
+    await page.getByRole('textbox', { name: 'Env vars' }).fill(file)
+    await expect(page.getByText('New: HOST, URL.')).toBeVisible()
+    await expect(page.getByText('Already there, and get this value: KEY.')).toBeVisible()
+    await expect(page.getByText('Already there with this value: PLAIN.')).toBeVisible()
+    await expect(page.getByText('Filled in from the other lines: URL.')).toBeVisible()
+    await expect(page.getByText('so it stays as written: ${GONE}.')).toBeVisible()
+    await expect(page.getByRole('row', { name: /HOST/ })).toHaveCount(0)
+    await page.getByRole('button', { name: choice }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  await expect(page.getByRole('row', { name: /HOST/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('row', { name: /HOST/ })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /KEY/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Change PLAIN' }).click()
   await expect(page.getByLabel('The build sees it too')).not.toBeChecked()
