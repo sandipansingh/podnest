@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{env_vars, environments, projects, services, volumes},
+    entities::{env_vars, environments, projects, servers, services, volumes},
     kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
@@ -28,6 +28,7 @@ use crate::{
         environments::{self as environments_area, DeleteEnvironment, Place},
         git_polls,
         projects::{self as projects_area, DeleteProject},
+        servers::check_place,
         services::{DeleteService, Found, PrivateSubmodule},
         teams::limits,
     },
@@ -325,6 +326,9 @@ pub struct DuplicateService {
     pub name: String,
     /// Empty means the one of the original.
     pub environment_id: Option<String>,
+    /// The same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
 }
 
 impl DuplicateService {
@@ -334,6 +338,7 @@ impl DuplicateService {
             service_id: service_id.into(),
             name: name.into(),
             environment_id: None,
+            server_id: None,
         }
     }
 
@@ -346,6 +351,14 @@ impl DuplicateService {
             Some(id) => Place::find_active(&**tx, id).await,
             None => Ok(original.place.clone()),
         }
+    }
+
+    /// The server of the copy, if it is not that of the original.
+    async fn other_server(&self, tx: &WriteTx, original: &Found) -> Result<Option<servers::Model>> {
+        let id = self.server_id.as_ref().filter(|id| **id != original.service.server_id);
+        let Some(id) = id else { return Ok(None) };
+        let server = servers::Entity::find_by_id(id).one(&**tx).await?;
+        check_place(server, &original.place.project.team_id).map(Some)
     }
 }
 
@@ -384,17 +397,24 @@ impl Action for DuplicateService {
         let place = self.place(tx, &original).await?;
         not_a_preview(&place)?;
         same_team(&original.place, &place)?;
-        let after = json!({
+        let server = self.other_server(tx, &original).await?;
+        let mut after = json!({
             "name": clean_name(&self.name)?,
             "copy_of": original.service.name,
             "project": place.project.name,
             "environment": place.environment.name,
         });
-        let mut warnings = warnings(tx, &[original.service]).await?;
-        if place.environment.id != original.place.environment.id {
-            warnings.extend(databases_stay(tx, &self.service_id).await?);
+        if let Some(server) = &server {
+            after["server"] = json!(server.name);
         }
+        let mut warnings = warnings(tx, &[original.service]).await?;
         let other = place.environment.id != original.place.environment.id;
+        if other || server.is_some() {
+            warnings.extend(databases_stay(tx, &self.service_id, other).await?);
+        }
+        if let Some(server) = &server {
+            warnings.extend(out_of_reach(tx, &place.environment.id, server).await?);
+        }
         if other && place.project.id == original.place.project.id {
             warnings.extend(shared_vars(tx, &place.project.id).await?);
         }
@@ -402,9 +422,12 @@ impl Action for DuplicateService {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let original = self.original(tx).await?;
+        let mut original = self.original(tx).await?;
         let place = self.place(tx, &original).await?;
         let name = clean_name(&self.name)?;
+        if let Some(server) = self.other_server(tx, &original).await? {
+            original.service.server_id = server.id;
+        }
         let mut copy = Copy::default();
         let into = &place.environment.id;
         copy.service(cx, tx, &original.service, &self.id, &name, into).await?;
@@ -442,8 +465,12 @@ fn same_team(from: &Place, to: &Place) -> Result<()> {
     Ok(())
 }
 
-/// An app reaches only the databases of its own environment.
-async fn databases_stay(tx: &WriteTx, service_id: &str) -> Result<Option<String>> {
+/// An app reaches only the databases of its own environment, and those only on its own server.
+async fn databases_stay(
+    tx: &WriteTx,
+    service_id: &str,
+    other_environment: bool,
+) -> Result<Option<String>> {
     let vars = env_vars::Entity::find()
         .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
         .filter(env_vars::Column::ScopeId.eq(service_id))
@@ -452,10 +479,34 @@ async fn databases_stay(tx: &WriteTx, service_id: &str) -> Result<Option<String>
         .all(&**tx)
         .await?;
     let names: Vec<_> = vars.iter().map(|var| &*var.name).collect();
+    let stays = if other_environment { "in its environment" } else { "on its server" };
     Ok((!names.is_empty()).then(|| {
         format!(
-            "The copy does not get {}, because the database stays in its environment. Connect the \
-             copy to another one.",
+            "The copy does not get {}, because the database stays {stays}. Connect the copy to \
+             another one.",
+            names.join(", ")
+        )
+    }))
+}
+
+/// What the copy finds by its name only from another server than its own.
+async fn out_of_reach(
+    tx: &WriteTx,
+    environment_id: &str,
+    server: &servers::Model,
+) -> Result<Option<String>> {
+    let others = services::Entity::find()
+        .filter(services::Column::EnvironmentId.eq(environment_id))
+        .filter(services::Column::DeletedAt.is_null())
+        .filter(services::Column::ServerId.ne(&server.id))
+        .order_by_asc(services::Column::Name)
+        .all(&**tx)
+        .await?;
+    let names: Vec<_> = others.iter().map(|other| &*other.name).collect();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "These run on another server than the copy, and neither side can reach the other by \
+             its name: {}.",
             names.join(", ")
         )
     }))

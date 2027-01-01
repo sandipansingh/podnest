@@ -340,9 +340,9 @@ impl Copy {
         if let Some(copied) = self.scopes.iter().find(|scope| scope.from == id) {
             return Ok(Some(copied.to.clone()));
         }
-        let place = async |id: &str| -> Result<Option<String>> {
+        let place = async |id: &str| -> Result<Option<(String, String)>> {
             let row = services::Entity::find_by_id(id).one(&**tx).await?;
-            Ok(row.map(|row| row.environment_id))
+            Ok(row.map(|row| (row.environment_id, row.server_id)))
         };
         Ok((place(id).await? == place(app).await?).then(|| id.to_owned()))
     }
