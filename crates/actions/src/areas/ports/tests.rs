@@ -314,6 +314,11 @@ async fn a_port_at_one_address_is_called_what_it_is() {
         assert_eq!(error.code(), "invalid");
 
         run(&shop.cx, &shop.team.owner, at("10.8.0.1")).await.unwrap();
+        // An older version reads only what it knows, and must not open the port to everyone.
+        let raw = get(shop.cx.db.read(), KEY, &shop.app).await.unwrap().unwrap();
+        assert_eq!(raw[0]["local_only"], json!(true));
+        let now = of(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert_eq!((now[0].local_only, now[0].address.is_some()), (false, true));
         // People in the VPN do not pass the login page either.
         let gate = SetLoginGate { service_id: shop.app.clone(), on: true };
         assert!(shop.warnings(gate).await.contains("3000 (at 10.8.0.1)"));
@@ -335,6 +340,7 @@ async fn a_port_at_one_address_is_called_what_it_is() {
         };
         let back: SetPorts = serde_json::from_value(args).unwrap();
         assert_eq!(back.ports[0].address, Some("10.8.0.1".parse().unwrap()));
+        run(&shop.cx, &shop.team.owner, back).await.unwrap();
     })
     .await;
 }

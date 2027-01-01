@@ -81,7 +81,19 @@ pub struct AppPort {
 /// The ports of an app.
 pub async fn of(db: &impl ConnectionTrait, service_id: &str) -> Result<Vec<AppPort>> {
     let Some(value) = get(db, KEY, service_id).await? else { return Ok(Vec::new()) };
-    serde_json::from_value(value).internal()
+    let mut ports: Vec<AppPort> = serde_json::from_value(value).internal()?;
+    for port in &mut ports {
+        port.local_only &= port.address.is_none();
+    }
+    Ok(ports)
+}
+
+/// How ports are saved. A version of Podnest from before there were addresses does not see them. If
+/// an update goes back to one, it must close such a port to others, and not open it to everyone.
+fn saved(ports: &[AppPort]) -> Value {
+    let closed =
+        |port: &AppPort| AppPort { local_only: port.local_only || port.address.is_some(), ..*port };
+    json!(ports.iter().map(closed).collect::<Vec<_>>())
 }
 
 /// Why the app runs without its ports.
@@ -421,7 +433,7 @@ impl Action for SetPorts {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (app, ports) = self.ports(tx).await?;
         let before = of(&**tx, &self.service_id).await?;
-        let value = (!ports.is_empty()).then(|| json!(ports));
+        let value = (!ports.is_empty()).then(|| saved(&ports));
         put(tx, KEY, &self.service_id, value).await?;
         if ports != before {
             save_problem(tx, &self.service_id, None).await?;
