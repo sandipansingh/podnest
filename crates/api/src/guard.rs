@@ -285,9 +285,17 @@ pub fn operations_mut(item: &mut PathItem) -> impl Iterator<Item = &mut Operatio
 }
 
 const TRIES: usize = 10;
+/// What tries from the shared address are counted under, see [`shared_address`].
+pub const SHARED: &str = "shared address";
+/// For all visitors of the shared address together.
+const SHARED_TRIES: usize = 1000;
 const TRIES_WITHIN: Duration = Duration::from_secs(15 * 60);
 /// About 1 MB. Whoever sends more names than this is attacking.
 const MOST_NAMES: usize = 10_000;
+
+fn most(name: &str) -> usize {
+    if name.ends_with(SHARED) { SHARED_TRIES } else { TRIES }
+}
 
 /// Counts wrong passwords and codes. After 10 in 15 minutes for one email or one address, every
 /// try is refused, also with the right password.
@@ -301,7 +309,7 @@ impl Tries {
         let start = now_ms - TRIES_WITHIN.as_millis() as i64;
         let full = |name: &&&str| {
             let recent = |times: &VecDeque<i64>| times.iter().filter(|at| **at > start).count();
-            tries.get(**name).is_some_and(|times| recent(times) >= TRIES)
+            tries.get(**name).is_some_and(|times| recent(times) >= most(name))
         };
         if names.iter().any(|name| full(&name)) { Err(Error::TooMany) } else { Ok(()) }
     }
@@ -327,7 +335,7 @@ impl Tries {
         for name in names {
             let times = tries.entry((*name).to_owned()).or_default();
             times.push_back(now_ms);
-            if times.len() > TRIES {
+            if times.len() > most(name) {
                 times.pop_front();
             }
         }

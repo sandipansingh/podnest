@@ -425,6 +425,8 @@ async fn several_teams_may_wait_for_a_name_but_one_has_it() {
         tx.execute_unprepared(step).await.unwrap();
         let step = include_str!("../src/migrations/m0016_domain_off.sql");
         tx.execute_unprepared(step).await.unwrap();
+        let step = include_str!("../src/migrations/m0018_domain_parts.sql");
+        tx.execute_unprepared(step).await.unwrap();
         assert_eq!(domains::Entity::find().all(&*tx).await.unwrap(), before);
         assert_eq!(before.len(), 2);
 

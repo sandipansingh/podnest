@@ -91,6 +91,21 @@ Podnest then calls this address with a GET request after each good backup of thi
 missing, the other service tells you. Podnest tries the call three times. If it does not get through,
 the backup is still good. Podnest keeps the address like a password and never shows it again.
 
+## When a backup is suddenly much smaller
+
+A backup can work and still hold less than it should, for example because a table was emptied or an app
+lost its files. So your team gets a message when the newest backup of a plan has less than half of its
+usual size. The older backups still have the data, until the plan deletes them.
+
+- It compares with the last five good backups of the same plan, and needs at least two of them. So a plan that
+  keeps fewer than three backups never sends this message.
+- For files of an app or project, it compares their size before they are made smaller for the backup.
+- Backups under 100 KB are left out, because a few lines change them a lot.
+- If you deleted the data on purpose, you don't have to do anything. After a few more backups the new
+  size is the usual one.
+
+This comes with version 0.1.5-preview.12.
+
 ## Before each new version of an app
 
 In an app's settings, turn on **Save the database before each new version**. Podnest looks for the
@@ -99,6 +114,27 @@ new version does not start. It needs a place for backups. If the app has a comma
 going live, a copy is made before it whenever there is a place for one.
 
 This lets you [go back together with the data](/docs/databases/restore/#go-back-with-the-database).
+
+## What you would lose
+
+**Backups**, then **What you would lose** answers one question: if a server breaks now, what is gone?
+It lists every app and database with data, the worst first:
+
+- **Not safe:** there is no good backup outside its server, so all its data would be gone.
+- **Place fails:** the place with its backups did not work at its last check.
+- **Partly safe:** the backup leaves something out, and the page names it. Or only the databases inside
+  a project have a backup.
+- **Look yourself:** it uses a folder of the server. Podnest does not back up such folders.
+- **Gets old:** no plan makes new copies, or the plan made none for over a week.
+- **Not checked:** there is a copy, but it was never tried out.
+- **Has a copy:** you would only lose what changed since the last one. The page names its place.
+
+Podnest notices a place on the same server if it is a folder there, or if its address is one of your
+servers or domains. It cannot notice every case, such as a name that somebody else gave to your server.
+So check that the places it names stand somewhere else.
+
+The page only reads. It comes with version 0.1.5-preview.12. You also need
+[the recovery file](/docs/operate/lost-server/) to open the backups on a new server.
 
 ## A database inside a Compose project
 

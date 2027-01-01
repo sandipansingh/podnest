@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
+use podnest_engine::routes::{Below, Caddy, Site, SiteTarget, StaticPage, Tls};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -305,6 +305,7 @@ fn site(host: &str, to: SiteTarget) -> Site {
         host: host.into(),
         path: None,
         below: Vec::new(),
+        part: None,
         to,
         headers: BTreeMap::new(),
         gate: None,
@@ -656,6 +657,7 @@ async fn text_from_people_stays_text() {
         host: "site.test".into(),
         path: None,
         below: Vec::new(),
+        part: None,
         to: page(text),
         headers,
         gate: None,
@@ -1123,6 +1125,40 @@ async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
     assert_eq!(answer, b"ls");
 }
 
+/// Another Caddy, which says how it was asked.
+const SAYS_HOW: &str = r#"{"admin":{"disabled":true},"apps":{"http":{"servers":{"app":{"listen":[":8080",":8081"],"protocols":["h1","h2c"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","body":"{http.request.proto}"}]}]}}}}}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_app_with_grpc_is_asked_in_http2() {
+    let world = World::new().await;
+    world.add_environment("prod");
+    let network = format!("podnest-{}", world.environment("prod"));
+    for name in ["normal", "grpc"] {
+        let container = format!("{}-{name}", world.id);
+        let start = format!("echo '{SAYS_HOW}' > /app.json && exec caddy run --config /app.json");
+        let args = ["run", "-d", "--name", &container, "--network", &network, "--label", &world.id];
+        docker(&[&args[..], &[CADDY, "sh", "-c", &start]].concat());
+    }
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    let mut metrics = world.app("metrics.test", "prod", "grpc");
+    let SiteTarget::App { port, .. } = &mut metrics.to else { unreachable!() };
+    *port = 8081;
+    let mut normal = world.app("site.test", "prod", "normal");
+    for (path, port) in [("/calls", 8080), ("/metrics", 8081)] {
+        let container = format!("{}-grpc", world.id);
+        normal.below.push(Below { path: path.into(), strip: false, container, port, https: false });
+    }
+    let sites = [normal, world.app("grpc.test", "prod", "grpc"), metrics];
+    let grpc = [(format!("{}-grpc", world.id), 8080)].into();
+    world.caddy.clone().with_grpc(grpc).apply(&sites, &Tls::Off).await.unwrap();
+    world.wait_for(StatusCode::OK, "HTTP/1.1").await;
+    assert_eq!(world.get("grpc.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/2.0".into()));
+    assert_eq!(world.get("metrics.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/1.1".into()));
+    for (path, how) in [("/calls", "HTTP/2.0"), ("/metrics", "HTTP/1.1")] {
+        assert_eq!(world.get("site.test", path).await.unwrap(), (StatusCode::OK, how.into()));
+    }
+}
+
 /// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
 /// it there for 30 days, and wait.
 #[tokio::test(flavor = "multi_thread")]
@@ -1159,4 +1195,42 @@ async fn http3_is_only_announced_when_it_is_switched_on() {
         let told = told(host, "X-Other").await;
         assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_apps_answer_at_paths_of_a_host() {
+    let world = world_with("front").await;
+    for app in ["api", "live"] {
+        world.start_app("prod", app, &[]).await;
+    }
+    let part = |path: &str, app: &str, strip: bool| Site {
+        path: Some(path.into()),
+        part: Some(strip),
+        ..world.app("site.test", "prod", app)
+    };
+    // The order does not matter: the longest path wins.
+    let sites = [
+        world.app("site.test", "prod", "front"),
+        part("/v1", "api", true),
+        part("/v1/live", "live", false),
+        Site { to: page("Closed"), ..part("/shut", "api", false) },
+    ];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    for (path, body) in [
+        ("/", "front"),
+        ("/v1s", "front"),
+        ("/v1", "api"),
+        ("/v1/users", "api"),
+        ("/v1/live", "live"),
+        ("/v1/live/now", "live"),
+    ] {
+        assert_eq!(world.get("site.test", path).await.unwrap().1, body, "{path}");
+    }
+    // `/headers` is a page of each app, so this shows which path the app saw.
+    assert!(world.get("site.test", "/v1/headers").await.unwrap().1.contains("site.test"));
+    let (status, body) = world.get("site.test", "/shut/x").await.unwrap();
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE && body.contains("Closed"));
+
+    // With HTTPS, Caddy refuses a config that names a host twice.
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
 }

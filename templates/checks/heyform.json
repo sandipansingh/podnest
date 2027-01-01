@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v3.0.6",
-  "checked_at": "2027-01-01T10:44:37.411Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T18:43:19.000Z",
+  "seconds": 58,
+  "memory_mb": {
+    "heyform": 180,
+    "keydb": 7,
+    "mongo": 149
+  }
 }

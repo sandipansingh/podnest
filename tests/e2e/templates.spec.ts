@@ -738,6 +738,7 @@ test("an own domain becomes the main address of a service", async ({
     redirect_to: null,
     headers: {},
     access_rules: {},
+    parts: [],
     status: "waiting_for_dns",
   };
   await page.route(/\/services\/svc_1\/domains(\?|$)/, (route) =>

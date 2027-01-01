@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **2 January 2027, 00:30 IST (19:00 UTC, 1 January)**, at `main` 8344702c.
+Last refreshed: **2 January 2027, 03:25 IST (21:55 UTC, 1 January)**, at `main` 6f2b0da3.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -51,13 +51,15 @@ certificate for all apps from Cloudflare DNS. A push to a real GitHub repository
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
 
-## New in `main` since preview 10
+## New in preview 11
 
-`batch/core-62` and `batch/core-64` brought about 165 pull requests on the night of 1 January. GitHub's full check
-and the `long` tests were green on the same code. **None of it is in a public preview yet**, and little of it
-was tried on a real server:
+`batch/core-62`, `core-64`, `core-68`, `core-70` and `core-72` brought about 290 pull requests in the night to
+2 January. GitHub's full check and the `long` tests ran on each. Little of it was tried on a real server:
 
-- **Bugs of job 39:** 71 of the 92 are fixed in `main`.
+- **Changes running installs:** a build stops after one hour unless the server's settings say otherwise (#533, #596),
+  a Dockerfile's `ARG` gets env vars that are not secret (#537), every app gets the visitor's address in
+  `X-Real-IP`, and an app stays with the Git repository of its first deploy (both #780).
+- **Bugs of job 39:** all 92 are fixed in `main`.
 - **Deploys and Git:** a chosen commit from the dashboard, a title for deploys started by the API, links to the
   commit, GitHub's "View deployment" button, build arguments for `NEXT_PUBLIC_...`, a status badge.
 - **Compose:** restart one service alone, a build server, env vars with the commit and address, own files, and a
@@ -75,12 +77,13 @@ was tried on a real server:
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
 check of GitHub first. The open pull requests are not listed here:
 
-- **`batch/core-68`** holds about 120 more and the version 0.1.5-preview.11. Its checks run.
-- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 00:16 IST on 2 January 121 were in `main`,
-  96 had a pull request, and 4 had none. The counts are in issue 520, renewed about every three hours.
+- **`batch/core-69`** goes in next, for preview 12, with the small new features of job 40.
+- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 02:25 IST on 2 January 208 were in `main`,
+  12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
+  issue 520, renewed about every three hours.
 - **12 new features of our own (job 40):** the owner decided that the five small ones may go in before the feature
   stop (#717, #719, #727, #728, #729). The seven large ones come after the beta.
-- **Safari and Firefox:** #555, the last open job of the first pack. Merged are the script for a real second server
+- **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
   (#568), memory for one-click services (#600), a 20 GB volume (#544), cleaning a full disk (#534), and the
   command line (#528).
 
@@ -133,8 +136,7 @@ they were never tried with real accounts.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
   Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13 passed as played servers in containers. The newest
-  two come with the next preview: then copy `install/install.sh` to `site/public`, and name them in the
-  site's docs and in `README.md`.
+  two came with preview 11.
 - No backup ever went to a real storage account. Updates from previews 1, 2 and 4 straight to preview 6
   work in one step, with SQLite and with PostgreSQL, and so does going back. No visit to an app was lost
   in the update. Going back can cost an app that was deployed after the update about a second. Not tried
@@ -151,8 +153,9 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.10**, made on 1 January: preview 9 and #747, so a backup of a
-  database with the image `postgis/postgis` can be restored again.
+- The newest public preview is **0.1.5-preview.11**, made from 6f2b0da3 on 2 January.
+- **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
+  backup of a database with the image `postgis/postgis` can be restored again.
 - **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only
   PostgreSQL's own functions. It cannot restore a backup of a `postgis/postgis` database. The restore
   stops and changes nothing.

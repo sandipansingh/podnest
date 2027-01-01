@@ -6,7 +6,10 @@
 
 use std::{
     io,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -112,6 +115,8 @@ struct Bucket {
     /// The wait before the second try. It doubles each time.
     pause: Duration,
     finish_time: Duration,
+    /// Whether files are sent with their MD5, since a try without it failed.
+    with_md5: AtomicBool,
 }
 
 /// What the server says about a file.
@@ -226,6 +231,7 @@ impl Bucket {
             piece_size: PIECE_SIZE,
             pause: Duration::from_secs(1),
             finish_time: FINISH_TIME,
+            with_md5: AtomicBool::new(false),
         })
     }
 
@@ -247,8 +253,9 @@ impl Bucket {
         let mut url = join(&self.url, [self.name.as_str()].into_iter().chain(parts))?;
         set_query(&mut url, query);
         // A bucket that locks its files for a while takes none without this. All servers know it,
-        // unlike the newer checksums.
-        let md5 = (method == Method::PUT).then(|| BASE64_STANDARD.encode(Md5::digest(&body)));
+        // unlike the newer checksums. It is slow, and the signature already has a checksum.
+        let md5 = (method == Method::PUT && self.with_md5.load(Relaxed))
+            .then(|| BASE64_STANDARD.encode(Md5::digest(&body)));
         let extra = md5.as_deref().map(|md5| ("content-md5", md5));
         let headers = self.signer.sign(&method, &url, extra.as_slice(), &body, SystemTime::now());
         // A slow line still gets 50 KB a second through.
@@ -264,8 +271,16 @@ impl Bucket {
         query: &[(&str, &str)],
         body: Bytes,
     ) -> Result<Response> {
-        let request = || self.request(method.clone(), key, query, body.clone());
-        self.retry(|| async { self.http.send(request()?).await }).await
+        self.retry(|| async {
+            let request = self.request(method.clone(), key, query, body.clone())?;
+            let answer = self.http.send(request).await;
+            // After any problem, because a server that refuses a large part may just hang up.
+            if answer.is_err() && method == Method::PUT {
+                self.with_md5.store(true, Relaxed);
+            }
+            answer
+        })
+        .await
     }
 
     /// Like `ask`, for an answer in XML.
@@ -847,6 +862,19 @@ mod tests {
         let store = store(&server.uri(), 4);
         assert_eq!(store.put("small", data("abc")).await.unwrap(), 3);
         assert_eq!(store.put("1.dump", data("abcdefghij")).await.unwrap(), 10);
+        // Only the first try goes without the MD5, and is sent again.
+        let sent = asked(&server, "PUT").await;
+        let without = sent.iter().filter(|one| !one.headers.contains_key("content-md5")).count();
+        assert_eq!((sent.len(), without), (1 + 1 + 3, 1));
+    }
+
+    #[tokio::test]
+    async fn other_buckets_get_no_slow_checksum() {
+        let server = taking_parts(FINISHED).await;
+        assert_eq!(store(&server.uri(), 4).put("1.dump", data("abcdefghij")).await.unwrap(), 10);
+        let sent = asked(&server, "PUT").await;
+        assert_eq!(sent.len(), 3);
+        assert!(sent.iter().all(|one| !one.headers.contains_key("content-md5")));
     }
 
     /// Like `store`, and waits while the server puts a file together.

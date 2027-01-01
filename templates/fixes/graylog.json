@@ -6,6 +6,12 @@
         "environment": {
           "GLIBC_TUNABLES": "glibc.pthread.rseq=1"
         }
+      },
+      "graylog": {
+        "mem_limit": "2g"
+      },
+      "opensearch": {
+        "mem_limit": "2g"
       }
     }
   }

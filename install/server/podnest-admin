@@ -187,6 +187,10 @@ start() {
   fi
 
   if uses_ipv6 || shows_ipv6_visitors; then keep_ipv6_routes; fi
+  # Of an update that was killed, a half made container can be left under such a name. Compose would take that
+  # away and call it done, without starting the real one.
+  docker ps -aq --filter 'name=^[0-9a-f]{12}_podnest-(web|engine|caddy|postgres)$' --filter status=created \
+    --filter label=com.docker.compose.project=podnest-system | xargs -r docker rm -f >/dev/null
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
@@ -352,7 +356,9 @@ put_copy_back() { # name
     docker exec -i podnest-postgres pg_restore -U podnest -d podnest --exit-on-error <"$dir/podnest.dump"
   else
     use_database sqlite
-    compose --progress quiet --profile postgres rm -sf postgres >/dev/null
+    # Mostly there is none, and Docker has a line for that, which would only confuse.
+    compose --progress quiet --profile postgres rm -sf postgres 2>&1 >/dev/null |
+      sed '/^No stopped containers$/d' >&2
   fi
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"

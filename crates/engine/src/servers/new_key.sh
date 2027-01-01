@@ -1,6 +1,7 @@
 # Adds or removes one public key of the user that Podnest signs in as. WHO is that user, KEY the
 # middle part of the key, which no other key has. To add one, LINE is all of it, and OLD the middle
-# part of the key whose limits it gets. It says "there" if the key was there before. Every other line stays as it is.
+# part of the key whose limits it gets. It says "there" if the key was there before. Every other line
+# stays as it is.
 set -eu
 umask 077
 export KEY LINE OLD

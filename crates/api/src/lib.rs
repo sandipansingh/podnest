@@ -9,6 +9,7 @@ pub mod engine_client;
 pub mod guard;
 pub mod later;
 pub mod list;
+mod packed;
 pub mod places;
 /// The routes of every area.
 pub mod routes {
@@ -16,7 +17,7 @@ pub mod routes {
 }
 pub mod state;
 
-use axum::{Router, middleware, routing::get};
+use axum::{Router, middleware};
 use podnest_actions::{Action, Cx};
 use podnest_core::Config;
 use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, Server, path::Operation};
@@ -40,13 +41,7 @@ pub fn app(cx: Cx, engine: EngineClient, config: &Config) -> (Router, OpenApi) {
     let state = AppState::new(cx, engine, config);
     let outside = routes::ai_address::outside(state.clone());
     let router = router
-        .route(
-            "/openapi.json",
-            get(move || {
-                let text = text.clone();
-                async move { ([("content-type", "application/json")], text) }
-            }),
-        )
+        .route("/openapi.json", packed::route(&text, "application/json"))
         .fallback(answer::unknown_address)
         .method_not_allowed_fallback(answer::wrong_method)
         .layer(middleware::from_fn(guard::same_site))

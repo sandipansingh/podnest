@@ -31,5 +31,6 @@
       "path": "init-mongo.sh",
       "content": "#!/bin/bash\nmongo <<EOF\nuse unifi\ndb.createUser({\nuser: \"unifi\",\npwd: \"${MONGO_PASS}\",\nroles: [\n    { db: \"unifi\", role: \"dbOwner\" },\n    { db: \"unifi_stat\", role: \"dbOwner\" }\n]\n})\nEOF \n"
     }
-  ]
+  ],
+  "fixed": true
 }

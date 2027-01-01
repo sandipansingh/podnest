@@ -8,7 +8,7 @@ mod targets;
 use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
-pub(crate) use config::{HERE, PLAIN, literal, not_in_a_cdn, static_page};
+pub(crate) use config::{HERE, PLAIN, literal, name_of, not_in_a_cdn, static_page};
 use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
 use podnest_core::Secret;
 pub(crate) use targets::ASLEEP;
@@ -25,6 +25,9 @@ pub struct Site {
     pub to: SiteTarget,
     /// Only for an app: the paths that other containers in its network answer.
     pub below: Vec<Below>,
+    /// Set if this is another app at `path` of a host that has a site of its own. Then it says
+    /// whether the app does not see the path.
+    pub part: Option<bool>,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
     /// The service whose login gate is in front of this address, whatever the target is. `web`

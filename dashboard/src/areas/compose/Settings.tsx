@@ -9,6 +9,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { List, Row } from '../../ui/Table'
 import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
+import { DeployHooks } from '../deploys/DeployHooks'
 import { domainsOf } from '../domains/data'
 import { GitPoll } from '../git-polls/GitPoll'
 import { DeployWhen, GitFields } from '../projects/AppFields'
@@ -87,6 +88,7 @@ export default function Settings({ service, project }: Props) {
         )}
       </FreshForm>
       <GitPoll service={service} project={project} />
+      <DeployHooks app={service} project={project} />
       <SwarmSetting service={service} mayEdit={can('services.update', place)} />
       <NoteAndIcon app={service} team_id={project.team_id} tile={{ of: ['compose'] }} />
       <MoveServer service={service} team_id={project.team_id} />

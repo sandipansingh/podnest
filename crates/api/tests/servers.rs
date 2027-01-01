@@ -165,6 +165,29 @@ async fn another_key_waits_and_its_private_half_is_never_shown() {
 }
 
 #[tokio::test]
+async fn a_server_in_a_network_of_its_own_names_the_one_in_between() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let door = add(&web, &owner, None, "203.0.113.7").await;
+        let new = json!({ "name": "Inside", "host": "10.0.0.2", "via_id": door });
+        let done = web.call(&owner, "POST /servers", new).await.is(200);
+        let (read, change) = (
+            format!("GET /servers/{}", done["id"].as_str().unwrap()),
+            format!("PATCH /servers/{}", done["id"].as_str().unwrap()),
+        );
+        let server = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(server["via_id"], json!(door));
+        let wrong = json!({ "via_id": "srv_no" });
+        web.call(&owner, &change, wrong).await.fails(400, "invalid");
+        web.call(&owner, &change, json!({ "via_id": "" })).await.is(200);
+        let server = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(server["via_id"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
     both(|db| async move {
         let (web, first) = Web::with_team(db).await;

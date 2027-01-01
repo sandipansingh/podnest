@@ -365,16 +365,16 @@ async fn me(State(state): State<AppState>, caller: Caller) -> Answer<Me> {
     }))
 }
 
-/// What the tries of a sign-in are counted under: the account if it is known, then the address if it
-/// stands for one visitor.
+/// What the tries of a sign-in are counted under: the account if it is known, then the address.
 ///
-/// Whoever comes with the shared address can try one password on many accounts. Each account still
-/// has its own limit, and a limit for the address would let one visitor lock out all the others.
+/// The shared address has a high limit of its own, see [`guard::SHARED`].
 pub(super) fn counted_names(visitor: &Visitor, account: Option<&str>) -> Vec<String> {
     let mut names: Vec<_> = account.map(str::to_owned).into_iter().collect();
     // Without an address, as in tests, only the account counts.
-    let own = known(visitor).filter(|ip| Some(*ip) != guard::shared_address());
-    names.extend(own.map(guard::counted_address));
+    names.extend(known(visitor).map(|ip| match Some(ip) == guard::shared_address() {
+        true => guard::SHARED.to_owned(),
+        false => guard::counted_address(ip),
+    }));
     names
 }
 

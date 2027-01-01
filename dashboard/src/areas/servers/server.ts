@@ -36,6 +36,7 @@ export function newServerOf(form: Form, team_id: string | null): NewServer {
     host: form.host ?? '',
     port: form.port ? Number(form.port) : null,
     username: form.username || null,
+    via_id: form.via_id || null,
     private_key: form.private_key ? `${form.private_key}\n` : null,
   }
 }
@@ -46,6 +47,18 @@ export const otherKeyOf = (form: Form): OtherKey => ({
   remove_old: Boolean(form.remove_old),
 })
 
+/** Through which servers Podnest can reach this one: only one in between, of the same team. */
+export const waysTo = (servers: Server[], team_id: string | null, id?: string): Server[] =>
+  id && servers.some((server) => server.via_id === id)
+    ? []
+    : servers.filter(
+        (server) =>
+          server.kind !== 'local' &&
+          server.id !== id &&
+          !server.via_id &&
+          (server.team_id ?? null) === team_id,
+      )
+
 /** The request for what changed, or nothing. */
 export function editOf(server: Server, form: Form): EditServer | undefined {
   const edit: EditServer = {}
@@ -53,6 +66,8 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.host && form.host !== server.host) edit.host = form.host
   if (form.username && form.username !== server.username) edit.username = form.username
   if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
+  // Empty means directly, so it is sent too.
+  if (form.via_id !== undefined && form.via_id !== (server.via_id ?? '')) edit.via_id = form.via_id
   const builds = Number(form.builds_at_once)
   if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
   for (const name of ['build_memory_mb', 'build_minutes'] as const) {

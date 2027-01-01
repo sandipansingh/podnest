@@ -108,7 +108,7 @@ impl Notifier for Matrix {
             // A commit message with "@room" in it must not ping anybody.
             "m.mentions": {},
         });
-        let request = self.http.request(Method::PUT, url).bearer_auth(self.token.expose());
+        let request = self.http.request(Method::PUT, url).bearer_auth(self.token.expose().trim());
         match self.http.send(request.json(&message)).await {
             Err(Error::NotFound { .. }) => Err(self.http.error(
                 "found nothing at this address. Enter the address of the homeserver itself.",
@@ -177,6 +177,19 @@ mod tests {
         notice.text = "🚀".repeat(30_000);
         let body = body(&notice);
         assert!(body.len() <= 30_000 && body.ends_with('…'), "{}", body.len());
+    }
+
+    #[tokio::test]
+    async fn a_token_pasted_with_a_line_break_works() {
+        let server = MockServer::start().await;
+        Mock::given(header("authorization", "Bearer hunter2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$1" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut settings = settings(&server.uri(), "!ops:example.org");
+        settings.insert("token".into(), Secret::from(" hunter2\n"));
+        open::<dyn Notifier>("matrix", settings).unwrap().send(&sample()).await.unwrap();
     }
 
     #[test]

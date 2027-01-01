@@ -15,7 +15,6 @@ use podnest_db::entities::servers;
 use super::{
     Servers,
     link::{Link, Login, quote},
-    login,
 };
 
 const SCRIPT: &str = include_str!("new_key.sh");
@@ -26,7 +25,7 @@ impl Servers {
     pub(super) async fn change_key(&self, row: servers::Model) -> Result<servers::Model> {
         let credentials = Credentials::open(&self.cx.secrets, &row)?;
         let Some(next) = &credentials.next else { return Ok(row) };
-        let now = login(&row, &credentials)?.context("a server with a known key")?;
+        let now = self.login(&row, &credentials).await?.context("a server with a known key")?;
         let new = Login { private_key: next.private_key.clone(), ..now.clone() };
         self.try_key(&row.id, now, &credentials.public_key, new, &next.public_key).await?;
         self.row(&row.id).await
@@ -39,7 +38,7 @@ impl Servers {
         if credentials.retired.is_empty() {
             return Ok(());
         }
-        let now = login(row, &credentials)?.context("a server with a known key")?;
+        let now = self.login(row, &credentials).await?.context("a server with a known key")?;
         let (link, host) = (Link::new(now.clone())?, &now.host);
         for old in credentials.retired {
             let key = &old.public_key;

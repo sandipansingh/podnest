@@ -8,7 +8,7 @@ use tokio::{
 };
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
-use super::*;
+use super::{versity::Storage, *};
 
 impl Shop {
     /// S3 storage that takes files in the smallest parts there are.
@@ -24,41 +24,6 @@ impl Shop {
         let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
         let (team, name) = (self.team.id.clone(), new_id("storage"));
         self.run(CreateStore::new(team, StoreKind::S3, name, settings.into())).await.id
-    }
-}
-
-/// The Versity gateway, a real S3 server.
-struct Storage(String);
-
-impl Storage {
-    /// Also returns its address.
-    async fn start() -> (Self, String) {
-        let id = docker(&[
-            "run",
-            "-d",
-            "-p",
-            "127.0.0.1::7070",
-            "-e",
-            "ROOT_ACCESS_KEY=podnest",
-            "-e",
-            "ROOT_SECRET_KEY=secret-of-the-storage",
-            "versity/versitygw:v1.12.0",
-            "posix",
-            "/tmp",
-        ]);
-        let storage = Self(id.unwrap().trim().to_owned());
-        docker(&["exec", &storage.0, "mkdir", "/tmp/backups"]).unwrap();
-        let address = docker(&["port", &storage.0, "7070/tcp"]).unwrap().trim().to_owned();
-        while reqwest::get(format!("http://{address}")).await.is_err() {
-            sleep(Duration::from_millis(100)).await;
-        }
-        (storage, address)
-    }
-}
-
-impl Drop for Storage {
-    fn drop(&mut self) {
-        docker(&["rm", "-f", "-v", &self.0]).ok();
     }
 }
 

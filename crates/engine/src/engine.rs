@@ -139,6 +139,7 @@ impl Engine {
         let proxies = if server_id == LOCAL_SERVER { self.config.proxies.clone() } else { vec![] };
         let caddy = caddy.with_proxies(proxies);
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
+        let caddy = caddy.with_grpc(sites::speaks_grpc(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let mut all = certificates::of(self, &sites).await?;

@@ -104,6 +104,24 @@ Choose the power button next to a domain. Visitors then see a page that says the
 off. The domain keeps its settings and its certificate, and nobody else can take it. The same button
 switches it on again at once. Other addresses of the app stay as they are.
 
+## Several apps behind one domain
+
+One app can answer at `shop.com` and another at `shop.com/api`:
+
+1. Open the domain with **Change**, then **Set up** next to **Other apps at paths**.
+2. Add a path such as `/api` and choose its app.
+3. An app that knows nothing of `/api` gets a 404 for every page. For such an app, leave the path out
+   of what it gets: a visit to `/api/users` then reaches it as `/users`.
+
+The longest path that fits wins. The app of the domain answers everywhere else. Know this:
+
+- All apps belong to the same team and run on the same server. Compose projects and one-click
+  services cannot answer at a path yet.
+- An app with a login gate cannot answer at a path. Its visitors would end up at the sign-in of the
+  other app.
+- While such an app does not run, visitors of its path see a page that says so. They never reach the
+  app of the rest of the domain by accident.
+
 ## Behind Cloudflare's proxy
 
 An app works behind Cloudflare's proxy. Set the record to "DNS only" until the domain is live, then

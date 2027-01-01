@@ -927,6 +927,23 @@ async fn a_good_link_sent_often_at_once_counts_too() {
 }
 
 #[tokio::test]
+async fn one_link_is_tried_ten_times_also_without_an_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let ticket = install.ticket(MEMBER, 0).await;
+        for _ in 0..10 {
+            install.new_password(&ticket, "short").await.fails(400, "invalid");
+        }
+        install.new_password(&ticket, NEW).await.fails(429, "too_many");
+        // Signing in and the links of others go on.
+        install.sign_in(MEMBER, "wrong").await.fails(401, "signed_out");
+        let other = install.ticket(OWNER, 1).await;
+        assert_eq!(install.new_password(&other, NEW).await.status, 204);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn without_a_domain_there_is_no_link() {
     both(|db| async move {
         let mut install = Install::new(db).await;

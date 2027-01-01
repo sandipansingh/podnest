@@ -2,7 +2,13 @@ use podnest_db::{entities::jobs, testing::both};
 use regex::Regex;
 
 use super::*;
-use crate::{Actor, Outcome, run, testing::Team, undo};
+use crate::{
+    Actor, Outcome,
+    areas::outside_sites::{CreateOutsideSite, OutsideSite, Scheme},
+    run,
+    testing::Team,
+    undo,
+};
 
 fn set(allow: &[&str], from: Option<&str>) -> SetDashboardAddresses {
     SetDashboardAddresses {
@@ -66,6 +72,29 @@ async fn nobody_locks_themselves_out_and_only_an_owner_of_the_install_decides() 
         assert!(undo(&cx, &team.owner, &again).await.is_err(), "it would open to everyone");
         change(&cx, &Actor::system("terminal"), set(&[], None)).await;
         assert_eq!(rules(cx.db.read()).await.unwrap(), Rules::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_sign_in_is_open_while_a_program_outside_has_a_login_gate() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        change(&cx, &team.owner, set(&["203.0.113.9"], Some("203.0.113.9"))).await;
+        let paths = async || rules(cx.db.read()).await.unwrap().open_paths.unwrap();
+        assert_eq!(paths().await, open_paths(false));
+        for (gate, host) in [(false, "nas.shop.com"), (true, "home.shop.com")] {
+            let site = OutsideSite {
+                name: "Home".into(),
+                host: host.into(),
+                scheme: Scheme::Http,
+                address: "192.168.1.20".parse().unwrap(),
+                port: 8123,
+                gate,
+            };
+            run(&cx, &team.owner, CreateOutsideSite::new(site)).await.unwrap();
+            assert_eq!(paths().await, open_paths(gate));
+        }
     })
     .await;
 }
