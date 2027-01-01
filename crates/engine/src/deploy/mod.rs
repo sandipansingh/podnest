@@ -472,6 +472,7 @@ async fn build(
             .map(|(name, value)| (name.clone(), value.value.clone()))
             .chain(public)
             .collect(),
+        open: Some(facts::open(env)),
         facts,
         no_cache: is_without_cache(engine.cx.db.read(), row).await?,
         login: None,

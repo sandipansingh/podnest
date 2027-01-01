@@ -263,7 +263,8 @@ are styled.
    Dockerfile if there is one, otherwise Railpack. Env vars are passed as build secrets, so they are
    not stored in image layers. Frameworks still put public ones (such as `NEXT_PUBLIC_*`)
    in the browser code, as designed. Dockerfile builds receive secrets only where the
-   Dockerfile asks for them, which the docs must explain.
+   Dockerfile asks for them, which the docs explain. Env vars that are not secret also reach its
+   `ARG` lines; for a secret one, the build log says what to write instead.
 4. **Start.** Run the image in a new container next to the current one, with `PORT` set.
 5. **Check.** Wait up to 60 seconds for the port to open and for `GET /` to answer with
    anything below 500. The path, port and timeout can be changed; the default needs no

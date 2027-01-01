@@ -25,7 +25,8 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 | **Build command** | `npm run build` | Replaces the command that builds the app |
 | **Output folder** | `dist` | For a website: after the build, only this folder is served. Pages without a file of their own, such as `/about`, open `index.html` |
 
-- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
+- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands, and
+  [asks for the env vars](/docs/apps/env-vars/#in-a-dockerfile) that its build needs.
 - With Railpack, the output folder is for apps with a `package.json`, or with only files.
 - The commands are shown in the build log, so do not write secrets in them. They can use env vars.
 - An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
