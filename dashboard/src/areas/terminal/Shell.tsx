@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { Button } from '../../ui'
+import { copyKey } from './copy'
 import { Frame } from './Frame'
 import { KEPT_FOR_MS } from './kept'
 import { Leave } from './Leave'
@@ -59,7 +60,10 @@ export function Shell({ path, container, title, name, again = false, onTyped, en
       fontFamily: getComputedStyle(element).fontFamily,
       fontSize: 13,
       theme: { background: color('--panel'), foreground: color('--text') },
+      // Some programs write black or dark blue, which nobody can read on a dark page.
+      minimumContrastRatio: 4.5,
     })
+    terminal.attachCustomKeyEventHandler((event) => copyKey(event, terminal))
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     const removeStyles = applyStyles(element, () => terminal.open(element))
