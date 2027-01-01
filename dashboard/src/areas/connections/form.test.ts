@@ -7,6 +7,7 @@ import {
   needsSecrets,
   newSettings,
   savedValues,
+  webhookOf,
 } from './form'
 
 const field = (id: string, more: Partial<ProviderField> = {}): ProviderField => ({
@@ -93,4 +94,14 @@ test('a Git connection says when its host last sent a message', () => {
 
 test('other connections never get a message, so they say nothing', () => {
   expect(messagesOf({ kind: 'dns' }, 0)).toBeUndefined()
+})
+
+test('a person adds the webhook address at every Git host but GitHub', () => {
+  const address = 'https://podnest.example/api/v1/hooks/git/con_1'
+  const of = (kind: string, host: string) =>
+    webhookOf({ id: 'con_1', kind, provider: host } as Connection, 'https://podnest.example')
+  expect(of('git', 'gitlab')).toBe(address)
+  expect(of('git', 'git')).toBe(address)
+  expect(of('git', 'github')).toBeUndefined()
+  expect(of('registry', 'gitlab')).toBeUndefined()
 })

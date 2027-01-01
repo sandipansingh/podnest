@@ -104,3 +104,12 @@ export function messagesOf(
   if (last_message_at == null) return 'No message about a push yet'
   return `Last message ${when(last_message_at, now)}`
 }
+
+/** The address for the webhooks of a Git host, if a person has to add it there. */
+export function webhookOf(
+  { id, kind, provider }: Pick<Connection, 'id' | 'kind' | 'provider'>,
+  dashboard: string,
+): string | undefined {
+  if (kind !== 'git' || provider === 'github') return undefined
+  return `${dashboard}/api/v1/hooks/git/${id}`
+}
