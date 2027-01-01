@@ -6,6 +6,11 @@ description: Make backups by hand, on a schedule, and before a deploy.
 A backup is a full copy of a database, made while it stays in use. Podnest encrypts it before it
 leaves the server, so the place that keeps it cannot read it.
 
+It holds the one database that Podnest made. If somebody makes a second database or another user in the
+same server, those are not in it. The backup and its plan then name them, and your team gets a message
+when a planned backup leaves out something new. Move such data into a database of its own, or copy it
+yourself.
+
 An app's files are backed up separately: see [volumes](/docs/apps/volumes/). For a database that runs
 inside a Compose project, see [below](#a-database-inside-a-compose-project).
 
@@ -51,12 +56,18 @@ plan back, but not the backups.
 
 The newest good backup is always kept, even when it is older than the plan allows. If backups have
 stopped working, it is the only one left. The newest one that passed its check is kept too, until a
-newer one passes.
+newer one passes. Each place that a plan uses keeps its own newest, so a copy on the server never
+takes the place of the one outside it. If you switch a plan off or delete it, this ends for its place.
 
 A backup that was missed while Podnest was off is made once, when it is back. A stopped database is
-not backed up.
+not backed up. If you change the time of a plan or switch it on again, it waits for its next time.
 
-If a planned backup fails, your team is told once, and again when the next one works.
+If a planned backup fails, Podnest tries again after 10 minutes, then after 1 hour, then after
+4 hours. An app or project goes offline for its backup, so there it tries only once more, and not if
+the first try took over 10 minutes.
+
+Your team is told once that a plan fails, and again when this plan works. Another plan or a backup by
+hand does not count.
 Set up notifications to get that message.
 
 ## Before each new version of an app
@@ -73,12 +84,18 @@ This lets you [go back together with the data](/docs/databases/restore/#go-back-
 **Backups**, then **What you would lose** answers one question: if a server breaks now, what is gone?
 It lists every app and database with data, the worst first:
 
-- **Not safe:** there is no good backup on another machine, so all its data would be gone.
-- **Partly safe:** only the databases inside the project have a copy elsewhere, not its files.
+- **Not safe:** there is no good backup outside its server, so all its data would be gone.
+- **Place fails:** the place with its backups did not work at its last check.
+- **Partly safe:** the backup leaves something out, and the page names it. Or only the databases inside
+  a project have a backup.
 - **Look yourself:** it uses a folder of the server. Podnest does not back up such folders.
-- **Gets old:** no plan makes new copies elsewhere, or the plan made none for over a week.
+- **Gets old:** no plan makes new copies, or the plan made none for over a week.
 - **Not checked:** there is a copy, but it was never tried out.
-- **Safe:** you would only lose what changed since the last copy.
+- **Has a copy:** you would only lose what changed since the last one. The page names its place.
+
+Podnest notices a place on the same server if it is a folder there, or if its address is one of your
+servers or domains. It cannot notice every case, such as a name that somebody else gave to your server.
+So check that the places it names stand somewhere else.
 
 The page only reads. It comes after version 0.1.5-preview.8. You also need
 [the recovery file](/docs/operate/lost-server/) to open the backups on a new server.

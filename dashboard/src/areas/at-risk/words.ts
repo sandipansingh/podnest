@@ -27,7 +27,7 @@ export function verdict(service: AtRiskService, now: number): Verdict {
       return {
         word: 'Partly safe',
         look: 'building',
-        lost: `All its files. Only ${has(parts.length, 'the database', 'the databases')} ${names} ${has(parts.length, 'has', 'have')} a copy on another machine.`,
+        lost: `All its files. Only ${has(parts.length, 'the database', 'the databases')} ${names} ${has(parts.length, 'has', 'have')} a copy in another place.`,
         todo: 'Back up its files too.',
       }
     }
@@ -50,16 +50,36 @@ export function verdict(service: AtRiskService, now: number): Verdict {
         : 'Make a plan that keeps backups on another machine.',
     }
   }
+  const kept = `the copy in ${safe.store_name}, made ${agoText(safe.made_at, now)}`
+  if (safe.store_fails) {
+    return {
+      word: 'Place fails',
+      look: 'failed',
+      lost: `Maybe everything. Nobody knows whether ${kept}, is still there.`,
+      todo: 'This place did not work at its last check. Open it under Where they are kept.',
+    }
+  }
   const lost = [
-    `What changed since the copy made ${agoText(safe.made_at, now)}.`,
+    `What changed since ${kept}.`,
+    ...(safe.left_out.length > 0
+      ? [`Also what is not in this copy: ${safe.left_out.join(', ')}.`]
+      : []),
     ...(folders.length > 0 ? [`Also its server folders: ${folders.join(', ')}.`] : []),
   ].join(' ')
+  if (safe.left_out.length > 0) {
+    return {
+      word: 'Partly safe',
+      look: 'building',
+      lost,
+      todo: 'Podnest copies only the database that it made. Save the rest yourself, or move it into a database of its own.',
+    }
+  }
   if (!planned) {
     return {
       word: 'Gets old',
       look: 'building',
       lost,
-      todo: 'No plan makes new copies on another machine.',
+      todo: 'No plan makes new copies in another place.',
     }
   }
   if (now - safe.made_at > OLD) {
@@ -71,7 +91,7 @@ export function verdict(service: AtRiskService, now: number): Verdict {
     }
   }
   return safe.checked
-    ? { word: 'Safe', look: 'live', lost }
+    ? { word: 'Has a copy', look: 'live', lost }
     : { word: 'Not checked', look: 'building', lost, todo: 'This copy was never tried out.' }
 }
 
@@ -79,9 +99,9 @@ export function verdict(service: AtRiskService, now: number): Verdict {
 export function summary(services: AtRiskService[], now: number): string {
   const bad = services.filter((one) => verdict(one, now).look === 'failed').length
   if (services.length === 0) return 'Nothing here has data of its own.'
-  if (bad > 0) return `${bad} of ${services.length} would lose everything.`
+  if (bad > 0) return `${bad} of ${services.length} could lose everything.`
   // Podnest cannot know about folders that only a program of theirs copies.
   return services.some(({ safe, parts }) => !safe && parts.length === 0)
     ? 'Podnest has no copy of some folders. Look at them yourself.'
-    : 'Everything with data has a copy on another machine, or a part of it.'
+    : 'Everything with data has a copy in another place, or a part of it.'
 }

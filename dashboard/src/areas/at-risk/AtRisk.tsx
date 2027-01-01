@@ -17,7 +17,7 @@ export default function AtRisk() {
   return (
     <Screen
       title="What you would lose"
-      about="If a server breaks now: what comes back from a copy on another machine, and what is gone."
+      about="If a server breaks now: what comes back from a copy in another place, and what is gone."
     >
       <Tabs />
       <Recovery />
@@ -73,6 +73,12 @@ export default function AtRisk() {
                   ]}
                 />
               </>
+            )}
+            {services.some(({ safe }) => safe) && (
+              <p className="max-w-prose text-muted">
+                Podnest cannot always see where a place stands. Check that the named places are not
+                on the same server as the app.
+              </p>
             )}
             {without_data > 0 && (
               <p className="text-muted">

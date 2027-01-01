@@ -605,7 +605,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SafeCopy",
-                "description": "The newest good copy that is not on its server. Without one, all its data would be gone"
+                "description": "The newest good copy in a place that is not known to be on its server. One in a place that works\ngoes before a newer one in a place that does not. Without one, all its data would be gone"
               },
               {
                 "type": "null"
@@ -784,6 +784,16 @@
           "id": {
             "type": "string"
           },
+          "left_out": {
+            "description": "What else the database's server held that is not in this backup, each in words, such as `the\ndatabase reports`. An empty list means that nothing is missing. Empty if that is not known",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "made_from": {
             "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
             "type": [
@@ -914,6 +924,13 @@
               "integer",
               "null"
             ]
+          },
+          "left_out": {
+            "description": "What its newest backup does not hold of the database's server, each in words",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "next_run_at": {
             "description": "Empty while it is switched off",
@@ -9998,6 +10015,16 @@
                 "id": {
                   "type": "string"
                 },
+                "left_out": {
+                  "description": "What else the database's server held that is not in this backup, each in words, such as `the\ndatabase reports`. An empty list means that nothing is missing. Empty if that is not known",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "made_from": {
                   "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
                   "type": [
@@ -10146,6 +10173,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "left_out": {
+                  "description": "What its newest backup does not hold of the database's server, each in words",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "next_run_at": {
                   "description": "Empty while it is switched off",
@@ -14889,16 +14923,34 @@
             "description": "Whether it was restored once, to see that it works",
             "type": "boolean"
           },
+          "left_out": {
+            "description": "What else the database held that is not in this copy, such as `the database reports`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "made_at": {
             "description": "It holds the data of this moment. What came later would be lost",
             "format": "int64",
             "type": "integer"
+          },
+          "store_fails": {
+            "description": "The place did not work at its last check, so nobody knows whether the copy is still there",
+            "type": "boolean"
+          },
+          "store_name": {
+            "description": "The place where it is kept",
+            "type": "string"
           }
         },
         "required": [
           "backup_id",
           "made_at",
-          "checked"
+          "checked",
+          "store_name",
+          "store_fails",
+          "left_out"
         ],
         "type": "object"
       },
