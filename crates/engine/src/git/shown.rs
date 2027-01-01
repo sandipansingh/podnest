@@ -72,7 +72,8 @@ async fn show(engine: &Engine, job: Job) -> Result<()> {
         return Ok(());
     };
     let Some(details) = all_details(db, [&*row.id]).await?.remove(&row.id) else { return Ok(()) };
-    if row.pull_request == OF_BRANCH {
+    // The entry would be for a commit that is not the team's own.
+    if row.pull_request == OF_BRANCH || details.from_fork {
         return Ok(());
     }
     let copy = Found::find(db, &details.copy_id).await?;

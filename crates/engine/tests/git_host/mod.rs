@@ -112,7 +112,7 @@ impl Tests {
 
 /// What GitHub shows with the button "View deployment", the oldest first.
 #[derive(Clone, Default)]
-pub struct Deployments(Arc<Mutex<Vec<Deployment>>>);
+pub struct Deployments(Arc<Mutex<Vec<Deployment>>>, Arc<AtomicBool>);
 
 #[derive(Clone)]
 struct Deployment {
@@ -133,7 +133,12 @@ impl Deployments {
         all.collect()
     }
 
+    pub fn was_asked(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     fn answer(&self, method: &Method, rest: &str, query: &str, body: &[u8]) -> Value {
+        self.1.store(true, Ordering::Relaxed);
         let mut all = self.0.lock().unwrap();
         let told = || serde_json::from_slice::<Value>(body).unwrap();
         let show = |(id, one): (usize, &Deployment)| json!({ "id": id, "sha": one.about["ref"] });

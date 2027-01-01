@@ -207,6 +207,7 @@ fn github_has_a_button_that_opens_the_preview() {
         let one = change(&shop, "blue one");
         tell(&shop, &one, &own, true).await;
         assert_eq!(shop.host.deployments.all(), [is(&one, "success", &url)]);
+        assert!(shop.host.deployments.was_asked());
 
         // While the next one is built, and if that fails, the button opens what is there.
         let bad = shop.app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN false\n")]);
@@ -325,6 +326,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
 
     tell(&shop, &two, "stranger/shop", false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
+    assert!(!shop.host.deployments.was_asked(), "a fork got the button");
 }
 
 const OF_BRANCH: &str = "shop-git-blue.apps.test";

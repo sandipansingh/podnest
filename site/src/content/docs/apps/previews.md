@@ -25,7 +25,7 @@ GitHub can also show its own button **View deployment** in the pull request. It 
 3. Accept the change where the app is installed: **Settings**, **Applications**, **Installed GitHub
    Apps**, **Review request**.
 
-The next deploy of a preview then adds the button. Closing the pull request takes it away. GitHub lists
+The next deploy of a preview then adds the button. Pull requests from forks do not get it. Closing the pull request takes it away. GitHub lists
 all previews of an app under one environment, **Preview of &lt;project&gt;/&lt;app&gt;**.
 
 ## Merge only if the preview works
