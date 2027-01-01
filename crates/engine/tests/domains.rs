@@ -13,11 +13,12 @@ use podnest_actions::{
     Actor, Outcome,
     areas::{
         compose::{ChangeCompose, CreateCompose, Stack, Web},
-        deploys::CreateDeploy,
+        deploys::{CreateDeploy, StartApp, StopApp},
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, SwitchDomain,
-            WAITING, checks, proof_value, save,
+            ACTIVE, ChangeDomain, ChangeParts, Check, CreateDomain, DeleteDomain, PROOF_DAYS, Part,
+            SwitchDomain, WAITING, checks, proof_value, save,
         },
+        gate::SetLoginGate,
         projects::CreateProject,
         site_rules::certificates::CreateCertificate,
     },
@@ -36,7 +37,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::sleep,
 };
-use world::{App, Names, World, run};
+use world::{App, Names, SITE, World, run};
 
 /// The public address of the server in these tests. Nobody can reach it.
 const SERVER: &str = "203.0.113.7";
@@ -445,6 +446,54 @@ fn caddy_learns_which_names_lead_to_cloudflare() {
             look(&world.engine, Some(&app.id)).await.unwrap();
             assert_eq!(believed(), expected, "{to:?}");
         }
+    });
+}
+
+#[test]
+fn another_app_answers_at_a_path_and_nobody_else_gets_its_visitors() {
+    run(async {
+        let (world, names) = world().await;
+        let (shop, api) = (world.app("shop").await, world.app("api").await);
+        shop.push_text("front");
+        shop.deploy().await;
+        api.push(&[("Dockerfile", SITE), ("www/index.html", "back"), ("www/users", "users")]);
+        api.deploy().await;
+        names.leads("shop.test", &[SERVER]);
+        let id = world.act(CreateDomain::new(&shop.id, "shop.test")).await.id;
+        let part =
+            Part { path: "/api".into(), service_id: api.id.clone(), port: None, strip: true };
+        world.act(ChangeParts { id: id.clone(), parts: vec![part] }).await;
+        world.finish().await;
+
+        let get = async |path: &str| world.visit("shop.test", path).await.unwrap();
+        for (path, text) in [("/", "front"), ("/api", "back"), ("/api/users", "users")] {
+            assert_eq!(get(path).await, (200, text.to_owned()), "{path}");
+        }
+        assert_eq!(get("/apis").await.0, 404);
+
+        // Whatever happens to the other app, the first one never gets what was meant for it.
+        world.act(StopApp { id: api.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await.0, 503);
+        assert_eq!(get("/").await, (200, "front".to_owned()));
+        world.act(StartApp { id: api.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await, (200, "back".to_owned()));
+        world.act(SetLoginGate { service_id: api.id.clone(), on: true }).await;
+        world.finish().await;
+        let (status, text) = get("/api/users").await;
+        assert!(status == 503 && text.contains("login gate"), "{status} {text}");
+        world.act(SetLoginGate { service_id: api.id.clone(), on: false }).await;
+        world.act(SwitchDomain { id: id.clone(), is_off: true }).await;
+        world.finish().await;
+        for path in ["/", "/api"] {
+            let (status, text) = get(path).await;
+            assert!(status == 503 && text.contains("switched off"), "{path}: {status} {text}");
+        }
+        world.act(SwitchDomain { id: id.clone(), is_off: false }).await;
+        world.act(ChangeParts { id, parts: Vec::new() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await.0, 404);
     });
 }
 
