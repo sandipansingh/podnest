@@ -183,6 +183,41 @@ async fn wrong_input_is_refused() {
     .await;
 }
 
+/// PostgreSQL keeps its data in another folder since version 18, so the wrong version loses it.
+#[tokio::test]
+async fn an_image_for_another_version_is_refused() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let admin = &shop.team.admin;
+        let create = |name: &str, version: Option<&str>, image: &str| CreateDatabase {
+            version: version.map(Into::into),
+            limits: Limits { image: Some(image.into()), ..Default::default() },
+            ..shop.create(name)
+        };
+        for (version, image) in [("18", "postgis/postgis:17-3.5"), ("17", "pgvector/pgvector:pg18")]
+        {
+            let new = create("Films", Some(version), image);
+            assert_eq!(field(run(&shop.cx, admin, new).await), "version", "{image}");
+        }
+        // Without a version, the image tells it.
+        let new = create("Maps", None, "pgvector/pgvector:pg17");
+        let id = shop.run(new).await.0.id;
+        let all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(all.iter().find(|row| row.service_id == id).unwrap().version, "17");
+
+        // The one that is there has version 18.
+        let change = |image: &str| ChangeDatabase {
+            id: shop.id.clone(),
+            name: "Shop DB".into(),
+            limits: Limits { image: Some(image.into()), ..Default::default() },
+        };
+        let wrong = run(&shop.cx, admin, change("pgvector/pgvector:pg17")).await;
+        assert_eq!(field(wrong), "version");
+        shop.run(change("pgvector/pgvector:pg18")).await;
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_password_change_can_be_undone() {
     both(|db| async move {

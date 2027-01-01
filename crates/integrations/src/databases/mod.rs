@@ -59,6 +59,19 @@ pub trait DatabaseEngine: Send + Sync {
     /// error instead.
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec>;
 
+    /// The env vars with which an image says where it keeps its data, and its main version. `None` if
+    /// all images of this kind use the same folder. `engine` then checks an image before it starts,
+    /// because data outside of the volume is lost with the container.
+    fn says_data(&self) -> Option<[&'static str; 2]> {
+        None
+    }
+
+    /// The main version that the name of an image tells, such as 17 in `pgvector/pgvector:pg17`. Only
+    /// for kinds where the folder of the data depends on it, and only if there is little doubt.
+    fn version_in(&self, _image: &str) -> Option<String> {
+        None
+    }
+
     /// Works once the database accepts connections over the network, and not before.
     fn ready(&self, db: &DbSpec) -> ContainerCommand;
 

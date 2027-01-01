@@ -228,11 +228,21 @@ impl Postgres {
     }
 }
 
+/// The number that a text begins with.
+fn number(text: &str) -> Option<u32> {
+    let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    text[..digits].parse().ok()
+}
+
+/// What images with extensions have in their tags, such as `pg17` and `0.8.1-pg18`.
+fn number_after_pg(tag: &str) -> Option<u32> {
+    tag.split(['-', '_', '.']).find_map(|part| number(part.strip_prefix("pg")?))
+}
+
 /// Since version 18, the image keeps the data of each version in its own folder below this one.
 fn data_folder(version: &str) -> &'static str {
-    let digits = version.find(|c: char| !c.is_ascii_digit()).unwrap_or(version.len());
-    match version[..digits].parse::<u32>() {
-        Ok(major) if major < 18 => "/var/lib/postgresql/data",
+    match number_after_pg(version).or_else(|| number(version)) {
+        Some(major) if major < 18 => "/var/lib/postgresql/data",
         _ => "/var/lib/postgresql",
     }
 }
@@ -315,6 +325,19 @@ impl DatabaseEngine for Postgres {
         })
     }
 
+    fn says_data(&self) -> Option<[&'static str; 2]> {
+        Some(["PGDATA", "PG_MAJOR"])
+    }
+
+    fn version_in(&self, image: &str) -> Option<String> {
+        let image = image.split('@').next()?;
+        let (folder, tag) = image.rsplit_once(':').filter(|(_, tag)| !tag.contains('/'))?;
+        let name = folder.rsplit('/').next()?;
+        // In other images, a number can be the version of anything.
+        let plain = || number(tag).filter(|_| name.contains("postg"));
+        number_after_pg(tag).or_else(plain).map(|major| major.to_string())
+    }
+
     fn ready(&self, db: &DbSpec) -> ContainerCommand {
         // While the image sets itself up, it answers on its socket only, so this asks over TCP.
         ContainerCommand::new([
@@ -390,11 +413,32 @@ mod tests {
             ("17.5-alpine", "/var/lib/postgresql/data"),
             ("18", "/var/lib/postgresql"),
             ("19-alpine", "/var/lib/postgresql"),
+            ("latest", "/var/lib/postgresql"),
+            ("pg17", "/var/lib/postgresql/data"),
+            ("latest-pg17", "/var/lib/postgresql/data"),
+            ("0.8.1-pg18", "/var/lib/postgresql"),
         ] {
             let spec = Postgres.container(&sample(version)).unwrap();
             assert_eq!(spec.image, format!("postgres:{version}"));
             assert_eq!(spec.mounts[0].source, "vol_1");
             assert_eq!(spec.mounts[0].target, target, "{version}");
+        }
+    }
+
+    #[test]
+    fn the_name_of_an_image_tells_its_version() {
+        for (image, version) in [
+            ("pgvector/pgvector:pg17", Some("17")),
+            ("pgvector/pgvector:0.8.1-pg18-trixie", Some("18")),
+            ("timescale/timescaledb:latest-pg16", Some("16")),
+            ("postgis/postgis:17-3.5", Some("17")),
+            ("h.example.com:5000/my-postgres:15@sha256:ab", Some("15")),
+            ("pgvector/pgvector:0.8.1", None),
+            ("me/shop-db:12", None),
+            ("h.example.com:5000/postgres", None),
+            ("postgres", None),
+        ] {
+            assert_eq!(Postgres.version_in(image).as_deref(), version, "{image}");
         }
     }
 
