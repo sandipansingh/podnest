@@ -15,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{data, files, refused};
+use super::{data, files, refused, vars};
 use crate::{
     Cx,
     areas::{deploys::deploy_group, git::fits},
@@ -316,6 +316,7 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         data::COPIED,
         files::FILES,
         refused::REFUSED,
+        vars::VARS,
     ];
     let known = of_services.map(|start| (start, &services)).into_iter();
     let known = known.chain([(DETAILS, &previews), (COMMENT, &previews)]);

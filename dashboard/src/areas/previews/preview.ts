@@ -1,5 +1,15 @@
-import type { ChangePreviewSettings, Deploy, Preview, Service, SourceSpec } from '../../api/schema'
+import type {
+  ChangePreviewSettings,
+  Deploy,
+  NewPreviewEnvVar,
+  Preview,
+  PreviewEnvVar as PreviewVar,
+  Service,
+  SourceSpec,
+} from '../../api/schema'
 import { type Look, statusOf } from '../deploys/words'
+
+export type { PreviewVar }
 
 /** The same as `MOST_OPEN` on the server. */
 export const MOST = 10
@@ -76,3 +86,17 @@ export function changedText(name: string, { on, comments, only_touched }: Change
   const what = typeof comments === 'boolean' ? 'Comments about previews' : 'Previews'
   return `${what} of ${name} were switched ${(comments ?? on) ? 'on' : 'off'}.`
 }
+
+/** Saved ones without a value, so that the server keeps it. */
+const kept = (items: PreviewVar[]): NewPreviewEnvVar[] =>
+  items.map(({ name, secret, build_time }) => ({ name, secret, build_time }))
+
+/** The whole list with these added. One with the same name is replaced. */
+export const varsWith = (items: PreviewVar[], added: NewPreviewEnvVar[]) => [
+  ...kept(items.filter(({ name }) => added.every((one) => one.name !== name))),
+  ...added,
+]
+
+/** The whole list without this one. */
+export const varsWithout = (items: PreviewVar[], name: string) =>
+  kept(items.filter((item) => item.name !== name))

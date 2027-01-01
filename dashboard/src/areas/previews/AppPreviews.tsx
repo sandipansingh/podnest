@@ -9,6 +9,7 @@ import { Check, Select, TextArea } from '../../ui/fields'
 import { ago, isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
+import { PreviewVars } from './PreviewVars'
 import {
   canHear,
   changedText,
@@ -51,6 +52,7 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
             ) : (
               <PreviewData app={app} project={project} mayChange={mayChange} />
             )}
+            <PreviewVars app={app} project={project} />
             <Refused app={app} />
             <List app={app} project={project} />
           </div>

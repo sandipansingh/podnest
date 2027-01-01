@@ -32,6 +32,7 @@ mod compose;
 mod data;
 mod files;
 mod pulls;
+mod vars;
 
 const ONE: &str = "1111111111111111111111111111111111111111";
 const TWO: &str = "2222222222222222222222222222222222222222";

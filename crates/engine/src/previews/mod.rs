@@ -7,6 +7,9 @@ pub mod data;
 pub mod mask;
 mod pulls;
 mod touched;
+mod vars;
+
+pub(crate) use vars::fill_vars;
 
 use podnest_actions::{
     Actor,
