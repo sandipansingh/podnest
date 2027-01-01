@@ -7733,6 +7733,131 @@
         ],
         "type": "object"
       },
+      "Month": {
+        "properties": {
+          "from": {
+            "description": "The first and the last moment it is about, in milliseconds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "more_outages": {
+            "description": "How many more outages there were",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outages": {
+            "description": "The newest first, 50 at most",
+            "items": {
+              "$ref": "#/components/schemas/Outage"
+            },
+            "type": "array"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "services": {
+            "description": "What you may see of the project, without what is in the bin",
+            "items": {
+              "$ref": "#/components/schemas/MonthOfService"
+            },
+            "type": "array"
+          },
+          "until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_name",
+          "from",
+          "until",
+          "services",
+          "outages",
+          "more_outages"
+        ],
+        "type": "object"
+      },
+      "MonthOfService": {
+        "properties": {
+          "backups": {
+            "description": "Backups that worked, without the copies that Podnest makes before a restore",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "checked_days": {
+            "description": "On how many of the 30 days it was checked",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploys": {
+            "description": "New versions that went live",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "failed_backups": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failed_deploys": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "last_backup_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "uptime": {
+            "description": "Percent of the checks that got an answer, rounded down. Empty without any check",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "views": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "visitors": {
+            "description": "People, counted once a day. Empty while nobody is counted",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "environment_name",
+          "checked_days",
+          "deploys",
+          "failed_deploys",
+          "backups",
+          "failed_backups"
+        ],
+        "type": "object"
+      },
       "MoveService": {
         "properties": {
           "old_server_hours": {
@@ -9568,6 +9693,35 @@
         },
         "required": [
           "environment_id"
+        ],
+        "type": "object"
+      },
+      "Outage": {
+        "properties": {
+          "from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rule": {
+            "description": "`site.down` or `app.crashing`",
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "until": {
+            "description": "Empty while it goes on",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service_name",
+          "rule",
+          "from"
         ],
         "type": "object"
       },
@@ -28476,6 +28630,34 @@
           }
         },
         "summary": "The services and domains of a project, and which service uses which"
+      }
+    },
+    "/projects/{id}/month": {
+      "get": {
+        "description": "Uptime, outages, new versions, backups and visitors of each service.",
+        "operationId": "read_project_month",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Month"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The last 30 days of a project on one page"
       }
     },
     "/projects/{id}/team-move": {

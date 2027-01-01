@@ -64,7 +64,6 @@ async fn one_page_tells_what_happened_in_a_project() {
             kind: Set(StoreKind::S3),
             name: Set("Away".into()),
             settings_sealed: Set(String::new().into()),
-            ..Default::default()
         };
         store.insert(&*tx).await.unwrap();
         for (state, reason, broken) in [

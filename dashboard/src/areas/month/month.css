@@ -12,7 +12,8 @@
     background: #fff;
 
     & aside,
-    & header,
+    & :has(+ main),
+    & .screen > :has(h1),
     & .not-on-paper {
       display: none;
     }
