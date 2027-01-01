@@ -31,8 +31,11 @@ client=$(command -v mariadb || command -v mysql)
 # After so many seconds without a table that an app has locked, the database says what is wrong. Else it
 # waits for a year. MariaDB can use a whole core meanwhile, so it does not look as if nothing moves.
 patience=${PODNEST_LOCK_LIMIT:-600}
+# The most that fits in one command. A row of a copy is one, with two letters for each byte of a file.
+largest=1073741824
 sql() {
-    "$client" -u "$user" -h localhost --binary-mode --default-character-set=utf8mb4 -N -B \
+    "$client" -u "$user" -h localhost --binary-mode --max-allowed-packet="$largest" \
+        --default-character-set=utf8mb4 -N -B \
         --init-command="SET SESSION lock_wait_timeout = $patience" "$@"
 }
 
@@ -56,7 +59,8 @@ dump() {
     program=$(command -v mariadb-dump || command -v mysqldump)
     [[ "$("$program" --version)" == *MariaDB* ]] || options=(--set-gtid-purged=OFF)
     "$program" -u "$user" -h localhost --no-tablespaces "${options[@]}" --single-transaction \
-        --routines --events --triggers --hex-blob --default-character-set=utf8mb4 \
+        --max-allowed-packet="$largest" --routines --events --triggers --hex-blob \
+        --default-character-set=utf8mb4 \
         --databases -- "${names[@]}"
 }
 
@@ -70,6 +74,11 @@ if [ -n "$PODNEST_ABOUT" ]; then
 fi
 
 spare=${TMPDIR:-/tmp}/podnest-restore
+
+# How much the server takes in one command. Only an administrator may change it.
+set_limit() {
+    sql -e "SET GLOBAL max_allowed_packet = $1" 2> /dev/null || true
+}
 
 quoted() {
     local value=${1//\\/\\\\}
@@ -107,8 +116,8 @@ prepare)
     done
     ;;
 load)
-    # The whole copy is tested before anything is removed: its checksum, and the line that the dump
-    # program writes last.
+    # The whole copy is tested before anything is removed: its checksum, the line that the dump program
+    # writes last, and whether the server and its memory are large enough for its largest row.
     file=$(mktemp "$spare.XXXXXX")
     trap 'rm -f "$file"' EXIT
     cat > "$file"
@@ -117,6 +126,12 @@ load)
         echo "The copy is not complete." >&2
         exit 1
     fi
+    limit=$(sql -e 'SELECT @@global.max_allowed_packet')
+    trap 'rm -f "$file"; set_limit "$limit"' EXIT
+    set_limit "$largest"
+    longest=$(longest_line "$file")
+    most=$(sql -e 'SELECT @@max_allowed_packet')
+    fits "$longest" "$most" || exit 1
     for name in "${names[@]}"; do
         sql -e "DROP DATABASE IF EXISTS \`${name//\`/\`\`}\`"
     done
