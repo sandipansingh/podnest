@@ -851,7 +851,7 @@ fn a_job_runs_without_a_shell_and_can_be_stopped() {
 fn a_job_without_a_shell_runs_beside_a_service_of_a_project() {
     run(async {
         let world = World::new().await;
-        let file = "services:\n  db:\n    image: busybox:1.37\n    init: true\n    \
+        let file = "services:\n  db:\n    image: busybox:1.37\n    init: true\n    mem_limit: 64m\n    \
                     environment: { PART: one }\n    volumes: [ 'data:/data' ]\n    \
                     command: ['sh', '-c', 'echo saved > /data/it; sleep 1000']\n\
                     volumes: { data: {} }\n";
@@ -866,6 +866,8 @@ fn a_job_without_a_shell_runs_beside_a_service_of_a_project() {
         let cron = world.cron(&id, job("cat /data/it")).await;
         let run = world.run_now(&cron).await;
         assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("saved")), "{run:?}");
+        // In the limits it counts as much as its service, and not as the whole project.
+        assert_eq!(run.memory_mb, Some(64));
 
         // Nothing may write to its files once the project is stopped, such as for a backup.
         let cron = world.cron(&id, job("sleep 300")).await;
