@@ -506,7 +506,8 @@ fn all_copies_stop_if_the_way_back_fails_late() {
         tokio::join!(world.finish(), too_late);
         let error = shop.error().await.unwrap();
         assert!(error.contains("does not start"), "{error}");
-        assert_eq!(all(&one.id), [Some(false); 2]);
+        // If the app went before they were checked, they are not only stopped but gone.
+        assert!(!all(&one.id).contains(&Some(true)), "{:?}", all(&one.id));
         assert_eq!(shop.sql("SELECT string_agg(title, ',') FROM items"), "old,new");
     });
 }
