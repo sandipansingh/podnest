@@ -43246,7 +43246,7 @@
     },
     "/services/{id}/logs": {
       "get": {
-        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.\n\nA database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
+        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.\n\nA database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
         "operationId": "get_services_id_logs",
         "parameters": [
           {
@@ -43274,6 +43274,18 @@
             "schema": {
               "format": "int32",
               "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many of the last lines to start with, from 1 to 40,000. Without it, 1,000",
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 40000,
+              "minimum": 1,
               "type": "integer"
             }
           }

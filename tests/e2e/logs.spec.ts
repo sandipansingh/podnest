@@ -209,6 +209,33 @@ test('a search says from when on there are lines', async ({ page, podnest, stand
   await expect(note).toBeHidden()
 })
 
+test('a search can load older lines', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  const asked: (string | null)[] = []
+  await page.route(/\/api\/v1\/services\/[^/]+\/logs\?/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('lines'))
+    return route.continue({ url: stand.url })
+  })
+  send(stand, lines(5000, 6000))
+  await expect(page.getByText('1,000 lines')).toBeVisible()
+  await page.getByLabel('Search').fill('line 4321')
+  await expect(page.getByText('No line fits.')).toBeVisible()
+  await page.getByRole('button', { name: 'Load older lines' }).click()
+  await expect.poll(() => stand.connections.length).toBe(2)
+  expect(asked).toEqual(['10000'])
+  expect(stand.connections[1]?.lastId).toBeUndefined()
+  // What is here stays until the others come.
+  await expect(page.getByText('0 of 1,000 lines')).toBeVisible()
+  send(stand, lines(0, 6000))
+  await expect(page.getByText('1 of 6,000 lines')).toBeVisible()
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByText('line 4321')).toBeVisible()
+  // Now the whole log is here.
+  await expect(page.getByRole('button', { name: 'Load older lines' })).toBeHidden()
+  send(stand, line(6000, 'line 4321 again'))
+  await expect(page.getByText('2 of 6,001 lines')).toBeVisible()
+})
+
 test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {
   await openLogs(page, podnest, stand)
   send(stand, line(1) + line(2, 'Ready', { source: 'podnest', stream: 'podnest' }))

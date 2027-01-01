@@ -290,6 +290,8 @@ pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
 pub struct ContainerState {
     pub id: String,
     pub name: String,
+    /// When it was made, by the clock of its server.
+    pub made_ms: i64,
     pub running: bool,
     /// It crashed, and Docker will start it again soon.
     pub restarting: bool,
