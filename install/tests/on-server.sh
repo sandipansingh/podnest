@@ -800,6 +800,11 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   admin back --yes; undone=$(basename /var/lib/podnest/updates/*_undone)
   check "nor after going back was undone" admin back --yes --to "$undone"
   check "really" is "$(version) $(ls /var/lib/podnest/updates/left-out 2>/dev/null)" "0.5.0 "
+
+  # Going back to a version that does not know all this. Its engine stops at a failed update.
+  sed -i 's/left-out/left-0ut/g' /var/lib/podnest/updates/*_update/files/podnest-admin
+  check "going back to a version from before this" admin back --yes
+  check "keeps its engine from updating again too" grep '"state":"failed","version":"0.1.0","tried":"0.5.0","message":"Somebody went back' $run_dir/update-status.json
   remove_all
 }
 

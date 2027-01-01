@@ -771,7 +771,13 @@ back() {
   make_copy "$undone"
   mark switching "$undone"
   put_copy_back "$name"
+  # A version from before "left-out" would update again within minutes. After a failed update it does not,
+  # until a person asks. Before its engine starts, because that reads this.
+  if is_older "$old" "$now" && ! grep -qs left-out "$app/podnest-admin"; then
+    report "$answer" "$now" failed "Somebody went back from $now. Automatic updates start again after the next update by hand."
+  fi
   if ! "$app/podnest-admin" start; then
+    rm -f "$answer"
     show_why
     put_back "$undone"
     "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$undone"
