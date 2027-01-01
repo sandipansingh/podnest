@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use podnest_actions::areas::site_rules::Login;
 use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use tokio::{
@@ -1020,4 +1021,59 @@ async fn http3_is_only_announced_when_it_is_switched_on() {
         let told = told(host, "X-Other").await;
         assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_site_that_wants_it_answers_without_https() {
+    let world = World::new().await;
+    world.add_environment("prod");
+    let network = format!("podnest-{}", world.environment("prod"));
+    let container = format!("{}-app", world.id);
+    // Says how the visitor came, as the app is told.
+    let says = r#"{"admin":{"disabled":true},"apps":{"http":{"servers":{"app":{"listen":[":8080"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","body":"{http.request.header.X-Forwarded-Proto} {http.request.header.Cf-Connecting-Ip}"}]}]}}}}}"#;
+    let start = format!("echo '{says}' > /app.json && exec caddy run --config /app.json");
+    let args = ["run", "-d", "--name", &container, "--network", &network, "--label", &world.id];
+    docker(&[&args[..], &[CADDY, "sh", "-c", &start]].concat());
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+
+    let app = |host: &str| world.app(host, "prod", "app");
+    let gated = Site { gate: Some("svc_1".into()), ..app("gated.test") };
+    let mut closed = app("closed.test");
+    closed.rules.login = Some(Login::new("guest", &"correct horse".to_owned().into()).unwrap());
+    let sites = [
+        app("site.test"),
+        app("*.old.test"),
+        app("new.old.test"),
+        app("other.test"),
+        gated,
+        closed,
+        site("deploy.test", SiteTarget::Dashboard),
+    ];
+    let wanted = ["site.test", "*.old.test", "gated.test", "closed.test", "deploy.test"];
+    let caddy = world.caddy.clone().with_plain(wanted.map(str::to_owned).into());
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    for host in ["site.test", "sensor.old.test"] {
+        let answer = client()
+            .get(format!("http://127.0.0.1:{}/", world.port(80)))
+            .header("Host", host)
+            .header("X-Forwarded-Proto", "https")
+            .header("Cf-Connecting-Ip", "203.0.113.7");
+        let mut said = String::new();
+        for _ in 0..50 {
+            said = answer.try_clone().unwrap().send().await.unwrap().text().await.unwrap();
+            if said.starts_with("http ") {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert!(said.starts_with("http ") && !said.contains("203.0.113.7"), "{host}: {said}");
+    }
+    for host in ["new.old.test", "other.test", "gated.test", "closed.test", "deploy.test"] {
+        let answer = world.answer(host, "/a").await.unwrap();
+        assert_eq!(answer.status(), StatusCode::PERMANENT_REDIRECT, "{host}");
+        assert_eq!(answer.headers()["location"], format!("https://{host}/a"));
+    }
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let answer = world.answer("site.test", "/").await.unwrap();
+    assert_eq!(answer.status(), StatusCode::PERMANENT_REDIRECT, "off by default");
 }

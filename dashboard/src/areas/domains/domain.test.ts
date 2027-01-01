@@ -19,6 +19,7 @@ const domain: Domain = {
   redirect_to: null,
   headers: { 'X-Frame-Options': 'DENY' },
   access_rules: {},
+  plain_http: false,
   status: 'live',
 }
 
@@ -68,8 +69,10 @@ test('sends only what changed, and null for what was emptied', () => {
     port: '3000',
     redirect_to: '',
     headers: domain.headers as Record<string, string>,
+    plain_http: false,
   }
   expect(changesOf(domain, same)).toEqual({})
+  expect(changesOf(domain, { ...same, plain_http: true })).toEqual({ plain_http: true })
   expect(changesOf(domain, { ...same, port: '' })).toEqual({ port: null })
   expect(changesOf(domain, { ...same, headers: {} })).toEqual({ headers: {} })
   expect(changesOf({ ...domain, redirect_to: 'a.com' }, same)).toEqual({ redirect_to: null })

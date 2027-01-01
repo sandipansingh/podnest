@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -40,6 +45,7 @@ pub struct Caddy {
     cloudflare: Option<Cloudflare>,
     /// The apps that run on several servers.
     shares: Shares,
+    plain: HashSet<String>,
     http3: bool,
 }
 
@@ -73,6 +79,7 @@ impl Caddy {
             web: None,
             cloudflare: None,
             shares: Shares::default(),
+            plain: HashSet::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -118,6 +125,11 @@ impl Caddy {
         Self { shares, ..self }
     }
 
+    /// The names that also answer without HTTPS, because a person wants it.
+    pub fn with_plain(self, plain: HashSet<String>) -> Self {
+        Self { plain, ..self }
+    }
+
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
     /// through, so it is off unless `PODNEST_HTTP3` is `on`.
     #[must_use]
@@ -155,6 +167,7 @@ impl Caddy {
                 cloudflare: self.cloudflare.as_ref(),
                 certificates,
                 shares: &self.shares,
+                plain: &self.plain,
                 http3: self.http3,
             };
             config(sites, tls, &places)

@@ -12,7 +12,7 @@ use podnest_actions::{
         domains::{
             ACTIVE, ChangeDomain, Check, CreateDomain, CreateRecords, DeleteDomain, GetCertificate,
             Records, RemoveRecords, StarAccount, StopCertificate, WAITING, Wildcard, checks,
-            read_name, records, star_accounts, star_covers, star_of, star_states,
+            plain_http, read_name, records, star_accounts, star_covers, star_of, star_states,
         },
         services::Found,
         tunnel,
@@ -52,6 +52,9 @@ pub struct Domain {
     #[schema(value_type = BTreeMap<String, String>)]
     pub headers: Value,
     pub access_rules: Value,
+    /// Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors
+    /// are led to HTTPS all the same
+    pub plain_http: bool,
     /// `waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`
     pub status: String,
     /// What is wrong and what helps. Also there if a live domain stops leading here
@@ -173,6 +176,8 @@ pub struct EditDomain {
     /// Replaces all of them
     pub headers: Option<BTreeMap<String, String>>,
     pub access_rules: Option<Value>,
+    /// `true` lets the app also answer without HTTPS, for devices that cannot do it
+    pub plain_http: Option<bool>,
 }
 
 /// Keeps `null` apart from a field that is left out.
@@ -202,6 +207,7 @@ impl Domain {
             (true, false, true) => "failed",
         };
         Self {
+            plain_http: plain_http(&row),
             id: row.id,
             host: row.host,
             path: row.path,
@@ -323,6 +329,7 @@ pub async fn change(
     action.redirect_to = edit.redirect_to;
     action.headers = edit.headers;
     action.certificate_id = edit.certificate_id;
+    action.plain_http = edit.plain_http;
     caller.change(&state, plan, action).await
 }
 

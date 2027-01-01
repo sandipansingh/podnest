@@ -120,6 +120,7 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
       port: text(form, 'port'),
       redirect_to: target,
       headers,
+      plain_http: form.has('plain_http'),
     })
     if (Object.keys(body).length === 0) return close()
     change.mutate({ params: { path: { id: serviceId, item: domain.id } }, body })
@@ -154,6 +155,12 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
           defaultValue={writeHeaders(domain.headers)}
           hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
           error={error}
+        />
+        <Check
+          label="Also answer without HTTPS"
+          name="plain_http"
+          defaultChecked={domain.plain_http}
+          hint="Only for old devices that cannot do HTTPS. Others on the way can then read and change what is sent, also passwords. The app must not lead to HTTPS itself."
         />
         <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
         <Buttons pending={change.isPending} close={close}>

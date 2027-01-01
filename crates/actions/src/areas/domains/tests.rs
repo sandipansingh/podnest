@@ -157,6 +157,41 @@ async fn a_change_keeps_what_it_does_not_name() {
 }
 
 #[tokio::test]
+async fn a_domain_answers_without_https_only_if_wanted_and_without_a_sign_in() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        assert!(!plain_http(&rows(&db).await[0]), "off by default");
+
+        let mut change = ChangeDomain::new(&id);
+        change.plain_http = Some(true);
+        act(&cx, &team.admin, change).await;
+        assert!(plain_http(&rows(&db).await[0]));
+        // Another change keeps it, and so does taking back a deletion.
+        let mut other = ChangeDomain::new(&id);
+        other.port = Some(Some(4000));
+        act(&cx, &team.admin, other).await;
+        let removed = act(&cx, &team.admin, DeleteDomain { id: id.clone() }).await.1;
+        undo(&cx, &team.admin, &removed).await.unwrap();
+        assert!(plain_http(&rows(&db).await[0]));
+        let mut off = ChangeDomain::new(&id);
+        off.plain_http = Some(false);
+        let off = act(&cx, &team.admin, off).await.1;
+        assert!(!plain_http(&rows(&db).await[0]));
+        undo(&cx, &team.admin, &off).await.unwrap();
+        assert!(plain_http(&rows(&db).await[0]));
+
+        act(&cx, &team.owner, gate::SetLoginGate { service_id: app.clone(), on: true }).await;
+        let mut change = ChangeDomain::new(&id);
+        change.plain_http = Some(true);
+        let error = run(&cx, &team.admin, change).await.unwrap_err();
+        assert!(error.to_string().contains("sign-in"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_removed_domain_comes_back_as_it_was() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;

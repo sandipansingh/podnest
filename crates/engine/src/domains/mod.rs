@@ -23,7 +23,8 @@ use podnest_actions::{
     areas::{
         domains::{
             ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
-            needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
+            needs_proof, plain_http, proof_name, proof_value, save, star_accounts, star_of,
+            star_states,
         },
         services::Found,
     },
@@ -36,8 +37,8 @@ use podnest_db::{
     kinds::ServiceKind,
     queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-        IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+        EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -696,6 +697,13 @@ async fn ask_with_https(address: SocketAddr, host: &str) -> reqwest::Result<Stri
 }
 
 /// Whether a certificate for these names is good for the host.
+/// The names that a person also opened without HTTPS.
+pub(crate) async fn plain(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let active = domains::Entity::find().filter(domains::Column::Status.eq(ACTIVE));
+    let active = active.all(db).await?;
+    Ok(active.into_iter().filter(plain_http).map(|row| row.host).collect())
+}
+
 pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
     names.contains(host) || above(host).is_some_and(|name| names.contains(&name))
 }

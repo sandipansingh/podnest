@@ -129,6 +129,7 @@ impl Engine {
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
+        let caddy = caddy.with_plain(domains::plain(self.cx.db.read()).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let mut all = certificates::of(self, &sites).await?;

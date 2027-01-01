@@ -69,13 +69,14 @@ export function problemOf({ host, problem }: Domain): string | undefined {
 }
 
 /** Where visitors end up, when it is not simply the whole app. */
-export function detailsOf({ redirect_to, path, port, headers }: Domain): string[] {
+export function detailsOf({ redirect_to, path, port, headers, plain_http }: Domain): string[] {
   const extra = Object.keys(headers ?? {}).length
   return [
     redirect_to && `Leads visitors to ${redirect_to}`,
     path !== '/' && `Only ${path}`,
     !redirect_to && port && `Port ${port}`,
     extra > 0 && `${extra} ${extra === 1 ? 'header' : 'headers'}`,
+    plain_http && 'Also without HTTPS',
   ].filter((part) => typeof part === 'string')
 }
 
@@ -118,7 +119,13 @@ export function readHeaders(text: string): ReadHeaders {
   return { headers }
 }
 
-export type Wanted = { path: string; port: string; redirect_to: string; headers: Headers }
+export type Wanted = {
+  path: string
+  port: string
+  redirect_to: string
+  headers: Headers
+  plain_http: boolean
+}
 
 /** Only what is different from now. `null` empties a field. */
 export function changesOf(now: Domain, wanted: Wanted): EditDomain {
@@ -130,5 +137,6 @@ export function changesOf(now: Domain, wanted: Wanted): EditDomain {
   if (port !== (now.port ?? null)) changes.port = port
   if (redirect !== (now.redirect_to ?? null)) changes.redirect_to = redirect
   if (writeHeaders(wanted.headers) !== writeHeaders(now.headers)) changes.headers = wanted.headers
+  if (wanted.plain_http !== now.plain_http) changes.plain_http = wanted.plain_http
   return changes
 }

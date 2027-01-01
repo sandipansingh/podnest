@@ -1,6 +1,9 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, HashSet},
+    net::Ipv4Addr,
+};
 
 use hyper::{
     StatusCode,
@@ -38,6 +41,8 @@ pub(super) struct Places<'a> {
     pub cloudflare: Option<&'a Cloudflare>,
     /// The apps that run on several servers.
     pub shares: &'a Shares,
+    /// The names that also answer without HTTPS. See `may_be_plain`.
+    pub plain: &'a HashSet<String>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -53,8 +58,12 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut logs = request_logs::server_logs(&sites);
     let has_log = logs.is_some();
     let visits = app_sleep::add_logs(&sites, &mut logs);
-    let mut routes =
-        sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
+    let plain_sites: Vec<&Site> =
+        sites.iter().copied().filter(|site| may_be_plain(site, places)).collect();
+    let mut routes = sites
+        .into_iter()
+        .map(|site| route(site, tls, places, "https"))
+        .collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -96,12 +105,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
-            let mut plain =
-                vec![for_all(vec![close_if_asked(), leads_here(places.here)]), nothing_here()];
-            if !hosts.is_empty() {
-                plain.insert(1, to_https(json!({ "host": hosts })));
-            }
-            servers["plain"] = json!({ "listen": [":80"], "routes": plain });
+            servers["plain"] = plain(&hosts, &plain_sites, tls, places)?;
         }
     }
     if has_https && !places.http3 {
@@ -135,13 +139,54 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         // name one in the server's own network.
         config["apps"]["tls"]["disable_ocsp_stapling"] = json!(true);
     }
-    // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
+    // On `plain` only for the sites that it shows, or each visit that it leads to HTTPS would count
+    // twice.
     if let Some(logs) = logs {
         servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     places.shares.add_to(&mut config);
     Ok(config)
+}
+
+/// Whether visitors may see this site without HTTPS. Never one that asks for a sign-in or a password,
+/// which others on the way could read.
+fn may_be_plain(site: &Site, places: &Places) -> bool {
+    matches!(site.to, SiteTarget::App { .. } | SiteTarget::Page(_))
+        && site.gate.is_none()
+        && site.rules.login.is_none()
+        && places.plain.contains(&site.host)
+}
+
+/// The server for plain HTTP. It leads to HTTPS, apart from `shown`.
+fn plain(hosts: &[&str], shown: &[&Site], tls: &Tls, places: &Places) -> Result<Value> {
+    let mut first = vec![close_if_asked(), leads_here(places.here)];
+    if let Some(cloudflare) = places.cloudflare.filter(|_| !shown.is_empty()) {
+        first.push(believe(cloudflare));
+    }
+    let mut routes = vec![for_all(first)];
+    let (stars, exact): (Vec<&Site>, Vec<&Site>) =
+        shown.iter().partition(|site| site.host.starts_with("*."));
+    for site in exact {
+        routes.push(route(site, tls, places, "http")?);
+    }
+    // Before the stars, because one may cover a name of another app.
+    let is_shown = |host: &str| shown.iter().any(|site| site.host == host);
+    let others: Vec<_> = hosts.iter().filter(|host| !is_shown(host)).collect();
+    if !others.is_empty() {
+        routes.push(to_https(json!({ "host": others })));
+    }
+    for site in stars {
+        routes.push(route(site, tls, places, "http")?);
+    }
+    routes.push(nothing_here());
+    let mut server = json!({ "listen": [":80"], "routes": routes });
+    let mut logs = request_logs::server_logs(shown);
+    app_sleep::add_logs(shown, &mut logs);
+    if let Some(logs) = logs {
+        server["logs"] = logs;
+    }
+    Ok(server)
 }
 
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
@@ -261,7 +306,8 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
+/// `scheme` is how visitors come to it, which the app is told.
+fn route(site: &Site, tls: &Tls, places: &Places, scheme: &str) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Who may not visit is not logged either, or they could fill the log.
@@ -318,7 +364,10 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            let app = proxy(&placeholder(&site.host), tls);
+            let mut app = proxy(&placeholder(&site.host), tls);
+            if scheme == "http" {
+                app["headers"]["request"]["set"]["X-Forwarded-Proto"] = json!([scheme]);
+            }
             let share = |app| places.shares.share(container, app);
             maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
         }
@@ -583,7 +632,7 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        let shares = Shares::default();
+        let (shares, plain) = Default::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
@@ -591,6 +640,7 @@ mod tests {
             cloudflare: None,
             certificates: &[],
             shares: &shares,
+            plain: &plain,
             http3: false,
         };
         super::config(sites, tls, &places)
