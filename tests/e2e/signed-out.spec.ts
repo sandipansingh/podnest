@@ -54,3 +54,44 @@ test('with nothing typed, the sign-in page opens as before', async ({ page, podn
   await comeBack(page)
   await expect(page).toHaveURL(/\/sign-in\?next=/)
 })
+
+test('somebody else who signs in gets a fresh page', async ({
+  page,
+  podnest,
+  context,
+  browser,
+}) => {
+  await setUp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const me = await (await page.request.get(`${api}/me`)).json()
+  const team_id = me.teams[0].id
+  const roles = await (await page.request.get(`${api}/roles?team_id=${team_id}`)).json()
+  const role_id = roles.items.find((role: { name: string }) => role.name === 'Admin').id
+  const made = await page.request.post(`${api}/invites`, {
+    data: { team_id, role_id, email: 'bob@example.com' },
+    headers: { origin: podnest.url },
+  })
+  expect(made.ok(), await made.text()).toBe(true)
+  const other = await browser.newContext()
+  const bob = await other.newPage()
+  const answer = await made.json()
+  await bob.goto(new URL((answer.result ?? answer).url, podnest.url).href)
+  await bob.getByLabel('Your name').fill('Bob')
+  await bob.getByLabel('Password').fill('a long enough password')
+  await bob.getByRole('button', { name: 'Create account and join' }).click()
+  await expect(bob.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible()
+
+  await page.getByRole('button', { name: 'New project' }).click()
+  await newProject(page).getByLabel('Name', { exact: true }).fill('Only for Ada')
+  await context.clearCookies()
+  await page.waitForTimeout(5_100)
+  await comeBack(page)
+  await expect(notice(page)).toBeVisible()
+
+  await context.addCookies(await other.cookies())
+  await comeBack(page)
+  await expect(page.getByText('Bob', { exact: true })).toBeVisible()
+  await expect(notice(page)).toBeHidden()
+  await expect(newProject(page)).toBeHidden()
+  await other.close()
+})

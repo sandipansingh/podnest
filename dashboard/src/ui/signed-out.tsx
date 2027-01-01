@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { api } from '../api/client'
 import { Button, buttonLook } from '.'
 import { useTyped } from './typed'
 import { Window } from './Window'
@@ -44,6 +45,13 @@ export function SignedOut() {
       told = () => false
     }
   }, [])
+  // Somebody else signed in, in another tab. They must neither see nor save what the first typed.
+  const id = api.useQuery('get', '/me').data?.id
+  const first = useRef(id)
+  useEffect(() => {
+    first.current ??= id
+    if (id !== first.current) window.location.replace('/')
+  }, [id])
   const queries = useQueryClient()
   useEffect(() => {
     if (!state) return undefined
