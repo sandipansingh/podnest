@@ -88,7 +88,7 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
 }
 
 /// Written down before the command starts, so that it never starts a second time.
-pub(super) async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
+async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
     let tx = engine.cx.db.begin_write().await?;
     let begun = cron_runs::Entity::update_many()
         .col_expr(cron_runs::Column::State, Expr::value(CronState::Running))

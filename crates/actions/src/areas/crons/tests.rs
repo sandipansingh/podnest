@@ -3,8 +3,11 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
-    entities::{cron_runs, crons, deploys, environments, jobs, members, roles, services},
-    kinds::{CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState, ServiceKind},
+    entities::{cron_runs, crons, deploys, environments, jobs, limits, members, roles, services},
+    kinds::{
+        CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState, ScopeType,
+        ServiceKind,
+    },
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         sea_query::Expr,
@@ -16,13 +19,15 @@ use serde_json::json;
 
 use super::{
     ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
-    DeleteServerCron, RUN, RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
+    DeleteServerCron, MOST_CONTAINERS, RUN, RunCron, RunServerCron, STOPPED, StopCron,
+    StopServerCron, hold_own_container,
 };
 use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome, Risk,
     areas::{
         projects::CreateProject,
-        services::{CreateService, DeleteService},
+        services::{CreateService, DeleteService, Found},
+        teams::limits::{Amounts, CreateLimit},
     },
     preview, run,
     testing::Team,
@@ -70,6 +75,53 @@ async fn find(cx: &Cx, id: &str) -> Option<crons::Model> {
 
 async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
     cron_runs::Entity::find().all(cx.db.read()).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_run_in_its_own_container_counts_in_the_limits() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let limit = CreateLimit::new(ScopeType::Team, &team.id, Amounts::memory(1024));
+        done(run(&cx, &team.owner, limit).await);
+        let found = Found::find_active(cx.db.read(), &service).await.unwrap();
+        let (cron, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        // The app itself may use 512 MB.
+        let add = async |memory_mb: Option<i64>, state| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let run = cron_runs::ActiveModel {
+                id: Set(podnest_core::new_id("run")),
+                cron_id: Set(cron.id.clone()),
+                reason: Set(CronReason::Schedule),
+                state: Set(state),
+                due_at: Set(1),
+                memory_mb: Set(memory_mb),
+                ..Default::default()
+            };
+            cron_runs::Entity::insert(run).exec_without_returning(&*tx).await.unwrap();
+            let held = hold_own_container(&tx, &found).await;
+            if held.is_ok() {
+                tx.commit().await.unwrap();
+            }
+            held.map_err(|error| error.public_message())
+        };
+        // One that is over, and one in the container of the app, take nothing more.
+        add(Some(512), CronState::Done).await.unwrap();
+        add(None, CronState::Running).await.unwrap();
+        add(Some(512), CronState::Running).await.unwrap();
+        let why = add(Some(1), CronState::Running).await.unwrap_err();
+        assert!(why.contains("1024 MB of memory"), "{why}");
+
+        // And without any limit, one team cannot take all places of a server.
+        let tx = cx.db.begin_write().await.unwrap();
+        limits::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for _ in 1..MOST_CONTAINERS {
+            add(Some(1), CronState::Running).await.unwrap();
+        }
+        let why = add(Some(1), CronState::Running).await.unwrap_err();
+        assert!(why.contains("10 jobs and commands of this team"), "{why}");
+    })
+    .await;
 }
 
 #[tokio::test]
