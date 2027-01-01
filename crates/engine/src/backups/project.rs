@@ -22,11 +22,15 @@ use podnest_db::{
 use podnest_integrations::backup_stores::BackupStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    time::timeout,
+};
 
 use super::{
     Backups, BoxRead,
     feed::{Fed, feed},
+    make::PATIENCE,
     packed,
 };
 use crate::{
@@ -251,21 +255,30 @@ impl Backups<'_> {
             // Only with the lock, because an update of a one-click service uses the same helper.
             let environment_id = &service.environment_id;
             let files = Copies { host: &*host, environment_id, service_id };
+            let free = place.free_bytes().await;
+            let longest = if free.is_some() { self.longest_rest } else { self.longest_count };
             // A file with holes is as long in the backup as it says it is.
-            let size = files.size(&names(&volumes)).await;
-            match place.free_bytes().await {
+            let size = match timeout(longest, files.size(&names(&volumes))).await {
+                Ok(size) => size,
+                Err(_) => {
+                    // A container that waits for a dead disk may not go either.
+                    timeout(PATIENCE, files.remove(&[])).await.ok();
+                    Err(Error::conflict("Counting the files took too long."))
+                }
+            };
+            bytes = match (size, free) {
                 // Nobody knows before how much smaller they become, and they may not at all.
-                Some(free) => {
-                    let size = size?;
+                (Ok(size), Some(free)) => {
                     fits("The place for backups", size, free)?;
-                    bytes = Some(size);
+                    Some(size)
                 }
-                None => {
-                    let unknown =
-                        |error| tracing::warn!("nobody knows how large {service_id} is: {error}");
-                    bytes = size.map_err(unknown).ok();
+                (Ok(size), None) => Some(size),
+                (Err(error), Some(_)) => return Err(error),
+                (Err(error), None) => {
+                    tracing::warn!("nobody knows how large {service_id} is: {error}");
+                    None
                 }
-            }
+            };
         }
         if is_project(&service) {
             compose::stop(self.engine, service_id).await?;

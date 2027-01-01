@@ -1,5 +1,7 @@
 //! The volumes of apps and Compose projects, backed up and restored. They need Docker.
 
+#[path = "backups/versity.rs"]
+mod versity;
 mod world;
 
 use std::path::{Path, PathBuf};
@@ -855,5 +857,54 @@ fn a_backup_of_text_is_much_smaller_than_the_text() {
         inside(&deploy, "rm photo");
         bring_back(&world, &id).await;
         assert_eq!(inside(&deploy, list), before);
+    });
+}
+
+/// Nobody waits for ever to learn how large the files are, such as those on a network disk that hangs.
+#[test]
+fn a_backup_elsewhere_does_not_need_to_know_the_size() {
+    run(async {
+        let world = World::new().await;
+        let places = tempfile::tempdir().unwrap();
+        let (app, _, deploy) = photos(&world, places.path()).await;
+        inside(&deploy, "yes 'a line of text' | head -c 30000000 > log; echo cat > picture");
+        let before = inside(&deploy, "sha256sum *");
+
+        let (_storage, address) = versity::Storage::start().await;
+        let settings = [
+            ("url", &*format!("http://{address}")),
+            ("bucket", "backups"),
+            ("access_key", "podnest"),
+            ("secret_key", "secret-of-the-storage"),
+        ];
+        let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
+        let team = world.team.id.clone();
+        let store = CreateStore::new(team, StoreKind::S3, "elsewhere".into(), settings.into());
+        let store = world.act(store).await.id;
+        let small = back_up(&world, &app, &store).await;
+        assert!(small.size_bytes < Some(1_000_000), "{small:?}");
+
+        let row = backups::ActiveModel {
+            id: Set("bak_hurry".into()),
+            state: Set(BackupState::Queued),
+            location: Set(None),
+            ..small.clone().into_active_model().reset_all()
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        backups::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let backups = Backups::new(&world.engine).counting_at_most(Duration::ZERO);
+        backups.make("bak_hurry", &CancellationToken::new()).await.unwrap();
+        world.finish().await;
+        let large = backups::Entity::find_by_id("bak_hurry").one(world.cx.db.read()).await;
+        assert!(large.unwrap().unwrap().size_bytes > Some(30_000_000), "saved as it is");
+        let left = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+        assert!(!left.contains(&app), "a helper is left: {left}");
+
+        for id in [&*small.id, "bak_hurry"] {
+            inside(&deploy, "echo dog > picture; echo > log");
+            bring_back(&world, id).await;
+            assert_eq!(inside(&deploy, "sha256sum *"), before, "{id}");
+        }
     });
 }
