@@ -614,6 +614,7 @@ mod tests {
             let error = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success());
             assert!(error.contains("Lock wait timeout exceeded"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
         }
     }
 

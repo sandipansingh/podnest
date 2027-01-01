@@ -28,6 +28,9 @@ export MYSQL_PWD
 unset MYSQL_HOST MYSQL_TCP_PORT
 
 client=$(command -v mariadb || command -v mysql)
+# An error is only its reason. MariaDB would repeat the whole command.
+short_errors=()
+[[ $client != */mariadb ]] || short_errors=(--loose-skip-print-query-on-error)
 # After so many seconds without a table that an app has locked, the database says what is wrong. Else it
 # waits for a year. MariaDB can use a whole core meanwhile, so it does not look as if nothing moves.
 patience=${PODNEST_LOCK_LIMIT:-600}
@@ -35,7 +38,7 @@ patience=${PODNEST_LOCK_LIMIT:-600}
 largest=1073741824
 sql() {
     "$client" -u "$user" -h localhost --binary-mode --max-allowed-packet="$largest" \
-        --default-character-set=utf8mb4 -N -B \
+        "${short_errors[@]}" --default-character-set=utf8mb4 -N -B \
         --init-command="SET SESSION lock_wait_timeout = $patience" "$@"
 }
 

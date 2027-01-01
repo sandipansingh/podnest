@@ -32,6 +32,7 @@ const MYSQL: Server = Server {
     allow_no_root_password: "MYSQL_ALLOW_EMPTY_PASSWORD",
     daemon: "mysqld",
     client: "mysql",
+    short_errors: "",
     dump: "mysqldump --no-tablespaces --set-gtid-purged=OFF",
     set_password: ["SET PASSWORD = '", "'"],
     // The binary log is only for replicas. With it on, the app's user could not create triggers or
@@ -57,6 +58,8 @@ pub(super) struct Server {
     /// The server program.
     pub daemon: &'static str,
     pub client: &'static str,
+    /// An option of the client, so that an error is only its reason.
+    pub short_errors: &'static str,
     /// The program that writes a copy, with what only this server needs.
     pub dump: &'static str,
     /// The SQL that changes one's own password, before and after the password.
@@ -160,9 +163,9 @@ impl Server {
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
         format!(
-            "{} -u \"$1\" --binary-mode {LARGEST} --default-character-set=utf8mb4 \
+            "{} -u \"$1\" --binary-mode {LARGEST} {} --default-character-set=utf8mb4 \
              --init-command=\"SET SESSION lock_wait_timeout = $LOCK_LIMIT\"",
-            self.client
+            self.client, self.short_errors
         )
     }
 
@@ -572,6 +575,7 @@ pub(super) mod tests {
             assert!(!out.status.success(), "{reason}");
             assert!(error.contains(reason), "{reason}: {error}");
             assert!(!error.contains(here.password.expose()));
+            assert!(!error.contains("INSERT"), "only the reason: {error}");
         }
     }
 
@@ -744,6 +748,7 @@ pub(super) mod tests {
             let out = container.run(&soon(command), &copy);
             let error = text(&out.stderr);
             assert!(!out.status.success() && error.contains("Lock wait timeout"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
             assert!(start.elapsed() < Duration::from_secs(10));
         }
         assert_eq!(query("SHOW FULL PROCESSLIST").matches("sleep(25)").count(), 1, "still locked");

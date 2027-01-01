@@ -26,6 +26,8 @@ const MARIADB: Server = Server {
     allow_no_root_password: "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD",
     daemon: "mariadbd",
     client: "mariadb",
+    // It would repeat the whole command. Clients that do not know the option go on without it.
+    short_errors: "--loose-skip-print-query-on-error",
     dump: "mariadb-dump",
     set_password: ["SET PASSWORD = PASSWORD('", "')"],
     // Older versions would otherwise store text as latin1, which cannot hold most of the world's.
