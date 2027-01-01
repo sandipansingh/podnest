@@ -192,6 +192,14 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
+        <div className="@xl:col-span-2">
+          <Check
+            label="Build only the newest push"
+            name="newest_build_only"
+            defaultChecked={settings.newest_build_only ?? false}
+            hint="A new push stops a build that an older push started. If you push more often than a build takes, no version goes live until you pause."
+          />
+        </div>
         {only_jobs ? (
           settings.stop_first && <input type="hidden" name="stop_first" value="on" />
         ) : (

@@ -43,6 +43,9 @@ set **Look for new commits** to every 5 or 15 minutes, or every hour. It is off 
 - A look can come a few minutes late, because Podnest asks one Git host for at most 20 repositories a
   minute, and for 10 of one team. Apps of one team with the same repository and branch
   share one question.
+- **Many pushes in a row.** A build that runs ends first, then the newest push is built. With **Build only the
+  newest push** in the app's settings, a new push stops the running build. If you push more often than a
+  build takes, no version goes live until you pause.
 - **Everyone who can push to the branch decides what runs in the app.** You need the right to deploy to
   switch it on.
 - A copy of an app does not look by itself, and neither does a preview. Switch it on for the copy.

@@ -67,6 +67,10 @@ pub struct AppSettings {
     /// the app's container.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_live_command: Option<String>,
+    /// A new push also stops a build of this app that an older push started. Off, the older one still
+    /// goes live first. A deploy whose image is finished always goes on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newest_build_only: bool,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
     /// The app speaks only HTTPS at its port, so Podnest asks it over HTTPS too. Its certificate is
@@ -263,6 +267,7 @@ impl Default for AppSettings {
             before_live_command: None,
             before_live_minutes: None,
             after_live_command: None,
+            newest_build_only: false,
             port: None,
             https_inside: false,
             health_path: "/".to_owned(),
