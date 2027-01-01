@@ -421,7 +421,14 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         // engine ends in the middle of a copy. The next one starts the app.
         docker(&["stop", "-t", "0", &two]);
         world.restart_engine();
-        repair(&world.engine).await.unwrap();
+        // Another check looks at the app at the same moment.
+        let looking = compose::lock(&id).await;
+        let look = async {
+            sleep(Duration::from_millis(500)).await;
+            drop(looking);
+        };
+        let (repaired, ()) = tokio::join!(repair(&world.engine), look);
+        repaired.unwrap();
         assert_eq!(runs(&two), Some(true));
         assert_eq!(inside(&two, "cat picture"), "cat");
 
