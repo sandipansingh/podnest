@@ -78,16 +78,29 @@ pub struct Failed {
     pub kept: bool,
 }
 
+pub(super) const LOCKED: &str =
+    "An app may keep a table locked. Stop the apps that use this database, and try again.";
+
 /// Data that did not get into a database.
 pub(super) struct NotLoaded {
     pub error: Error,
-    /// It was ended, which says nothing about the data.
+    /// It waited too long, which says nothing about the data. The database must restart before the
+    /// next try, because a command or the lock of an app may still be there.
     pub overdue: bool,
 }
 
 impl From<Error> for NotLoaded {
     fn from(error: Error) -> Self {
-        Self { error, overdue: false }
+        // MySQL and MariaDB, then PostgreSQL. Not only the words, because an error can quote a row.
+        let locked = error.public_message().lines().any(|line| {
+            line.contains("ERROR 1205 (HY000)")
+                || line.trim_end().ends_with("ERROR:  canceling statement due to lock timeout")
+        });
+        if !locked {
+            return Self { error, overdue: false };
+        }
+        let error = Error::conflict(format!("{} {LOCKED}", sentence(&error)));
+        Self { error, overdue: true }
     }
 }
 
@@ -462,11 +475,7 @@ impl Source {
             Ok(loaded) => Ok(loaded?),
             Err(Overdue { error, still: false }) => Err(NotLoaded { error, overdue: true }),
             Err(Overdue { error, still: true }) => {
-                let error = Error::conflict(format!(
-                    "{} An app may keep a table locked. Stop the apps that use this database, and \
-                     try again.",
-                    error.public_message()
-                ));
+                let error = Error::conflict(format!("{} {LOCKED}", error.public_message()));
                 Err(NotLoaded { error, overdue: true })
             }
         }
@@ -494,4 +503,23 @@ pub(super) fn sentence(error: &Error) -> String {
     let text = error.public_message();
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) { text.to_owned() } else { format!("{text}.") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_says_nothing_about_the_data() {
+        for (reason, locked) in [
+            ("ERROR 1205 (HY000) at line 1: Lock wait timeout exceeded; try restarting", true),
+            ("pg_restore: error: ERROR:  canceling statement due to lock timeout\nmore", true),
+            ("ERROR:  invalid input\nCONTEXT:  COPY logs, line 1: \"due to lock timeout\"", false),
+            ("ERROR 1064 (42000) at line 1: You have an error in your SQL syntax", false),
+        ] {
+            let NotLoaded { error, overdue } = Error::conflict(reason).into();
+            assert_eq!(overdue, locked, "{reason}");
+            assert_eq!(error.public_message().ends_with(LOCKED), locked, "{reason}");
+        }
+    }
 }

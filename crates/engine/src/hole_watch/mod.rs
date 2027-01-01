@@ -22,6 +22,7 @@ use tokio::time::timeout;
 
 use crate::{
     Engine,
+    commands::run_of,
     deploy::SERVICE,
     host::{Files, Host},
     server_safety::{Holes, SCANNER, Scanner, leave, turn},
@@ -124,7 +125,9 @@ async fn look_at_all(engine: &Engine, scanner: &Scanner<'_>, server_id: &str) ->
     let db = engine.cx.db.read();
     forget_gone(engine).await?;
     let mut containers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for container in scanner.host.list().await?.into_iter().filter(|container| container.running) {
+    let running = scanner.host.list().await?.into_iter().filter(|container| container.running);
+    // Somebody's command is gone soon, and it runs the same image.
+    for container in running.filter(|container| run_of(container).is_none()) {
         if let Some(service) = container.labels.get(SERVICE) {
             containers.entry(service.clone()).or_default().push(container.id);
         }

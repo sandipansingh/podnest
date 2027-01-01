@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -63,6 +63,31 @@ pub(super) struct Server {
 /// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
 const BEGIN: &str = "set -eo pipefail\n";
 
+/// Opens every table once, so that one which an app keeps locked is an error with its reason. MariaDB's
+/// dump program has no limit of its own for that. `sql` runs SQL.
+fn all_open(sql: &str) -> String {
+    format!(
+        r#"{sql} -Nr -e "SELECT CONCAT('SELECT 1 FROM \`', REPLACE(table_name, '\`', '\`\`'), '\` LIMIT 0;')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND table_type NOT IN ('VIEW', 'SYSTEM VIEW')" "$2" | {sql} "$2"
+"#
+    )
+}
+
+/// Only `root` sees everything. The image makes it without a password, for connections from inside.
+/// If somebody gave it one, nobody can look, and the new version would not have that password.
+const LEFT_OUT: &str = r#"
+ask() { MYSQL_PWD= "$client" -u root --default-character-set=utf8mb4 -N -B -e "$1" 2> /dev/null; }
+if ! ask 'SELECT 1' > /dev/null; then echo "a password of the user root"; exit 0; fi
+ask "SELECT CONCAT('the database ', schema_name) FROM information_schema.schemata
+    WHERE schema_name NOT IN
+        ('information_schema', 'performance_schema', 'mysql', 'sys', '$2')"
+ask "SELECT CONCAT('the user ', user, '@', host) FROM mysql.user
+    WHERE user NOT IN ('', 'root', 'healthcheck', '$1') AND user NOT LIKE 'mysql.%'
+        AND user NOT LIKE 'mariadb.%'"
+[ "$client" != mysql ] || ask "SELECT 'settings from SET PERSIST'
+    FROM performance_schema.persisted_variables LIMIT 1"
+"#;
 /// Takes out what only the server that made the file can do: its own names for the database and for
 /// users, and its place among replicas. Those are on lines of their own, never beside rows.
 const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
@@ -101,6 +126,7 @@ impl Server {
         let script = format!("{BEGIN}{script}");
         ContainerCommand::new(["bash", "-c", &script, name, &db.username, &db.database])
             .env("MYSQL_PWD", db.password.clone())
+            .env("LOCK_LIMIT", LOCK_LIMIT)
     }
 
     /// The program that writes a copy of everything in the database.
@@ -126,7 +152,11 @@ impl Server {
 
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
-        format!("{} -u \"$1\" --binary-mode --default-character-set=utf8mb4", self.client)
+        format!(
+            "{} -u \"$1\" --binary-mode --default-character-set=utf8mb4 \
+             --init-command=\"SET SESSION lock_wait_timeout = $LOCK_LIMIT\"",
+            self.client
+        )
     }
 }
 
@@ -148,6 +178,74 @@ impl DatabaseEngine for Server {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "bind_address",
+                "socket",
+                "datadir",
+                "basedir",
+                "tmpdir",
+                // Also the beginnings of their names, which the program takes too.
+                "innodb_data_*",
+                "innodb_undo_directory",
+                "innodb_log_group_home_dir",
+                "innodb_doublewrite_dir",
+                "innodb_directories",
+                "innodb_temp_data_file_path",
+                "innodb_temp_tablespaces_dir",
+                "innodb_tmpdir",
+                "aria_log_dir_path",
+                "rocksdb_datadir",
+                "rocksdb_wal_dir",
+                "binlog_directory",
+                "log_bin_index",
+                "log_tc",
+                "relay_log",
+                "relay_log_index",
+                "relay_log_info_file",
+                "general_log_file",
+                "slow_query_log_file",
+                "log_slow_query_file",
+                "log_basename",
+                "log_isam",
+                "log_ddl_recovery",
+                "master_info_file",
+                "wsrep_*",
+                "user",
+                "chroot",
+                "defaults_*",
+                "no_defaults",
+                "print_defaults",
+                "help",
+                "version",
+                "initialize*",
+                "bootstrap",
+                "init_file",
+                "skip_grant_tables",
+                "grant_tables",
+                "skip_networking",
+                "networking",
+                "admin_*",
+                "daemonize",
+                "log_error",
+                "pid_file",
+                "plugin_*",
+                "ssl_cert",
+                "ssl_key",
+                "ssl_ca",
+                "ssl_capath",
+                // Podnest reads names with the usual spelling.
+                "lower_case_table_names",
+                "log_bin",
+            ],
+            takes_short_names: true,
+            whole: &["general_log", "slow_query_log", "log_slow_query", "innodb_doublewrite"],
+            fronts: &["loose_", "skip_", "enable_", "disable_", "maximum_"],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let name = |end: &str| format!("{}_{end}", self.prefix);
         let mut env = BTreeMap::from([
@@ -157,8 +255,13 @@ impl DatabaseEngine for Server {
             (name("ROOT_HOST"), Secret::from("localhost")),
             (self.allow_no_root_password.to_owned(), Secret::from("yes")),
         ]);
-        let start: Vec<String> =
-            [self.daemon].iter().chain(self.options).map(|&word| word.to_owned()).collect();
+        let own = db.options.iter().map(|(name, value)| format!("--{name}={value}"));
+        let start: Vec<String> = [self.daemon]
+            .iter()
+            .chain(self.options)
+            .map(|&word| word.to_owned())
+            .chain(own)
+            .collect();
         let command = match &db.tls {
             Some(tls) => {
                 env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
@@ -168,7 +271,7 @@ impl DatabaseEngine for Server {
                 command.extend(start);
                 Some(command)
             }
-            None => (!self.options.is_empty()).then_some(start),
+            None => (start.len() > 1).then_some(start),
         };
         Ok(ContainerSpec {
             name: db.name.clone(),
@@ -197,7 +300,7 @@ impl DatabaseEngine for Server {
 
     fn dump(&self, db: &DbSpec) -> ContainerCommand {
         // Compressed, because that also adds a checksum which `restore` can test.
-        self.script(&format!("{} | gzip", self.copy()), "dump", db)
+        self.script(&format!("{}{} | gzip", all_open(&self.sql()), self.copy()), "dump", db)
     }
 
     fn dump_ending(&self) -> &'static str {
@@ -250,11 +353,23 @@ fi
     }
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
-        self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
+        self.script(
+            &format!("{}exec {} > /dev/null", all_open(&self.sql()), self.copy()),
+            "check",
+            db,
+        )
     }
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
-        Some(self.script(&self.structure_only(), "structure", db))
+        Some(self.script(
+            &format!("{}{}", all_open(&self.sql()), self.structure_only()),
+            "structure",
+            db,
+        ))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(self.script(&format!("client={}\n{LEFT_OUT}", self.client), "left-out", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
@@ -280,11 +395,11 @@ pub(super) mod tests {
     use std::{
         process::{Command, Output},
         thread::sleep,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use super::*;
-    use crate::databases::{Tls, sample};
+    use crate::databases::{Tls, sample, soon};
 
     /// A real database server, removed at the end.
     struct Container<'a>(String, &'a Server);
@@ -516,6 +631,39 @@ pub(super) mod tests {
             assert!(error.contains("missing"), "{error}");
             assert!(!error.contains(db.password.expose()));
         }
+    }
+
+    pub fn does_not_wait_forever_for_a_locked_table(server: &Server, version: &str) {
+        let db = sample(version);
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, db.password.expose(), "", sql).unwrap();
+        query(
+            "CREATE TABLE `a``b` (id int); INSERT INTO `a``b` VALUES (1); CREATE VIEW seen AS SELECT 1",
+        );
+        let copy = container.ok(&server.dump(&db), b"");
+        let password = format!("MYSQL_PWD={}", db.password.expose());
+        let sql = "LOCK TABLES `a``b` WRITE; SELECT sleep(25)";
+        let client = [server.client, "-u", &db.username, &db.database, "-e", sql];
+        docker(&[&["exec", "-d", "-e", &password, &container.0][..], &client].concat());
+        sleep(Duration::from_secs(1));
+        let commands = [server.dump(&db), server.check(&db), server.structure(&db).unwrap()];
+        for command in commands.into_iter().chain([server.restore(&db)]) {
+            let start = Instant::now();
+            let out = container.run(&soon(command), &copy);
+            let error = text(&out.stderr);
+            assert!(!out.status.success() && error.contains("Lock wait timeout"), "{error}");
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        assert_eq!(query("SHOW FULL PROCESSLIST").matches("sleep(25)").count(), 1, "still locked");
+        // Nothing was changed.
+        sleep(Duration::from_secs(25));
+        assert_eq!(query("SELECT count(*) FROM `a``b`"), "1");
+        container.ok(&server.restore(&db), &copy);
+    }
+
+    #[test]
+    fn mysql_does_not_wait_forever_for_a_locked_table() {
+        does_not_wait_forever_for_a_locked_table(&MYSQL, "8.4");
     }
 
     /// A certificate that signs itself, only for this test.

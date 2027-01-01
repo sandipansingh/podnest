@@ -68,21 +68,15 @@ Add a `.gitignore` with `node_modules`, then push the folder to a Git repository
 1. Create a project.
 2. Open **Databases**, then **New database**. Pick **PostgreSQL**, name it `Guest DB` and pick your
    project.
-3. Copy the password. It is shown only once.
-4. Open the database and its **Connect** tab, and copy the address. Put your password where it says
-   `PASSWORD`.
 
 ## 3. Deploy the app
 
 1. In the same project and environment, choose **New app** and give your repository. For a private
    one, [connect your Git host](/docs/git/) first.
-2. Under **Env vars**, add the database address:
-
-   ```
-   DATABASE_URL=postgres://app:your-password@guest-db:5432/app
-   ```
-
-3. Name it `guestbook` and choose **Create and deploy**.
+2. Name it `guestbook` and choose **Create without deploying**.
+3. Open the app's **Env vars** tab and choose **Connect a database**. Pick `Guest DB`, keep the whole
+   address as `DATABASE_URL`, and choose **Connect**. You do not copy a password.
+4. Choose **Deploy**.
 
 Podnest builds the image, starts it and waits for an answer. Then the deploy log says
 **This version is live** and the address opens. Each visit counts one up.
@@ -97,8 +91,9 @@ Add it on the app's **Domains** tab. See [your own domain](/docs/domains/own-dom
 ## 5. Back it up every day
 
 1. [Add a place](/docs/databases/backup-stores/) for backups, best outside this server.
-2. Open the database, the **Backups** tab, and choose **Make a schedule**. Pick every day, a time,
+2. Open the database, the **Backups** tab, and choose **Make a plan**. Pick every day, a time,
    your time zone and how many to keep.
-3. Choose to back up now, and wait until it says **Check passed**.
+3. Choose to back up now, and wait until it says **Check passed**. This can take about a
+   minute after the backup is made.
 
 Then read [undo a mistake in your data](/docs/guides/restore-data/).

@@ -19,6 +19,7 @@ const SETTINGS: Record<string, string> = {
   memory_mb: 'Memory in MB',
   cpu_milli: 'Processor cores',
   copies: 'Copies',
+  most_copies: 'Most copies when busy',
   save_database: 'Save the database before each new version',
   gpus: 'Graphics cards',
   'docker.user': 'User',

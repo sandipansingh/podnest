@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -28,6 +28,7 @@ struct Postgres;
 const RESTORE: &str = r#"
 set -e
 user=$1 database=$2 new=podnest_restore
+export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s"
 drop() { dropdb -U "$user" --maintenance-db=template1 --if-exists --force "$1"; }
 drop "$new"
 createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
@@ -145,13 +146,36 @@ SQL
 const SET_PASSWORD: &str =
     r#"printf '%s' "$PODNEST_SQL" | psql -Xq -U "$1" -d template1 -v ON_ERROR_STOP=1"#;
 
+/// `pg_dump` ignores `lock_timeout`, it has an option of its own.
+const DUMP: &str =
+    r#"exec pg_dump --lock-wait-timeout="${LOCK_LIMIT}s" --format=custom -U "$1" -d "$2""#;
+
 /// Reads every row, and throws the result away.
-const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
+const CHECK: &str =
+    r#"exec pg_dump --lock-wait-timeout="${LOCK_LIMIT}s" -U "$1" -d "$2" > /dev/null"#;
+
+const LEFT_OUT: &str = r#"
+set -e
+psql -XqAt -U "$1" -d "$2" -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'the database ' || quote_ident(datname) FROM pg_database
+    WHERE NOT datistemplate AND datname NOT IN ('postgres', 'podnest_restore', current_database());
+SELECT 'the user ' || quote_ident(rolname) FROM pg_roles
+    WHERE rolname !~ '^pg_' AND rolname <> current_user;
+SELECT 'settings from ALTER DATABASE or ALTER ROLE' FROM pg_db_role_setting LIMIT 1;
+SELECT 'settings from ALTER SYSTEM' FROM pg_file_settings
+    WHERE sourcefile LIKE '%/postgresql.auto.conf' LIMIT 1;
+SQL
+[ "$2" = postgres ] || psql -XqAt -U "$1" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 'tables in the database postgres' FROM pg_class
+    WHERE relkind IN ('r', 'p') AND relnamespace NOT IN (SELECT oid FROM pg_namespace
+        WHERE nspname ~ '^pg_' OR nspname = 'information_schema') LIMIT 1;
+SQL
+"#;
 
 /// Without what changes by itself: comments name the version, and `\restrict` holds a random word.
 const STRUCTURE: &str = r#"
 set -e
-all=$(pg_dump --schema-only -U "$1" -d "$2")
+all=$(pg_dump --lock-wait-timeout="${LOCK_LIMIT}s" --schema-only -U "$1" -d "$2")
 printf '%s\n' "$all" | sed -e '/^--/d' -e '/^\\restrict /d' -e '/^\\unrestrict /d'
 "#;
 
@@ -194,12 +218,13 @@ unset PODNEST_TLS_CERT PODNEST_TLS_KEY
 } > "$folder/pg_hba.conf"
 exec docker-entrypoint.sh postgres -c ssl=on \
     -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem" \
-    -c hba_file="$folder/pg_hba.conf"
+    -c hba_file="$folder/pg_hba.conf" "$@"
 "#;
 
 impl Postgres {
     fn script(script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
         ContainerCommand::new(["sh", "-c", script, name, &db.username, &db.database])
+            .env("LOCK_LIMIT", LOCK_LIMIT)
     }
 }
 
@@ -229,22 +254,54 @@ impl DatabaseEngine for Postgres {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "listen_addresses",
+                "unix_socket_*",
+                "data_directory",
+                "config_file",
+                "hba_file",
+                "ident_file",
+                "external_pid_file",
+                "ssl",
+                "ssl_cert_file",
+                "ssl_key_file",
+                "ssl_ca_file",
+                "ssl_crl_*",
+                // The usual log, which Podnest shows, would be empty.
+                "logging_collector",
+            ],
+            takes_short_names: false,
+            whole: &[],
+            fronts: &[],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let mut env = BTreeMap::from([
             ("POSTGRES_USER".into(), Secret::from(&*db.username)),
             ("POSTGRES_PASSWORD".into(), db.password.clone()),
             ("POSTGRES_DB".into(), Secret::from(&*db.database)),
         ]);
-        let command = db.tls.as_ref().map(|tls| {
-            env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
-            env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
-            ["sh", "-c", START_WITH_TLS].map(String::from).into()
-        });
+        let mut command: Vec<String> = match &db.tls {
+            Some(tls) => {
+                env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
+                env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+                ["sh", "-c", START_WITH_TLS, "start"].map(String::from).into()
+            }
+            None if db.options.is_empty() => Vec::new(),
+            None => vec!["postgres".into()],
+        };
+        for (name, value) in &db.options {
+            command.extend(["-c".into(), format!("{name}={value}")]);
+        }
         Ok(ContainerSpec {
             name: db.name.clone(),
             image: format!("postgres:{}", db.version),
             env,
-            command,
+            command: (!command.is_empty()).then_some(command),
             environment_id: db.environment_id.clone(),
             mounts: vec![Mount {
                 source: db.volume.clone(),
@@ -273,14 +330,7 @@ impl DatabaseEngine for Postgres {
     }
 
     fn dump(&self, db: &DbSpec) -> ContainerCommand {
-        ContainerCommand::new([
-            "pg_dump",
-            "--format=custom",
-            "-U",
-            &db.username,
-            "-d",
-            &db.database,
-        ])
+        Self::script(DUMP, "dump", db)
     }
 
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
@@ -297,6 +347,10 @@ impl DatabaseEngine for Postgres {
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
         Some(Self::script(STRUCTURE, "structure", db))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(Self::script(LEFT_OUT, "left-out", db))
     }
 
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
@@ -323,11 +377,11 @@ mod tests {
     use std::{
         process::{Command, Output},
         thread::sleep,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use super::*;
-    use crate::databases::{Tls, sample};
+    use crate::databases::{Tls, sample, soon};
 
     #[test]
     fn the_data_is_kept_where_each_version_puts_it() {
@@ -543,6 +597,30 @@ mod tests {
             assert!(text.contains("missing"), "{text}");
             assert!(!text.contains(missing.password.expose()));
         }
+    }
+
+    #[test]
+    fn postgres_does_not_wait_forever_for_a_locked_table() {
+        let db = sample("17-alpine");
+        let container = Container::start(&db);
+        container.query(&db, db.password.expose(), "CREATE TABLE orders (id int)").unwrap();
+        let copy = container.ok(&Postgres.dump(&db), b"");
+        let sql = "BEGIN; LOCK TABLE orders; SELECT pg_sleep(60)";
+        let app = Command::new("docker")
+            .args(["exec", "-d", &container.0, "psql", "-U", &db.username, "-d", &db.database])
+            .args(["-c", sql])
+            .output();
+        assert!(app.unwrap().status.success());
+        sleep(Duration::from_secs(1));
+        for command in [Postgres.dump(&db), Postgres.check(&db), Postgres.structure(&db).unwrap()] {
+            let start = Instant::now();
+            let out = container.run(&soon(command), b"");
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && text.contains("timeout"), "{text}");
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
+        // This ends the app's connections, and so its locks.
+        container.ok(&Postgres.restore(&db), &copy);
     }
 
     #[test]

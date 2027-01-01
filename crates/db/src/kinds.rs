@@ -32,7 +32,7 @@ kind!(
     /// belongs to the database.
     VolumeKind: Volume Folder File Database
 );
-kind!(StoreKind: S3 Sftp Webdav Local);
+kind!(StoreKind: S3 Sftp Webdav AzureBlob GoogleDrive Local);
 kind!(BackupState: Queued Running Done Failed);
 kind!(
     /// `Upload` is a file from elsewhere that somebody sent. Its data may never have been in the service.
@@ -59,6 +59,6 @@ kind!(
 );
 kind!(SandboxRunKind: Command Write Read);
 kind!(SandboxRunState: Waiting Running Done Failed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox Command Wake);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox Command Wake Upgrade);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

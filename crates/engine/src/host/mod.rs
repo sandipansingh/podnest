@@ -76,6 +76,11 @@ pub trait Host: Send + Sync {
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
+    /// Stops a running container like `stop` and starts the same one again, with all that it has
+    /// written.
+    async fn restart(&self, _id: &str, _grace: Duration) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// Gives a container another name. It keeps running, and its aliases stay.
     async fn rename(&self, _id: &str, _name: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
@@ -218,8 +223,9 @@ pub trait Host: Send + Sync {
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
     }
-    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
-    /// first is for short questions, the second for what takes long.
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has, and
+    /// for `crate::team_moves`, which takes running containers out of a network and puts them back.
+    /// The first is for short questions, the second for what takes long.
     async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
         Err(Error::NotBuiltYet)
     }

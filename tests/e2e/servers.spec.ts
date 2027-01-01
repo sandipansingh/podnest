@@ -68,6 +68,8 @@ test('wrong values of a new server are shown at their field', async ({ page, pod
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByLabel('Private key')).toHaveAttribute('aria-invalid', 'true')
   await page.keyboard.press('Escape')
+  const question = page.getByRole('dialog', { name: 'Close without saving?' })
+  await question.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL(/\/servers$/)
 })

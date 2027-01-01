@@ -202,6 +202,34 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
   await expect(page.getByText('This app has no domain of its own yet.')).toBeVisible()
 })
 
+test('the setup of a tunnel names the DNS records that are in the way', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  // No name in these tests is on the internet.
+  await page.route('**/tunnel/addresses', (route) =>
+    route.fulfill({
+      json: [
+        { host: 'shop.example.com', leads_to: ['203.0.113.7'], known: true },
+        { host: 'new.example.com', leads_to: [], known: true },
+        { host: 'slow.example.com', leads_to: [], known: false },
+      ],
+    }),
+  )
+  await page.goto(`${podnest.url}/domains/tunnel`)
+  await page.getByRole('button', { name: 'Set up tunnel' }).click()
+  const window = page.getByRole('dialog', { name: 'Set up a Cloudflare Tunnel' })
+  await expect(window).toContainText('These addresses go offline when the tunnel connects.')
+  await expect(window).toContainText('shop.example.com')
+  await expect(window).toContainText('Leads to 203.0.113.7')
+  await expect(window).not.toContainText('new.example.com')
+  await expect(window).toContainText('could not look up slow.example.com')
+  await expect(window).toContainText('Delete these records at Cloudflare')
+  await window.getByRole('button', { name: 'I made a tunnel myself' }).click()
+  await expect(window).toContainText('so that they lead into it')
+})
+
 test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/domains/tunnel`)

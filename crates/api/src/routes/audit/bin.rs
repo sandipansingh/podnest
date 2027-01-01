@@ -13,6 +13,7 @@ use podnest_actions::{
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{audit_events, environments, projects, services, undo_steps, volumes},
+    kinds::ServiceKind,
     sea_orm::{
         ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
         QueryTrait, sea_query::SelectStatement,
@@ -128,6 +129,7 @@ async fn find(db: &impl ConnectionTrait, caller: &Caller) -> Result<Vec<BinItem>
         .column(services::Column::Id)
         .filter(services::Column::EnvironmentId.in_subquery(active_environments.clone()))
         .filter(services::Column::DeletedAt.is_null())
+        .filter(services::Column::Kind.ne(ServiceKind::Database))
         .into_query();
 
     let in_bin_projects = projects::Entity::find()
@@ -145,6 +147,8 @@ async fn find(db: &impl ConnectionTrait, caller: &Caller) -> Result<Vec<BinItem>
         .filter(services::Column::DeletedAt.is_not_null())
         .all(db)
         .await?;
+    // A database that is not in the bin only has volumes here from before an update. They come back on
+    // its own page.
     let in_bin_volumes = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.in_subquery(active_services))
         .filter(volumes::Column::DeletedAt.is_not_null())

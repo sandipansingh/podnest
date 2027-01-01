@@ -174,7 +174,7 @@ impl Route53 {
             .fold(self.http.request(method, url), |request, (name, v)| request.header(name, v))
             .body(body);
         let answer = self.http.send(request).await?;
-        let text = answer.text().await.map_err(|error| self.http.failed(error))?;
+        let text = self.http.text(answer).await?;
         // The error of the parser can quote the answer, so it is left out.
         quick_xml::de::from_str(&text)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))

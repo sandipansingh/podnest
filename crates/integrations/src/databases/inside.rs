@@ -527,6 +527,7 @@ mod tests {
              INSERT INTO shop.items (v, b) VALUES ('grün 🦀', x'00ff27');
              CREATE DATABASE `o``d d` CHARACTER SET latin1;
              CREATE TABLE `o``d d`.`t``t` AS SELECT 7 AS v;
+             CREATE TABLE shop.`a\\b` AS SELECT 7 AS v;
              CREATE DATABASE `--no-data`; CREATE DATABASE `--ignore-table=shop.items`;
              CREATE USER 'view er'@'%' IDENTIFIED BY 'v';
              GRANT ALL ON *.* TO 'view er'@'%';
@@ -581,6 +582,41 @@ mod tests {
         let real = Container::start(kind, image, &env);
         assert!(kind.parts(&String::from_utf8(real.ok(&kind.look(), b"")).unwrap()).is_ok());
         real.load(&real.copy());
+    }
+
+    /// MariaDB can use a whole core while it waits, so engine does not see that nothing moves.
+    fn a_locked_table_is_an_error(kind: Inside, image: &str) {
+        let env = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        let real = Container::start(kind, image, &env);
+        let client = "MYSQL_PWD=secret $(command -v mariadb || command -v mysql) -uroot -N shop";
+        real.sh(&format!(
+            "{client} -e 'CREATE TABLE t (id INT PRIMARY KEY); INSERT INTO t VALUES (1)'"
+        ));
+        let copy = real.copy();
+        let locks = format!("{client} -e 'LOCK TABLES t WRITE; SELECT SLEEP(3000)'");
+        let locked =
+            Command::new("docker").args(["exec", "-d", &real.1, "sh", "-c", &locks]).status();
+        assert!(locked.unwrap().success());
+        while real.sh(&format!("{client} -e 'SHOW PROCESSLIST' | grep -c SLEEP; true")) == "0" {
+            sleep(Duration::from_millis(100));
+        }
+        let hurried = |command: ContainerCommand| command.env("PODNEST_LOCK_LIMIT", "1");
+        for (command, input) in [
+            (kind.dump(&copy.about, "all"), &b""[..]),
+            (kind.check(&copy.about), b""),
+            (kind.load(&copy.about, 0, "all"), &copy.parts[0].1),
+        ] {
+            let out = real.run(&hurried(command), input);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            assert!(error.contains("Lock wait timeout exceeded"), "{error}");
+        }
+    }
+
+    #[test]
+    fn mysql_and_mariadb_do_not_wait_forever_for_a_locked_table() {
+        a_locked_table_is_an_error(Inside::Mysql, "mysql:8.4");
+        a_locked_table_is_an_error(Inside::Mariadb, "mariadb:11.8");
     }
 
     #[test]

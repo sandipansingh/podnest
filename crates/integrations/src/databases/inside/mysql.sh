@@ -28,12 +28,31 @@ export MYSQL_PWD
 unset MYSQL_HOST MYSQL_TCP_PORT
 
 client=$(command -v mariadb || command -v mysql)
+# After so many seconds without a table that an app has locked, the database says what is wrong. Else it
+# waits for a year. MariaDB can use a whole core meanwhile, so it does not look as if nothing moves.
+patience=${PODNEST_LOCK_LIMIT:-600}
 sql() {
-    "$client" -u "$user" -h localhost --binary-mode --default-character-set=utf8mb4 -N -B "$@"
+    "$client" -u "$user" -h localhost --binary-mode --default-character-set=utf8mb4 -N -B \
+        --init-command="SET SESSION lock_wait_timeout = $patience" "$@"
+}
+
+# The dump program of MariaDB has no such limit, so each table is opened once before.
+all_open() {
+    local name list=
+    for name in "${names[@]}"; do list+="${list:+, }$(quoted "$name")"; done
+    [ -n "$list" ] || return 0
+    # Raw, because a name can have a backslash.
+    sql --raw <<SQL | sql
+SELECT CONCAT('SELECT 1 FROM \`', REPLACE(table_schema, '\`', '\`\`'), '\`.\`',
+    REPLACE(table_name, '\`', '\`\`'), '\` LIMIT 0;')
+FROM information_schema.tables
+WHERE table_schema IN ($list) AND table_type NOT IN ('VIEW', 'SYSTEM VIEW');
+SQL
 }
 
 dump() {
     local program options=()
+    all_open
     program=$(command -v mariadb-dump || command -v mysqldump)
     [[ "$("$program" --version)" == *MariaDB* ]] || options=(--set-gtid-purged=OFF)
     "$program" -u "$user" -h localhost --no-tablespaces "${options[@]}" --single-transaction \
