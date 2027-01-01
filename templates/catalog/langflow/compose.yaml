@@ -24,6 +24,7 @@ services:
     volumes:
       - langflow-data:/app/langflow
     restart: unless-stopped
+    mem_limit: 3g
   postgres:
     image: postgres:18-alpine
     environment:
