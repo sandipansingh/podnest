@@ -152,6 +152,11 @@ fn has_room(disk: &DiskSpace, percent: u8) -> bool {
     used_percent(disk) <= u64::from(percent).saturating_sub(BELOW) && disk.free_bytes >= FREE_BYTES
 }
 
+/// A disk that cannot be read counts as enough, so that nothing goes without need.
+fn is_enough(disk: &Result<DiskSpace>, percent: u8) -> bool {
+    disk.as_ref().map_or(true, |disk| has_room(disk, percent))
+}
+
 fn is_due(last: Option<&LastCleaning>, disk: &DiskSpace, now_ms: i64) -> bool {
     let Some(last) = last else { return true };
     let since = now_ms - last.at;
@@ -245,13 +250,10 @@ impl Work<'_> {
 
     /// Whether to stop here. Also if the disk cannot be read: then nothing more is deleted.
     async fn is_enough(&mut self) -> bool {
-        match disk_of(self.engine, self.server_id).await {
-            Ok(disk) => has_room(&disk, self.percent),
-            Err(error) => {
-                self.note("the rest", Err(error));
-                true
-            }
-        }
+        let disk = disk_of(self.engine, self.server_id).await;
+        let enough = is_enough(&disk, self.percent);
+        self.note("the rest", disk.map(drop));
+        enough
     }
 
     /// Every app gives up its oldest version before any app gives up a second one of its last ones:
@@ -273,10 +275,7 @@ impl Work<'_> {
                         continue;
                     }
                 }
-                if disk_of(self.engine, self.server_id)
-                    .await
-                    .is_ok_and(|disk| has_room(&disk, self.percent))
-                {
+                if self.is_enough().await {
                     return Ok(());
                 }
             }
@@ -321,6 +320,12 @@ mod tests {
         assert!(has_room(&disk(100, 20), 85));
         // Builds stop on such a small disk before it is 85% full.
         assert!(is_full(&disk(10, 1), 95) && !has_room(&disk(10, 1), 95));
+    }
+
+    #[test]
+    fn nothing_more_goes_if_the_disk_cannot_be_read() {
+        assert!(is_enough(&Err(Error::conflict("no answer")), 85));
+        assert!(is_enough(&Ok(disk(100, 20)), 85) && !is_enough(&Ok(disk(100, 12)), 85));
     }
 
     #[test]

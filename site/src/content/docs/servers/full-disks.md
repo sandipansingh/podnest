@@ -57,6 +57,9 @@ the server itself.
 To get a deleted version back, deploy its commit again. That builds it new, so it needs the commit and
 the images it starts from to still be there.
 
+Files that an old version wrote outside of the app's own volumes go together with that version. To keep
+files, give the app a [volume](/docs/apps/volumes/).
+
 If two rounds of old versions free almost nothing, Podnest stops and keeps the others. Then the disk is
 full of something else, such as data in volumes. **Settings**, then **Disk** says so, also when nothing is
 left that Podnest may delete and the disk is still too full. See [disk space of an app](/docs/apps/disk-space/).
