@@ -8,7 +8,11 @@ use common::Web;
 use podnest_actions::{
     BUILT_IN_ROLES, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, Registry, Risk, testing::Team,
 };
-use podnest_db::{entities::audit_events, sea_orm::EntityTrait, testing::both};
+use podnest_db::{
+    entities::{audit_events, members},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    testing::both,
+};
 use serde_json::{Value, json};
 
 const SECRET: &str = "hunter2-never-show-this";
@@ -347,12 +351,24 @@ fn without_own_records(text: &str, person: &str) -> String {
 }
 
 #[tokio::test]
-async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
+async fn another_team_a_stranger_and_whose_access_ended_reach_nothing_on_any_route() {
     both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
+        let (web, team) = Web::with_team(db.clone()).await;
         let other = Team::add(&web.cx, "other").await;
         let (routes, owner) = filled(&web, &team).await;
-        let stranger = web.fresh_session(&other.owner).await;
+        // Their session and their row in the team are still there.
+        let tx = db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::EndsAt, Expr::value(web.cx.clock.now_ms()))
+            .filter(members::Column::UserId.eq(&team.admin.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let strangers = [
+            ("other team", &other.owner, web.fresh_session(&other.owner).await),
+            ("access ended", &team.admin, web.fresh_session(&team.admin).await),
+        ];
         let mut wrong = Vec::new();
         for route in &routes.all {
             let (line, body) = (routes.line(route), routes.body(route));
@@ -360,28 +376,30 @@ async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
             if answer.status != 401 && !route.is_open() {
                 wrong.push(format!("signed out: {line}: {}", answer.status));
             }
-            let answer = web.call(&stranger, &line, body.clone()).await;
-            if route.path.starts_with(SCIM) {
-                if answer.status != 401 {
-                    wrong.push(format!("other team: {line}: {}", answer.status));
+            for (who, person, cookie) in &strangers {
+                let answer = web.call(cookie, &line, body.clone()).await;
+                if route.path.starts_with(SCIM) {
+                    if answer.status != 401 {
+                        wrong.push(format!("{who}: {line}: {}", answer.status));
+                    }
+                } else if route.is_own_account() {
+                    // Changing one of the Owner's things, such as a session, would name its ID.
+                    if route.path.contains('{') && answer.status < 400 {
+                        wrong.push(format!("{who}, own: {line}: {}", answer.status));
+                    }
+                } else if route.permission.is_some() || route.path.contains('{') && !route.is_open() {
+                    // "Not found", so that nobody learns what exists in another team.
+                    let fine = answer.status == 404
+                        || answer.status >= 400 && stops_everyone(&web, &owner, &line, body.clone()).await;
+                    if !fine {
+                        wrong.push(format!("{who}: {line}: {} {}", answer.status, answer.text));
+                    }
+                } else if let Some((list, _)) = {
+                    let shown = without_own_records(&answer.text, &person.id);
+                    routes.ids.iter().find(|(_, id)| shown.contains(&format!("\"{id}\"")))
+                } {
+                    wrong.push(format!("{who}: {line} shows {list}: {}", answer.text));
                 }
-            } else if route.is_own_account() {
-                // Changing one of the Owner's things, such as a session, would name its ID.
-                if route.path.contains('{') && answer.status < 400 {
-                    wrong.push(format!("other person: {line}: {}", answer.status));
-                }
-            } else if route.permission.is_some() || route.path.contains('{') && !route.is_open() {
-                // "Not found", so that nobody learns what exists in another team.
-                let fine = answer.status == 404
-                    || answer.status >= 400 && stops_everyone(&web, &owner, &line, body).await;
-                if !fine {
-                    wrong.push(format!("other team: {line}: {} {}", answer.status, answer.text));
-                }
-            } else if let Some((list, _)) = {
-                let shown = without_own_records(&answer.text, &other.owner.id);
-                routes.ids.iter().find(|(_, id)| shown.contains(&format!("\"{id}\"")))
-            } {
-                wrong.push(format!("other team: {line} shows {list}: {}", answer.text));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

@@ -73,10 +73,14 @@ async fn check_can_be_helped(db: &impl ConnectionTrait, user_id: &str) -> Result
 
 /// Asked when a link is used. The one who made it may have lost their rights since then, or the
 /// person may have joined a team in which the maker has none.
-pub(super) async fn check_may_still_help(tx: &WriteTx, maker: &str, user_id: &str) -> Result<()> {
+pub(super) async fn check_may_still_help(
+    tx: &WriteTx,
+    maker: &str,
+    user_id: &str,
+    now_ms: i64,
+) -> Result<()> {
     check_can_be_helped(&**tx, user_id).await?;
-    // The time only matters for keys, and this is a person.
-    let access = Access::load(&**tx, &Actor::person(maker, None), 0).await?;
+    let access = Access::load(&**tx, &Actor::person(maker, None), now_ms).await?;
     let needs = every_right(&**tx, user_id).await?;
     if !access.is_active() || !needs.iter().all(|(all, target)| access.allows(all, target)) {
         return Err(Error::conflict("This link does not work any more. Ask for a new one."));

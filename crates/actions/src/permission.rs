@@ -46,6 +46,11 @@ pub const BUILT_IN_ROLES: [(&str, &str, &[&str]); 3] = [
 /// The server that Podnest runs on.
 pub const LOCAL_SERVER: &str = "srv_local";
 
+/// Needed to give somebody access, besides the permissions that they get. Nobody has it in a place
+/// where a role of theirs ends by itself. Otherwise they could stay, with an invite to another
+/// account of their own.
+pub const GIVE_ACCESS: &str = "access.give";
+
 const INSTANCE_TEAM: &str = "install.team_id";
 
 /// The team that things for the whole install belong to, such as the settings: the one that was
@@ -132,6 +137,7 @@ struct Grant {
     /// Empty means every environment.
     environment_id: Option<String>,
     permissions: Vec<String>,
+    ends: bool,
 }
 
 impl Access {
@@ -151,6 +157,7 @@ impl Access {
                     project_id: key.project_id,
                     environment_id: None,
                     permissions: list(&key.permissions),
+                    ends: false,
                 };
                 access.key = Some(grant.clone());
                 let Some(user_id) = key.user_id else {
@@ -167,6 +174,8 @@ impl Access {
         };
         let mut joined =
             members::Entity::find().filter(members::Column::UserId.eq(&user_id)).all(db).await?;
+        // Here and not only when the row is removed, so that it is over at that very moment.
+        joined.retain(|member| member.ends_at.is_none_or(|end| end > now_ms));
         if user.totp_sealed.is_none() {
             // Until they set codes up, it is as if they were not in these teams.
             let closed = required_of(db, &user_id).await?;
@@ -182,6 +191,7 @@ impl Access {
                 project_id: member.project_id,
                 environment_id: member.environment_id,
                 permissions: role.map(|role| list(&role.permissions)).unwrap_or_default(),
+                ends: member.ends_at.is_some(),
             });
         }
         // A key ends when its owner leaves the team it is for.
@@ -194,6 +204,9 @@ impl Access {
         if permission.starts_with("me.") {
             let own = self.person.is_some() && self.person == target.id;
             return self.everything || own && target.kind == "user";
+        }
+        if permission == GIVE_ACCESS {
+            return self.everything || !self.roles.iter().any(|one| one.ends && one.covers(target));
         }
         let gives = |grant: &Grant| grant.covers(target) && grant.has(permission);
         self.everything || self.roles.iter().any(gives) && self.key.as_ref().is_none_or(gives)
@@ -258,6 +271,7 @@ mod tests {
             project_id: None,
             environment_id: None,
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
+            ends: false,
         }
     }
 

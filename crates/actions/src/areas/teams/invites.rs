@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    check_place,
+    check_place, ends,
     members::{Membership, join},
     roles,
 };
-use crate::{Action, Actor, Change, Cx, Risk, Target, Undo, audit::record_at, register_action};
+use crate::{
+    Action, Actor, Change, Cx, GIVE_ACCESS, Risk, Target, Undo, audit::record_at, register_action,
+};
 
 pub const VALID_DAYS: i64 = 7;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -47,6 +49,9 @@ pub struct CreateInvite {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// When the access ends by itself. Empty means never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<i64>,
     /// Only for the audit log. Whoever runs this sends the email.
     #[serde(default)]
     pub send_email: bool,
@@ -71,6 +76,7 @@ impl CreateInvite {
             role_id: role_id.into(),
             project_id: None,
             environment_id: None,
+            ends_at: None,
             send_email: false,
             url: Secret::from(url.into()),
             token_hash: token_hash.into(),
@@ -92,7 +98,10 @@ impl Action for CreateInvite {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        roles::grants(tx, &self.team_id, &self.role_id, &self.target(tx).await?).await
+        let target = self.target(tx).await?;
+        let mut needs = roles::grants(tx, &self.team_id, &self.role_id, &target).await?;
+        needs.push((GIVE_ACCESS.to_owned(), target));
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -124,6 +133,7 @@ impl Action for CreateInvite {
             vec!["The earlier invite for this person stops working.".to_owned()]
         };
         let mut after = after.await?;
+        ends::show(&mut after, self.ends_at);
         if self.send_email {
             after["email_sent"] = json!(true);
         }
@@ -131,6 +141,7 @@ impl Action for CreateInvite {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(MadeInvite, Undo)> {
+        ends::check_is_ahead(self.ends_at, cx)?;
         for invite in self.earlier(tx).await? {
             invites::Entity::delete_by_id(invite.id).exec(&**tx).await?;
         }
@@ -144,6 +155,7 @@ impl Action for CreateInvite {
             token_hash: self.token_hash.clone(),
             expires_at: cx.clock.now_ms() + VALID_DAYS * DAY_MS,
             used_at: None,
+            ends_at: self.ends_at,
         };
         let expects = describe_row(tx, &invite).await?;
         let row = invite.into_active_model().reset_all();
@@ -215,7 +227,8 @@ pub async fn find_open(
     let invite = invites::Entity::find()
         .filter(invites::Column::TokenHash.eq(token_hash))
         .filter(invites::Column::UsedAt.is_null())
-        .filter(invites::Column::ExpiresAt.gt(now_ms));
+        .filter(invites::Column::ExpiresAt.gt(now_ms))
+        .filter(ends::still_ahead(invites::Column::EndsAt, now_ms));
     Ok(invite.one(db).await?)
 }
 
@@ -227,6 +240,7 @@ pub async fn accept(tx: &WriteTx, person: &Actor, token_hash: &str, now_ms: i64)
     let new = Membership {
         project_id: invite.project_id.clone(),
         environment_id: invite.environment_id.clone(),
+        ends_at: invite.ends_at,
         ..Membership::new(&invite.team_id, &person.id, &invite.role_id)
     };
     new.check(tx).await?;
@@ -260,7 +274,11 @@ fn target(
 }
 
 async fn describe_row(tx: &WriteTx, row: &invites::Model) -> Result<Value> {
-    describe(tx, &row.team_id, &row.email, &row.role_id, &row.project_id, &row.environment_id).await
+    let shown =
+        describe(tx, &row.team_id, &row.email, &row.role_id, &row.project_id, &row.environment_id);
+    let mut shown = shown.await?;
+    ends::show(&mut shown, row.ends_at);
+    Ok(shown)
 }
 
 async fn describe(

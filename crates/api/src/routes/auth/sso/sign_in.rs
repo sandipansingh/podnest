@@ -20,6 +20,7 @@ use podnest_actions::{
     areas::{
         password::strict_teams,
         sso::{JOIN_ROLE, Settings, account_names, join_role, open, target},
+        teams::ends::still_ahead,
         two_factor::team::{before_joining, required_of},
     },
     instance_team, record,
@@ -672,6 +673,7 @@ fn open_invites(
         .filter(invites::Column::TeamId.eq(&row.team_id))
         .filter(invites::Column::UsedAt.is_null())
         .filter(invites::Column::ExpiresAt.gt(now))
+        .filter(still_ahead(invites::Column::EndsAt, now))
 }
 
 async fn join(
@@ -689,6 +691,8 @@ async fn join(
         role_id: Set(invite.role_id.clone()),
         project_id: Set(invite.project_id.clone()),
         environment_id: Set(invite.environment_id.clone()),
+        ends_at: Set(invite.ends_at),
+        ..Default::default()
     })
     .exec_without_returning(&**tx)
     .await?;

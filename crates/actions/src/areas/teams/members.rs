@@ -13,9 +13,9 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{check_place, given, keeps_an_owner, roles, undo_with};
+use super::{check_place, ends, given, keeps_an_owner, roles, undo_with};
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo,
+    Action, Change, Cx, GIVE_ACCESS, ROLE_OWNER, Ref, Risk, Target, Undo,
     areas::two_factor::team::before_joining, register_action,
 };
 
@@ -30,6 +30,9 @@ pub struct Membership {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// When it ends by itself. Empty means never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<i64>,
 }
 
 impl Membership {
@@ -45,6 +48,7 @@ impl Membership {
             role_id: role_id.into(),
             project_id: None,
             environment_id: None,
+            ends_at: None,
         }
     }
 
@@ -68,6 +72,13 @@ impl Membership {
         roles::grants(tx, &self.team_id, &self.role_id, &self.target()).await
     }
 
+    /// What somebody needs who gives this role away.
+    async fn needs_to_give(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let mut needs = self.grants(tx).await?;
+        needs.push((GIVE_ACCESS.to_owned(), self.target()));
+        Ok(needs)
+    }
+
     /// The place must exist, and nobody can have two roles in the same one.
     pub(super) async fn check(&self, tx: &WriteTx) -> Result<()> {
         let (project_id, environment_id) =
@@ -89,17 +100,19 @@ impl Membership {
         Ok(())
     }
 
-    async fn describe(&self, tx: &WriteTx) -> Result<Value> {
+    pub(super) async fn describe(&self, tx: &WriteTx) -> Result<Value> {
         let person = users::Entity::find_by_id(&self.user_id).one(&**tx).await?;
         let person = person.ok_or_else(|| Error::not_found("person"))?;
         let role = roles::find(tx, &self.team_id, &self.role_id).await?;
-        Ok(json!({
+        let mut shown = json!({
             "email": person.email,
             "role": role.name,
             "role_id": role.id,
             "project_id": self.project_id,
             "environment_id": self.environment_id,
-        }))
+        });
+        ends::show(&mut shown, self.ends_at);
+        Ok(shown)
     }
 }
 
@@ -112,6 +125,7 @@ impl From<members::Model> for Membership {
             role_id: row.role_id,
             project_id: row.project_id,
             environment_id: row.environment_id,
+            ends_at: row.ends_at,
         }
     }
 }
@@ -128,6 +142,8 @@ pub(super) async fn join(tx: &WriteTx, new: &Membership) -> Result<()> {
         role_id: Set(new.role_id.clone()),
         project_id: Set(new.project_id.clone()),
         environment_id: Set(new.environment_id.clone()),
+        ends_at: Set(new.ends_at),
+        ..Default::default()
     })
     .exec_without_returning(&**tx)
     .await?;
@@ -170,7 +186,7 @@ async fn delete_invites_of_strangers(tx: &WriteTx, team_id: &str, user_id: &str)
     Ok(())
 }
 
-async fn find(tx: &WriteTx, id: &str) -> Result<Membership> {
+pub(super) async fn find(tx: &WriteTx, id: &str) -> Result<Membership> {
     let row = members::Entity::find_by_id(id).one(&**tx).await?;
     row.map(Into::into).ok_or_else(|| Error::not_found("member"))
 }
@@ -194,7 +210,7 @@ impl Action for AddMember {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        self.0.grants(tx).await
+        self.0.needs_to_give(tx).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -202,10 +218,12 @@ impl Action for AddMember {
             return Err(Error::conflict("This person is not in the team. Invite them instead."));
         }
         self.0.check(tx).await?;
+        ends::check_not_synced(tx, &self.0).await?;
         Ok(Change { after: self.0.describe(tx).await?, ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        ends::check_is_ahead(self.0.ends_at, cx)?;
         add(tx, &self.0).await
     }
 }
@@ -222,7 +240,7 @@ async fn add(tx: &WriteTx, new: &Membership) -> Result<(Ref, Undo)> {
 
 /// Takes back a removal. No route makes it.
 #[derive(Serialize, Deserialize)]
-struct RestoreMember(Membership);
+pub(super) struct RestoreMember(pub(super) Membership);
 
 register_action!(RestoreMember);
 
@@ -238,15 +256,17 @@ impl Action for RestoreMember {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        self.0.grants(tx).await
+        self.0.needs_to_give(tx).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         self.0.check(tx).await?;
+        ends::check_not_synced(tx, &self.0).await?;
         Ok(Change { after: self.0.describe(tx).await?, ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        ends::check_is_ahead(self.0.ends_at, cx)?;
         add(tx, &self.0).await
     }
 }
@@ -263,11 +283,20 @@ pub struct ChangeMember {
     /// `Some(None)` means every environment.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub environment_id: Option<Option<String>>,
+    /// `Some(None)` takes the end away.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub ends_at: Option<Option<i64>>,
 }
 
 impl ChangeMember {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), role_id: None, project_id: None, environment_id: None }
+        Self {
+            id: id.into(),
+            role_id: None,
+            project_id: None,
+            environment_id: None,
+            ends_at: None,
+        }
     }
 
     fn changed(&self, old: &Membership) -> Membership {
@@ -281,6 +310,9 @@ impl ChangeMember {
         }
         if let Some(environment_id) = &self.environment_id {
             new.environment_id = environment_id.clone();
+        }
+        if let Some(ends_at) = self.ends_at {
+            new.ends_at = ends_at;
         }
         new
     }
@@ -305,7 +337,7 @@ impl Action for ChangeMember {
         // The old role too, so that nobody takes power away from someone who has more.
         let mut needs = old.grants(tx).await?;
         needs.push((Self::PERMISSION.to_owned(), new.target()));
-        needs.extend(new.grants(tx).await?);
+        needs.extend(new.needs_to_give(tx).await?);
         Ok(needs)
     }
 
@@ -313,6 +345,9 @@ impl Action for ChangeMember {
         let old = find(tx, &self.id).await?;
         let new = self.changed(&old);
         new.check(tx).await?;
+        if new.ends_at != old.ends_at {
+            ends::check_not_synced(tx, &new).await?;
+        }
         Ok(Change {
             before: old.describe(tx).await?,
             after: new.describe(tx).await?,
@@ -320,15 +355,21 @@ impl Action for ChangeMember {
         })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = members::Entity::find_by_id(&self.id).one(&**tx).await?;
         let row = row.ok_or_else(|| Error::not_found("member"))?;
         let old = Membership::from(row.clone());
         let new = self.changed(&old);
+        // Also for another change, so that nobody gives a role to somebody who is gone.
+        ends::check_is_ahead(new.ends_at, cx)?;
         let mut row = row.into_active_model();
         row.role_id = Set(new.role_id.clone());
         row.project_id = Set(new.project_id.clone());
         row.environment_id = Set(new.environment_id.clone());
+        if new.ends_at != old.ends_at {
+            row.ends_at = Set(new.ends_at);
+            row.end_told_at = Set(None);
+        }
         row.update(&**tx).await?;
         if old.owns_the_team() {
             keeps_an_owner(tx, &new.team_id).await?;
@@ -338,10 +379,21 @@ impl Action for ChangeMember {
             role_id: Some(old.role_id),
             project_id: Some(old.project_id),
             environment_id: Some(old.environment_id),
+            ends_at: self.ends_at.map(|_| old.ends_at),
         };
         let undo = undo_with(Self::NAME, &back, new.describe(tx).await?)?;
         Ok((Ref { id: self.id.clone() }, undo))
     }
+}
+
+/// Removes a role. With the last one in the team, keys and open invites go too.
+pub(super) async fn leave(tx: &WriteTx, old: &Membership) -> Result<()> {
+    members::Entity::delete_by_id(&*old.id).exec(&**tx).await?;
+    if old.owns_the_team() {
+        keeps_an_owner(tx, &old.team_id).await?;
+    }
+    delete_keys_of_strangers(tx, &old.team_id, &old.user_id).await?;
+    delete_invites_of_strangers(tx, &old.team_id, &old.user_id).await
 }
 
 /// Takes one role away. With the last one the person leaves the team, and their keys
@@ -401,12 +453,7 @@ impl Action for RemoveMember {
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let old = find(tx, &self.id).await?;
-        members::Entity::delete_by_id(&self.id).exec(&**tx).await?;
-        if old.owns_the_team() {
-            keeps_an_owner(tx, &old.team_id).await?;
-        }
-        delete_keys_of_strangers(tx, &old.team_id, &old.user_id).await?;
-        delete_invites_of_strangers(tx, &old.team_id, &old.user_id).await?;
+        leave(tx, &old).await?;
         let undo = undo_with(RestoreMember::NAME, &RestoreMember(old), Value::Null)?;
         Ok((Ref { id: self.id.clone() }, undo))
     }

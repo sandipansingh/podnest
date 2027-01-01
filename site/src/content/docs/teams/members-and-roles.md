@@ -27,6 +27,17 @@ send the link by email**. When a link is too old, its invite stays in the list. 
 You can also make your own roles under **Roles**, and give a role for the whole team or for one
 project. Nobody can hand out more than they have.
 
+## Access for some days
+
+For a freelancer, choose a **Last day** when you invite them, or later with **Change** in the list
+of people. After that day they are out of the team by themselves, and their API keys for it stop.
+Your notification channels get a message 3 days before and at the end.
+
+- Undo the end in the history to give the access back. Deleted API keys do not come back.
+- At least one Owner has no last day.
+- Somebody with a last day cannot invite others or change roles.
+- People who come from your company's user sync get their end there.
+
 ## Leaving a team
 
 Removing a person ends their access. Invites they sent stay open, so check the open invites too. If

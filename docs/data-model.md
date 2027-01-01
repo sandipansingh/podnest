@@ -50,8 +50,8 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `linked_accounts` | user_id, provider, subject. Unique per provider and subject |
 | `teams` | name, slug (unique), require_sso, logo, colors |
 | `roles` | team_id (empty for built-in), name, permissions (JSON list), built_in |
-| `members` | team_id, user_id, role_id, project_id (empty means the whole team), environment_id (empty means all) |
-| `invites` | team_id, email, role_id, project_id (empty means the whole team), environment_id (empty means all), token_hash, expires_at, used_at |
+| `members` | team_id, user_id, role_id, project_id (empty means the whole team), environment_id (empty means all), ends_at (empty means never), end_told_at |
+| `invites` | team_id, email, role_id, project_id (empty means the whole team), environment_id (empty means all), token_hash, expires_at, used_at, ends_at (of the access, empty means never) |
 | `sso_connections` | team_id, kind (`oidc`, `saml`), name, settings_sealed, domains, enabled |
 | `scim_tokens` | team_id, token_hash, last_used_at |
 | `scim_users` | team_id, user_id (unique per team), user_name (unique per team, always in lower case), email, external_id, display_name, given_name, family_name, created_account. A person that a company sends by SCIM. They are active while they are in the team |

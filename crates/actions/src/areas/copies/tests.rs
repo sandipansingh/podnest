@@ -156,6 +156,7 @@ impl Shop {
             role_id: Set(role.into()),
             project_id: Set(Some(project.into())),
             environment_id: Set(environment.map(Into::into)),
+            ..Default::default()
         })
         .await;
     }
@@ -450,6 +451,7 @@ async fn it_takes_someone_who_may_change_the_original() {
                     role_id: Set(ROLE_MEMBER.into()),
                     project_id: Set(Some(shop.project.clone())),
                     environment_id: Set(None),
+                    ..Default::default()
                 })
                 .await;
             }
@@ -759,6 +761,7 @@ async fn grant(shop: &Shop, actor: &Actor, staging: &str, permissions: &[&str]) 
         role_id: Set(id),
         project_id: Set(Some(shop.project.clone())),
         environment_id: Set(Some(shop.production.clone())),
+        ..Default::default()
     })
     .await;
 }

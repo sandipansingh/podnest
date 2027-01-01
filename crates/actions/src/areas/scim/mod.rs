@@ -135,6 +135,7 @@ async fn check_not_last_owner(tx: &WriteTx, team_id: &str, user_id: &str) -> Res
         .filter(members::Column::RoleId.eq(ROLE_OWNER))
         .filter(members::Column::ProjectId.is_null())
         .filter(members::Column::EnvironmentId.is_null())
+        .filter(members::Column::EndsAt.is_null())
         .filter(members::Column::UserId.in_subquery(active))
         .into_tuple()
         .all(&**tx)

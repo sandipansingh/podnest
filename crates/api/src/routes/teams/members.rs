@@ -51,6 +51,8 @@ pub struct Member {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// When their access ends by itself. Empty means never.
+    pub ends_at: Option<i64>,
 }
 
 fn target(row: &members::Model) -> Target {
@@ -85,6 +87,7 @@ async fn describe(state: &AppState, rows: Vec<members::Model>) -> Result<Vec<Mem
             role_id: row.role_id,
             project_id: row.project_id,
             environment_id: row.environment_id,
+            ends_at: row.ends_at,
         })
     };
     Ok(rows.into_iter().filter_map(show).collect())
@@ -137,6 +140,8 @@ pub struct NewMember {
     pub role_id: String,
     pub project_id: Option<String>,
     pub environment_id: Option<String>,
+    /// When this role ends by itself. Empty means never.
+    pub ends_at: Option<i64>,
 }
 
 /// Give someone in the team another role, such as for one project. Invite new people instead
@@ -151,6 +156,7 @@ async fn create_member(
     let member = Membership {
         project_id: new.project_id,
         environment_id: new.environment_id,
+        ends_at: new.ends_at,
         ..Membership::new(new.team_id, new.user_id, new.role_id)
     };
     caller.change(&state, plan, AddMember(member)).await
@@ -168,6 +174,10 @@ pub struct EditMember {
     #[serde(default, deserialize_with = "given")]
     #[schema(value_type = Option<String>)]
     pub environment_id: Option<Option<String>>,
+    /// When it ends by itself. `null` takes the end away.
+    #[serde(default, deserialize_with = "given")]
+    #[schema(value_type = Option<i64>)]
+    pub ends_at: Option<Option<i64>>,
 }
 
 /// Change someone's role, or where it counts
@@ -181,8 +191,9 @@ async fn change_member(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditMember>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let EditMember { role_id, project_id, environment_id } = edit;
-    caller.change(&state, plan, ChangeMember { id, role_id, project_id, environment_id }).await
+    let EditMember { role_id, project_id, environment_id, ends_at } = edit;
+    let change = ChangeMember { id, role_id, project_id, environment_id, ends_at };
+    caller.change(&state, plan, change).await
 }
 
 /// Take a role away. With the last one the person leaves the team
