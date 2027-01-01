@@ -1297,12 +1297,13 @@ async fn data_outside_of_the_volume_is_never_thrown_away() {
         }
         shop.write(FIRST).await;
 
-        let refused = async |what: &str| {
+        let with = async |what: &str, password: &str| {
             let error = shop.apply().await.unwrap_err().to_string();
             assert!(error.contains("version 17"), "{what}: {error}");
             assert_eq!(shop.container().await.as_ref(), Some(&first), "{what}");
-            assert_eq!(shop.read(FIRST).await.unwrap(), "kept", "{what}");
+            assert_eq!(shop.read(password).await.unwrap(), "kept", "{what}");
         };
+        let refused = async |what: &str| with(what, FIRST).await;
         shop.settings(json!({ "memory_mb": 600, "image": VECTOR })).await;
         refused("another limit").await;
         // The right version alone would mount the empty volume in the place of the data.
@@ -1319,6 +1320,11 @@ async fn data_outside_of_the_volume_is_never_thrown_away() {
         assert!(repaired.repaired.is_empty() && repaired.failed.is_empty(), "{repaired:?}");
         shop.change_service(|row| row.deleted_at = Set(None)).await;
         refused("back from the bin").await;
+        shop.settings(json!({ "memory_mb": 600 })).await;
+        refused("the usual image").await;
+        shop.ask_for_password(SECOND).await;
+        shop.apply().await.unwrap_err();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
     })
     .await;
 }

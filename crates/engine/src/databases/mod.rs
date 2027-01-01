@@ -450,6 +450,12 @@ impl Databases {
         let (spec, image) = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
+            // Again, because a new password only counts from here on.
+            if let Some(old) = &state
+                && let Err(error) = self.check_old(rows, old).await
+            {
+                return self.keep(rows, old, error).await;
+            }
             // Closing comes first and cannot fail because of the new container, such as when its image
             // is missing. The database does not run then, because it would still be open.
             let state = match state {
@@ -505,7 +511,11 @@ impl Databases {
     async fn keep(&self, rows: &Rows, state: &ContainerState, why: Error) -> Result<()> {
         if rows.is_too_open(state) {
             self.host.stop(&state.id, GRACE).await?;
-            return Err(why);
+            return Err(Error::conflict(format!(
+                "{} It is stopped now, because the internet could still reach it in the old way. \
+                 To make the backup, set its public access as it was before.",
+                why.public_message()
+            )));
         }
         if !state.running {
             self.host.restart(&state.id, GRACE).await?;

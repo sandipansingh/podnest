@@ -71,9 +71,9 @@ pub async fn check_old(
         return Ok(());
     }
     Err(Error::conflict(format!(
-        "Nothing was changed, because the data of this database is not in its volume, and would be \
-         lost with a new container. Its image keeps it in another folder than the version that is \
-         set here. Make a backup now, restore it into a new database with {} and the same image, \
+        "The database was left as it is, because its data is not in its volume, and would be lost \
+         with a new container. Its image keeps it in another folder than the version that is set \
+         here. Make a backup now, restore it into a new database with {} and the same image, \
          and connect your apps to that one.",
         version(&folders, major)
     )))
