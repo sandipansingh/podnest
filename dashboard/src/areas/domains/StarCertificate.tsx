@@ -65,7 +65,11 @@ export function StarCertificate({ app, domain, mayChange }: Props) {
         </Link>
       )}
       {mayChange && state === 'possible' && (
-        <Button disabled={get.isPending} onClick={() => get.mutate({ params })}>
+        <Button
+          look={all ? undefined : 'plain'}
+          disabled={get.isPending}
+          onClick={() => get.mutate({ params })}
+        >
           Get the certificate through {account}
         </Button>
       )}
