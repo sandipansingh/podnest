@@ -10,7 +10,7 @@ use super::{
     link::{Link, quote},
 };
 
-/// The same version as in install/server/versions.env.
+/// The same version as in install/server/versions.env. For when Podnest's own Caddy is not there.
 const IMAGE: &str = "caddy:2.11.9-alpine";
 const SCRIPT: &str = include_str!("set_up.sh");
 /// The same files that the installer puts on Podnest's own server.
@@ -81,10 +81,12 @@ impl Places {
     }
 }
 
-pub async fn set_up(link: &Link, places: &Places) -> Result<()> {
+/// A Caddy that was made from another image than `image` is replaced. Without one, it stays.
+pub async fn set_up(link: &Link, places: &Places, image: Option<&str>) -> Result<()> {
     let start = start_config().to_string();
     let settings = [
-        ("IMAGE", IMAGE),
+        ("IMAGE", image.unwrap_or(IMAGE)),
+        ("REPLACE", if image.is_some() { "yes" } else { "" }),
         ("START", &start),
         ("CADDY", &places.caddy),
         ("NETWORK", &places.network),
@@ -139,6 +141,12 @@ fn start_config() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caddy_has_the_version_of_the_installer() {
+        let file = include_str!("../../../../install/server/versions.env");
+        assert!(file.lines().any(|line| line == format!("CADDY_IMAGE={IMAGE}")));
+    }
 
     #[test]
     fn web_has_the_name_that_the_installer_gives_it() {

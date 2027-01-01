@@ -324,6 +324,12 @@ impl Caddy {
         ask.await.context("asking Caddy for the open requests").internal()
     }
 
+    /// The image it was made from, by the name that was asked for. `None` if it is not there.
+    pub(crate) async fn image(&self) -> Result<Option<String>> {
+        let found = crate::doctor::inspect(&self.docker()?, &self.container).await?;
+        Ok(found.and_then(|found| found.config?.image))
+    }
+
     pub(crate) fn docker(&self) -> Result<Docker> {
         let Some(socket) = &self.docker else {
             return Docker::connect_with_local_defaults().internal();

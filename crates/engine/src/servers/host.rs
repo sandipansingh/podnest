@@ -116,9 +116,9 @@ impl SshHost {
     }
 
     /// Installs Docker if it is missing, and starts Caddy. The error is for the person who added
-    /// the server.
-    pub async fn set_up(&self) -> Result<()> {
-        set_up(&self.link, &self.places).await
+    /// the server. `image` is the Caddy it gets, if not the one of this version of Podnest.
+    pub async fn set_up(&self, image: Option<&str>) -> Result<()> {
+        set_up(&self.link, &self.places, image).await
     }
 
     /// Runs a fixed script on the server as the administrator. Values that change go through
