@@ -1,4 +1,4 @@
-import type { EditServer, NewServer, Server } from '../../api/schema'
+import type { EditServer, NewServer, Server, Service } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
@@ -76,3 +76,10 @@ export function finds(server: Server, text: string): boolean {
   const wanted = text.trim().toLowerCase()
   return [server.name, addressOf(server)].some((one) => one?.toLowerCase().includes(wanted))
 }
+
+/** What runs on a server: the services that belong to it, and copies of apps of other servers. */
+export const runsOn = (server_id: string, services: Service[]) =>
+  services.flatMap((service) => {
+    const copy = service.server_id !== server_id
+    return !copy || service.copies_on?.includes(server_id) ? [{ service, copy }] : []
+  })
