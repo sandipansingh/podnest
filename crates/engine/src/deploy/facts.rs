@@ -8,7 +8,7 @@ use podnest_actions::areas::{
 };
 use podnest_core::Result;
 use podnest_db::{
-    entities::{deploys, domains},
+    entities::{deploys, domains, servers},
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 
@@ -20,6 +20,9 @@ pub(crate) const URL: &str = "PODNEST_URL";
 pub(crate) const COMMIT: &str = "PODNEST_COMMIT";
 /// Or the tag.
 pub(crate) const BRANCH: &str = "PODNEST_BRANCH";
+/// The name of the server where a container runs. Builds do not get it: one image can run on
+/// several servers.
+pub(crate) const SERVER: &str = "PODNEST_SERVER";
 
 /// Those that are known, and that the person did not set to something else. None of them is secret.
 pub(crate) async fn of(
@@ -49,6 +52,21 @@ pub(crate) async fn of(
 pub(crate) fn open(env: &DeployEnv) -> BTreeSet<String> {
     let open = env.iter().filter(|(_, var)| var.build_time && !var.secret);
     open.map(|(name, _)| name.clone()).collect()
+}
+
+/// The name that a person gave the server where the app runs. None if they set the env var
+/// themselves.
+pub(crate) async fn server(
+    engine: &Engine,
+    found: &Found,
+    env: &DeployEnv,
+) -> Result<Option<String>> {
+    if env.contains_key(SERVER) {
+        return Ok(None);
+    }
+    let id = &found.service.server_id;
+    let server = servers::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
+    Ok(server.map(|server| server.name))
 }
 
 /// The commands and the folder from the settings, under the names that Railpack or Nixpacks know.
