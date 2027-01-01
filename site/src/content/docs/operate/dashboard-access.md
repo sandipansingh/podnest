@@ -19,7 +19,8 @@ These stay open for everyone:
 
 - webhooks of Git hosts and deploy hooks, which have their own secret,
 - public status pages,
-- the sign-in page, but only while an app has a login gate, because its visitors sign in there. The
+- the sign-in page, but only while an app or an
+  [outside program](/docs/domains/other-programs/) has a login gate, because its visitors sign in there. The
   dashboard itself stays closed for them.
 
 ## If you locked yourself out
