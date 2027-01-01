@@ -160,6 +160,10 @@ struct Which {
     status: Option<i64>,
     /// How the path begins
     path: Option<String>,
+    /// Only requests that were answered at this time or later
+    from: Option<i64>,
+    /// Only requests that were answered at this time or before
+    to: Option<i64>,
 }
 
 /// Requests of an app, the newest first
@@ -183,6 +187,12 @@ async fn list_requests(
     }
     if let Some(path) = which.path.filter(|path| !path.is_empty()) {
         rows = rows.filter(Expr::col(request_logs::Column::Path).like(starts_with(&path)));
+    }
+    if let Some(from) = which.from {
+        rows = rows.filter(request_logs::Column::At.gte(from));
+    }
+    if let Some(to) = which.to {
+        rows = rows.filter(request_logs::Column::At.lte(to));
     }
     let show = |row: request_logs::Model| {
         Some(RequestEntry {
