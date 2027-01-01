@@ -1,4 +1,4 @@
-import type { Deploy, Service } from '../../api/schema'
+import type { BinParent, Deploy, Service } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 import { ago, isRunning, statusOf } from '../deploys/words'
 
@@ -40,4 +40,16 @@ export function countOf(services: Pick<Service, 'kind'>[]): string {
   const count = (many: number, one: string) => `${many} ${one}${many === 1 ? '' : 's'}`
   const parts = [apps > 0 && count(apps, 'app'), databases > 0 && count(databases, 'database')]
   return parts.filter(Boolean).join(', ') || 'Empty'
+}
+
+const IN_BIN: Record<string, string> = {
+  project: 'project',
+  environment: 'environment',
+  service: 'app or database',
+}
+
+/** Why something in the bin cannot come back yet. */
+export function waitsFor({ kind, name }: BinParent) {
+  const what = [IN_BIN[kind] ?? kind, name].filter(Boolean).join(' ')
+  return `Can come back after its ${what}, which is in the bin too.`
 }
