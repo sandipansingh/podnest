@@ -809,3 +809,27 @@ async fn the_servers_of_a_domain_are_asked_directly() {
     names.set("a.shop.test", RecordType::CAA, only("letsencrypt.org"));
     assert!(dns.allows_lets_encrypt("a.shop.test").await);
 }
+
+#[test]
+fn going_back_during_a_look_closes_the_domain() {
+    run(async {
+        let (world, _names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let id = world.act(CreateDomain::new(&app.id, "silent.test")).await.id;
+        world.act(UseAnyway { id: id.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
+        // Its name servers do not answer, so the look takes some seconds.
+        let back = async {
+            sleep(Duration::from_millis(300)).await;
+            world.act(CheckAgain { id: id.clone() }).await;
+        };
+        let (looked, ()) = tokio::join!(look(&world.engine, Some(&app.id)), back);
+        looked.unwrap();
+        world.finish().await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, WAITING);
+    });
+}

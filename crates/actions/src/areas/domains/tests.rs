@@ -560,3 +560,17 @@ async fn only_an_owner_of_the_first_team_uses_a_name_without_the_check() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn undo_leaves_a_domain_live_that_was_live_before() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        activate(&db, &id).await;
+        let (_, event) = act(&cx, &team.owner, UseAnyway { id }).await;
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(rows(&db).await[0].status, ACTIVE);
+    })
+    .await;
+}

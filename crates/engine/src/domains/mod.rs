@@ -599,12 +599,18 @@ impl<'a> Server<'a> {
         join_all(says).await.contains(&true)
     }
 
-    async fn save(&self, row: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
+    async fn save(&self, seen: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
         let tx = self.engine.cx.db.begin_write().await?;
         // It may be gone by now.
-        let Some(row) = domains::Entity::find_by_id(&row.id).one(&*tx).await? else {
+        let Some(row) = domains::Entity::find_by_id(&seen.id).one(&*tx).await? else {
             return Ok(false);
         };
+        // A look can take a while. If a person went back to the check or away from it meanwhile,
+        // its answer is for something else, and the change brings a look of its own.
+        let anyway = used_anyway(&*tx).await?.contains(&row.id);
+        if row.status != seen.status || anyway != self.anyway.contains(&row.id) {
+            return Ok(false);
+        }
         let mut new = active && row.status == WAITING;
         if new && in_use(&tx, &row.host).await? {
             new = false;

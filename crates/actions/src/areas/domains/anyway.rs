@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
+    entities::domains,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, IntoActiveModel},
 };
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,8 @@ use crate::{
     register_action,
 };
 
-/// The row in `settings` is this and the ID of the domain.
+/// The row in `settings` is this and the ID of the domain. It says whether the domain was live before,
+/// because one that was stays so when the check comes back.
 const KEY: &str = "domain_anyway:";
 
 /// The IDs of the domains that are used anyway.
@@ -34,8 +36,18 @@ pub(super) async fn forget_anyway(tx: &WriteTx, id: &str) -> Result<()> {
     check::remove(tx, KEY, id).await
 }
 
-async fn is_used(tx: &WriteTx, id: &str) -> Result<bool> {
-    Ok(check::read::<bool>(&**tx, KEY, [id]).await?.contains_key(id))
+/// Whether the domain was live before, if it is used anyway.
+async fn was_live(tx: &WriteTx, id: &str) -> Result<Option<bool>> {
+    Ok(check::read::<bool>(&**tx, KEY, [id]).await?.remove(id))
+}
+
+/// Whether a domain that goes back to the check has to wait for its DNS.
+async fn has_to_wait(tx: &WriteTx, row: &domains::Model) -> Result<bool> {
+    if row.status != ACTIVE || was_live(tx, &row.id).await? == Some(true) {
+        return Ok(false);
+    }
+    let check = checks(&**tx, [&*row.id]).await?.remove(&row.id).unwrap_or_default();
+    Ok(!check.leads_here)
 }
 
 /// Lets visitors in at a domain without waiting until its DNS leads here.
@@ -66,7 +78,7 @@ impl Action for UseAnyway {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
         let host = &row.host;
-        if is_used(tx, &self.id).await? {
+        if was_live(tx, &self.id).await?.is_some() {
             return Err(Error::conflict(format!("{host} is already used without the DNS check.")));
         }
         let check = checks(&**tx, [&*self.id]).await?.remove(&self.id).unwrap_or_default();
@@ -96,7 +108,7 @@ impl Action for UseAnyway {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
-        check::write(tx, KEY, &self.id, &true).await?;
+        check::write(tx, KEY, &self.id, &(row.status == ACTIVE)).await?;
         tell_engine(cx, tx, LOOK, &found).await?;
         let undo = Undo::Run {
             action: CheckAgain::NAME,
@@ -108,7 +120,7 @@ impl Action for UseAnyway {
 }
 
 /// Goes back to the check. A domain whose DNS does not lead here waits again, and its visitors get
-/// nothing.
+/// nothing, unless it was live before.
 #[derive(Serialize, Deserialize)]
 pub struct CheckAgain {
     /// The ID of the domain.
@@ -130,14 +142,13 @@ impl Action for CheckAgain {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
-        if !is_used(tx, &self.id).await? {
+        if was_live(tx, &self.id).await?.is_none() {
             return Err(Error::conflict(format!(
                 "Podnest already checks the DNS of {}.",
                 row.host
             )));
         }
-        let check = checks(&**tx, [&*self.id]).await?.remove(&self.id).unwrap_or_default();
-        let warnings = if row.status == ACTIVE && !check.leads_here {
+        let warnings = if has_to_wait(tx, &row).await? {
             vec![format!(
                 "Visitors of {} no longer reach the app until its public DNS leads here.",
                 row.host
@@ -152,9 +163,9 @@ impl Action for CheckAgain {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
-        let check = checks(&**tx, [&*self.id]).await?.remove(&self.id).unwrap_or_default();
+        let waits = has_to_wait(tx, &row).await?;
         forget_anyway(tx, &self.id).await?;
-        if row.status == ACTIVE && !check.leads_here {
+        if waits {
             let mut row = row.into_active_model();
             row.status = Set(WAITING.to_owned());
             row.update(&**tx).await?;
