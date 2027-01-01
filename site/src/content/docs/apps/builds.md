@@ -27,6 +27,8 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 
 - With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
 - With Railpack, the output folder is for apps with a `package.json`, or with only files.
+- With Nixpacks, a website that has a `404.html` in its output folder shows that page instead, with the
+  status 404. Railpack always opens `index.html`.
 - The commands are shown in the build log, so do not write secrets in them. They can use env vars.
 - An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
 
@@ -36,6 +38,10 @@ stage (after `AS`) in **Stage**.
 **Finished files, without a build** answers 404 for a page without a file. For a single-page app
 (such as React or Vue with a router), switch on **Single-page app**: such pages then open
 `index.html`.
+
+After a deploy, visitors see the new pages at once: for files that have a date but no `Cache-Control`
+or `Expires`, Podnest tells browsers to ask each time whether they changed. To let browsers keep some
+for longer, send your own `Cache-Control` from the app.
 
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
