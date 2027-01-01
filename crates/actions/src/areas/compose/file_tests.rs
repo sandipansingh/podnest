@@ -386,8 +386,9 @@ fn a_port_keeps_the_address_in_front_of_it() {
     let error = read("'192.0.2.7:8080:80'").check_ports().unwrap_err().public_message();
     assert!(error.contains("port 80") && error.contains("127.0.0.1"), "{error}");
     assert!(!error.contains("192.0.2.7"), "{error}");
+    assert!(read("'192.0.2.7:8080:80/udp'").check_ports().is_err());
     // None of these is opened, so nothing is wrong.
-    for port in ["'192.0.2.7:8080:80/udp'", "'192.0.2.7::80'", "'8080:80'", "'[::1]:8080:80'"] {
+    for port in ["'192.0.2.7:443:80/udp'", "'192.0.2.7::80'", "'8080:80'", "'[::1]:8080:80'"] {
         read(port).check_ports().unwrap();
     }
 }

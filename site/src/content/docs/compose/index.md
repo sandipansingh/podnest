@@ -44,7 +44,8 @@ You can add your own domain on the **Domains** tab.
 
 `ports` in the file are **not** opened on the server. Turn on **Open its ports on the server** only
 for things that are not websites, such as a game server. Everyone on the internet can then reach
-them. UDP ports are not supported.
+them. This includes UDP ports, such as `53:53/udp`. A project from before Podnest could do that opens
+them with its next deploy.
 
 Ports that the file keeps on the server stay there: `127.0.0.1:8080:80`, `[::1]:8080:80` or
 `host_ip: 127.0.0.1` answer only at `127.0.0.1` on the server, for example for an SSH tunnel. Any other

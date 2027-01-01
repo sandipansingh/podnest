@@ -470,6 +470,10 @@ impl Writer<'_> {
         }
         for port in service.ports.iter().filter(|_| stack.settings.open_ports) {
             let Some(server) = port.opens() else { continue };
+            if port.udp && !stack.settings.opens_all_ports {
+                continue;
+            }
+            let end = if port.udp { "/udp" } else { "" };
             let (address, whom) = match port.open_to {
                 OpenTo::Everyone => ("", "to everyone who can reach this computer"),
                 OpenTo::Server => ("127.0.0.1:", "only to this computer"),
@@ -477,14 +481,15 @@ impl Writer<'_> {
                 OpenTo::Other => {
                     let _ = writeln!(
                         self.about,
-                        "  - `{name}` does not open port {server} here, because its address in \
+                        "  - `{name}` does not open port {server}{end} here, because its address in \
                          the file is not known. Add it to `ports` if you need it"
                     );
                     continue;
                 }
             };
-            ports.push(format!("{address}{server}:{}", port.container));
-            let _ = writeln!(self.about, "  - `{name}` opens port {server} {whom}, as in Podnest");
+            ports.push(format!("{address}{server}:{}{end}", port.container));
+            let _ =
+                writeln!(self.about, "  - `{name}` opens port {server}{end} {whom}, as in Podnest");
         }
         out.texts("ports", ports);
     }

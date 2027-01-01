@@ -357,6 +357,10 @@ pub struct StackSettings {
     /// so keep what they started with.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fills_env_files: bool,
+    /// Only in a deploy: it opens UDP ports, and all ports of the server for the same port of a
+    /// service. Versions from before open what they always did, so that no update restarts them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opens_all_ports: bool,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -384,6 +388,7 @@ impl Default for StackSettings {
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
             fills_env_files: false,
+            opens_all_ports: false,
             doors: BTreeMap::new(),
         }
     }
