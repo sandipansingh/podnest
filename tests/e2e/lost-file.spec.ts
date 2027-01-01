@@ -51,6 +51,20 @@ test('a file that is lost once after joining does not stop the page', async ({
   expect(lost.count).toBe(1)
 })
 
+test('a file that Podnest could not give while it started again comes after all', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  let tries = 0
+  // Safari keeps this answer, and would not ask again.
+  await page.route('**/assets/Deploys-*.js', (route) =>
+    (tries += 1) === 1 ? route.fulfill({ status: 502 }) : route.continue(),
+  )
+  await page.getByRole('link', { name: 'Deploys', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Deploys', level: 1 })).toBeVisible()
+})
+
 test('a file that stays lost leaves a page to go on from, and no loop', async ({
   page: owner,
   podnest,
@@ -62,8 +76,9 @@ test('a file that stays lost leaves a page to go on from, and no loop', async ({
   await expect(page.getByRole('heading', { name: 'This page did not load' })).toBeVisible()
   // The menu still works.
   await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible()
+  const before = lost.count
   await page.waitForTimeout(2_000)
-  expect(lost.count).toBe(2)
+  expect(lost.count).toBe(before)
 
   await page.unroute('**/assets/Projects-*.js')
   await page.getByRole('button', { name: 'Try again' }).click()

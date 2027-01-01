@@ -166,7 +166,11 @@ impl Events {
         }
         let answer = web.router.clone().oneshot(request).await.unwrap();
         assert_eq!(answer.status(), 200);
-        Self(answer.into_body().into_data_stream(), String::new())
+        let mut body = answer.into_body().into_data_stream();
+        // Firefox says that it is connected only after the first byte, so one comes at once.
+        let hello = timeout(Duration::from_secs(1), body.next()).await.expect("a first byte");
+        assert!(hello.unwrap().unwrap().starts_with(b":"));
+        Self(body, String::new())
     }
 
     /// The ID and the line of the next event.

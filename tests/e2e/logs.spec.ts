@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
-import { expect, setUp, test as base, type Podnest } from './podnest.ts'
+import { addressOf, expect, noErrors, type Podnest, setUp, test as base } from './podnest.ts'
 
 type Stand = {
   url: string
@@ -12,27 +12,26 @@ type Stand = {
 
 /** Stands in for the live logs, so that a test decides what comes and when. */
 const test = base.extend<{ stand: Stand }>({
-  stand: async ({}, use) => {
+  stand: async ({ browserName }, use) => {
     const connections: Stand['connections'] = []
     const server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      response.flushHeaders()
+      // As the server does. Firefox says that it is connected only after the first byte.
+      response.write(':\n\n')
       connections.push({ response, lastId: request.headers['last-event-id']?.toString() })
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
     const { port } = server.address() as AddressInfo
-    await use({ url: `http://127.0.0.1:${port}/`, connections })
+    const address = await addressOf(browserName, port)
+    await use({ url: `${address.url}/`, connections })
+    address.close()
     server.closeAllConnections()
     server.close()
   },
 })
 
 test.beforeEach(({ page }) => {
-  page.on('console', (message) => {
-    const expected = /Failed to load resource/.test(message.text())
-    expect.soft(message.type() === 'error' && !expected, message.text()).toBe(false)
-  })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  noErrors(page)
 })
 
 const START = Date.UTC(2026, 11, 31, 8)

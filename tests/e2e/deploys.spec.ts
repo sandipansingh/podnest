@@ -475,6 +475,7 @@ test('a deploy can be built again without the cache', async ({ page, podnest }) 
 })
 
 test('a folder on this computer becomes an app, and other files deploy it again', async ({
+  browserName,
   page,
   podnest,
 }) => {
@@ -499,7 +500,9 @@ test('a folder on this computer becomes an app, and other files deploy it again'
   await page.getByLabel('Folder to deploy').setInputFiles(folder)
   await expect(page.getByText('my-site')).toBeVisible()
   await expect(page.getByText('2 files, 1 KB')).toBeVisible()
-  await expect(page.getByText(/^\.env stays on this computer/)).toBeVisible()
+  // Safari keeps every file back whose name begins with a dot, so here `debug.log` is the second.
+  const about = browserName === 'webkit' ? /^Safari leaves out files/ : /^\.env stays on this/
+  await expect(page.getByText(about)).toBeVisible()
   await page.getByRole('button', { name: 'Create and deploy' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'site' })).toBeVisible()
 

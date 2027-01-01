@@ -211,7 +211,7 @@ test('someone signs out another browser', async ({ page, podnest, browser }) => 
   const part = region(page, 'Where you are signed in')
   await expect(part.getByRole('row')).toHaveCount(3)
   await expect(part.getByText('This browser')).toHaveCount(1)
-  await part.getByRole('button', { name: 'Sign out Chrome on Linux' }).click()
+  await part.getByRole('button', { name: /^Sign out (Chrome|Firefox|Safari) on / }).click()
   await expect(part.getByRole('row')).toHaveCount(2)
   await other.reload()
   await expect(other.getByRole('heading', { name: 'Sign in' })).toBeVisible()
@@ -303,18 +303,7 @@ test.describe('passkeys', () => {
       })
       await route.fulfill({ response: answer })
     })
-    const devtools = await page.context().newCDPSession(page)
-    await devtools.send('WebAuthn.enable')
-    await devtools.send('WebAuthn.addVirtualAuthenticator', {
-      options: {
-        protocol: 'ctap2',
-        transport: 'internal',
-        hasResidentKey: true,
-        hasUserVerification: true,
-        isUserVerified: true,
-        automaticPresenceSimulation: true,
-      },
-    })
+    await page.context().credentials.install()
 
     await account(page, { ...podnest, url: home })
     const part = region(page, 'Passkeys')

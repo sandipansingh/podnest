@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { createServer, getCACertificates, setDefaultCACertificates } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { test as base, expect, type Page } from '@playwright/test'
 
@@ -16,13 +18,48 @@ export const owner = {
 
 export type Podnest = { url: string; token: string }
 
+/** A certificate for `localhost`, one for each process that runs tests. */
+let certificate: Promise<{ key: Buffer; cert: Buffer }> | undefined
+async function makeCertificate() {
+  const folder = await mkdtemp(join(tmpdir(), 'podnest-e2e-cert-'))
+  const at = (name: string) => join(folder, name)
+  const made = ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1']
+  const names = ['-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost']
+  const files = ['-nodes', '-keyout', at('key'), '-out', at('cert')]
+  execFileSync('openssl', [...made, ...names, ...files], { stdio: 'ignore' })
+  const [key, cert] = [await readFile(at('key')), await readFile(at('cert'))]
+  await rm(folder, { recursive: true })
+  // For the tests that call the API themselves. The browser is told in playwright.config.ts.
+  setDefaultCACertificates([...getCACertificates('bundled'), cert.toString()])
+  return { key, cert }
+}
+
+/**
+ * The address for the browser of something that listens on a port. Chromium and Firefox keep the
+ * sign-in cookie also at `http://localhost`, but WebKit only with https, as on a real server.
+ */
+export async function addressOf(browserName: string, port: number) {
+  if (browserName !== 'webkit') return { url: `http://localhost:${port}`, close: () => undefined }
+  const server = createServer(await (certificate ??= makeCertificate()), (browser) => {
+    const web = connect(port, '127.0.0.1')
+    browser.on('error', () => web.destroy()).on('close', () => web.destroy())
+    web.on('error', () => browser.destroy()).on('close', () => browser.destroy())
+    browser.pipe(web).pipe(browser)
+  })
+  // A browser that does not trust the address yet hangs up.
+  server.on('tlsClientError', () => undefined)
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const at = (server.address() as AddressInfo).port
+  return { url: `https://localhost:${at}`, close: () => void server.close() }
+}
+
 /** Gives each test its own fresh install: only `web`, with SQLite and no owner yet. */
 export const test = base.extend<{ podnest: Podnest; domain: string; port: string }>({
   /** The address of the dashboard for people, such as `podnest.localhost`. */
   domain: ['', { option: true }],
   /** The port of `web`. Without one, any that is free. */
   port: ['0', { option: true }],
-  podnest: async ({ domain, page, port }, use) => {
+  podnest: async ({ browserName, domain, page, port }, use) => {
     const folder = await mkdtemp(join(tmpdir(), 'podnest-e2e-'))
     const token = 'a-setup-token-for-tests'
     await writeFile(join(folder, 'setup-token'), token)
@@ -38,6 +75,7 @@ export const test = base.extend<{ podnest: Podnest; domain: string; port: string
     })
     const stopped = new Promise<void>((done) => web.on('exit', () => done()))
     const lines: string[] = []
+    let address: Awaited<ReturnType<typeof addressOf>> | undefined
     try {
       const listens = await new Promise<string>((found, failed) => {
         web.on('error', failed)
@@ -52,10 +90,12 @@ export const test = base.extend<{ podnest: Podnest; domain: string; port: string
       await page.route('**/api/v1/system/features', (route) =>
         route.fulfill({ json: { planned: [] } }),
       )
-      await use({ url: `http://localhost:${listens}`, token })
+      address = await addressOf(browserName, Number(listens))
+      await use({ url: address.url, token })
       // The page may still ask through a test's own route, which would fail once `web` is gone.
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     } finally {
+      address?.close()
       web.kill()
       await stopped
       await rm(folder, { recursive: true, force: true })
@@ -102,6 +142,38 @@ export async function openSettings(page: Page, name: string) {
       .click()
   }
   await menu.getByRole('link', { name, exact: true }).click()
+}
+
+/** Fails the test when the page writes an error to the console. */
+export function noErrors(page: Page) {
+  const isWebKit = page.context().browser()?.browserType().name() === 'webkit'
+  page.on('console', (message) => {
+    const text = message.text()
+    // The second one is Playwright's own style sheet, which it adds in WebKit for a screenshot.
+    const expected =
+      /Failed to load resource/.test(text) ||
+      (isWebKit && text.startsWith('Refused to apply a stylesheet'))
+    expect.soft(message.type() === 'error' && !expected, text).toBe(false)
+  })
+  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+}
+
+/** What a button has copied. It is pasted, because Firefox lets no page read the clipboard. */
+export async function copied(page: Page) {
+  await page.evaluate(() => {
+    const field = document.createElement('textarea')
+    field.id = 'pasted'
+    // Outside an open window, nothing takes the focus.
+    const place = document.querySelector('dialog[open]') ?? document.body
+    place.append(field)
+    field.focus()
+  })
+  await page.keyboard.press('ControlOrMeta+V')
+  const field = page.locator('#pasted')
+  await expect(field).not.toHaveValue('')
+  const text = await field.inputValue()
+  await field.evaluate((element) => element.remove())
+  return text
 }
 
 export { expect }

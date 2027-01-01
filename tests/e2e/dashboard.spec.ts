@@ -1,12 +1,8 @@
-import { expect, setUp, signIn, test } from './podnest.ts'
+import { expect, noErrors, setUp, signIn, test } from './podnest.ts'
 
 test.beforeEach(({ page }) => {
   // For example something the page's content policy blocks.
-  page.on('console', (message) => {
-    const expected = /Failed to load resource/.test(message.text())
-    expect.soft(message.type() === 'error' && !expected, message.text()).toBe(false)
-  })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  noErrors(page)
 })
 
 test('a new owner sets up, signs in and creates a project', async ({ page, podnest }) => {
