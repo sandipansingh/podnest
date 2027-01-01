@@ -20,7 +20,8 @@ that are not in the text stay, and so do values from a database or a secret stor
 - **Secret:** nobody can see the value again, only replace it.
 - **The build sees it too:** switch it off for a value that only the running app needs.
 - **Who gets them:** one app, or a wider group so several apps share them: an environment, a project
-  or a team. A closer value with the same name wins.
+  or a team. A closer value with the same name wins. To share one later, choose **Change**, then
+  **Share with the project**.
 
 Live logs hide the values of secrets.
 

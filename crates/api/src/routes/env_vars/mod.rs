@@ -1,9 +1,13 @@
-//! Many env vars at once. Single ones are with the other routes of a service.
+//! Many env vars at once, and who gets one. The rest is with the other routes of a service.
 
 use axum::extract::{Path, State};
 use podnest_actions::{
     Ref,
-    areas::{deploys::scopes, env_vars::PasteEnvVars, services::Found},
+    areas::{
+        deploys::scopes,
+        env_vars::{PasteEnvVars, ShareEnvVar},
+        services::Found,
+    },
 };
 use podnest_core::Secret;
 use podnest_db::kinds::ScopeType;
@@ -37,7 +41,7 @@ pub struct PastedEnvVars {
 }
 
 pub fn routes() -> Routes {
-    Routes::new().change::<PasteEnvVars>(routes!(paste))
+    Routes::new().change::<PasteEnvVars>(routes!(paste)).change::<ShareEnvVar>(routes!(share))
 }
 
 /// Set many env vars at once, such as an updated `.env` file
@@ -64,4 +68,29 @@ async fn paste(
     action.secret = new.secret.unwrap_or(true);
     action.build_time = new.build_time.unwrap_or(true);
     caller.change(&state, plan, action).await
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct WhoGetsIt {
+    /// Of this service
+    pub scope_type: ScopeType,
+}
+
+/// Share an env var with an environment, project or team, or give it to only one service
+///
+/// Its value stays hidden.
+#[utoipa::path(post, path = "/services/{id}/env-vars/{item}/share", operation_id = "share_env_var",
+    params(("id" = String, Path), ("item" = String, Path)), request_body = WhoGetsIt,
+    responses((status = 200, body = Changed<Id>)))]
+async fn share(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+    Body(WhoGetsIt { scope_type }): Body<WhoGetsIt>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let found = Found::find_active(state.cx.db.read(), &id).await?;
+    let scope_id = scopes(&found).into_iter().find(|(kind, _)| *kind == scope_type);
+    let scope_id = scope_id.map(|(_, id)| id.to_owned()).unwrap_or(id);
+    caller.change(&state, plan, ShareEnvVar { id: item, scope_type, scope_id }).await
 }
