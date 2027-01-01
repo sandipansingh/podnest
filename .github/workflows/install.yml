@@ -17,9 +17,6 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
         from: [this repository, podnest.dev]
-        exclude: # until podnest.dev serves an installer that knows this system
-          - { runner: ubuntu-26.04, from: podnest.dev }
-          - { runner: ubuntu-26.04-arm, from: podnest.dev }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
