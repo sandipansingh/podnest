@@ -58,7 +58,7 @@ use spec::Wanted;
 
 use crate::{
     Engine, backups,
-    compose::{self, MADE_FROM, Mode, Planned, Version, files, say},
+    compose::{self, MADE_FROM, Mode, Planned, Version, files, say, say_of},
     deploy::{SERVICE, log},
     host::{ContainerState, ENVIRONMENT, labels},
     network as environments,
@@ -214,7 +214,7 @@ pub(crate) async fn apply(
     let mut there = running(&cluster.manager, service_id).await?;
     let is_wanted = |name: &String| planned.iter().any(|plan| plan.spec.name == *name);
     for name in there.keys().filter(|name| !is_wanted(name)).cloned().collect::<Vec<_>>() {
-        say(log, format!("Stopping {}", short(&name))).await;
+        say_of(log, "Stopping", short(&name)).await;
         delete(&cluster.manager, &name).await?;
         there.remove(&name);
         wait_until_gone(engine, &cluster, own_server, service_id, Some(&name)).await?;
@@ -230,7 +230,7 @@ pub(crate) async fn apply(
         for (name, after) in &plan.after {
             wait_for(&cluster, found, version, name, *after, end).await?;
         }
-        say(log, format!("Starting {}", plan.name)).await;
+        say_of(log, "Starting", &plan.name).await;
         let was_task = old.is_some_and(is_a_task);
         match old {
             Some(old) if !is_task && !was_task => {

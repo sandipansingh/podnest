@@ -203,6 +203,7 @@ async fn images(
     let row = find(engine, &version.id).await?;
     let no_cache = is_without_cache(engine.cx.db.read(), &row).await?;
     let mut ids = BTreeMap::new();
+    log.is_about(version.project.services.keys().cloned());
     for (name, service) in &version.project.services {
         let own = own_image(&found.service.id, &version.id, name);
         let Some(build) = &service.build else {
@@ -215,7 +216,7 @@ async fn images(
             ids.extend(host.image_id(&own).await?.map(|id| (name.clone(), id)));
             continue;
         };
-        log.say(&format!("Building {name}")).await;
+        log.say_of("Building", name).await;
         let request = BuildRequest {
             source: base.to_owned(),
             root_dir: build.context.clone(),

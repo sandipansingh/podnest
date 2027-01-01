@@ -1263,6 +1263,50 @@ fn a_registry_that_allows_no_more_downloads_is_explained() {
     });
 }
 
+/// A registry that is busy for two seconds after it was first asked, in the words of GitHub's. Then
+/// it has no image.
+const BUSY: &str = r#"
+cat >/answer <<'END'
+while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+[ -e /asked ] || date +%s >/asked
+if [ $(($(date +%s) - $(cat /asked))) -le 2 ]; then
+    status='429 Too Many Requests'
+    body='{"errors":[{"code":"TOOMANYREQUESTS","message":"retry-after: 797.354us, allowed: 44000/minute"}]}'
+else
+    status='404 Not Found'
+    body='{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}'
+fi
+printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\n' "$status"
+printf 'Content-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
+END
+exec nc -lk -p "$PORT" -e sh /answer
+"#;
+
+#[test]
+fn a_registry_that_is_busy_for_a_moment_is_asked_again() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let _here = registry_that("host", free, "", BUSY);
+        let _there = registry_that(&format!("container:{}", world.buildkit()), free, "", BUSY);
+        let image = format!("127.0.0.1:{free}/a:1");
+        let (docker, built) = tokio::join!(
+            host.take_image(&image, None, &name),
+            take_with_builder(builder, &*host, &image, None, &name),
+        );
+        for failed in [docker, built] {
+            // The answer after the pause counts.
+            let why = failed.unwrap_err().public_message();
+            assert!(why.contains("not found") && !why.contains("no more downloads"), "{why}");
+        }
+    });
+}
+
 #[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {

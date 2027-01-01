@@ -734,13 +734,13 @@ async fn failed(
     if let Error::Internal(cause) = &error {
         tracing::error!("deploy {}: {cause:#}", row.id);
     }
-    let reason = log.hide(&error.public_message());
+    let reason = log.hide_in_reason(&error.public_message());
     let mut change = row.clone().into_active_model();
     change.reason = Set(Some(reason.clone()));
     // Only the changed columns are written, so what the steps saved stays.
     let state = match advance(engine, &row.id, DeployState::Failed, change).await {
         Ok(()) => {
-            log.say(&reason).await;
+            log.say_hidden(&reason).await;
             DeployState::Failed
         }
         // A person stopped it, or another worker has it. Then this one may change nothing.

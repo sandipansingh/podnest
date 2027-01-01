@@ -29,13 +29,7 @@ impl BuildLog {
 
     /// Hidden first, because half a secret would not be recognized.
     pub fn short(&self, text: &str, longest: usize) -> String {
-        let mut text = self.hide(text);
-        if text.len() > longest {
-            text.truncate(text.floor_char_boundary(longest));
-            text.push('…');
-            text.shrink_to_fit();
-        }
-        text
+        cut(self.hide(text), longest)
     }
 
     /// A line from Podnest itself.
@@ -43,16 +37,30 @@ impl BuildLog {
         self.line("build", Stream::Podnest, text).await;
     }
 
+    /// A line from Podnest itself, in which nothing is hidden. Only for text without secrets.
+    pub async fn say_as_it_is(&self, text: &str) {
+        self.send("build".into(), Stream::Podnest, cut(text.to_owned(), LONGEST_SHOWN)).await;
+    }
+
     pub async fn line(&self, source: &str, stream: Stream, text: &str) {
-        let line = LogLine {
-            at_ms: SystemClock.now_ms(),
-            source: self.short(source, LONGEST_NAME),
-            stream,
-            text: self.short(text, LONGEST_SHOWN),
-        };
+        let (source, text) = (self.short(source, LONGEST_NAME), self.short(text, LONGEST_SHOWN));
+        self.send(source, stream, text).await;
+    }
+
+    async fn send(&self, source: String, stream: Stream, text: String) {
+        let line = LogLine { at_ms: SystemClock.now_ms(), source, stream, text };
         // Nobody listening is no reason to stop a build.
         self.to.send(line).await.ok();
     }
+}
+
+fn cut(mut text: String, longest: usize) -> String {
+    if text.len() > longest {
+        text.truncate(text.floor_char_boundary(longest));
+        text.push('…');
+        text.shrink_to_fit();
+    }
+    text
 }
 
 // A build may run on a server of a team, which can answer with anything. These are far above what
