@@ -48,6 +48,7 @@ use podnest_engine::{
     host::LocalHost,
     routes::Caddy,
 };
+use serde_json::{Value, json};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
@@ -119,8 +120,12 @@ fn lead_to(text: &str, folder: &Path) -> String {
 
 impl Install {
     async fn new(db: Db) -> Self {
+        Self::at(db, None).await
+    }
+
+    async fn at(db: Db, dashboard_domain: Option<String>) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let config = new_install(folder.path());
+        let config = Config { dashboard_domain, ..new_install(folder.path()) };
         let (mut cx, team) = Team::new(db).await;
         cx.secrets = Arc::new(SecretBox::load_or_create(&config.key_file()).unwrap());
         let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config));
@@ -601,27 +606,37 @@ async fn a_backup_of_a_removed_service_never_becomes_one_of_podnest() {
 }
 
 /// The messages that wait to be sent.
-async fn told(cx: &Cx) -> Vec<String> {
+async fn notices(cx: &Cx) -> Vec<Value> {
     let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id).all(cx.db.read()).await;
-    let notice = |job: jobs::Model| job.payload.0["notice"]["title"].as_str().map(str::to_owned);
-    jobs.unwrap().into_iter().filter_map(notice).collect()
+    let notices = jobs.unwrap().into_iter().map(|job| job.payload.0["notice"].clone());
+    notices.filter(|notice| !notice.is_null()).collect()
+}
+
+async fn told(cx: &Cx) -> Vec<String> {
+    let title = |notice: Value| notice["title"].as_str().unwrap().to_owned();
+    notices(cx).await.into_iter().map(title).collect()
+}
+
+/// A place that hears about everything.
+async fn hears(install: &Install) {
+    let settings =
+        Fields::from([("url".into(), Some(Secret::from("https://hooks.example.com/x")))]);
+    let target = CreateNotificationTarget::new(
+        install.team.id.clone(),
+        "webhook".into(),
+        "Hook".into(),
+        settings.into_iter().collect(),
+        vec!["*".into()],
+    );
+    done(install.cx(), &install.team.owner, target).await;
 }
 
 #[tokio::test]
 async fn the_team_hears_once_that_planned_backups_fail_and_when_they_work_again() {
     both(|db| async move {
-        let install = Install::new(db).await;
+        let install = Install::at(db, Some("podnest.test".into())).await;
         let cx = install.cx();
-        let settings =
-            Fields::from([("url".into(), Some(Secret::from("https://hooks.example.com/x")))]);
-        let target = CreateNotificationTarget::new(
-            install.team.id.clone(),
-            "webhook".into(),
-            "Hook".into(),
-            settings.into_iter().collect(),
-            vec!["*".into()],
-        );
-        done(cx, &install.team.owner, target).await;
+        hears(&install).await;
         let (service, store) = (PODNEST.into(), install.store.clone());
         let plan = CreatePlan::new(service, store, "0 3 * * *".into(), None, None, None);
         done(cx, &install.team.owner, plan).await;
@@ -645,6 +660,49 @@ async fn the_team_hears_once_that_planned_backups_fail_and_when_they_work_again(
         assert!(day().await);
         let both = ["The backup of Podnest failed", "The backup of Podnest works again"];
         assert_eq!(told(cx).await, both);
+        for notice in notices(cx).await {
+            assert_eq!(notice["url"], "https://podnest.test/backups");
+            assert_eq!(notice["facts"], json!([]), "it belongs to no project");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_backup_of_a_database_says_where_it_is() {
+    both(|db| async move {
+        let install = Install::at(db, Some("podnest.test".into())).await;
+        let cx = install.cx();
+        hears(&install).await;
+        install.project("Shop").await;
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        // Nothing runs here, so its backup fails.
+        let new = NewDatabase {
+            environment_id: environment.id,
+            server_id: LOCAL_SERVER.into(),
+            name: new_id("shop").replace('_', "-"),
+            engine: "postgres".into(),
+            ..Default::default()
+        };
+        let new = CreateDatabase::new(new).unwrap();
+        let id = done(cx, &install.team.owner, new).await.id;
+        let store = install.store.clone();
+        let plan = CreatePlan::new(id.clone(), store, "0 3 * * *".into(), None, None, None);
+        done(cx, &install.team.owner, plan).await;
+        install.team.clock.advance(Duration::from_secs(24 * 60 * 60));
+        let backups = Backups::new(&install.engine);
+        backups.start_due().await.unwrap();
+        let row = backups::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        backups.make(&row.id, &CancellationToken::new()).await.unwrap_err();
+
+        let told = notices(cx).await.pop().unwrap();
+        assert_eq!(told["event"], "backup.failed");
+        assert_eq!(told["url"], format!("https://podnest.test/databases/{id}/backups"));
+        let place = json!([
+            { "name": "Project", "value": "Shop" },
+            { "name": "Environment", "value": "production" },
+        ]);
+        assert_eq!(told["facts"], place);
     })
     .await;
 }

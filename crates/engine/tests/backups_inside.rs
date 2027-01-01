@@ -188,7 +188,9 @@ impl<'a> Shop<'a> {
 
     async fn errors(&self) -> Vec<String> {
         let jobs = jobs::Entity::find().all(self.world.cx.db.read()).await.unwrap();
-        jobs.into_iter().filter_map(|job| job.error).collect()
+        // Messages lead nowhere here.
+        let jobs = jobs.into_iter().filter(|job| job.payload.0["handler"] != "notify");
+        jobs.filter_map(|job| job.error).collect()
     }
 
     async fn rows(&self) -> Vec<backups::Model> {
@@ -297,7 +299,9 @@ fn mongodb_comes_back_while_the_project_runs() {
 #[test]
 fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
     run(async {
-        let world = World::new().await;
+        let mut world = World::new().await;
+        world.has_dashboard();
+        world.wants(serde_json::json!(["backup.*"])).await;
         let shop = Shop::new(&world, &POSTGRES).await;
         let id = &*shop.id;
         shop.write(id, "first");
@@ -360,6 +364,9 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
         let told = told.all(world.cx.db.read()).await.unwrap();
         let told: Vec<_> = told.iter().map(|alert| &*alert.rule).collect();
         assert_eq!(told, ["backup.failed:db"]);
+        let told = world.told_of("backup.failed").await.pop().unwrap();
+        assert_eq!(told["facts"], World::place());
+        assert_eq!(told["url"], format!("https://podnest.test/compose/{id}"));
         docker(&["start", &db]);
         shop.write(id, "third");
         assert_eq!(day().await.state, BackupState::Done);
