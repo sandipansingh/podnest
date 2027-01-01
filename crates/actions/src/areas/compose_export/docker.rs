@@ -64,9 +64,15 @@ impl Writer<'_> {
         let mut all = Vec::new();
         for port in ports::of(self.cx.db.read(), &service.id).await? {
             let end = if port.protocol == PortProtocol::Udp { "/udp" } else { "" };
-            let (address, whom) = match port.local_only {
-                true => ("127.0.0.1:", "only to this computer"),
-                false => ("", "to everyone who can reach this computer"),
+            let (address, whom) = match port.address {
+                Some(address) => (
+                    podnest_core::before_port(address),
+                    format!("only at the address {address}, which this computer must have"),
+                ),
+                None if port.local_only => {
+                    ("127.0.0.1:".to_owned(), "only to this computer".to_owned())
+                }
+                None => (String::new(), "to everyone who can reach this computer".to_owned()),
             };
             all.push(format!("{address}{}:{}{end}", port.server, port.container));
             let _ = writeln!(

@@ -112,7 +112,14 @@ fn planned(
             false => other.container == port.container,
         };
         if (all || !port.udp) && !ports.iter().any(twice) {
-            ports.push(Port { container: port.container, server, local_only, udp: port.udp });
+            let udp = port.udp;
+            ports.push(Port {
+                container: port.container,
+                server,
+                local_only,
+                udp,
+                ..Port::default()
+            });
         }
     }
     let mut spec = ContainerSpec {

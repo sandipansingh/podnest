@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     hash::{Hash, Hasher},
+    net::IpAddr,
     path::{Component, Path, PathBuf},
 };
 
@@ -162,6 +163,16 @@ pub struct Port {
     pub udp: bool,
     /// Only the server itself can reach it. Otherwise it is open on all addresses of the server.
     pub local_only: bool,
+    /// Open only on this address of the server. Not together with `local_only`.
+    pub address: Option<IpAddr>,
+}
+
+/// An address as it stands in front of a port.
+pub fn before_port(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => format!("{address}:"),
+        IpAddr::V6(address) => format!("[{address}]:"),
+    }
 }
 
 /// A volume or folder that a container can use.

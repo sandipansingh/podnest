@@ -255,6 +255,13 @@
       },
       "AppPort": {
         "properties": {
+          "address": {
+            "description": "The one address of the server where the port is open, such as its address in a VPN.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "container": {
             "description": "The port that the app listens on.",
             "format": "int32",
@@ -19698,6 +19705,13 @@
         "additionalProperties": false,
         "description": "A port as a person asks for it.",
         "properties": {
+          "address": {
+            "description": "Opens the port only at this address of the server, such as `100.101.102.103` in a VPN. Not\ntogether with `local_only`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "container": {
             "description": "The port that the app listens on.",
             "format": "int32",

@@ -46,6 +46,10 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
         if port.container == 0 || port.server == 0 {
             return Err(Error::invalid("ports", "A port is a number from 1 to 65535."));
         }
+        let every = port.address.is_some_and(|address| address.is_unspecified());
+        if every || (port.local_only && port.address.is_some()) {
+            return Err(Error::invalid("ports", "A port has one address of the server."));
+        }
         // Refused even while Caddy is stopped, because it could not start again.
         if [80, 443].contains(&port.server) {
             return Err(Error::invalid(

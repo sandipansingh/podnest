@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -31,7 +32,7 @@ use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, OrInternal, Port,
-    Result, Stream, VolumePart,
+    Result, Stream, VolumePart, before_port,
 };
 use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
@@ -362,6 +363,11 @@ impl Host for LocalHost {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
+                )));
+            }
+            if let Some(address) = missing_address(&reason, &spec.ports) {
+                return Err(Error::conflict(format!(
+                    "The server does not have the address {address} now. Is the VPN on?"
                 )));
             }
             return Err(match status(&error) {
@@ -851,7 +857,10 @@ fn body(
         .map(|(name, value)| format!("{name}={}", value.expose()));
     let mut ports: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
     for port in &spec.ports {
-        let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
+        let host_ip = match port.address {
+            _ if port.local_only => Some("127.0.0.1".to_owned()),
+            address => address.map(|address| address.to_string()),
+        };
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
         let protocol = if port.udp { "udp" } else { "tcp" };
         let of_container = ports.entry(format!("{}/{protocol}", port.container)).or_default();
@@ -1028,6 +1037,13 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The address that Docker could not use, because no network card has it.
+fn missing_address(reason: &str, ports: &[Port]) -> Option<IpAddr> {
+    let missing = reason.contains("cannot assign requested address");
+    let mut all = ports.iter().filter_map(|port| port.address);
+    all.find(|address| missing && reason.contains(&before_port(*address)))
+}
+
 /// The port that Docker could not open because something else has it.
 fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
     if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
@@ -1038,9 +1054,13 @@ fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
         let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest[..end].parse().ok()
     };
-    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].into_iter();
-    let named: Vec<u16> =
-        addresses.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    let own = ports.iter().filter_map(|port| port.address).map(before_port);
+    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].map(str::to_owned);
+    let named: Vec<u16> = addresses
+        .into_iter()
+        .chain(own)
+        .flat_map(|any| reason.split(&any).skip(1).filter_map(start).collect::<Vec<_>>())
+        .collect();
     ports.iter().find(|port| named.contains(&port.server))
 }
 
@@ -1195,6 +1215,19 @@ mod tests {
         ] {
             let found = taken_port(reason, &ports).map(|port| port.server);
             assert_eq!(found, Some(5432), "{reason}");
+        }
+        for address in ["100.64.0.7", "fd7a::7"] {
+            let address: IpAddr = address.parse().unwrap();
+            let ports = [Port { server: 5432, address: Some(address), ..Port::default() }];
+            let said = |why: &str| {
+                format!("failed to bind host port {}5432/tcp: {why}", before_port(address))
+            };
+            let taken = said("address already in use");
+            assert_eq!(taken_port(&taken, &ports), Some(&ports[0]));
+            assert_eq!(missing_address(&taken, &ports), None);
+            let missing = said("cannot assign requested address");
+            assert_eq!(taken_port(&missing, &ports), None);
+            assert_eq!(missing_address(&missing, &ports), Some(address));
         }
         for reason in [
             "Bind for 0.0.0.0:15432 failed: port is already allocated",

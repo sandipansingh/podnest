@@ -287,8 +287,14 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
             server: Some(server),
             protocol,
             local_only,
+            ..Default::default()
+        };
+        let in_vpn = WantedPort {
+            address: Some("100.64.0.7".parse().unwrap()),
+            ..port(7003, 7003, PortProtocol::Tcp, false)
         };
         let ports = vec![
+            in_vpn,
             port(7000, 7000, PortProtocol::Tcp, false),
             port(7000, 7001, PortProtocol::Udp, false),
             port(7002, 7002, PortProtocol::Tcp, true),
@@ -303,6 +309,8 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
             "7000:7000",
             "7001:7000/udp",
             "127.0.0.1:7002:7002",
+            "100.64.0.7:7003:7003",
+            "opens port 7003 only at the address 100.64.0.7",
             "opens port 7002 only to this computer",
             "game-maps:/maps",
             &file,
