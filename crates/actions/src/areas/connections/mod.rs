@@ -90,7 +90,9 @@ pub fn read_settings(secrets: &SecretBox, row: &connections::Model) -> Result<Se
 /// is another one, so only such a connection says anything about a public repository.
 pub fn is_github_com(secrets: &SecretBox, row: &connections::Model) -> bool {
     row.provider == "github"
-        && read_settings(secrets, row).is_ok_and(|settings| !settings.contains_key("url"))
+        && read_settings(secrets, row).is_ok_and(|settings| {
+            settings.get("url").is_none_or(|url| url.expose().trim().is_empty())
+        })
 }
 
 /// Describes a provider. `None` if there is none of this name.

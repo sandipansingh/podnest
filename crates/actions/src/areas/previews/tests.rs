@@ -763,7 +763,7 @@ async fn a_github_of_their_own_says_nothing_about_a_public_repository() {
         });
         shop.act(public).await;
         let own = json!({ "url": "https://github.example.com" });
-        for (settings, previews) in [(own, 0), (json!({}), 1)] {
+        for (settings, previews) in [(own, 0), (json!({}), 1), (json!({ "url": "" }), 1)] {
             let place = format!("connections:{}", shop.connection.id);
             let sealed = shop.cx.secrets.seal(settings.to_string().as_bytes(), &place).unwrap();
             shop.connection.settings_sealed = sealed.into();
