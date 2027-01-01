@@ -117,6 +117,32 @@ async fn a_value_can_stay_in_a_secret_store() {
 }
 
 #[tokio::test]
+async fn a_deploy_shows_the_message_it_was_started_with() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let (_, id) = app(&web, &owner, &team).await;
+        let start = format!("POST /services/{id}/deploys");
+        for message in [json!("  Release 4.2\n\nFrom our CI "), json!("  "), Value::Null] {
+            web.call(&owner, &start, json!({ "message": message })).await.is(200);
+        }
+        let list = web.call(&owner, &format!("GET /deploys?service_id={id}"), Value::Null).await;
+        let items = list.is(200)["items"].clone();
+        let shown: Vec<_> =
+            items.as_array().unwrap().iter().map(|one| &one["commit_message"]).collect();
+        assert_eq!(shown, [&Value::Null, &Value::Null, &json!("Release 4.2\n\nFrom our CI")]);
+
+        // By the last one, `engine` would look for uploaded files.
+        for message in ["ä".repeat(1001), "a\0b".to_owned(), "Files from a computer".to_owned()] {
+            let answer = web.call(&owner, &start, json!({ "message": message })).await;
+            answer.fails(400, "invalid");
+        }
+        web.call(&owner, &start, json!({ "message": "ä".repeat(1000) })).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn another_team_sees_none_of_it() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
