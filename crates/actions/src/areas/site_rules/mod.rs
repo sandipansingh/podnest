@@ -75,7 +75,6 @@ pub struct Rules {
     pub login: Option<Login>,
     /// A pattern for addresses that everybody may open, whatever `allow_ips` and `block_ips` say.
     /// Only the dashboard has one, see `dashboard_addresses`.
-    #[serde(skip)]
     pub open_paths: Option<String>,
 }
 

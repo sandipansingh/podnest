@@ -35,7 +35,7 @@ async fn an_owner_keeps_others_out_but_never_themselves() {
 
         let office = json!(["203.0.113.0/24"]);
         assert_eq!(put(&web, &admin, "203.0.113.9", office.clone()).await, 403);
-        assert_eq!(put(&web, &owner, "192.0.2.1", office.clone()).await, 400);
+        assert_eq!(put(&web, &owner, "198.51.100.1", office.clone()).await, 400);
         // Nobody knows where they are.
         let set = "PUT /system/dashboard-addresses";
         web.call(&owner, set, json!({ "allow": office })).await.is(409);

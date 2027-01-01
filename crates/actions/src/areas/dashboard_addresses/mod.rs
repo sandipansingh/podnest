@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    gate, system,
+    gate,
     site_rules::{Rules, clean_addresses},
+    system,
 };
 use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_action};
 
@@ -105,7 +106,9 @@ impl SetDashboardAddresses {
         {
             return Err(Error::invalid(
                 "allow",
-                format!("Your own address {from} is not on the list, so you would lock yourself out."),
+                format!(
+                    "Your own address {from} is not on the list, so you would lock yourself out."
+                ),
             ));
         }
         Ok(allow)
@@ -159,10 +162,7 @@ impl Action for SetDashboardAddresses {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
         let allow = self.checked()?;
         let mut before = before(tx).await?;
-        settings::Entity::delete_many()
-            .filter(settings::Column::Key.eq(KEY))
-            .exec(&**tx)
-            .await?;
+        settings::Entity::delete_many().filter(settings::Column::Key.eq(KEY)).exec(&**tx).await?;
         if !allow.is_empty() {
             settings::Entity::insert(settings::ActiveModel {
                 id: Set(new_id("set")),
