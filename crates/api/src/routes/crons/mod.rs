@@ -10,7 +10,7 @@ use podnest_actions::{
         crons::{
             ChangeAt, ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec,
             DeleteCron, DeleteServerCron, InService, ON_SERVER, OnServer, Owner, Place, RunCron,
-            RunServerCron,
+            RunServerCron, StopCron, StopServerCron,
         },
         server_safety,
     },
@@ -40,6 +40,7 @@ pub fn routes() -> Routes {
         .change::<ChangeCron>(routes!(change_in_service))
         .change::<DeleteCron>(routes!(delete_in_service))
         .change::<RunCron>(routes!(run_in_service))
+        .change::<StopCron>(routes!(stop_in_service))
         .read(routes!(list_on_server))
         .read(routes!(read_on_server))
         .read(routes!(runs_on_server))
@@ -47,6 +48,7 @@ pub fn routes() -> Routes {
         .change::<ChangeServerCron>(routes!(change_on_server))
         .change::<DeleteServerCron>(routes!(delete_on_server))
         .change::<RunServerCron>(routes!(run_on_server))
+        .change::<StopServerCron>(routes!(stop_on_server))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -167,7 +169,7 @@ pub struct CronRun {
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
     pub exit_code: Option<i64>,
-    /// Why it was skipped or failed.
+    /// Why it was skipped, stopped or failed.
     pub message: Option<String>,
     /// The end of what the command wrote. The values of env vars are replaced by `***`.
     pub output: Option<String>,
@@ -219,6 +221,12 @@ impl At<'_> {
     async fn cron(self, state: &AppState, id: &str) -> Result<crons::Model, Error> {
         let row = self.rows().filter(crons::Column::Id.eq(id)).one(state.cx.db.read()).await?;
         row.ok_or_else(|| Error::not_found("scheduled job"))
+    }
+
+    async fn run(self, state: &AppState, id: &str, run: &str) -> Result<cron_runs::Model, Error> {
+        let of_cron = cron_runs::Column::CronId.eq(self.cron(state, id).await?.id);
+        let row = cron_runs::Entity::find_by_id(run).filter(of_cron).one(state.cx.db.read());
+        row.await?.ok_or_else(|| Error::not_found("run"))
     }
 
     async fn list(self, state: &AppState, caller: &Caller, page: PageQuery) -> Answer<Page<Cron>> {
@@ -353,6 +361,21 @@ async fn run_in_service(
     caller.change(&state, plan, RunCron::new(id)).await
 }
 
+/// Stop one run of a scheduled job of a service. The job runs again at its next time
+#[utoipa::path(post, path = "/services/{id}/crons/{item}/runs/{run}/stop",
+    operation_id = "stop_service_cron_run",
+    params(("id" = String, Path), ("item" = String, Path), ("run" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn stop_in_service(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, item, run)): Path<(String, String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let id = At::Service(&id).run(&state, &item, &run).await?.id;
+    caller.change(&state, plan, StopCron::new(id)).await
+}
+
 /// Scheduled jobs on the server itself. Only for the owner of the first team
 #[utoipa::path(get, path = "/servers/{id}/crons", operation_id = "list_server_crons",
     params(("id" = String, Path), PageQuery), responses((status = 200, body = Page<Cron>)))]
@@ -448,4 +471,19 @@ async fn run_on_server(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let id = At::Server(&id).cron(&state, &item).await?.id;
     caller.change(&state, plan, RunServerCron::new(id)).await
+}
+
+/// Stop one run of a scheduled job on the server itself. The job runs again at its next time
+#[utoipa::path(post, path = "/servers/{id}/crons/{item}/runs/{run}/stop",
+    operation_id = "stop_server_cron_run",
+    params(("id" = String, Path), ("item" = String, Path), ("run" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn stop_on_server(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, item, run)): Path<(String, String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let id = At::Server(&id).run(&state, &item, &run).await?.id;
+    caller.change(&state, plan, StopServerCron::new(id)).await
 }

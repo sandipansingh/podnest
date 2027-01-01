@@ -46,6 +46,10 @@ test('a scheduled job is made, changed, started, deleted and brought back', asyn
   await expect(runs.getByText('Started by a person')).toBeVisible()
   await page.getByRole('button', { name: 'Run Send mails now' }).click()
   await expect(page.getByRole('alert')).toContainText('running already')
+  await runs.getByRole('button', { name: 'Stop this run of Send mails' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop run' }).click()
+  await expect(runs.getByText('Stopped', { exact: true })).toBeVisible()
+  await expect(runs.getByText('It was stopped by a person.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Change Send mails' }).click()
   await page.getByLabel('Switched on').uncheck()

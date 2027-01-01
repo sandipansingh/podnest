@@ -22,6 +22,8 @@ use crate::{Engine, work::Handler};
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// Each look on a server itself starts a container with full rights.
 const LOOK_EVERY_ON_SERVER: Duration = Duration::from_secs(30);
+/// How soon a run ends after somebody asked for it.
+const LOOK_FOR_STOP: Duration = Duration::from_secs(1);
 /// After a restart of the server, an app needs a moment to be there again.
 const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
@@ -145,6 +147,11 @@ async fn first_time(
     let code = tokio::select! {
         code = read => code,
         () = stop.cancelled() => return canceled(engine, &place, run).await,
+        // Not at once, because a command that is just starting would not be found.
+        () = async { sleep(LOOK_FOR_STOP).await; asked_to_stop(engine, run).await } => {
+            place.stop(&run.id).await?;
+            return Ok(Some(Ended::stopped(Some(output.finish(&hidden)))));
+        }
         () = sleep(limit) => {
             place.stop(&run.id).await?;
             let output = Some(output.finish(&hidden));
@@ -166,15 +173,15 @@ async fn first_time(
         }
         None => {
             // Only the connection may be gone, and the command must not run beside the next one.
-            let Some(limited) = wait(engine, cron, owner, run, limit, stop).await? else {
-                return Ok(None);
-            };
-            let message = if limited {
-                too_long(cron)
-            } else {
-                "The command was cut off. This happens when its container stops, such as for a \
+            let message = match wait(engine, cron, owner, run, limit, stop).await? {
+                None => return Ok(None),
+                Some(Left::Stopped) => return Ok(Some(Ended::stopped(output))),
+                Some(Left::TooLong) => too_long(cron),
+                Some(Left::Gone) => {
+                    "The command was cut off. This happens when its container stops, such as for a \
                  new deploy."
-                    .to_owned()
+                        .to_owned()
+                }
             };
             Ended { message: Some(message), output, ..Ended::failed() }
         }
@@ -192,17 +199,26 @@ async fn after_restart(
 ) -> Result<Option<Ended>> {
     let since = engine.cx.clock.now_ms() - run.started_at.unwrap_or_default();
     let left = limit_of(cron).saturating_sub(Duration::from_millis(since.max(0) as u64));
-    let Some(limited) = wait(engine, cron, owner, run, left, stop).await? else { return Ok(None) };
-    let message = if limited {
-        too_long(cron)
-    } else {
-        "Podnest or the server restarted while it ran, so nobody knows how it ended.".to_owned()
+    let message = match wait(engine, cron, owner, run, left, stop).await? {
+        None => return Ok(None),
+        Some(Left::Stopped) => return Ok(Some(Ended::stopped(None))),
+        Some(Left::TooLong) => too_long(cron),
+        Some(Left::Gone) => {
+            "Podnest or the server restarted while it ran, so nobody knows how it ended.".to_owned()
+        }
     };
     Ok(Some(Ended { message: Some(message), ..Ended::failed() }))
 }
 
-/// Waits until nothing of a run is left. Returns whether it had to be stopped, or `None` when
-/// somebody else decides about it now.
+/// Why nothing of a run is left.
+enum Left {
+    Gone,
+    TooLong,
+    /// Somebody asked for it.
+    Stopped,
+}
+
+/// Waits until nothing of a run is left. `None` when somebody else decides about it now.
 async fn wait(
     engine: &Engine,
     cron: &crons::Model,
@@ -210,7 +226,7 @@ async fn wait(
     run: &cron_runs::Model,
     limit: Duration,
     stop: &CancellationToken,
-) -> Result<Option<bool>> {
+) -> Result<Option<Left>> {
     let every = match owner {
         Owner::Service(_) => LOOK_EVERY,
         Owner::Server { .. } => LOOK_EVERY_ON_SERVER,
@@ -227,20 +243,49 @@ async fn wait(
     };
     tokio::select! {
         biased;
-        () = look => Ok(Some(false)),
+        () = look => Ok(Some(match is_stopping(engine, run).await? {
+            true => Left::Stopped,
+            false => Left::Gone,
+        })),
         () = stop.cancelled() => {
             if let Some(place) = goes_on(engine, owner, &run.id).await? {
                 canceled(engine, &place, run).await?;
             }
             Ok(None)
         }
+        () = asked_to_stop(engine, run) => {
+            stop_all(engine, owner, run).await?;
+            Ok(Some(Left::Stopped))
+        }
         () = sleep(limit) => {
-            if let Some(place) = goes_on(engine, owner, &run.id).await? {
-                place.stop(&run.id).await?;
-            }
-            Ok(Some(true))
+            stop_all(engine, owner, run).await?;
+            Ok(Some(Left::TooLong))
         }
     }
+}
+
+async fn stop_all(engine: &Engine, owner: &Owner, run: &cron_runs::Model) -> Result<()> {
+    match goes_on(engine, owner, &run.id).await? {
+        Some(place) => place.stop(&run.id).await,
+        None => Ok(()),
+    }
+}
+
+/// Comes back once somebody asked for the end of a run.
+async fn asked_to_stop(engine: &Engine, run: &cron_runs::Model) {
+    loop {
+        match is_stopping(engine, run).await {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => tracing::warn!("looking whether the run {} should stop: {error}", run.id),
+        }
+        sleep(LOOK_FOR_STOP).await;
+    }
+}
+
+async fn is_stopping(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
+    let row = cron_runs::Entity::find_by_id(&run.id).one(engine.cx.db.read()).await?;
+    Ok(row.is_some_and(|row| row.state == CronState::Stopping))
 }
 
 async fn goes_on(engine: &Engine, owner: &Owner, run_id: &str) -> Result<Option<Place>> {

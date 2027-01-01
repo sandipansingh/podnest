@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { changesOf, type CronRun, type Filled, readForm, took } from './cron'
+import { changesOf, type CronRun, type Filled, isOpen, mayStop, readForm, took } from './cron'
 
 const old: Filled = {
   name: 'Mails',
@@ -34,6 +34,13 @@ test('the service of a Compose project is read and compared too', () => {
   expect(readForm(form).part).toBe('web')
   expect(changesOf({ ...old, part: 'web' }, { ...old, part: 'web' })).toEqual({})
   expect(changesOf({ ...old, part: 'web' }, { ...old, part: 'worker' })).toEqual({ part: 'worker' })
+})
+
+test('a run that is being stopped is not over, and cannot be stopped again', () => {
+  const run = (state: CronRun['state']) => ({ state }) as CronRun
+  expect([isOpen(run('running')), mayStop(run('running'))]).toEqual([true, true])
+  expect([isOpen(run('stopping')), mayStop(run('stopping'))]).toEqual([true, false])
+  expect([isOpen(run('stopped')), mayStop(run('stopped'))]).toEqual([false, false])
 })
 
 test('says how long a run took', () => {

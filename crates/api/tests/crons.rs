@@ -97,6 +97,14 @@ async fn a_job_of_an_app_from_start_to_end() {
             (&json!("done"), &json!("manual"))
         );
 
+        let run = web.call(&owner, &format!("POST {crons}/{cron}/run"), Value::Null).await;
+        let stop = format!("POST {crons}/{cron}/runs/{}/stop", id(&run.is(200)));
+        web.call(&member, &stop, Value::Null).await.fails(403, "forbidden");
+        web.call(&owner, &stop, Value::Null).await.is(200);
+        web.call(&owner, &stop, Value::Null).await.fails(409, "conflict");
+        let runs = web.call(&owner, &format!("GET {crons}/{cron}/runs"), Value::Null).await;
+        assert_eq!(runs.is(200)["items"][0]["state"], "stopped");
+
         web.call(&owner, &format!("DELETE {crons}/{cron}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET {crons}/{cron}"), Value::Null).await.fails(404, "not_found");
     })
@@ -137,6 +145,14 @@ async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
         web.call(&owner, &format!("POST {one}/run"), Value::Null).await.is(200);
         let runs = web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
         assert_eq!(runs["items"][0]["state"], "waiting");
+        let run = runs["items"][0]["id"].as_str().unwrap();
+        let stop = format!("POST {one}/runs/{run}/stop");
+        let admin = web.session(&team.admin).await;
+        web.call(&admin, &stop, Value::Null).await.fails(403, "forbidden");
+        // Only at the address of its own job.
+        let wrong = format!("POST {crons}/{cron}/runs/{run}/stop");
+        web.call(&owner, &wrong, Value::Null).await.fails(404, "not_found");
+        web.call(&owner, &stop, Value::Null).await.is(200);
 
         // A role for the other servers sees the jobs here, so that it can stop them, but not what
         // root wrote.

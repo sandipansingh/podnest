@@ -49,14 +49,19 @@ export function changesOf(old: Filled, filled: Filled): EditCron {
 const STATES = {
   waiting: { word: 'Waiting', look: 'bg-asleep-bg text-asleep' },
   running: { word: 'Running', look: 'bg-building-bg text-building' },
+  stopping: { word: 'Stopping', look: 'bg-building-bg text-building' },
   done: { word: 'Done', look: 'bg-live-bg text-live' },
   failed: { word: 'Failed', look: 'bg-failed-bg text-failed' },
   skipped: { word: 'Skipped', look: 'bg-asleep-bg text-asleep' },
+  stopped: { word: 'Stopped', look: 'bg-asleep-bg text-asleep' },
 } satisfies Record<CronRun['state'], { word: string; look: string }>
 
 export const stateOf = (run: CronRun) => STATES[run.state]
 
-export const isOpen = ({ state }: CronRun) => state === 'waiting' || state === 'running'
+/** Whether it is not over yet, and nobody stopped it. */
+export const mayStop = ({ state }: CronRun) => state === 'waiting' || state === 'running'
+
+export const isOpen = (run: CronRun) => mayStop(run) || run.state === 'stopping'
 
 export const REASONS = {
   schedule: 'On time',

@@ -8,7 +8,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::crons::{
         ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron, RunCron,
-        RunServerCron,
+        RunServerCron, STOPPED, StopCron, StopServerCron,
     },
     testing::Team,
 };
@@ -394,6 +394,54 @@ fn deleting_a_job_stops_its_command() {
 }
 
 #[test]
+fn a_run_that_a_person_stops_ends_and_the_next_one_starts() {
+    run(async {
+        let mut world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let command = "echo begin; echo x >> /tmp/ran; sleep 300";
+        let cron = world.cron(&service, hourly(command)).await;
+
+        // At its time, because nobody would hear of one that was started by hand anyway.
+        world.go_to(&cron, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+        world.work.look().await.unwrap();
+        until("the start", || sleeps(&live)).await;
+        let asked = Instant::now();
+        let run = world.last(&cron).await;
+        world.act(StopCron::new(&run.id)).await;
+        world.finish().await;
+        assert!(asked.elapsed() < Duration::from_secs(15), "{:?}", asked.elapsed());
+        assert!(!sleeps(&live));
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.message.as_deref()), (CronState::Stopped, Some(STOPPED)));
+        assert_eq!((run.output.as_deref(), run.exit_code), (Some("begin"), None));
+        assert!(world.alerts().await.is_empty() && world.told().await.is_empty());
+
+        // Also when Podnest restarts between the question and the end.
+        world.start_now(&cron, &live).await;
+        until("the second start", || sleeps(&live)).await;
+        world.work.kill();
+        let run = world.last(&cron).await;
+        world.act(StopCron::new(&run.id)).await;
+        world.restart_engine();
+        world.team.clock.advance(Duration::from_secs(600));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        assert!(!sleeps(&live));
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.message.as_deref()), (CronState::Stopped, Some(STOPPED)));
+
+        world.change(&cron, |change| change.command = Some("echo fine".into())).await;
+        world.due(&cron, Duration::ZERO).await;
+        let run = world.last(&cron).await;
+        assert_eq!(state(&run), (CronReason::Schedule, CronState::Done), "{run:?}");
+    });
+}
+
+#[test]
 fn what_a_command_leaves_in_the_background_ends_with_the_run() {
     run(async {
         let world = World::new().await;
@@ -566,6 +614,16 @@ fn a_job_runs_on_the_server_itself() {
         assert!(notice["title"].as_str().unwrap().starts_with("The job \"Job\" on "));
         assert!(notice["text"].as_str().unwrap().contains("code 4"));
         assert!(!notice.to_string().contains("machine"), "{notice}");
+
+        // A person can stop it.
+        let cron = world.act(on_server("sleep 300")).await.id;
+        let run = world.act(RunServerCron::new(&cron)).await.id;
+        world.work.look().await.unwrap();
+        until("the start", || sleeps(&server.0)).await;
+        world.act(StopServerCron::new(run)).await;
+        world.finish().await;
+        assert!(!sleeps(&server.0));
+        assert_eq!(world.last(&cron).await.state, CronState::Stopped);
 
         // It ends with its job, and nothing of it is left behind.
         let cron = world.act(on_server("echo x >> /tmp/ran; sleep 300")).await.id;
