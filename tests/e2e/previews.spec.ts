@@ -8,8 +8,8 @@ const TWO = '2'.repeat(40)
 /** The page asks for news every 5 seconds. */
 const SOON = { timeout: 15_000 }
 
-/** An app from a Git host, made through the real API. Ends on its previews. */
-async function openPreviews(page: Page, { url }: Podnest) {
+/** An app or Compose project from a Git host, made through the real API. Ends on its previews. */
+async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose' = 'app') {
   const post = async (path: string, data: unknown) => {
     const answer = await page.request.post(`${url}/api/v1${path}`, {
       data,
@@ -36,9 +36,8 @@ async function openPreviews(page: Page, { url }: Podnest) {
   })
   const project = await post('/projects', { team_id, name: 'Shop' })
   const environments = await get(`/environments?project_id=${project.id}`)
-  const app = await post('/services', {
+  const made = {
     environment_id: environments.items[0].id,
-    kind: 'app',
     name: 'Web',
     source: {
       kind: 'git',
@@ -46,7 +45,15 @@ async function openPreviews(page: Page, { url }: Podnest) {
       repo: 'acme/shop',
       branch: 'main',
     },
-  })
+  }
+  if (kind === 'compose') {
+    const { id } = await post('/compose', made)
+    await page.goto(`${url}/compose/${id}`)
+    await page.getByRole('link', { name: 'Previews' }).click()
+    await expect(page.getByRole('heading', { name: 'Previews of pull requests' })).toBeVisible()
+    return connection.id
+  }
+  const app = await post('/services', { ...made, kind: 'app' })
   const database = await post('/services', {
     environment_id: environments.items[0].id,
     kind: 'database',
@@ -236,6 +243,7 @@ test('branches get previews by their names, up to a limit', async ({ page, podne
     commit_sha: ONE,
     needs_approval: false,
     url: 'https://web-git-fix-login.apps.example.com',
+    pages: [],
     created_at: Date.now(),
   }
   await page.route('**/previews?*', (route) => route.fulfill({ json: { items: [row] } }))
@@ -280,4 +288,34 @@ test('a preview waits for its copy of the database', async ({ page, podnest }) =
   await expect(page.getByText('previews get the env vars of this app')).toBeVisible()
   // The open one keeps its copy.
   await expect(row).toContainText('Copying data')
+})
+
+test('a Compose project gets previews with volumes of their own', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest, 'compose')
+  await expect(page.getByText('pull requests get no copy of this project.')).toBeVisible()
+  await expect(page.getByText('Each preview has empty volumes of its own.')).toBeVisible()
+  await switchOn(page)
+  await pull(page, podnest, git, { number: 7, commit: ONE })
+  const row = page.getByRole('listitem').filter({ hasText: '#7 Make it blue' })
+  await expect(row).toContainText('Waiting', SOON)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true })
+
+  await row.getByRole('link', { name: '#7 Make it blue' }).click()
+  await expect(page.getByText('Docker Compose')).toBeVisible()
+  await page.getByRole('link', { name: 'Previews' }).click()
+  await expect(page.getByText('This project is a preview itself.')).toBeVisible()
+
+  // Where a live one answers. Making a real one needs a Git host.
+  await page.route('**/previews?*', async (route) => {
+    const answer = await route.fetch()
+    const { items } = await answer.json()
+    const pages = ['web', 'admin'].map((name) => ({ name, url: `https://${name}.example.com` }))
+    const live = items.map((item: object) => ({ ...item, url: pages[0].url, pages }))
+    await route.fulfill({ json: { items: live } })
+  })
+  await page.goBack()
+  await page.goBack()
+  await expect(row.getByRole('link', { name: 'https://web.example.com' })).toBeVisible(SOON)
+  await expect(row.getByRole('link', { name: 'https://admin.example.com' })).toBeVisible()
 })

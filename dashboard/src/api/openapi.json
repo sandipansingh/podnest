@@ -206,7 +206,8 @@
         "enum": [
           "up",
           "down",
-          "not_measured"
+          "not_measured",
+          "stopped"
         ],
         "type": "string"
       },
@@ -218,11 +219,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "local_only": {
+            "description": "Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody\ncan. Left out if not, as in everything saved before there was a choice.",
+            "type": "boolean"
+          },
           "protocol": {
             "$ref": "#/components/schemas/PortProtocol"
           },
           "server": {
-            "description": "The port of the server that everybody can reach.",
+            "description": "The port of the server.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -11353,6 +11358,13 @@
                   "description": "Nothing of this commit is built until a person approves it",
                   "type": "boolean"
                 },
+                "pages": {
+                  "description": "All pages of a Compose project, with `url` as the first. Empty for an app",
+                  "items": {
+                    "$ref": "#/components/schemas/PreviewPage"
+                  },
+                  "type": "array"
+                },
                 "pull_request": {
                   "description": "Empty for the preview of a branch",
                   "format": "int64",
@@ -11387,6 +11399,7 @@
                 "from_fork",
                 "commit_sha",
                 "needs_approval",
+                "pages",
                 "created_at"
               ],
               "type": "object"
@@ -13329,6 +13342,13 @@
             "description": "Nothing of this commit is built until a person approves it",
             "type": "boolean"
           },
+          "pages": {
+            "description": "All pages of a Compose project, with `url` as the first. Empty for an app",
+            "items": {
+              "$ref": "#/components/schemas/PreviewPage"
+            },
+            "type": "array"
+          },
           "pull_request": {
             "description": "Empty for the preview of a branch",
             "format": "int64",
@@ -13363,6 +13383,7 @@
           "from_fork",
           "commit_sha",
           "needs_approval",
+          "pages",
           "created_at"
         ],
         "type": "object"
@@ -13401,6 +13422,23 @@
           "failed"
         ],
         "type": "string"
+      },
+      "PreviewPage": {
+        "description": "A page of a Compose project that visitors can open",
+        "properties": {
+          "name": {
+            "description": "The service in the Compose file",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "type": "object"
       },
       "PreviewSettings": {
         "properties": {
@@ -16275,6 +16313,8 @@
           "s3",
           "sftp",
           "webdav",
+          "azure_blob",
+          "google_drive",
           "local"
         ],
         "type": "string"
@@ -17731,6 +17771,10 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "local_only": {
+            "description": "Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody\ncan.",
+            "type": "boolean"
           },
           "protocol": {
             "$ref": "#/components/schemas/PortProtocol"
@@ -39242,7 +39286,7 @@
     },
     "/services/{id}/terminal": {
       "get": {
-        "description": "Only for signed-in people in the dashboard, not for keys and not for an AI. Send what is typed as\nbinary messages, and `{\"columns\": 80, \"rows\": 24}` as text when the size changes. The output comes\nback as binary messages. If it cannot be opened, `{\"error\": \"...\"}` comes as text. That somebody\nopened it is in the history, but not what they did.",
+        "description": "Only for signed-in people in the dashboard, not for keys and not for an AI. Send what is typed as\nbinary messages, and `{\"columns\": 80, \"rows\": 24}` as text when the size changes. The output comes\nback as binary messages. If it cannot be opened, `{\"error\": \"...\"}` comes as text. That somebody\nopened it is in the history, but not what they did.\n\nWith `keep`, a terminal in which something was typed goes on for 2 minutes after the connection is\nlost. Only the same person in the same browser session can join it again, with the same `keep` and\n`join=true`. Then `{\"history\": true}` comes as text, and the next binary message is what was shown\nlast. Close with the code 4000 to end it at once. There is room for 5 such terminals per person and\n8 per team.",
         "operationId": "open_terminal",
         "parameters": [
           {
@@ -39282,6 +39326,24 @@
               "format": "int32",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "A name of 16 to 64 random letters and digits, to keep the terminal for 2 minutes when the\nconnection is lost",
+            "in": "query",
+            "name": "keep",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Join the kept terminal with this name again, instead of opening a new one",
+            "in": "query",
+            "name": "join",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

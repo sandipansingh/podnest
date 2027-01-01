@@ -16,7 +16,7 @@ use podnest_db::{
 use super::{
     super::{
         compose::{
-            After, Content, EnvFile, From, Project, Restart, Service, StackSettings, Web,
+            After, Content, EnvFile, From, OpenTo, Project, Restart, Service, StackSettings, Web,
             read_env_file,
         },
         deploys::open_env,
@@ -452,14 +452,23 @@ impl Writer<'_> {
                 host.as_ref().map(|host| format!(", for {}", self.shown(host))).unwrap_or_default();
             let _ = writeln!(self.about, "  - `{name}` answers on http://127.0.0.1:{outside}{was}");
         }
-        for port in service.ports.iter().filter(|port| stack.settings.open_ports && !port.udp) {
-            let Some(server) = port.server else { continue };
-            ports.push(format!("{server}:{}", port.container));
-            let _ = writeln!(
-                self.about,
-                "  - `{name}` opens port {server} to everyone who can reach this computer, as in \
-                 Podnest"
-            );
+        for port in service.ports.iter().filter(|_| stack.settings.open_ports) {
+            let Some(server) = port.opens() else { continue };
+            let (address, whom) = match port.open_to {
+                OpenTo::Everyone => ("", "to everyone who can reach this computer"),
+                OpenTo::Server => ("127.0.0.1:", "only to this computer"),
+                // Perhaps an env var that is not written out. Closed is safe.
+                OpenTo::Other => {
+                    let _ = writeln!(
+                        self.about,
+                        "  - `{name}` does not open port {server} here, because its address in \
+                         the file is not known. Add it to `ports` if you need it"
+                    );
+                    continue;
+                }
+            };
+            ports.push(format!("{address}{server}:{}", port.container));
+            let _ = writeln!(self.about, "  - `{name}` opens port {server} {whom}, as in Podnest");
         }
         out.texts("ports", ports);
     }

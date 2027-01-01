@@ -20,7 +20,10 @@ use sha2::{Digest, Sha256};
 use tokio::{io::AsyncReadExt, process::Command};
 use url::Url;
 
-use super::gate::{self, Gate};
+use super::{
+    gate::{self, Gate},
+    lfs,
+};
 
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
@@ -41,6 +44,8 @@ pub struct Commit {
     pub message: String,
     /// Or its tag. Only known after `newest` and `tags`.
     pub branch: String,
+    /// What people should read in the deploy's log. Only known after `fetch`.
+    pub notes: Vec<String>,
 }
 
 /// The newest commit of a branch, or of the repository's main branch.
@@ -268,15 +273,31 @@ pub async fn fetch(
 
     let steps = async {
         get_commit(&git, commit).await?;
-        add_submodules(&remote, into, reach, private).await?;
-        Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
+        let missing = add_submodules(&remote, into, reach, private).await?;
+        let message = git.run(&["log", "-1", "--format=%s"]).await?;
+        Ok::<_, Error>((message, lfs::missing(&missing)))
     };
-    let message = tokio::time::timeout(LONGEST_FETCH, steps)
+    let (message, missing) = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
-    Ok(Commit { id: commit.to_owned(), message, ..Default::default() })
+    let notes = missing.into_iter().collect();
+    Ok(Commit { id: commit.to_owned(), message, notes, ..Default::default() })
+}
+
+/// The files of one repository that Git LFS should have put there.
+async fn lfs_files(remote: &Remote, folder: &Path) -> Result<Vec<PathBuf>> {
+    let git = Git::new(remote, folder, Reach::new(false)).await?;
+    // Git knows best what `.gitattributes` says about a file.
+    let listed = git.output(&["ls-files", "-s", "-z", "--", ":(attr:filter=lfs)"]).await?;
+    let mut files = lfs::names(&listed);
+    files.iter_mut().for_each(|file| *file = folder.join(&*file));
+    let found = tokio::task::spawn_blocking(move || {
+        files.retain(|file| lfs::is_pointer(file));
+        files
+    });
+    found.await.internal()
 }
 
 /// Fills the empty folder of `git` with the files of one commit.
@@ -290,7 +311,8 @@ async fn get_commit(git: &Git<'_>, commit: &str) -> Result<()> {
     Ok(())
 }
 
-/// Fetches the submodules of the code in `top`, and those inside them.
+/// Fetches the submodules of the code in `top`, and those inside them. Returns the files of all that
+/// are kept in Git LFS, seen from `top`.
 ///
 /// The code only decides which of the `private` addresses it means. Git never signs in at an address
 /// that comes from the code, so it does not matter if Podnest and Git read one differently.
@@ -299,14 +321,20 @@ async fn add_submodules(
     top: &Path,
     reach: Reach,
     private: &[Secret],
-) -> Result<()> {
+) -> Result<Vec<PathBuf>> {
     let private = private
         .iter()
         .map(|url| Remote::parse(url).map(Remote::exactly))
         .collect::<Result<Vec<_>>>()?;
     let public = remote.without_access();
     let (mut folders, mut signed_in, mut count) = (vec![(top.to_owned(), 0)], vec![], 0);
+    let mut in_lfs = vec![];
     while let Some((folder, depth)) = folders.pop() {
+        // A submodule that the code switched off is an empty folder.
+        if folder.join(".git").exists() {
+            let files = lfs_files(&public, &folder).await?;
+            in_lfs.extend(files.iter().map(|file| file.strip_prefix(top).unwrap_or(file).into()));
+        }
         if !folder.join(".gitmodules").exists() {
             continue;
         }
@@ -348,7 +376,7 @@ async fn add_submodules(
     for git in signed_in {
         tokio::fs::remove_dir_all(git).await?;
     }
-    Ok(())
+    Ok(in_lfs)
 }
 
 struct Submodule {
@@ -591,11 +619,13 @@ impl<'a> Git<'a> {
     }
 
     async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
+        Ok(String::from_utf8_lossy(&self.output(args).await?).trim().to_owned())
+    }
+
+    /// As it is, for the names of files, which can have any bytes.
+    async fn output(&self, args: &[&str]) -> Result<Vec<u8>, GitFailure> {
         let out = self.command(args).output().await.map_err(|error| self.no_start(&error))?;
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
-        }
-        Err(self.refused(&out.stderr))
+        if out.status.success() { Ok(out.stdout) } else { Err(self.refused(&out.stderr)) }
     }
 
     /// Like `run`, for an answer that the server can make as long as it wants. Reads only whole lines

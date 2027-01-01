@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, hash::Hash};
 
 use podnest_actions::areas::{
-    compose::{After, From, Restart, Service},
+    compose::{After, From, OpenTo, Restart, Service},
     services::Found,
 };
 use podnest_core::{ContainerSpec, Error, Extras, HealthTest, Mount, Port, Result, VolumePart};
@@ -105,10 +105,16 @@ fn planned(
         mounts.push(Mount { source, target, read_only });
     }
     let mut ports: Vec<Port> = Vec::new();
-    for port in service.ports.iter().filter(|port| settings.open_ports && !port.udp) {
-        let Some(server) = port.server else { continue };
+    for port in service.ports.iter().filter(|_| settings.open_ports) {
+        let Some(server) = port.opens() else { continue };
+        let local_only = match port.open_to {
+            OpenTo::Everyone => false,
+            OpenTo::Server => true,
+            // Refused before a deploy. A version from before stays closed there, not wider open.
+            OpenTo::Other => continue,
+        };
         if !ports.iter().any(|other| other.container == port.container) {
-            ports.push(Port { container: port.container, server, udp: false });
+            ports.push(Port { container: port.container, server, local_only, udp: false });
         }
     }
     let mut spec = ContainerSpec {
@@ -263,6 +269,10 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
     }
     for port in ports {
         hash.add(&(port.container, port.server));
+        // Only then, so that an update of Podnest does not restart all other projects.
+        if port.local_only {
+            hash.add(&"local_only");
+        }
     }
     add_files(&mut hash, service, version);
     if let Some(at) = version.restarted_at {

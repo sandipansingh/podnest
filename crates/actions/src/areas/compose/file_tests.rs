@@ -83,8 +83,12 @@ volumes: { data: {}, uploads: }
         ]
         .map(pair)
     );
-    let port = |container, server| PublishedPort { container, server, udp: false };
-    assert_eq!(web.ports, [port(3000, Some(8080)), port(9000, Some(9000))]);
+    let port =
+        |container, server, open_to| PublishedPort { container, server, udp: false, open_to };
+    assert_eq!(
+        web.ports,
+        [port(3000, Some(8080), OpenTo::Everyone), port(9000, Some(9000), OpenTo::Server)]
+    );
     let mount =
         |from, target: &str, read_only| ServiceMount { from, target: target.into(), read_only };
     let anonymous = From::Volume("web-app-node_modules".into());
@@ -289,6 +293,58 @@ fn the_website_is_found_only_when_it_is_clear() {
     // A port that is opened counts more than one that is only mentioned.
     let both = "services: { a: { image: x, expose: [3000] }, b: { image: x, ports: ['80:4000'] } }";
     assert_eq!(guess(both), Some(("b".into(), 4000)));
+}
+
+#[test]
+fn a_port_keeps_the_address_in_front_of_it() {
+    let read = |port: &str| {
+        let text = format!("services: {{ a: {{ image: x, ports: [{port}] }} }}");
+        Project::read(&text, &|name| (name == "AT").then(|| "127.0.0.1".to_owned())).unwrap()
+    };
+    let long = |address: &str| format!("{{ target: 80, published: 8080, host_ip: '{address}' }}");
+    let of = |port: &str| {
+        let ports = read(port).services["a"].ports.clone();
+        assert_eq!((ports[0].container, ports[0].server), (80, Some(8080)), "{port}");
+        ports[0].open_to
+    };
+    for port in ["'8080:80'", "'0.0.0.0:8080:80'", "'[::]:8080:80'", "':::8080:80'"] {
+        assert_eq!(of(port), OpenTo::Everyone, "{port}");
+    }
+    assert_eq!(of("{ target: 80, published: 8080 }"), OpenTo::Everyone);
+    for address in ["0.0.0.0", "::"] {
+        assert_eq!(of(&long(address)), OpenTo::Everyone, "{address}");
+    }
+    let local = ["127.0.0.1:8080:80", "127.0.0.1:8080:80/tcp", "[::1]:8080:80", "::1:8080:80"];
+    for port in local.into_iter().chain(["${AT}:8080:80"]) {
+        assert_eq!(of(&format!("'{port}'")), OpenTo::Server, "{port}");
+    }
+    for address in ["127.0.0.1", "::1", "[::1]", "${AT}"] {
+        assert_eq!(of(&long(address)), OpenTo::Server, "{address}");
+    }
+    for address in ["192.0.2.7", "127.0.0.2", "[2001:db8::7]", "localhost", "127.1", "${NO:-}"] {
+        assert_eq!(of(&format!("'{address}:8080:80'")), OpenTo::Other, "{address}");
+        assert_eq!(of(&long(address)), OpenTo::Other, "{address}");
+    }
+    assert_eq!(read("'127.0.0.1:8000-8002:80-82'").services["a"].ports[2].open_to, OpenTo::Server);
+
+    // The address may come from a secret, so it is not repeated.
+    let error = read("'192.0.2.7:8080:80'").check_ports().unwrap_err().public_message();
+    assert!(error.contains("port 80") && error.contains("127.0.0.1"), "{error}");
+    assert!(!error.contains("192.0.2.7"), "{error}");
+    // None of these is opened, so nothing is wrong.
+    for port in ["'192.0.2.7:8080:80/udp'", "'192.0.2.7::80'", "'8080:80'", "'[::1]:8080:80'"] {
+        read(port).check_ports().unwrap();
+    }
+}
+
+/// The file alone is fine, because its ports stay closed.
+#[test]
+fn an_address_in_front_of_a_port_counts_once_ports_are_opened() {
+    let mut stack =
+        super::super::Stack::new("services: { web: { image: x, ports: ['192.0.2.7:8080:80'] } }");
+    stack.check().unwrap();
+    stack.open_ports = true;
+    assert_eq!(stack.check().map(drop).unwrap_err().code(), "invalid");
 }
 
 /// Every converted template is understood, or refused for a reason that is written here.

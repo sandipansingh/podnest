@@ -1,6 +1,9 @@
 //! Everything a version needs before the running one is touched: its file, its images.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
@@ -12,7 +15,7 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::{DeployState, SourceKind},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, IntoActiveModel},
     values::Json,
 };
@@ -64,6 +67,9 @@ pub(super) async fn prepare(
         let get =
             source::get(engine, found, from, row.commit_sha.as_deref(), known, &[], code.path());
         let commit = until(stop, get).await?;
+        for note in &commit.notes {
+            log.say(note).await;
+        }
         if row.commit_message.is_none() {
             change.commit_message = Set(Some(commit.message));
         }
@@ -84,9 +90,18 @@ pub(super) async fn prepare(
     let version = Version::read(&row.id, settings.clone(), &content, values(env))?;
     let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
     let web = &settings.web;
-    let checked = check_file(content.compose.expose(), web, &settings.server_folders, &get)?;
+    let (text, folders) = (content.compose.expose(), &settings.server_folders);
+    let checked = check_file(text, web, folders, settings.open_ports, &get)?;
     for warning in checked.warnings {
         log.say(&warning).await;
+    }
+    // A one-click service and a Swarm have no such switch.
+    let has_switch = found.service.kind == ServiceKind::Compose && !settings.swarm;
+    if has_switch
+        && !settings.open_ports
+        && let Some(closed) = closed_ports(&version.project.server_ports())
+    {
+        log.say(&closed).await;
     }
     settings.count(Some(&version.project));
     count(engine, service_id, &settings).await?;
@@ -277,6 +292,20 @@ fn write_files(base: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
         std::fs::write(path, bytes)?;
     }
     Ok(())
+}
+
+/// Otherwise nobody hears why a port from the file does not answer.
+fn closed_ports(ports: &BTreeSet<u16>) -> Option<String> {
+    let all: Vec<_> = ports.iter().map(u16::to_string).collect();
+    let (all, stay, them) = match all.len() {
+        0 => return None,
+        1 => (format!("Port {}", all[0]), "stays", "it"),
+        _ => (format!("Ports {}", all.join(", ")), "stay", "them"),
+    };
+    Some(format!(
+        "{all} of the server {stay} closed. A website does not need {them}. For anything else, turn \
+         on \"Open its ports on the server\" in the settings of the project and deploy again."
+    ))
 }
 
 #[cfg(test)]

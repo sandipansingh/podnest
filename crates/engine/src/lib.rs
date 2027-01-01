@@ -16,6 +16,7 @@ mod deploy_times;
 pub mod doctor;
 pub mod domains;
 mod engine;
+pub mod front_watch;
 pub mod git;
 mod github_builds;
 pub mod gpu;

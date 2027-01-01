@@ -10,11 +10,12 @@ use podnest_actions::{
         deploy_times::{DeployTimes, PlanDeploy, QuietTime, SetDeployTimes, held, planned},
         deploys::Rollback,
         ports::{self, PortProtocol, SetPorts, WantedPort},
+        self_heal::SetSelfHeal,
     },
     run as act,
 };
 use podnest_db::{kinds::DeployState, testing::both};
-use podnest_engine::repair::repair;
+use podnest_engine::{repair::repair, self_heal::look};
 use world::{World, docker, run};
 
 const MINUTE: i64 = 60 * 1000;
@@ -91,8 +92,12 @@ fn the_ports_of_an_app_are_repaired_while_a_deploy_waits() {
         assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
         let taken = TcpListener::bind("0.0.0.0:0").unwrap();
         let port = taken.local_addr().unwrap().port();
-        let wanted =
-            WantedPort { container: 7000, server: Some(port), protocol: PortProtocol::Tcp };
+        let wanted = WantedPort {
+            container: 7000,
+            server: Some(port),
+            protocol: PortProtocol::Tcp,
+            local_only: false,
+        };
         world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
         world.finish().await;
         let problem = async || ports::problem(world.cx.db.read(), &app.id).await.unwrap();
@@ -105,6 +110,34 @@ fn the_ports_of_an_app_are_repaired_while_a_deploy_waits() {
         world.finish().await;
         assert_eq!(problem().await, None);
         assert!(docker(&["port", &live.id]).contains(&port.to_string()));
+        assert!(held(world.cx.db.read(), &app.id).await.unwrap().is_some());
+    });
+}
+
+#[test]
+fn an_app_that_hangs_is_restarted_while_a_deploy_waits() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let live = app.deploy().await.id;
+        world.act(SetSelfHeal { service_id: app.id.clone(), on: true }).await;
+        quiet_around_now(&world, &app.id).await;
+        assert_eq!(app.deploy().await.state, DeployState::Queued);
+        let started = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &live]);
+        let minutes = async |count: u32| {
+            for _ in 0..count {
+                pass(&world, MINUTE);
+                look(&world.engine).await.unwrap();
+                world.finish().await;
+            }
+        };
+        minutes(1).await;
+        let before = started();
+        docker(&["kill", "-s", "STOP", &live]);
+        minutes(3).await;
+        assert_ne!(started(), before);
+        assert_eq!(app.visit("/").await.1, "version one");
         assert!(held(world.cx.db.read(), &app.id).await.unwrap().is_some());
     });
 }

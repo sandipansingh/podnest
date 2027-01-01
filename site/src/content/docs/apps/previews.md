@@ -5,7 +5,7 @@ sidebar:
   order: 8
 ---
 
-Each pull request can get its own copy of an app at `https://<app>-pr-<number>.<apps domain>`. Open
+Each pull request can get its own copy of an app or a Compose project at `https://<app>-pr-<number>.<apps domain>`. Open
 the app, choose **Previews**, and switch them on.
 
 A push to the pull request updates its preview. Closing the pull request removes it.
@@ -45,6 +45,18 @@ copy at `https://<app>-git-<branch>.<apps domain>`. This works from version 0.1.
 - Deleting the branch at your Git host removes its preview.
 - When a pull request of the branch gets a preview, it takes over the one of the branch, with what you
   set on it and at the same address.
+
+## Previews of a Compose project
+
+A Compose project whose file comes from Git has the **Previews** tab too. Each preview runs the whole
+file of its branch in a network of its own.
+
+- Its volumes are its own and start empty, so a database in the file starts empty. The volumes of your
+  project stay untouched.
+- Closing the pull request removes the preview with its volumes, and nothing brings them back.
+- A preview opens no ports of the server and gets no folders of the server.
+- The code of a fork runs only after you approve it. It gets no env vars and no private images.
+- If an env var holds the address of a database outside the file, the preview uses that database too.
 
 ## Give previews a copy of the database
 

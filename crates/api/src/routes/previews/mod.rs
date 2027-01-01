@@ -12,14 +12,14 @@ use podnest_actions::{
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
             OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
-            all_copied, all_details, hidden_data,
+            all_copied, all_details, hidden_data, pages,
         },
-        services::{Found, Reach},
+        services::Found,
     },
 };
 use podnest_core::created_at_ms;
 use podnest_db::{
-    entities::{previews, services},
+    entities::{deploys, previews, services},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -59,8 +59,18 @@ pub struct Preview {
     pub data: Option<PreviewData>,
     /// Where it answers. Empty while no version of it is live
     pub url: Option<String>,
+    /// All pages of a Compose project, with `url` as the first. Empty for an app
+    pub pages: Vec<PreviewPage>,
     pub created_at: i64,
     pub closed_at: Option<i64>,
+}
+
+/// A page of a Compose project that visitors can open
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewPage {
+    /// The service in the Compose file
+    pub name: String,
+    pub url: String,
 }
 
 /// The copy of the database that belongs to a preview
@@ -205,32 +215,46 @@ async fn list(
     let copies = services::Entity::find().filter(services::Column::Id.is_in(copies));
     let copies: HashMap<String, services::Model> =
         copies.all(db).await?.into_iter().map(|copy| (copy.id.clone(), copy)).collect();
+    let live = copies.values().filter_map(|copy| copy.live_deploy_id.as_ref());
+    let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(live));
+    let live: HashMap<String, deploys::Model> =
+        live.all(db).await?.into_iter().map(|row| (row.service_id.clone(), row)).collect();
     let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
     let domain = state.config.apps_domain.as_deref();
-    let items = page.items.into_iter().filter_map(|row| {
-        let details = details.remove(&row.id)?;
-        let copy = copies.get(&details.copy_id)?;
+    let mut items = Vec::new();
+    for row in page.items {
+        let Some(details) = details.remove(&row.id) else { continue };
+        let Some(copy) = copies.get(&details.copy_id) else { continue };
         let data = copied.remove(&copy.id).map(Into::into);
-        Some(Preview { data, ..Preview::new(row, details, copy, domain) })
-    });
-    Ok(Json(Page { items: items.collect(), next: page.next }))
+        let live = live.get(&copy.id).filter(|_| copy.deleted_at.is_none());
+        let pages = match live.zip(domain) {
+            Some((live, domain)) => pages(copy, Some(live), domain)?,
+            None => Vec::new(),
+        };
+        items.push(Preview { data, ..Preview::new(row, details, pages) });
+    }
+    Ok(Json(Page { items, next: page.next }))
 }
 
 impl Preview {
+    /// `pages` are those of the live version.
     fn new(
         row: previews::Model,
         details: Details,
-        copy: &services::Model,
-        domain: Option<&str>,
+        pages: Vec<podnest_actions::areas::previews::Page>,
     ) -> Self {
-        let live = copy.live_deploy_id.is_some()
-            && copy.deleted_at.is_none()
-            && Reach::of(copy) == Reach::Public;
+        let mut pages: Vec<PreviewPage> = pages
+            .into_iter()
+            .map(|page| PreviewPage { name: page.name, url: format!("https://{}", page.address) })
+            .collect();
+        let url = pages.first().map(|page| page.url.clone());
+        pages.retain(|page| !page.name.is_empty());
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             needs_approval: row.closed_at.is_none() && details.needs_approval(),
             data: None,
-            url: domain.filter(|_| live).map(|domain| format!("https://{}.{domain}", copy.slug)),
+            url,
+            pages,
             id: row.id,
             service_id: row.service_id,
             environment_id: row.environment_id,

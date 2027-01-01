@@ -110,7 +110,7 @@ impl Stack {
         let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
         self.settings().check()?;
         check_files(&self.files)?;
-        check_file(self.compose.expose(), &self.web, &self.server_folders, &env)
+        check_file(self.compose.expose(), &self.web, &self.server_folders, self.open_ports, &env)
     }
 
     /// Without the sealed part.
@@ -154,6 +154,7 @@ pub fn check_file(
     text: &str,
     web: &[Web],
     server_folders: &[String],
+    open_ports: bool,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
@@ -162,6 +163,10 @@ pub fn check_file(
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
+    // With values that are still missing, an address may be a wrong guess. The deploy knows it.
+    if open_ports && warnings.is_empty() {
+        project.check_ports()?;
+    }
     let missing = project.folders_not_in(server_folders);
     if !missing.is_empty() {
         let message = format!(
@@ -336,6 +341,26 @@ impl StackSettings {
 
     pub fn to_json(&self) -> Value {
         json!(self)
+    }
+
+    /// What a copy of the project takes over. It gets nothing that only one can have, such as a port
+    /// of the server, nor what the owner agreed to only for the original. The sealed part can only
+    /// be opened for the original, so whoever copies it has to seal it again.
+    pub fn for_copy(mut self) -> Self {
+        self.open_ports = false;
+        self.server_folders = Vec::new();
+        self.swarm = false;
+        self.stopped = false;
+        self.restarted_at = None;
+        // Its pages get addresses of their own, each once.
+        let mut pages: Vec<Web> = Vec::new();
+        for web in std::mem::take(&mut self.web) {
+            if !pages.iter().any(|page| (&page.service, page.port) == (&web.service, web.port)) {
+                pages.push(Web { host: None, ..web });
+            }
+        }
+        self.web = pages;
+        self
     }
 
     /// The settings without the sealed part, for the history and the API.
