@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
@@ -12,12 +14,15 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{
+    memory::{give_at_least, total_of_next},
+    *,
+};
 use crate::{
     Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
         backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
-        compose::StackSettings,
+        compose::{Project, Stack, StackSettings},
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
@@ -814,4 +819,84 @@ async fn an_update_says_old_and_new_memory() {
         assert_eq!(install.service().await.settings.0["total_memory_mb"], 1024);
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_memory_limit_in_an_env_var_counts_with_its_own_default() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let optional = json!([{ "name": "SIZE", "make": "input" }]);
+        let mut next = blog("2", optional);
+        next.compose = with_limit("2", "mem_limit: ${SIZE:-3g}").compose;
+        install.list(&next).await;
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+
+        // A lower number of a person takes nothing away from it.
+        let change = ChangeTemplateMemory { id: id.clone(), memory_mb: Some(2048) };
+        done(run(&install.cx, &install.team.admin, change).await);
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+        done(install.update(&id).await);
+        install.goes_live().await;
+
+        // What a person wrote into the env var is sealed, so the plan says no number.
+        let size = CreateEnvVar::new(ScopeType::Service, &id, "SIZE", "5g".into());
+        done(run(&install.cx, &install.team.admin, size).await);
+        next.version = "3".to_owned();
+        install.list(&next).await;
+        let plan = install.plan_of_update(&id).await;
+        assert_eq!(plan.after["total_memory_mb"], Value::Null);
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+        done(install.update(&id).await);
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 5120);
+    })
+    .await;
+}
+
+#[test]
+fn a_chosen_memory_never_lowers_a_limit_in_an_env_var() {
+    let text = "services:\n  app:\n    image: blog\n    mem_limit: ${SIZE:-3g}\n";
+    for (set, chosen, stays) in [
+        (None, 2048, true),
+        (None, 4096, false),
+        (Some("5g"), 4096, true),
+        (Some("1g"), 2048, false),
+    ] {
+        let mut stack = Stack::new(text);
+        stack.env.extend(set.map(|size: &str| ("SIZE".to_owned(), Secret::from(size))));
+        give_at_least(&mut stack, chosen).unwrap();
+        assert_eq!(stack.compose.expose() == text, stays, "{set:?} {chosen}");
+        if !stays {
+            let project = Project::read(stack.compose.expose(), &|_| None).unwrap();
+            assert_eq!(project.services["app"].memory_mb, Some(chosen));
+        }
+    }
+}
+
+/// Each template of the list whose limits are plain numbers or have a default.
+#[test]
+fn the_plan_counts_the_memory_of_every_template_right() {
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/catalog");
+    let mut counted = 0;
+    for folder in std::fs::read_dir(list).unwrap() {
+        let folder = folder.unwrap().path();
+        let read = |name: &str| std::fs::read_to_string(folder.join(name));
+        let (Ok(compose), Ok(json)) = (read("compose.yaml"), read("template.json")) else {
+            continue;
+        };
+        let mut json: Value = serde_json::from_str(&json).unwrap();
+        json["compose"] = json!(compose);
+        let Ok(template) = Definition::read(&json.to_string()) else { continue };
+        let value = |name: &str| {
+            let variable = template.variables.iter().find(|v| v.name == name)?;
+            variable.value.clone()
+        };
+        let Ok(project) = Project::read(&compose, &value) else { continue };
+        let real = project.totals(template.memory_mb.unwrap_or(1024), false).0;
+        let said = total_of_next(&template, &BTreeSet::new(), None);
+        assert_eq!(said, Some(real), "{folder:?}");
+        counted += 1;
+    }
+    assert!(counted > 700, "{counted}");
 }

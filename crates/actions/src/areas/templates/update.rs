@@ -153,7 +153,7 @@ impl Action for UpdateTemplateService {
         after["version"] = json!(template.version);
         after.as_object_mut().unwrap().remove("live_deploy_id");
         let mut warnings = Vec::new();
-        let total = total_of_next(&template, settings.memory_mb);
+        let total = total_of_next(&template, &there, settings.memory_mb);
         after["total_memory_mb"] = json!(total);
         if let (Some(old), Some(new)) = (settings.total_memory_mb, total)
             && old != new
