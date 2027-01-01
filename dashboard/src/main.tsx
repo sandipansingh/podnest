@@ -18,7 +18,7 @@ import { OwnColors } from './ui/branding'
 import { AllFailed, PageFailed } from './ui/Failed'
 import { Frame } from './ui/Frame'
 import { watchLostFiles } from './ui/lost'
-import { isSignedIn, SignedOut, wasSignedOut } from './ui/signed-out'
+import { isSignedIn, leaveOtherTabs, SignedOut, wasSignedOut } from './ui/signed-out'
 import './style.css'
 
 watchLostFiles()
@@ -36,6 +36,9 @@ const queries = new QueryClient({
     },
   }),
   mutationCache: new MutationCache({
+    onSuccess: (_data, _variables, _result, { options }) => {
+      if (options.mutationKey?.[1] === '/sign-out') leaveOtherTabs()
+    },
     onError: (error) => {
       if (codeOf(error) !== 'signed_out') return
       // A wrong password has the same code, also when somebody only shows again who they are.

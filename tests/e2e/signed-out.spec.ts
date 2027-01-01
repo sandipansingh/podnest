@@ -95,3 +95,28 @@ test('somebody else who signs in gets a fresh page', async ({
   await expect(newProject(page)).toBeHidden()
   await other.close()
 })
+
+test('"Sign out" also ends the other tabs', async ({ page, podnest, context }) => {
+  await setUp(page, podnest)
+  const other = await context.newPage()
+  await other.goto(`${podnest.url}/projects`)
+  await other.getByRole('button', { name: 'New project' }).click()
+  await newProject(other).getByLabel('Name', { exact: true }).fill('Only for Ada')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/sign-in/)
+  await expect(other).toHaveURL(/\/sign-in/)
+  await expect(newProject(other)).toBeHidden()
+})
+
+test('a typed password does not stay', async ({ page, podnest, context }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/account`)
+  await page.getByRole('button', { name: 'Change password' }).click()
+  const password = page.getByLabel('Current password')
+  await password.fill('a secret of Ada')
+  await context.clearCookies()
+  await page.waitForTimeout(5_100)
+  await comeBack(page)
+  await expect(notice(page)).toBeVisible()
+  await expect(password).toHaveValue('')
+})

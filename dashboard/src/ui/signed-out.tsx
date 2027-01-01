@@ -20,6 +20,22 @@ let told: Told = () => false
 export const wasSignedOut = (what: What) => told(what)
 export const isSignedIn = () => void told(undefined)
 
+/** Reaches the other tabs of this browser, never the own one. */
+const others = new BroadcastChannel('podnest-sign-out')
+/** Somebody left on purpose. Then nothing of them may stay in another tab, also nothing typed. */
+export const leaveOtherTabs = () => others.postMessage(undefined)
+const leave = () => window.location.replace('/')
+
+/** A password stands in no page for the next one at this computer. Who types it can do so again. */
+function emptyPasswords() {
+  const write = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  for (const field of document.querySelectorAll('input[type=password]')) {
+    // As if a person did it, so that React notices.
+    write?.call(field, '')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+}
+
 /**
  * Put it once on the pages of who is signed in. After the sign-in ended, it keeps what was typed
  * there: people sign in again in another tab, and save then.
@@ -41,16 +57,21 @@ export function SignedOut() {
   })
   useEffect(() => {
     told = (what) => hear(what)
+    others.addEventListener('message', leave)
     return () => {
       told = () => false
+      others.removeEventListener('message', leave)
     }
   }, [])
+  useEffect(() => {
+    if (state === 'open') emptyPasswords()
+  }, [state])
   // Somebody else signed in, in another tab. They must neither see nor save what the first typed.
   const id = api.useQuery('get', '/me').data?.id
   const first = useRef(id)
   useEffect(() => {
     first.current ??= id
-    if (id !== first.current) window.location.replace('/')
+    if (id !== first.current) leave()
   }, [id])
   const queries = useQueryClient()
   useEffect(() => {
@@ -65,7 +86,8 @@ export function SignedOut() {
   return (
     <Window title="You were signed out" close={close}>
       <p className="text-muted">
-        What you typed is still here. Sign in again in a new tab, come back to this one, and save.
+        What you typed is still here, except for passwords. Sign in again in a new tab, come back to
+        this one, and save.
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button look="plain" onClick={close}>
