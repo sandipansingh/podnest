@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -706,19 +706,17 @@ impl Host for LocalHost {
     }
 
     async fn disk(&self) -> Result<DiskSpace> {
+        let images = self.image_disk().await?;
+        let Some(data_dir) = self.data_dir.ancestors().find(|dir| dir.exists()) else {
+            return Ok(images);
+        };
+        let data = space_of(data_dir)?;
+        Ok(if data.free_bytes < images.free_bytes { data } else { images })
+    }
+
+    async fn image_disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
-        // Inside a container, only the data folder is a folder of the server itself.
-        let docker_dir = info.docker_root_dir.map(PathBuf::from).filter(|dir| dir.exists());
-        let data_dir = self.data_dir.ancestors().find(|dir| dir.exists()).map(PathBuf::from);
-        let disks = docker_dir.into_iter().chain(data_dir).map(|dir| {
-            let disk = rustix::fs::statvfs(&dir).internal()?;
-            Ok(DiskSpace {
-                total_bytes: disk.f_blocks * disk.f_frsize,
-                free_bytes: disk.f_bavail * disk.f_frsize,
-            })
-        });
-        let disks = disks.collect::<Result<Vec<_>>>()?;
-        Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+        space_of(seen(info.docker_root_dir.as_deref().map(Path::new)))
     }
 
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -1001,6 +999,20 @@ fn explain(error: DockerError, what: &str) -> Error {
     }
 }
 
+/// Docker's folder if it can be seen. It is hidden inside a container, but what the container itself
+/// writes lies there, so its own root tells how full that disk is.
+fn seen(docker_dir: Option<&Path>) -> &Path {
+    docker_dir.filter(|dir| dir.exists()).unwrap_or(Path::new("/"))
+}
+
+fn space_of(dir: &Path) -> Result<DiskSpace> {
+    let disk = rustix::fs::statvfs(dir).internal()?;
+    Ok(DiskSpace {
+        total_bytes: disk.f_blocks * disk.f_frsize,
+        free_bytes: disk.f_bavail * disk.f_frsize,
+    })
+}
+
 /// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
 /// another one, or a download could replace it.
 fn not_ours(image: &str) -> Result<()> {
@@ -1089,6 +1101,14 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_folder_of_docker_is_measured_from_inside() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(seen(Some(folder.path())), folder.path());
+        assert_eq!(seen(Some(&folder.path().join("hidden"))), Path::new("/"));
+        assert_eq!(seen(None), Path::new("/"));
+    }
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {

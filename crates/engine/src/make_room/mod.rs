@@ -44,12 +44,17 @@ const FULLER: u64 = 3;
 /// A server that needs longer for one answer is left alone.
 const ANSWER: Duration = Duration::from_secs(20);
 const SERVERS_AT_ONCE: usize = 20;
-/// If all apps gave up a version and this did not come free, versions are not what fills the disk.
+/// If all apps gave up a version and this did not come free, versions may not be what fills the disk.
 const WORTH_BYTES: u64 = 50 * 1024 * 1024;
+/// So many times in a row. Once proves little: the next version, or an image that somebody made from
+/// this one, can still hold the same files.
+const USELESS_ROUNDS: usize = 2;
 /// Of a message from a server, which can be of another team.
 const LONGEST_PROBLEM: usize = 300;
 const NOT_THE_VERSIONS: &str = "Old versions are not what fills this disk, so the others stay. Look at \
                                 the volumes, or at files outside of Podnest.";
+const NOTHING_LEFT: &str = "The disk is still too full, and nothing is left that Podnest may delete now by \
+                            itself. Look at the volumes, or at files outside of Podnest.";
 /// Of one cleaning.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 
@@ -134,7 +139,7 @@ async fn needs_room(
 }
 
 async fn disk_of(engine: &Engine, server_id: &str) -> Result<DiskSpace> {
-    let ask = async { engine.host(server_id).await?.disk().await };
+    let ask = async { engine.host(server_id).await?.image_disk().await };
     let late = |_| Error::conflict("The server takes too long to say how full its disk is.");
     timeout(ANSWER, ask).await.map_err(late)?
 }
@@ -225,6 +230,10 @@ impl Work<'_> {
         }
         let versions = self.versions().await;
         self.note("earlier versions", versions);
+        if disk_of(self.engine, self.server_id).await.is_ok_and(|disk| is_full(&disk, self.percent))
+        {
+            self.problem.get_or_insert(NOTHING_LEFT.to_owned());
+        }
     }
 
     fn note(&mut self, what: &str, result: Result<()>) {
@@ -250,6 +259,7 @@ impl Work<'_> {
     async fn versions(&mut self) -> Result<()> {
         let services = versions::with_earlier(self.engine, self.server_id).await?;
         let longest = services.iter().map(|(_, count)| *count).max().unwrap_or_default();
+        let mut useless = 0;
         for most in (1..longest).rev() {
             let before = disk_of(self.engine, self.server_id).await?.free_bytes;
             let count = self.gone.len();
@@ -272,7 +282,11 @@ impl Work<'_> {
             }
             let freed =
                 disk_of(self.engine, self.server_id).await?.free_bytes.saturating_sub(before);
-            if self.gone.len() > count && freed < WORTH_BYTES {
+            if self.gone.len() == count {
+                continue;
+            }
+            useless = if freed < WORTH_BYTES { useless + 1 } else { 0 };
+            if useless == USELESS_ROUNDS {
                 self.problem.get_or_insert(NOT_THE_VERSIONS.to_owned());
                 return Ok(());
             }

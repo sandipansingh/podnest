@@ -38,6 +38,9 @@ yourself, this one is `disk.cleaned`.
 You can change the limit, or switch this off, in **Settings**, then **Disk**. **Make room now** does the
 same at once for one server.
 
+Podnest looks at the disk that Docker keeps its images on, also if that is another one than the disk of
+the server itself.
+
 ## What never goes
 
 - Volumes, databases and backups.
@@ -54,5 +57,6 @@ same at once for one server.
 To get a deleted version back, deploy its commit again. That builds it new, so it needs the commit and
 the images it starts from to still be there.
 
-If old versions free almost nothing, Podnest stops and keeps the others. Then the disk is full of
-something else, such as data in volumes. See [disk space of an app](/docs/apps/disk-space/).
+If two rounds of old versions free almost nothing, Podnest stops and keeps the others. Then the disk is
+full of something else, such as data in volumes. **Settings**, then **Disk** says so, also when nothing is
+left that Podnest may delete and the disk is still too full. See [disk space of an app](/docs/apps/disk-space/).
