@@ -17,7 +17,12 @@ pub async fn run(config: &Config, stop: CancellationToken) -> Result<()> {
     }
     let cx = crate::cx(config, db)?;
     let (router, _) = podnest_api::app(cx, EngineClient::new(&config.engine_socket), config);
-    let router = router.merge(crate::dashboard::router::<crate::dashboard::Files>());
+    let pages = if config.dashboard {
+        crate::dashboard::router::<crate::dashboard::Files>()
+    } else {
+        crate::dashboard::left_out()
+    };
+    let router = router.merge(pages);
     let listener = TcpListener::bind(config.web_addr).await?;
     tracing::info!("web listens on {}", listener.local_addr()?);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();

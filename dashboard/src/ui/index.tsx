@@ -140,7 +140,10 @@ export function Problem({ error, fields = [] }: { error: unknown; fields?: strin
   if (error instanceof ApiError && error.field && fields.includes(error.field)) return null
   const message = error instanceof Error ? error.message : 'Something went wrong.'
   return (
-    <p role="alert" className="rounded-sm bg-failed-bg px-3 py-2 text-failed">
+    <p
+      role="alert"
+      className="rounded-sm bg-failed-bg px-3 py-2 text-failed motion-safe:animate-rise"
+    >
       {message}
     </p>
   )
@@ -164,7 +167,7 @@ export function Planned() {
 export function Load<T>(props: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
   const { data, error, isPending, refetch } = props.query
   if (data !== undefined) return props.children(data)
-  if (isPending) return <p className="text-muted">Loading…</p>
+  if (isPending) return <p className="text-muted motion-safe:animate-late">Loading…</p>
   if (codeOf(error) === 'not_built_yet') return <Planned />
   return (
     <div className="flex flex-col items-start gap-3">
@@ -193,7 +196,7 @@ type ScreenProps = {
 export function Screen(props: ScreenProps) {
   useTitle(props.title)
   return (
-    <div className="flex flex-col gap-6">
+    <div className="screen flex flex-col gap-6">
       <BarTitle>{props.title}</BarTitle>
       <BarActions>{props.actions}</BarActions>
       <div className="flex items-center gap-4">

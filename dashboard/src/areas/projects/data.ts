@@ -62,6 +62,12 @@ export function useRefresh() {
   return useCallback(() => queries.invalidateQueries(), [queries])
 }
 
+/** The teams this person is in, each once: the ID and the name. */
+export function useTeamNames() {
+  const roles = api.useQuery('get', '/me').data?.teams ?? []
+  return new Map(roles.map(({ id, name }) => [id, name]))
+}
+
 /** The teams in which this person may create projects, each once. */
 export function useTeamsForNew() {
   const roles = api.useQuery('get', '/me').data?.teams ?? []
