@@ -99,6 +99,7 @@ usual size. The older backups still have the data, until the plan deletes them.
 
 - It compares with the last five good backups of the same plan, and needs at least two of them. So a plan that
   keeps fewer than three backups never sends this message.
+- For files of an app or project, it compares their size before they are made smaller for the backup.
 - Backups under 100 KB are left out, because a few lines change them a lot.
 - If you deleted the data on purpose, you don't have to do anything. After a few more backups the new
   size is the usual one.

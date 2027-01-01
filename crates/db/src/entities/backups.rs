@@ -17,6 +17,9 @@ pub struct Model {
     pub store_id: String,
     pub state: BackupState,
     pub size_bytes: Option<i64>,
+    /// How large the files were before they were made smaller. Empty if the backup holds them as they
+    /// are, so that `size_bytes` says it.
+    pub plain_bytes: Option<i64>,
     pub checksum: Option<String>,
     pub location: Option<String>,
     pub reason: BackupReason,

@@ -49,7 +49,7 @@ use super::{
     Backups, BoxRead, Source, backup_id,
     feed::{Limits, counted},
     inside::Reader,
-    make::{check_room, file_name, forget},
+    make::{Saved, check_room, file_name, forget},
     verify::{check_disk, memory, no_room, prepare_part, remove, start_part, until},
 };
 use crate::{
@@ -147,7 +147,7 @@ impl Backups<'_> {
         (trial, database): (&str, Option<&str>),
         longest: Duration,
         stop: &CancellationToken,
-    ) -> Result<(u64, String)> {
+    ) -> Result<Saved> {
         let service = self.service(service_id).await?;
         let host = self.engine.host(&service.server_id).await?;
         let opened = open(&dumps(&self.engine.config.data_dir), file)?;
