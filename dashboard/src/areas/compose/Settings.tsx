@@ -213,7 +213,7 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
               />
               <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
-              {pasted && <Files git rows={files} change={setFiles} />}
+              {pasted && <Files git rows={files} change={changeFiles} />}
             </>
           )}
           {!moves && mayEdit && !pasted && (
