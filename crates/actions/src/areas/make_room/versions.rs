@@ -12,7 +12,7 @@ use podnest_db::{
     kinds::{DeployState, JobState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, QueryFilter, QueryOrder,
+        IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Select,
     },
     values::Json,
 };
@@ -35,32 +35,50 @@ fn is_stack(service: &services::Model) -> bool {
     matches!(service.kind, ServiceKind::Compose | ServiceKind::Template)
 }
 
-/// Whether the images of a version are on a server, as far as the database knows.
-fn has_images(service: &services::Model, row: &deploys::Model) -> Result<bool> {
-    if is_stack(service) {
-        return Ok(!StackSettings::read(&row.settings.0)?.images.is_empty());
-    }
-    Ok(row.image.is_some())
+/// What decides about a version, without its env vars and files: an app can have thousands, and those
+/// of a project can have megabytes each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub id: String,
+    pub number: i64,
+    pub live_at: Option<i64>,
+}
+
+/// The versions whose images are on a server, as far as the database knows.
+fn with_images(service: &services::Model) -> Select<deploys::Entity> {
+    let has_images = if is_stack(service) {
+        // Quotes inside of a value have a backslash in JSON, so this is only found where it is a
+        // field, and one without images does not have the field.
+        deploys::Column::Settings.contains(r#""images":{""#)
+    } else {
+        deploys::Column::Image.is_not_null()
+    };
+    deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&service.id))
+        .filter(deploys::Column::State.eq(DeployState::Ready))
+        .filter(has_images)
 }
 
 /// The versions besides the live one that are still on the server, the newest first.
-pub async fn earlier(
-    db: &impl ConnectionTrait,
-    service: &services::Model,
-) -> Result<Vec<deploys::Model>> {
-    let ready = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&service.id))
-        .filter(deploys::Column::State.eq(DeployState::Ready))
+pub async fn earlier(db: &impl ConnectionTrait, service: &services::Model) -> Result<Vec<Version>> {
+    let found: Vec<(String, i64, Option<i64>)> = with_images(service)
+        .select_only()
+        .columns([deploys::Column::Id, deploys::Column::Number, deploys::Column::LiveAt])
         .order_by_desc(deploys::Column::Number)
+        .into_tuple()
         .all(db)
         .await?;
-    let mut found = Vec::new();
-    for row in ready {
-        if service.live_deploy_id.as_ref() != Some(&row.id) && has_images(service, &row)? {
-            found.push(row);
-        }
+    let found = found.into_iter().map(|(id, number, live_at)| Version { id, number, live_at });
+    Ok(found.filter(|row| service.live_deploy_id.as_ref() != Some(&row.id)).collect())
+}
+
+/// The whole rows of versions that `spare` gave free, the oldest first.
+pub async fn whole(db: &impl ConnectionTrait, versions: &[Version]) -> Result<Vec<deploys::Model>> {
+    let mut rows = Vec::new();
+    for version in versions {
+        rows.extend(deploys::Entity::find_by_id(&version.id).one(db).await?);
     }
-    Ok(found)
+    Ok(rows)
 }
 
 /// What the open jobs are about.
@@ -108,7 +126,7 @@ pub async fn spare(
     service: &services::Model,
     most: usize,
     asleep: Option<&str>,
-) -> Result<Vec<deploys::Model>> {
+) -> Result<Vec<Version>> {
     let earlier = earlier(db, service).await?;
     let most = most.max(1);
     if earlier.len() <= most || is_changing(db, service).await? {
@@ -129,25 +147,41 @@ pub async fn spare(
     Ok(spare)
 }
 
-/// Whether an image that is still on a server belongs to a version that can run, or will.
+/// Which of these deploys nobody needs, though their images are still on a server: failed and
+/// canceled ones, and versions that were given up before and could not be deleted then.
 ///
-/// `false` for one of a failed or canceled deploy, and for one that was given up before and could
-/// not be deleted then.
-pub async fn is_needed(
+/// One that the database does not know is not in the answer.
+pub async fn left_over(
     db: &impl ConnectionTrait,
     service: &services::Model,
-    row: &deploys::Model,
-) -> Result<bool> {
-    let over = match row.state {
-        DeployState::Failed | DeployState::Canceled => true,
-        DeployState::Ready => !has_images(service, row)?,
-        _ => false,
+    ids: &[String],
+) -> Result<Vec<String>> {
+    if ids.is_empty() || is_changing(db, service).await? {
+        return Ok(Vec::new());
+    }
+    let ids = || deploys::Column::Id.is_in(ids);
+    let over = [DeployState::Failed, DeployState::Canceled, DeployState::Ready];
+    let over: Vec<String> = deploys::Entity::find()
+        .select_only()
+        .column(deploys::Column::Id)
+        .filter(deploys::Column::ServiceId.eq(&service.id))
+        .filter(deploys::Column::State.is_in(over))
+        .filter(ids())
+        .into_tuple()
+        .all(db)
+        .await?;
+    let kept: Vec<String> = with_images(service)
+        .select_only()
+        .column(deploys::Column::Id)
+        .filter(ids())
+        .into_tuple()
+        .all(db)
+        .await?;
+    let in_jobs = open_jobs(db, None).await?;
+    let needed = |id: &String| {
+        service.live_deploy_id.as_ref() == Some(id) || kept.contains(id) || in_jobs.name(id)
     };
-    Ok(!over
-        || row.service_id != service.id
-        || service.live_deploy_id.as_ref() == Some(&row.id)
-        || is_changing(db, service).await?
-        || open_jobs(db, None).await?.name(&row.id))
+    Ok(over.into_iter().filter(|id| !needed(id)).collect())
 }
 
 /// Saves that versions are not on the server any more. `engine` deletes them after the commit.
@@ -199,7 +233,7 @@ pub struct RemoveVersions {
 register_action!(RemoveVersions);
 
 impl RemoveVersions {
-    async fn rows(&self, tx: &WriteTx, service: &services::Model) -> Result<Vec<deploys::Model>> {
+    async fn rows(&self, tx: &WriteTx, service: &services::Model) -> Result<Vec<Version>> {
         let mut spare = spare(&**tx, service, 1, None).await?;
         spare.retain(|row| self.deploy_ids.contains(&row.id));
         if spare.is_empty() || spare.len() != self.deploy_ids.len() {
@@ -235,7 +269,7 @@ impl Action for RemoveVersions {
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Vec<String>, Undo)> {
         let service = Found::find(&**tx, &self.service_id).await?.service;
         let rows = self.rows(tx, &service).await?;
-        remove(tx, &service, &rows).await?;
+        remove(tx, &service, &whole(&**tx, &rows).await?).await?;
         let reason = "Deploy the commit again to get this version back.".to_owned();
         Ok((rows.into_iter().map(|row| row.id).collect(), Undo::Impossible { reason }))
     }

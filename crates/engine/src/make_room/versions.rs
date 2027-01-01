@@ -1,11 +1,11 @@
 //! Earlier versions of apps, and the images that are left of them.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use podnest_actions::{
     Actor, Outcome,
     areas::{
-        make_room::{RemoveVersions, earlier, is_from_git, is_needed, kept, remove, spare},
+        make_room::{RemoveVersions, earlier, is_from_git, kept, left_over, remove, spare, whole},
         servers::{OFFLINE, WAITING},
         services::Found,
         spread::copies_of,
@@ -18,6 +18,7 @@ use podnest_db::{
     kinds::ServiceKind,
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
+use tokio::time::timeout;
 
 use crate::{
     Engine, compose,
@@ -27,6 +28,8 @@ use crate::{
 
 /// Databases take only so many values in one question.
 const AT_ONCE: usize = 500;
+/// Of one app, when a person chose a smaller number. Its server may be slow, and others wait.
+const LONGEST_TRIM: Duration = Duration::from_secs(2 * 60);
 
 /// A version that was given up.
 pub(super) struct Gone {
@@ -66,7 +69,7 @@ pub(crate) async fn keep(
         return Ok(());
     };
     let most = kept(&*tx, service_id, service.kind).await?;
-    let rows = spare(&*tx, &service, most, asleep).await?;
+    let rows = whole(&*tx, &spare(&*tx, &service, most, asleep).await?).await?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -83,8 +86,12 @@ pub async fn trim(engine: &Engine, service_id: Option<&str>) -> Result<()> {
         all = all.filter(services::Column::Id.eq(id));
     }
     for service in all.all(engine.cx.db.read()).await? {
-        if let Err(error) = keep(engine, &service.id, false, None).await {
-            tracing::warn!("old versions of {} stay for now: {error}", service.id);
+        match timeout(LONGEST_TRIM, keep(engine, &service.id, false, None)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!("old versions of {} stay for now: {error}", service.id);
+            }
+            Err(_) => tracing::warn!("old versions of {} stay: its server is slow", service.id),
         }
     }
     Ok(())
@@ -101,7 +108,7 @@ pub(super) async fn give_up(
     let Some(_lock) = compose::try_lock(service_id) else { return Ok(Vec::new()) };
     let Some(service) = find(engine, service_id).await? else { return Ok(Vec::new()) };
     let mut rows = Vec::new();
-    for row in spare(db, &service, most, None).await? {
+    for row in whole(db, &spare(db, &service, most, None).await?).await? {
         if by_person || is_from_git(db, &service, &row).await? {
             rows.push(row);
         }
@@ -194,6 +201,8 @@ async fn on(engine: &Engine, server_id: &str) -> Result<Vec<services::Model>> {
 pub async fn leftovers(engine: &Engine, server_id: &str) -> Result<()> {
     for service in on(engine, server_id).await? {
         let Some(_lock) = compose::try_lock(&service.id) else { continue };
+        // Another version may be live by now.
+        let Some(service) = find(engine, &service.id).await? else { continue };
         leftovers_of(engine, &service, server_id, false).await?;
     }
     Ok(())
@@ -234,17 +243,10 @@ async fn on_one(engine: &Engine, service: &services::Model, server_id: &str) -> 
         let id = tag.split_once('-').map_or(tag, |(id, _)| id).to_owned();
         by_deploy.entry(id).or_default().push(image);
     }
-    let ids: Vec<&String> = by_deploy.keys().collect();
-    let db = engine.cx.db.read();
+    let ids: Vec<String> = by_deploy.keys().cloned().collect();
     for ids in ids.chunks(AT_ONCE) {
-        let rows = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&service.id))
-            .filter(deploys::Column::Id.is_in(ids.iter().copied()));
-        for row in rows.all(db).await? {
-            if is_needed(db, service, &row).await? {
-                continue;
-            }
-            for image in &by_deploy[&row.id] {
+        for id in left_over(engine.cx.db.read(), service, ids).await? {
+            for image in &by_deploy[&id] {
                 // Docker refuses if a container still uses it, and the others can go anyway.
                 match host.remove_image(image).await {
                     Err(Error::Conflict { message }) => {

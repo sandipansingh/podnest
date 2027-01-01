@@ -143,13 +143,13 @@ impl Shop {
     }
 
     async fn needed(&self, service: &str, deploy: &str) -> bool {
-        let row = deploys::Entity::find_by_id(deploy).one(self.cx.db.read()).await.unwrap();
         let service = self.row(service).await;
-        is_needed(self.cx.db.read(), &service, &row.unwrap()).await.unwrap()
+        let ids = [deploy.to_owned()];
+        left_over(self.cx.db.read(), &service, &ids).await.unwrap().is_empty()
     }
 
     async fn trims(&self) -> Vec<Value> {
-        let all = jobs::Entity::find().filter(jobs::Column::GroupKey.eq(TRIM));
+        let all = jobs::Entity::find().filter(jobs::Column::GroupKey.starts_with(TRIM));
         let all = all.all(self.cx.db.read()).await.unwrap();
         all.into_iter().map(|job| job.payload.0["service_id"].clone()).collect()
     }
@@ -178,6 +178,25 @@ async fn the_oldest_go_first_and_never_the_live_one_or_the_one_before() {
             shop.live(id, &all[1]).await;
             assert_eq!(shop.spare(id, 1).await, [1, 3, 4, 5]);
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn versions_that_were_given_up_do_not_count_whatever_is_in_their_settings() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let stack = shop.service(ServiceKind::Compose, "Stack").await;
+        let all = shop.versions(&stack, 5).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = deploys::Entity::find_by_id(&all[1]).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        // A path that a person chose, which looks like the field.
+        row.settings = Set(Json(json!({ "path": r#"a","images":{"web":"x"}"# })));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(shop.spare(&stack, 1).await, [1, 3]);
+        assert!(!shop.needed(&stack, &all[1]).await && shop.needed(&stack, &all[0]).await);
     })
     .await;
 }

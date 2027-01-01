@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use utoipa::ToSchema;
 
-pub use self::versions::{RemoveVersions, earlier, is_from_git, is_needed, remove, spare};
+pub use self::versions::{
+    RemoveVersions, Version, earlier, is_from_git, left_over, remove, spare, whole,
+};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{services::Found, system},
@@ -149,7 +151,8 @@ async fn trim_later(cx: &Cx, tx: &WriteTx, service_id: Option<&str>) -> Result<(
         kind: JobKind::Cron,
         payload: json!({ "handler": TRIM, "service_id": service_id }),
         server_id: LOCAL_SERVER.to_owned(),
-        group_key: Some(TRIM.to_owned()),
+        // Each app has its own line, so that a slow server holds up only its own apps.
+        group_key: Some(format!("{TRIM}:{}", service_id.unwrap_or("all"))),
         run_at_ms: cx.clock.now_ms() + TRIM_AFTER_MS,
     };
     queue::enqueue(tx, job).await?;

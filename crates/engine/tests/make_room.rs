@@ -53,6 +53,19 @@ async fn always_full(world: &World) {
     rules(world, Rules { percent: 0, ..Rules::default() }).await;
 }
 
+/// Cleans until nothing goes any more. The versions in these tests are tiny, and one cleaning ends when
+/// a whole round of them did not free anything worth it.
+async fn clean(world: &World, by_person: bool) -> u32 {
+    let mut versions = 0;
+    loop {
+        let done = make_room(&world.engine, LOCAL_SERVER, by_person).await.unwrap();
+        if done.versions == 0 {
+            return versions;
+        }
+        versions += done.versions;
+    }
+}
+
 fn has(image: &str) -> bool {
     !docker(&["images", "-q", image]).is_empty()
 }
@@ -131,8 +144,13 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         assert_eq!(make_room(&world.engine, LOCAL_SERVER, false).await.unwrap().versions, 0);
         settle(&world).await;
         let done = make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
+        // One round did not help, so versions are not what fills this disk.
+        assert_eq!(done.versions, 1);
+        assert!(done.problem.as_ref().unwrap().contains("not what fills this disk"));
+        assert_eq!(last(world.cx.db.read(), LOCAL_SERVER).await.unwrap(), Some(done));
+        assert_eq!(left(&shop.id, &old), [false, true, true, true]);
+        assert_eq!(clean(&world, false).await, 1);
 
-        assert_eq!((done.versions, &done.problem), (2, &None));
         assert_eq!(left(&shop.id, &old), [false, false, true, true]);
         assert_eq!(runs(&old[3].id), Some(true));
         assert_eq!(shop.visit("/").await, (200, "version 4".into()));
@@ -144,9 +162,11 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
 
         // People hear of it.
         let told = world.told_of("disk.cleaned").await;
-        assert_eq!(told.len(), 1, "{told:?}");
-        let text = told[0]["text"].as_str().unwrap();
-        assert!(text.contains("shop in My Shop #1, #2"), "{text}");
+        assert_eq!(told.len(), 2, "{told:?}");
+        for (notice, number) in told.iter().zip(["#1.", "#2."]) {
+            let text = notice["text"].as_str().unwrap();
+            assert!(text.contains(&format!("shop in My Shop {number}")), "{text}");
+        }
         let events = audit_events::Entity::find()
             .filter(audit_events::Column::Action.eq("versions.remove"))
             .all(world.cx.db.read())
@@ -154,7 +174,6 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
             .unwrap();
         // One each time the oldest one went.
         assert_eq!(events.len(), 2);
-        assert_eq!(last(world.cx.db.read(), LOCAL_SERVER).await.unwrap(), Some(done));
 
         // The one before still can come back, and a new deploy works without the cache.
         world.act(Rollback { deploy_id: old[2].id.clone() }).await;
@@ -165,12 +184,11 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         // There is nothing more to give up, so nobody hears of it again.
         make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
         assert_eq!(left(&shop.id, &old), [false, false, true, true]);
-        assert_eq!(world.told_of("disk.cleaned").await.len(), 1);
+        assert_eq!(world.told_of("disk.cleaned").await.len(), 2);
 
         settle(&world).await;
         // A person can decide about the uploaded ones.
-        let done = make_room(&world.engine, LOCAL_SERVER, true).await.unwrap();
-        assert_eq!(done.versions, 1);
+        assert_eq!(clean(&world, true).await, 1);
         assert_eq!(left(&folder.id, &uploads), [false, true, true]);
 
         docker(&["rm", &stopped]);
@@ -224,7 +242,7 @@ fn two_apps_from_one_image_do_not_take_it_from_each_other() {
         assert_eq!(left(&apps[0].id, &all[0]), [false, true, true]);
         assert_eq!(left(&apps[1].id, &all[1]), [true; 3]);
 
-        make_room(&world.engine, LOCAL_SERVER, true).await.unwrap();
+        clean(&world, true).await;
         for (app, rows) in apps.iter().zip(&all) {
             assert_eq!(left(&app.id, rows), [false, true, true]);
             assert_eq!(app.visit("/").await.0, 200);
@@ -255,7 +273,7 @@ fn stopped_and_sleeping_apps_can_start_again() {
             docker(&["rm", "-f", &row.id]);
         }
         always_full(&world).await;
-        make_room(&world.engine, LOCAL_SERVER, true).await.unwrap();
+        clean(&world, true).await;
         assert_eq!(left(&stopped.id, &first), [false, true, true]);
         assert_eq!(left(&asleep.id, &second), [false, true, true]);
         world.act(StartApp { id: stopped.id.clone() }).await;
@@ -276,7 +294,7 @@ fn a_rollback_wins_or_is_told_that_it_is_too_late() {
 
         // Ordered before the cleaning, and done after it.
         world.act(Rollback { deploy_id: all[0].id.clone() }).await;
-        make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
+        clean(&world, false).await;
         assert_eq!(left(&app.id, &all), [true, false, false, true, true]);
         world.finish().await;
         assert_eq!(app.visit("/").await, (200, "version 1".into()));
@@ -300,12 +318,12 @@ fn a_rollback_wins_or_is_told_that_it_is_too_late() {
                 world.act(Rollback { deploy_id: all[0].id.clone() }).await;
                 world.finish().await;
             };
-            let (cleaned, ()) = tokio::join!(make_room(&world.engine, LOCAL_SERVER, false), back);
-            cleaned.unwrap();
+            tokio::join!(clean(&world, false), back);
             let now = app.live().await.unwrap();
             let kept = has(&image(&app.id, &all[0].id));
             assert_eq!(now, if kept { &all[0].id } else { &live }.clone());
-            assert!(has(&image(&app.id, &live)) && has(&image(&app.id, &all[1].id)));
+            // The live one and the one before stay. After the rollback those are `all[0]` and `live`.
+            assert!(has(&image(&app.id, &live)) && (kept || has(&image(&app.id, &all[1].id))));
             assert_eq!(app.visit("/").await.0, 200);
         }
     }));
@@ -359,9 +377,9 @@ fn projects_keep_what_they_run_and_the_version_before() {
         assert_eq!(left(), [true; 4]);
         settle(&world).await;
         always_full(&world).await;
-        make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
+        clean(&world, false).await;
         assert_eq!(left(), [true; 4]);
-        make_room(&world.engine, LOCAL_SERVER, true).await.unwrap();
+        clean(&world, true).await;
         assert_eq!(left(), [false, false, true, true]);
         world.act(Rollback { deploy_id: all[2].id.clone() }).await;
         world.finish().await;

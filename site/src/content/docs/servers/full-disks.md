@@ -52,5 +52,5 @@ same at once for one server.
 To get a deleted version back, deploy its commit again. That builds it new, so it needs the commit and
 the images it starts from to still be there.
 
-If the disk is still too full after this, it is full of something else, such as data in volumes. See
-[disk space of an app](/docs/apps/disk-space/).
+If old versions free almost nothing, Podnest stops and keeps the others. Then the disk is full of
+something else, such as data in volumes. See [disk space of an app](/docs/apps/disk-space/).
