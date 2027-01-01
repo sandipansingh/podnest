@@ -3,6 +3,7 @@
 //! The changes here only save what a person wants. `engine` looks whether a domain leads to its
 //! server, and only then sends visitors to the app.
 
+mod anyway;
 mod check;
 mod names;
 mod proof;
@@ -38,6 +39,7 @@ use crate::{
     register_action,
 };
 
+pub use anyway::{CheckAgain, UseAnyway, used_anyway};
 pub use check::{Check, checks, forget, save};
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
@@ -335,6 +337,7 @@ impl Action for DeleteDomain {
         });
         domains::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         forget(tx, &self.id).await?;
+        anyway::forget_anyway(tx, &self.id).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
         let undo = Undo::Run { action: CreateDomain::NAME, args, expects: Value::Null };
         Ok((Ref { id: self.id.clone() }, undo))

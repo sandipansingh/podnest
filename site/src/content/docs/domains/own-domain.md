@@ -78,6 +78,18 @@ switch the proxy on. Know this:
 If your install has more than one team, Podnest also asks for a TXT record. It shows the record to
 add, and only your team's record counts.
 
+## A name that only your own DNS knows
+
+Podnest asks the public DNS, so it never finds a name that exists only at home or in your company. An
+Owner of the first team can open **What to do** at the waiting domain and choose **Use it anyway**.
+
+- Podnest then no longer tells you if the DNS of this name stops leading to your server.
+- Let's Encrypt usually cannot reach such a name. Get the certificate
+  [through a DNS account](/docs/domains/certificates/#a-server-that-the-internet-cannot-reach), or
+  add one of your own.
+- If your install has more than one team, the TXT record of your team must still be in the public DNS.
+- Names without a dot, such as `myserver`, are not possible.
+
 ## If it still does not work
 
 - Delete other A, AAAA or CNAME records with the same name. An old AAAA record often stays when you

@@ -24,6 +24,7 @@ use podnest_actions::{
         domains::{
             ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
             needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
+            used_anyway,
         },
         services::Found,
     },
@@ -281,6 +282,8 @@ struct Server<'a> {
     own: Vec<Certificate>,
     /// The domains whose certificate comes through a DNS account, by ID.
     through_dns: HashSet<String>,
+    /// The domains that an Owner uses although their DNS does not lead here, by ID.
+    anyway: HashSet<String>,
     /// Visitors come through Cloudflare's tunnel.
     tunnel: bool,
     /// Then a team has to show that a name is its own.
@@ -340,6 +343,7 @@ impl<'a> Server<'a> {
         Ok(Self {
             engine,
             through_dns,
+            anyway: used_anyway(engine.cx.db.read()).await?,
             here: caddy.here().to_owned(),
             // Behind Cloudflare's proxy, the DNS does not say where the server is.
             addresses: addresses.into_iter().filter(|ip| !place::is_cloudflare(*ip)).collect(),
@@ -376,16 +380,22 @@ impl<'a> Server<'a> {
             },
         );
         let (right, mut problem) = judge(host, seen.silent, &seen.leads, &addresses, self.tunnel);
+        // The person knows that the DNS of everybody does not lead here.
+        let anyway = !right && self.anyway.contains(&row.id);
+        if anyway {
+            problem = None;
+        }
         let proof = team.filter(|_| !proven).map(|team| (proof_name(host), proof_value(&team)));
         // Until then, it does not matter how visitors get here.
-        if let (true, Some((name, value))) = (right, &proof) {
+        if let (true, Some((name, value))) = (right || anyway, &proof) {
+            let start = if right { format!("{host} leads here. ") } else { String::new() };
             problem = Some(format!(
-                "{host} leads here. Other teams use this Podnest too, so show that the name is \
-                 yours: add a TXT record with the name {name} and the value {value}. Podnest \
-                 removes the domain after {PROOF_DAYS} days without it."
+                "{start}Other teams use this Podnest too, so show that the name is yours: add a TXT \
+                 record with the name {name} and the value {value}. Podnest removes the domain \
+                 after {PROOF_DAYS} days without it."
             ));
         }
-        let active = (right && proven) || row.status == ACTIVE;
+        let active = ((right || anyway) && proven) || row.status == ACTIVE;
         let ready = active && (brought || self.certificates.is_none() || self.got(host).is_some());
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
@@ -400,6 +410,11 @@ impl<'a> Server<'a> {
             } else if !live {
                 Some(format!(
                     "This app has no live deploy yet. {host} works as soon as there is one."
+                ))
+            } else if anyway && now - since >= MINUTE {
+                Some(format!(
+                    "There is no certificate for {host}, because its public DNS does not lead \
+                     here. Get one through a DNS account, or choose a certificate of your own."
                 ))
             } else if now - since >= MINUTE
                 && !self.engine.outside.dns.allows_certificate(host, zerossl_too).await
@@ -457,7 +472,12 @@ impl<'a> Server<'a> {
             ready: ready && live,
             active_since: active.then_some(since),
             checked_at: now,
-            away_since: away_since(seen.silent, active && !right, before.away_since, now),
+            away_since: away_since(
+                seen.silent,
+                active && !right && !anyway,
+                before.away_since,
+                now,
+            ),
             no_certificate_since: (active && live && !ready)
                 .then(|| before.no_certificate_since.unwrap_or(now)),
             not_renewed_since: ends_at.map(|_| before.not_renewed_since.unwrap_or(now)),
@@ -580,12 +600,18 @@ impl<'a> Server<'a> {
         join_all(says).await.contains(&true)
     }
 
-    async fn save(&self, row: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
+    async fn save(&self, seen: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
         let tx = self.engine.cx.db.begin_write().await?;
         // It may be gone by now.
-        let Some(row) = domains::Entity::find_by_id(&row.id).one(&*tx).await? else {
+        let Some(row) = domains::Entity::find_by_id(&seen.id).one(&*tx).await? else {
             return Ok(false);
         };
+        // A look can take a while. If a person went back to the check or away from it meanwhile,
+        // its answer is for something else, and the change brings a look of its own.
+        let anyway = used_anyway(&*tx).await?.contains(&row.id);
+        if row.status != seen.status || anyway != self.anyway.contains(&row.id) {
+            return Ok(false);
+        }
         let mut new = active && row.status == WAITING;
         if new && in_use(&tx, &row.host).await? {
             new = false;

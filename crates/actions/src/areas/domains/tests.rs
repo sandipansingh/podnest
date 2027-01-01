@@ -614,3 +614,66 @@ async fn the_certificate_of_a_star_waits_for_a_person() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn only_an_owner_of_the_first_team_uses_a_name_without_the_check() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        let force = |id: &str| UseAnyway { id: id.to_owned() };
+        for actor in [&team.admin, &team.member] {
+            let refused = run(&cx, actor, force(&id)).await;
+            assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        }
+        // The Owner of another team does not decide about the checks of the install.
+        let other = Team::add(&cx, "other").await;
+        let theirs = app(&cx, &other, "theirs").await;
+        let their_id = act(&cx, &other.owner, CreateDomain::new(&theirs, "theirs.com")).await.0.id;
+        assert!(run(&cx, &other.owner, force(&their_id)).await.is_err());
+        assert!(used_anyway(db.read()).await.unwrap().is_empty());
+
+        let said = preview(&cx, &team.owner, force(&id)).await.unwrap().warnings;
+        assert!(said[2].contains("_podnest.shop.com"), "{said:?}");
+        let (_, event) = act(&cx, &team.owner, force(&id)).await;
+        assert!(used_anyway(db.read()).await.unwrap().contains(&id));
+        assert!(run(&cx, &team.owner, force(&id)).await.is_err(), "it is already so");
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert!(used_anyway(db.read()).await.unwrap().is_empty());
+
+        // Going back takes the name away again, unless its DNS leads here by now.
+        for (leads_here, status) in [(false, WAITING), (true, ACTIVE)] {
+            act(&cx, &team.owner, force(&id)).await;
+            activate(&db, &id).await;
+            let tx = db.begin_write().await.unwrap();
+            save(&tx, &id, &Check { leads_here, ..Default::default() }).await.unwrap();
+            tx.commit().await.unwrap();
+            act(&cx, &team.owner, CheckAgain { id: id.clone() }).await;
+            assert_eq!(rows(&db).await[0].status, status);
+        }
+        assert!(run(&cx, &team.owner, force(&id)).await.is_err(), "it leads here");
+
+        // A new domain with the same name starts with the check.
+        let tx = db.begin_write().await.unwrap();
+        save(&tx, &id, &Check::default()).await.unwrap();
+        tx.commit().await.unwrap();
+        act(&cx, &team.owner, force(&id)).await;
+        act(&cx, &team.owner, DeleteDomain { id }).await;
+        assert!(used_anyway(db.read()).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn undo_leaves_a_domain_live_that_was_live_before() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        activate(&db, &id).await;
+        let (_, event) = act(&cx, &team.owner, UseAnyway { id }).await;
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(rows(&db).await[0].status, ACTIVE);
+    })
+    .await;
+}
