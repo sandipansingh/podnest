@@ -3,6 +3,7 @@
 //! The changes here only save what a person wants. `engine` looks whether a domain leads to its
 //! server, and only then sends visitors to the app.
 
+mod anyway;
 mod check;
 mod names;
 mod proof;
@@ -33,14 +34,17 @@ use crate::{
     areas::{
         base_domains,
         gate::APPLY,
+        outside_sites,
         services::{Found, Reach},
-        site_rules::certificates,
+        site_rules::{self, certificates},
         system::dashboard_names,
     },
     register_action,
 };
 
+pub use anyway::{CheckAgain, UseAnyway, used_anyway};
 pub use check::{Check, checks, forget, save};
+pub(crate) use names::check_path;
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
@@ -119,7 +123,9 @@ impl CreateDomain {
         {
             wanted.certificate_id = None;
         }
-        wanted.checked(tx, found).await
+        let wanted = wanted.checked(tx, found).await?;
+        site_rules::check_domain(tx, &self.service_id, &wanted.host).await?;
+        Ok(wanted)
     }
 }
 
@@ -153,6 +159,10 @@ impl Action for CreateDomain {
             if let Some(error) = taken(tx, &there, &found).await? {
                 return Err(error);
             }
+        }
+        if outside_sites::has(&**tx, &wanted.host).await? {
+            let message = format!("{} is already in use on this install.", wanted.host);
+            return Err(Error::invalid("host", message));
         }
         if below_of_others(&**tx, &wanted.host, &found.place.project.team_id).await? {
             return Err(star::in_the_way(&wanted.host));
@@ -343,6 +353,7 @@ impl Action for DeleteDomain {
         });
         domains::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         forget(tx, &self.id).await?;
+        anyway::forget_anyway(tx, &self.id).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
         let undo = Undo::Run { action: CreateDomain::NAME, args, expects: Value::Null };
         Ok((Ref { id: self.id.clone() }, undo))
@@ -430,12 +441,18 @@ impl Wanted {
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
-                // One that only waits says nothing about the name.
-                .filter(domains::Column::Status.eq(ACTIVE))
                 .filter(domains::Column::RedirectTo.is_not_null());
-            if there.one(&**tx).await?.is_some() {
-                let message = format!("{to} leads to another domain itself. Enter the last one.");
-                return Err(Error::invalid("redirect_to", message));
+            for there in there.all(&**tx).await? {
+                // One of another team that only waits says nothing about the name.
+                let counts = there.status == ACTIVE || {
+                    let owner = Found::find(&**tx, &there.service_id).await?;
+                    owner.place.project.team_id == found.place.project.team_id
+                };
+                if counts {
+                    let message =
+                        format!("{to} leads to another domain itself. Enter the last one.");
+                    return Err(Error::invalid("redirect_to", message));
+                }
             }
             self.redirect_to = Some(to);
         }

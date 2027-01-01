@@ -15,11 +15,14 @@ import { ExportForm } from './ExportForm'
 export function ProjectCopies({ project }: { project: Project }) {
   const can = useCan()
   const mayCopy = can('projects.create', { team_id: project.team_id })
+  // Not with a role for only one environment, because a file holds the whole project.
+  const mayExport = can('projects.read', { team_id: project.team_id, project_id: project.id })
+  if (!mayCopy && !mayExport) return null
   return (
     <Section title={mayCopy ? 'Copy and export' : 'Export'}>
       <List>
         {mayCopy && <CopyProject project={project} />}
-        <Export project={project} />
+        {mayExport && <Export project={project} />}
       </List>
     </Section>
   )

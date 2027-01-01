@@ -38,9 +38,15 @@ pub const MAIN: &[Step] = &[
     },
     Step { name: "m0009_backup_parts", sql: |_| include_str!("m0009_backup_parts.sql").to_owned() },
     Step { name: "m0010_command_runs", sql: |_| include_str!("m0010_command_runs.sql").to_owned() },
+    Step { name: "m0011_build_limits", sql: |_| include_str!("m0011_build_limits.sql").to_owned() },
+    Step { name: "m0012_cron_user", sql: |_| include_str!("m0012_cron_user.sql").to_owned() },
     Step {
         name: "m0013_domain_service",
         sql: |_| include_str!("m0013_domain_service.sql").to_owned(),
+    },
+    Step {
+        name: "m0014_backup_left_out",
+        sql: |_| include_str!("m0014_backup_left_out.sql").to_owned(),
     },
     Step { name: "m0016_domain_off", sql: |_| include_str!("m0016_domain_off.sql").to_owned() },
 ];
@@ -50,6 +56,7 @@ pub const USAGE: &[Step] = &[
     Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() },
     Step { name: "u0002_visitors", sql: |_| include_str!("u0002_visitors.sql").to_owned() },
     Step { name: "u0003_usage_totals", sql: |_| include_str!("u0003_usage_totals.sql").to_owned() },
+    Step { name: "u0004_usage_swap", sql: |_| include_str!("u0004_usage_swap.sql").to_owned() },
 ];
 
 pub async fn run(tx: WriteTx, stores: &[&'static [Step]]) -> Result<WriteTx> {

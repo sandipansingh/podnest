@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.7.1",
-  "checked_at": "2026-12-31T09:41:25.492Z",
-  "seconds": 130
+  "checked_at": "2027-01-01T07:58:02.435Z",
+  "seconds": 138,
+  "memory_mb": {
+    "joplin-db": 33,
+    "joplin-server": 292
+  }
 }

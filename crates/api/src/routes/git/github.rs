@@ -33,6 +33,8 @@ const LASTS_MS: i64 = 60 * 60 * 1000;
 const PLACE: &str = "github_app:state";
 /// The longest name that GitHub takes.
 const LONGEST_NAME: usize = 34;
+/// Random letters at the end of the name. Without `l`, `o`, `0` and `1`, which look alike.
+const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 
 /// Comes back from GitHub through the browser. It is sealed, so nobody can make one up, and it only
 /// works for the person who started. Otherwise somebody could trick an Owner into connecting an app
@@ -85,7 +87,8 @@ async fn start(
     let domain = state.config.dashboard_domain.as_deref().ok_or_else(|| {
         Error::conflict("Podnest needs a domain first, so that GitHub can reach it.")
     })?;
-    let place = match start.organization.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+    let organization = start.organization.as_deref().map(str::trim).filter(|name| !name.is_empty());
+    let place = match organization {
         None => "https://github.com/settings/apps/new".to_owned(),
         Some(name) if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
             format!("https://github.com/organizations/{name}/settings/apps/new")
@@ -105,7 +108,7 @@ async fn start(
     let action = Url::parse_with_params(&place, [("state", sealed)]).internal()?;
     let page = format!("https://{domain}/connect/github");
     let manifest = json!({
-        "name": format!("Podnest {domain}").chars().take(LONGEST_NAME).collect::<String>(),
+        "name": app_name(organization.unwrap_or(domain))?,
         "url": format!("https://{domain}"),
         "hook_attributes": { "url": format!("https://{domain}{BASE}/hooks/github") },
         "redirect_url": page,
@@ -123,6 +126,18 @@ async fn start(
         },
     });
     Ok(Json(GithubForm { action: action.into(), manifest: manifest.to_string() }))
+}
+
+/// A name is taken once in all of GitHub, and an app only works for the account that owns it. So each
+/// organization needs its own name, and so does connecting again after the first app is gone.
+fn app_name(whose: &str) -> Result<String> {
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes).internal()?;
+    let end: String =
+        bytes.iter().map(|byte| char::from(LETTERS[usize::from(byte % 32)])).collect();
+    let room = LONGEST_NAME - "Podnest ".len() - " ".len() - end.len();
+    let whose: String = whose.chars().take(room).collect();
+    Ok(format!("Podnest {} {end}", whose.trim_end_matches(['-', '.'])))
 }
 
 /// Finish connecting GitHub. The connection has an `install_url` for choosing repositories
@@ -163,4 +178,22 @@ fn read_state(state: &AppState, sealed: &str) -> Result<Started> {
 
 fn too_old() -> Error {
     Error::invalid("state", "This took too long or was started by somebody else. Please try again.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_app_gets_a_name_of_its_own_that_github_takes() {
+        let first = app_name("acme").unwrap();
+        assert!(first.starts_with("Podnest acme ") && first.len() == "Podnest acme ".len() + 4);
+        assert_ne!(first, app_name("acme").unwrap());
+        // Exactly where it is cut stands a dot, which would look odd.
+        let long = app_name("deploy.the-long-name.of.a-company.example.com").unwrap();
+        assert!(long.starts_with("Podnest deploy.the-long-name "), "{long}");
+        for whose in ["a", "acme-inc", "deploy.the-long-name.of.a-company.example.com"] {
+            assert!(app_name(whose).unwrap().len() <= LONGEST_NAME, "{whose}");
+        }
+    }
 }

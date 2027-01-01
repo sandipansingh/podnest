@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "7.1.4",
-  "checked_at": "2026-12-31T09:00:41.580Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T07:10:01.825Z",
+  "seconds": 52,
+  "memory_mb": {
+    "mysql": 451,
+    "wordpress": 53
+  }
 }

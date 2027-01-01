@@ -7,6 +7,7 @@ use podnest_actions::{
     areas::{
         base_domains::Bases,
         domains::ACTIVE,
+        services::Found,
         site_rules::certificates::{OF_DATABASES, facts, open},
     },
     instance_team,
@@ -25,6 +26,22 @@ use crate::{
 
 /// This long before one ends, Podnest gets a new one by itself. `domains` looks every hour.
 const BEFORE_IT_ENDS: i64 = 3 * 60 * 60 * 1000;
+
+/// Whether this domain chose a certificate that is good for it. It may still wait for its DNS, and
+/// then `of` leaves it out.
+pub(crate) async fn is_brought(engine: &Engine, domain: &domains::Model) -> Result<bool> {
+    let db = engine.cx.db.read();
+    let Some(id) = &domain.certificate_id else { return Ok(false) };
+    let Some(row) = certificates::Entity::find_by_id(id).one(db).await? else { return Ok(false) };
+    if row.expires_at - BEFORE_IT_ENDS <= engine.cx.clock.now_ms()
+        || row.name.starts_with(OF_DATABASES)
+        || !facts(&row.chain).is_ok_and(|facts| facts.covers(&domain.host))
+    {
+        return Ok(false);
+    }
+    let team = Found::find(db, &domain.service_id).await?.place.project.team_id;
+    Ok(team == row.team_id)
+}
 
 /// The ones that domains of these sites chose.
 ///

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "php8.3-apache",
-  "checked_at": "2026-12-30T23:18:13.994Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:19:55.134Z",
+  "seconds": 27,
+  "memory_mb": {
+    "classicpress": 31,
+    "db": 63
+  }
 }

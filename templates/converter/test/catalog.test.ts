@@ -84,6 +84,19 @@ test("no text that people read names another platform", () => {
   assert.deepEqual(found, []);
 });
 
+// Without it, MongoDB 8 does not start on Linux 6.19 and newer. See fixes/novu.json.
+test("MongoDB 8 starts on new versions of Linux", () => {
+  const catalog = join(import.meta.dirname, "../../catalog");
+  const wrong = readdirSync(catalog).flatMap((slug) => {
+    const { services } = parse(readFileSync(join(catalog, slug, "compose.yaml"), "utf8"));
+    return Object.entries<any>(services)
+      .filter(([, { image = "" }]) => /(^|[/-])(mongo|percona-server-mongodb|mongodb-community-server)(:(8|9|latest).*)?$/.test(image))
+      .filter(([, { environment }]) => environment?.GLIBC_TUNABLES !== "glibc.pthread.rseq=1")
+      .map(([name]) => `${slug}: ${name}`);
+  });
+  assert.deepEqual(wrong, []);
+});
+
 test("gives each install its own password, and refuses a template where that is not possible", () => {
   const root = collections();
   const put = (id: string, value: string) => {

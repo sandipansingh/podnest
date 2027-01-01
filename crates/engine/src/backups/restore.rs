@@ -390,6 +390,9 @@ impl Backups<'_> {
         let mut nowhere = sink();
         let read = timeout(self.limits.longest, copy(&mut data, &mut nowhere)).await;
         read.map_err(|_| self.limits.too_long())?.map_err(|error| unread(error.to_string()))?;
+        if part.is_none() && has_files(service) {
+            self.check_volumes(service, backup).await?;
+        }
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 let reason = sentence(&error);
@@ -400,6 +403,8 @@ impl Backups<'_> {
         let host = if let Some(part) = part {
             part.host
         } else if has_files(service) {
+            // Again, because the copy of the data of now may be on the same disk.
+            self.check_volumes(service, backup).await?;
             self.engine.host(&service.server_id).await?
         } else {
             self.source(&service.id).await?.host

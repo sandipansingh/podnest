@@ -39,8 +39,8 @@ mod tests {
     use super::*;
     use crate::databases::mysql::tests::{
         answers_with_tls_and_without, brings_back_a_large_row,
-        does_not_wait_forever_for_a_locked_table, explains_a_failure, reads_files_from_elsewhere,
-        works,
+        does_not_wait_forever_for_a_locked_table, explains_a_failure,
+        goes_into_a_database_of_another_user, reads_files_from_elsewhere, works,
     };
 
     #[test]
@@ -58,6 +58,11 @@ mod tests {
         for version in ["11.8", "10.11"] {
             brings_back_a_large_row(&MARIADB, version, 12, "16M");
         }
+    }
+
+    #[test]
+    fn mariadb_goes_into_a_database_of_another_user() {
+        goes_into_a_database_of_another_user(&MARIADB, "11.8");
     }
 
     #[test]

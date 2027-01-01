@@ -51,6 +51,16 @@ test('an app is made on the chosen server', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
   expect(await serverOf(page, podnest, 'Web')).toBe(paris)
+  const details = page.getByRole('region', { name: 'Details' })
+  await expect(details.getByRole('link', { name: 'Paris' })).toHaveAttribute(
+    'href',
+    `/servers/${paris}`,
+  )
+
+  // The address from Podnest would lead to Podnest's own server, so there is none.
+  await page.getByRole('link', { name: 'Only its own domains' }).click()
+  await expect(page.getByText('This app has no address of its own')).toBeVisible()
+  await expect(page.getByText('Add a domain of your own that leads to that server.')).toBeVisible()
 })
 
 test('a database is made on the chosen server', async ({ page, podnest }) => {
@@ -134,4 +144,34 @@ test('with one server there is nothing to choose', async ({ page, podnest }) => 
     await expect(page.getByLabel('Name', { exact: true })).toBeVisible()
     await expect(page.getByLabel(label, { exact: true })).toHaveCount(0)
   }
+
+  await page.goto(`${podnest.url}/projects/${project}/new-app`)
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  const details = page.getByRole('region', { name: 'Details' })
+  await expect(details.getByText('Limits')).toBeVisible()
+  await expect(details.getByText('Server', { exact: true })).toHaveCount(0)
+})
+
+test('without "Runs apps" on its own server, the other one is taken', async ({ page, podnest }) => {
+  const { project, paris } = await start(page, podnest)
+  await page.route('**/api/v1/servers?**', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    for (const one of json.items) {
+      one.status = 'online'
+      one.roles = one.id === paris ? ['run'] : ['build']
+    }
+    return route.fulfill({ response, json })
+  })
+  const servers = page.waitForResponse(/\/api\/v1\/servers\?/)
+  await page.goto(`${podnest.url}/projects/${project}/new-app`)
+  await servers
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web')
+  await expect(page.getByLabel(label, { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+  expect(await serverOf(page, podnest, 'Web')).toBe(paris)
 })

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.47.7",
-  "checked_at": "2026-12-31T07:43:13.833Z",
-  "seconds": 60
+  "checked_at": "2027-01-01T07:34:02.249Z",
+  "seconds": 66,
+  "memory_mb": {
+    "n8n": 568,
+    "postgresql": 56,
+    "task-runners": 4
+  }
 }

@@ -18,6 +18,9 @@ pub struct Model {
     pub cpu_total_milli: Option<i64>,
     pub memory_total_bytes: Option<i64>,
     pub disk_total_bytes: Option<i64>,
+    /// The part of the disk that a server uses as memory. Empty like the ones above.
+    pub swap_bytes: Option<i64>,
+    pub swap_total_bytes: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

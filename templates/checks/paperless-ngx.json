@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.20.15",
-  "checked_at": "2026-12-30T23:44:41.503Z",
-  "seconds": 82
+  "checked_at": "2027-01-01T07:30:48.112Z",
+  "seconds": 82,
+  "memory_mb": {
+    "paperless-ngx": 525,
+    "paperless-ngx-broker": 7,
+    "paperless-ngx-db": 45
+  }
 }

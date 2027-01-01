@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.63.1",
-  "checked_at": "2026-12-30T23:06:21.901Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T08:12:55.513Z",
+  "seconds": 48,
+  "memory_mb": {
+    "browserless": 243
+  }
 }

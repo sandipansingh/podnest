@@ -8,7 +8,12 @@ use axum::{
 };
 use podnest_actions::{
     Actor, Ref, Target,
-    areas::teams::invites::{self as actions, CreateInvite, DeleteInvite, MadeInvite as Made},
+    areas::{
+        account::{AccountMail, account_mail},
+        teams::invites::{
+            self as actions, CreateInvite, DeleteInvite, MadeInvite as Made, VALID_DAYS,
+        },
+    },
 };
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
@@ -16,7 +21,7 @@ use podnest_db::{
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use super::OfTeam;
@@ -25,7 +30,10 @@ use crate::{
     guard,
     later::Id,
     list::{Order, PageQuery},
-    routes::auth::password::{SignedIn, Visitor, clean_email, hash_password, sign_in_done},
+    routes::auth::{
+        account::mail,
+        password::{SignedIn, Visitor, clean_email, hash_password, sign_in_done},
+    },
 };
 
 pub fn add(routes: Routes) -> Routes {
@@ -64,19 +72,30 @@ impl From<invites::Model> for Invite {
     }
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct WhichInvites {
+    /// Also those whose link is too old
+    #[serde(default)]
+    expired: bool,
+}
+
 /// Open invites
-#[utoipa::path(get, path = "/invites", operation_id = "list_invites", params(PageQuery, OfTeam),
+#[utoipa::path(get, path = "/invites", operation_id = "list_invites", params(PageQuery, OfTeam, WhichInvites),
     responses((status = 200, body = Page<Invite>)))]
 async fn list_invites(
     State(state): State<AppState>,
     caller: Caller,
     Query(page): Query<PageQuery>,
     Query(OfTeam { team_id }): Query<OfTeam>,
+    Query(which): Query<WhichInvites>,
 ) -> Answer<Page<Invite>> {
     let mut rows = invites::Entity::find()
         .filter(invites::Column::TeamId.is_in(caller.access.team_ids()))
-        .filter(invites::Column::UsedAt.is_null())
-        .filter(invites::Column::ExpiresAt.gt(state.cx.clock.now_ms()));
+        .filter(invites::Column::UsedAt.is_null());
+    if !which.expired {
+        rows = rows.filter(invites::Column::ExpiresAt.gt(state.cx.clock.now_ms()));
+    }
     if let Some(team_id) = team_id {
         rows = rows.filter(invites::Column::TeamId.eq(team_id));
     }
@@ -104,6 +123,10 @@ pub struct NewInvite {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// Podnest also sends the link to the person, if an Owner has switched on emails to people. Not
+    /// if the change waits for an approval first.
+    #[serde(default)]
+    pub send_email: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -132,7 +155,39 @@ async fn create_invite(
     let mut invite = CreateInvite::new(new.team_id, email, new.role_id, url, hash);
     invite.project_id = new.project_id;
     invite.environment_id = new.environment_id;
-    caller.change(&state, plan, invite).await
+    invite.send_email = new.send_email;
+    if !new.send_email {
+        return caller.change(&state, plan, invite).await;
+    }
+
+    let db = state.cx.db.read();
+    let AccountMail::On(connection) = account_mail(db).await? else {
+        return Err(mail::not_set_up().into());
+    };
+    if domain.is_none() {
+        return Err(mail::not_set_up().into());
+    }
+    let (email, team_id) = (invite.email.clone(), invite.team_id.clone());
+    if !plan.plan {
+        // Refuses whoever may not invite, before it counts as an email to this address.
+        if podnest_actions::preview(&state.cx, &caller.actor, invite.clone()).await.is_err() {
+            // The same refusal again, which this writes in the history.
+            return caller.change(&state, plan, invite).await;
+        }
+        mail::count(&state, &email, std::slice::from_ref(&caller.actor.id))?;
+    }
+    let url = invite.url().to_owned();
+    let answer = caller.change(&state, plan, invite).await?;
+    if matches!(answer, ChangeAnswer::Done(_)) {
+        let team = teams::Entity::find_by_id(team_id).one(state.cx.db.read()).await?;
+        let notice = mail::invite(&team.map(|team| team.name).unwrap_or_default(), VALID_DAYS, url);
+        let send = async move { mail::send(&state, &connection, &email, notice).await };
+        // The invite is made, and its link is in the answer. So this must not make it fail.
+        if mail::later(send).is_err() {
+            tracing::warn!("too many emails at once, so one with an invite was not sent");
+        }
+    }
+    Ok(answer)
 }
 
 /// Take an invite back

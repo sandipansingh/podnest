@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "5.1.1",
-  "checked_at": "2026-12-31T07:34:45.380Z",
-  "seconds": 63
+  "checked_at": "2027-01-01T08:01:05.828Z",
+  "seconds": 69,
+  "memory_mb": {
+    "mautic": 23,
+    "mautic-cron": 2,
+    "mautic-worker": 2,
+    "mysql": 369,
+    "phpmyadmin": 35
+  }
 }

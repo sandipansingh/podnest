@@ -227,7 +227,13 @@ pub(super) async fn callback(
     Path(provider): Path<String>,
     Query(answer): Query<Answered>,
 ) -> Response {
-    let mut response = match finish(&state, &visitor, &headers, &provider, answer).await {
+    let back = match fits(&state, &headers, &provider, answer).await {
+        Ok(back) => back,
+        // All tabs of a browser share the cookie. The answer to an older tab, or one that another
+        // website made up, must not end the sign-in that the cookie is for.
+        Err(problem) => return problem.into_response(),
+    };
+    let mut response = match finish(&state, &visitor, &provider, back).await {
         Ok(response) => response,
         Err(problem) => problem.into_response(),
     };
@@ -237,38 +243,55 @@ pub(super) async fn callback(
     response
 }
 
-async fn finish(
+/// An answer with the right state, in the browser and at the connection that began.
+struct Back {
+    once: ticket::Once,
+    connection: Connection,
+    purpose: Purpose,
+    callback: Callback,
+}
+
+/// Whether this is the answer to the sign-in in the browser's cookie. It uses nothing up.
+async fn fits(
     state: &AppState,
-    visitor: &Visitor,
     headers: &HeaderMap,
     provider: &str,
     answer: Answered,
-) -> Result<Response, Problem> {
-    let now = state.cx.clock.now_ms();
+) -> Result<Back, Problem> {
     let away = guard::cookie(headers, COOKIE);
     let away = away.and_then(|sealed| ticket::open::<Away>(&state.cx, TICKET, sealed));
     let away = away.ok_or(Problem::Expired)?;
     let row = find(state.cx.db.read(), provider).await?;
-    let row = row.filter(|row| row.id == away.connection_id).ok_or(Problem::Expired)?;
+    let connection = row.filter(|row| row.id == away.connection_id).ok_or(Problem::Expired)?;
     let returned = answer.state.unwrap_or_else(|| Secret::from(""));
     let code = answer.code.unwrap_or_else(|| Secret::from(""));
-    let said_no = code.expose().is_empty();
     // A wrong state is an answer to another start, also one in another browser.
     let callback = Callback::new(code, &returned, away.kept).map_err(|_| Problem::Expired)?;
+    Ok(Back { once: away.once, connection, purpose: away.purpose, callback })
+}
 
+async fn finish(
+    state: &AppState,
+    visitor: &Visitor,
+    provider: &str,
+    back: Back,
+) -> Result<Response, Problem> {
+    let Back { once, connection, purpose, callback } = back;
+    let now = state.cx.clock.now_ms();
     let names = counted_names(visitor, None);
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     state.tries.check(&names, now).map_err(|_| Problem::TooMany)?;
     state.tries.wrong(&names, now);
-    if !away.once.use_up(now + LASTS_MS, now) {
+    if !once.use_up(now + LASTS_MS, now) {
         return Err(Problem::Expired);
     }
-    if said_no {
+    if callback.code().expose().is_empty() {
+        // The person or the provider said no.
         names.iter().for_each(|name| state.tries.right(name));
         return Err(Problem::Refused);
     }
     // The reason goes only into Podnest's log. It can hold a part of what the provider answered.
-    let profile = open(state, &row)?.finish(&callback).await.map_err(|error| {
+    let profile = open(state, &connection)?.finish(&callback).await.map_err(|error| {
         tracing::warn!("signing in with {provider} did not work: {error}");
         Problem::Refused
     })?;
@@ -276,13 +299,13 @@ async fn finish(
     // Read again after the slow part, because the provider may be another one by now.
     let tx = state.cx.db.begin_write().await?;
     let row = find(&*tx, provider).await?;
-    let row = row.filter(|row| row.id == away.connection_id).ok_or(Problem::Expired)?;
+    let row = row.filter(|row| row.id == connection.id).ok_or(Problem::Expired)?;
     let known = linked_accounts::Entity::find()
         .filter(linked_accounts::Column::Provider.eq(row.account_name()))
         .filter(linked_accounts::Column::Subject.eq(&profile.subject))
         .one(&*tx)
         .await?;
-    let done = match away.purpose {
+    let done = match purpose {
         Purpose::Link { user_id, session_id } => {
             let session = sessions::Entity::find_by_id(session_id)
                 .filter(sessions::Column::UserId.eq(&user_id))

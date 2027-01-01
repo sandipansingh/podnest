@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2026.12.0",
-  "checked_at": "2026-12-31T09:00:22.057Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:09:35.266Z",
+  "seconds": 32,
+  "memory_mb": {
+    "wizarr": 122
+  }
 }

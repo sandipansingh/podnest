@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.9.4-lsphp83",
-  "checked_at": "2026-12-31T09:01:50.475Z",
-  "seconds": 60
+  "checked_at": "2027-01-01T07:10:19.110Z",
+  "seconds": 56,
+  "memory_mb": {
+    "mariadb": 94,
+    "openlitespeed": 44,
+    "wordpress-init": 0
+  }
 }

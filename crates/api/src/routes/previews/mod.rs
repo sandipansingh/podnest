@@ -15,7 +15,7 @@ use podnest_actions::{
             OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
             all_copied, all_details, hidden_data, pages,
         },
-        services::Found,
+        services::{Found, free_domain},
     },
 };
 use podnest_core::created_at_ms;
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
+use super::deploys::commits::CommitPages;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     later::Id,
@@ -54,6 +55,9 @@ pub struct Preview {
     pub from_fork: bool,
     /// The newest commit of the pull request or branch
     pub commit_sha: String,
+    /// The page of this commit at its Git host. Empty if Podnest does not know it
+    #[serde(default)]
+    pub commit_url: Option<String>,
     /// Nothing of this commit is built until a person approves it
     pub needs_approval: bool,
     /// Only for a preview with a database of its own
@@ -204,7 +208,7 @@ async fn list(
 ) -> Answer<Page<Preview>> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let mut rows = previews::Entity::find().filter(previews::Column::ServiceId.eq(id));
+    let mut rows = previews::Entity::find().filter(previews::Column::ServiceId.eq(&*id));
     if let Some(open) = which.open {
         let closed_at = previews::Column::ClosedAt;
         rows = rows.filter(if open { closed_at.is_null() } else { closed_at.is_not_null() });
@@ -222,18 +226,21 @@ async fn list(
         live.all(db).await?.into_iter().map(|row| (row.service_id.clone(), row)).collect();
     let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
     let bases = Bases::load(db).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, [&*id]).await?;
+    let domain = state.config.apps_domain.as_deref();
     let mut items = Vec::new();
     for row in page.items {
         let Some(details) = details.remove(&row.id) else { continue };
         let Some(copy) = copies.get(&details.copy_id) else { continue };
         let data = copied.remove(&copy.id).map(Into::into);
         let live = live.get(&copy.id).filter(|_| copy.deleted_at.is_none());
-        let domain = bases.of(copy).or(state.config.apps_domain.as_deref());
+        let domain = bases.of(copy).or(free_domain(domain, &copy.server_id));
         let pages = match live.zip(domain) {
             Some((live, domain)) => pages(copy, Some(live), domain)?,
             None => Vec::new(),
         };
-        items.push(Preview { data, ..Preview::new(row, details, pages) });
+        let commit_url = commits.of(&id, &details.commit);
+        items.push(Preview { data, commit_url, ..Preview::new(row, details, pages) });
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -268,6 +275,7 @@ impl Preview {
             from_repo: details.from_repo,
             from_fork: details.from_fork,
             commit_sha: details.commit,
+            commit_url: None,
             closed_at: row.closed_at,
         }
     }

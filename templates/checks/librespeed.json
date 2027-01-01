@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "6.3.1",
-  "checked_at": "2026-12-31T07:03:27.899Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:11:57.141Z",
+  "seconds": 66,
+  "memory_mb": {
+    "librespeed": 22
+  }
 }

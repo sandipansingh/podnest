@@ -199,7 +199,10 @@ async fn two_factor_codes_are_asked_for_after_the_password() {
         let new = ada.post(&here, "/me/two-factor", Value::Null).await.is(200);
         let secret = new["secret"].as_str().unwrap();
         let url = new["url"].as_str().unwrap();
-        assert!(url.starts_with("otpauth://totp/Podnest") && url.contains(secret), "{url}");
+        assert!(url.contains(secret), "{url}");
+        // The app shows which Podnest it is for.
+        let label = "otpauth://totp/Podnest%20%28deploy.example.com%29:ada%40example.com?";
+        assert!(url.starts_with(label), "{url}");
         // Nothing is asked for until a first code was right.
         ada.sign_in().await;
         let wrong = json!({ "id": new["id"], "code": "000000" });
@@ -302,6 +305,68 @@ async fn a_ticket_ends_after_five_minutes_and_with_the_password() {
         let new = json!({ "current": PASSWORD, "new": "a new long password" });
         ada.post(&here, "/me/password", new).await.is(200);
         send(ticket).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_owner_chooses_how_long_a_sign_in_lasts() {
+    both(|db| async move {
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        let days = async || ada.web.call(&here, "GET /sign-in-days", Value::Null).await.is(200);
+        assert_eq!(days().await, json!({ "days": 30 }));
+        let set = async |days: i64| {
+            ada.web.call(&here, "PUT /sign-in-days", json!({ "days": days })).await
+        };
+        assert_eq!(set(2).await.is(400)["error"]["field"], "days");
+
+        // A longer one counts from the next sign-in on, and does not make it look new for longer.
+        set(90).await.is(200);
+        let long = ada.try_password(PASSWORD).await;
+        assert!(long.cookie.as_ref().unwrap().contains("Max-Age=7776000"), "{:?}", long.cookie);
+        let long = kept(&long);
+        ada.clock.advance(HOUR);
+        let codes = ada.web.call(&long, "POST /me/two-factor", Value::Null).await;
+        codes.fails(403, "sign_in_again");
+        let done = set(1).await.is(200);
+        ada.clock.advance(22 * HOUR);
+        for cookie in [&here, &long] {
+            ada.web.call(cookie, "GET /me", Value::Null).await.is(200);
+        }
+        ada.clock.advance(2 * HOUR);
+        for cookie in [&here, &long] {
+            ada.web.call(cookie, "GET /me", Value::Null).await.fails(401, "signed_out");
+        }
+
+        // Taking it back does not bring them back.
+        let again = ada.sign_in().await;
+        let undo = format!("/audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        ada.post(&again, &undo, Value::Null).await.is(200);
+        ada.web.call(&long, "GET /me", Value::Null).await.fails(401, "signed_out");
+        let now = ada.web.call(&again, "GET /sign-in-days", Value::Null).await.is(200);
+        assert_eq!(now["days"], 90);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_first_teams_owner_chooses_how_long_a_sign_in_lasts() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = podnest_actions::testing::Team::add(&web.cx, "other").await;
+        // Another team does not see the setting at all.
+        let refused = [
+            (&team.admin, 403, "forbidden"),
+            (&team.member, 403, "forbidden"),
+            (&other.owner, 404, "not_found"),
+        ];
+        for (person, status, code) in refused {
+            let session = web.fresh_session(person).await;
+            let refused = web.call(&session, "PUT /sign-in-days", json!({ "days": 90 })).await;
+            refused.fails(status, code);
+        }
     })
     .await;
 }

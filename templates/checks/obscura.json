@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.2.1",
-  "checked_at": "2026-12-31T07:50:20.234Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T06:56:03.459Z",
+  "seconds": 33,
+  "memory_mb": {
+    "caddy": 12,
+    "obscura-cdp": 4,
+    "obscura-mcp": 3
+  }
 }

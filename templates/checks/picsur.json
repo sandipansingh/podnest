@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:04:17.506Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:58:42.776Z",
+  "seconds": 35,
+  "memory_mb": {
+    "picsur": 122,
+    "picsur_postgres": 34
+  }
 }

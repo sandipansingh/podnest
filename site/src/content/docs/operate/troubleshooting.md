@@ -27,6 +27,9 @@ docker logs --tail 50 podnest-caddy
 
 Check the DNS record, that ports 80 and 443 are open, and see [your own domain](/docs/domains/own-domain/).
 
+If the browser says "too many redirects" and the domain is at Cloudflare, set **SSL/TLS** to **Full
+(strict)** there.
+
 ## A deploy fails
 
 Open the deploy and read its build log. Check that the app listens on `0.0.0.0` at `PORT`, and that

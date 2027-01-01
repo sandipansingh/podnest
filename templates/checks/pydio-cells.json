@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "5.1",
-  "checked_at": "2026-12-31T08:16:39.104Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:01:14.902Z",
+  "seconds": 45,
+  "memory_mb": {
+    "cells": 58,
+    "mariadb": 92
+  }
 }

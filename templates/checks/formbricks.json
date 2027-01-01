@@ -1,6 +1,22 @@
 {
   "ok": true,
   "version": "6.2.0",
-  "checked_at": "2026-12-31T04:55:45.459Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T06:50:29.761Z",
+  "seconds": 91,
+  "memory_mb": {
+    "authzed-db-bootstrap": 0,
+    "authzed-initialize": 0,
+    "cube": 121,
+    "formbricks": 523,
+    "formbricks-migrate": 0,
+    "hub": 10,
+    "hub-migrate": 0,
+    "hub-worker": 7,
+    "minio": 66,
+    "minio-init": 0,
+    "postgresql": 126,
+    "spicedb": 49,
+    "spicedb-migrate": 0,
+    "valkey": 6
+  }
 }

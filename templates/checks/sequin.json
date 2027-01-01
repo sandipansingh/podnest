@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.14.6",
-  "checked_at": "2026-12-31T07:06:14.235Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T07:51:22.787Z",
+  "seconds": 43,
+  "memory_mb": {
+    "postgres": 77,
+    "redis": 5,
+    "sequin": 318
+  }
 }

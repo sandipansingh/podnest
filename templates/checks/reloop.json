@@ -1,6 +1,31 @@
 {
   "ok": true,
   "version": "2026.10.06",
-  "checked_at": "2026-12-31T08:22:43.252Z",
-  "seconds": 150
+  "checked_at": "2027-01-01T07:06:54.929Z",
+  "seconds": 208,
+  "memory_mb": {
+    "api-key": 67,
+    "auth": 74,
+    "campaigns": 52,
+    "contacts": 83,
+    "dashboard": 113,
+    "domain": 111,
+    "email": 66,
+    "inbound": 24,
+    "inbox": 101,
+    "links": 90,
+    "logs": 73,
+    "mail": 45,
+    "migrate": 0,
+    "nats": 6,
+    "postgres": 58,
+    "proxy": 51,
+    "redis": 7,
+    "smtp": 46,
+    "spam": 308,
+    "template": 375,
+    "upload": 54,
+    "webhook": 50,
+    "workflow": 88
+  }
 }

@@ -127,12 +127,19 @@ pub async fn read(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let body = answer(&state.cx, &id).await?;
+    let body = answer(&state.cx, &id).await?.body;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-/// The finished answer. All visitors get the same bytes, so slow ones cost no memory.
-async fn answer(cx: &Cx, id: &str) -> Result<Bytes> {
+/// All visitors get the same bytes, so slow ones cost no memory.
+#[derive(Clone, Debug)]
+pub(super) struct Answer {
+    pub state: PageState,
+    body: Bytes,
+}
+
+/// The finished answer, or nothing for a page that is off or does not exist.
+pub(super) async fn answer(cx: &Cx, id: &str) -> Result<Answer> {
     let db = cx.db.read();
     // This is read every time, so that switching a page off counts at once.
     let page = status_pages::read(db, id).await?.filter(|page| page.on);
@@ -144,11 +151,11 @@ async fn answer(cx: &Cx, id: &str) -> Result<Bytes> {
     // The clock may have moved on while this waited, or may have been put back.
     let age = cx.clock.now_ms() - kept.at;
     let fresh = (0..SAME_MS).contains(&age);
-    if let Some((of, body)) = &kept.answer
+    if let Some((of, answer)) = &kept.answer
         && fresh
         && *of == page
     {
-        return Ok(body.clone());
+        return Ok(answer.clone());
     }
     let cx = cx.clone();
     // On its own, so that it ends and is kept although the visitor may leave. Otherwise somebody
@@ -161,8 +168,9 @@ async fn answer(cx: &Cx, id: &str) -> Result<Bytes> {
         }
         let shown = shown(&page, &kept.apps, kept.at, cx.clock.now_ms());
         let body = Bytes::from(serde_json::to_vec(&shown).internal()?);
-        kept.answer = Some((page, body.clone()));
-        Ok(body)
+        let answer = Answer { state: shown.state, body };
+        kept.answer = Some((page, answer.clone()));
+        Ok(answer)
     });
     work.await.internal()?
 }
@@ -250,7 +258,7 @@ struct Kept {
     chosen: Vec<String>,
     at: i64,
     apps: HashMap<String, Numbers>,
-    answer: Option<(status_pages::StatusPage, Bytes)>,
+    answer: Option<(status_pages::StatusPage, Answer)>,
     /// Days that are over do not change any more, so only today is counted again.
     past: HashMap<String, BTreeMap<i64, PublicDay>>,
     past_until: i64,
@@ -422,10 +430,10 @@ mod tests {
             drop(busy);
 
             let kept = kept.lock().await;
-            let first = kept.answer.as_ref().expect("the answer was kept").1.clone();
+            let first = kept.answer.as_ref().expect("the answer was kept").1.body.clone();
             drop(kept);
-            let second = answer(&cx, &id).await.unwrap();
-            let third = answer(&cx, &id).await.unwrap();
+            let second = answer(&cx, &id).await.unwrap().body;
+            let third = answer(&cx, &id).await.unwrap().body;
             assert_eq!(first.as_ptr(), second.as_ptr());
             assert_eq!(second.as_ptr(), third.as_ptr());
         })

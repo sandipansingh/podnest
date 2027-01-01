@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Extras, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
@@ -292,6 +292,12 @@ exec docker-entrypoint.sh postgres -c ssl=on \
     -c hba_file="$folder/pg_hba.conf" "$@"
 "#;
 
+/// Docker gives 64 MB, which large queries and the indexes of pgvector do not fit into. It uses memory
+/// only when it is needed, and counts in the limit of the container.
+fn shared_bytes(memory_mb: u64) -> u64 {
+    (memory_mb / 4).max(64) * 1024 * 1024
+}
+
 impl Postgres {
     fn script(script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
         ContainerCommand::new(["sh", "-c", script, name, &db.username, &db.database])
@@ -351,6 +357,8 @@ impl DatabaseEngine for Postgres {
                 "ssl_key_file",
                 "ssl_ca_file",
                 "ssl_crl_*",
+                // With `md5`, nobody could sign in any more after a new password.
+                "password_encryption",
                 // The usual log, which Podnest shows, would be empty.
                 "logging_collector",
             ],
@@ -392,6 +400,7 @@ impl DatabaseEngine for Postgres {
             memory_mb: db.memory_mb,
             cpu_milli: db.cpu_milli,
             restart: true,
+            extras: Extras { shm_bytes: Some(shared_bytes(db.memory_mb)), ..Default::default() },
             ..Default::default()
         })
     }
@@ -526,13 +535,18 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
+            let image = Postgres.container(db).unwrap().image;
+            Self::start_image(db, &image)
+        }
+
+        fn start_image(db: &DbSpec, image: &str) -> Self {
             let spec = Postgres.container(db).unwrap();
             let mut docker = Command::new("docker");
             docker.args(["run", "-d", "--rm", "--tmpfs", &spec.mounts[0].target]);
             for (name, value) in &spec.env {
                 docker.arg("-e").arg(format!("{name}={}", value.expose()));
             }
-            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            let out = docker.arg(image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
             container.wait(db);
@@ -728,6 +742,43 @@ mod tests {
         }
     }
 
+    /// The images behind "Extras" in the dashboard, in dashboard/src/areas/databases/extras.ts.
+    #[test]
+    fn what_extras_save_comes_back() {
+        for (version, image, name, make, ask) in [
+            (
+                "18",
+                "pgvector/pgvector:pg18",
+                "vector",
+                "CREATE TABLE t (id int, v vector(2)); CREATE INDEX ON t USING hnsw (v vector_l2_ops);
+                 INSERT INTO t VALUES (1, '[1,1]'), (2, '[9,9]')",
+                "SELECT id FROM t ORDER BY v <-> '[8,8]' LIMIT 1",
+            ),
+            (
+                "17",
+                "postgis/postgis:17-3.6",
+                "postgis",
+                "CREATE TABLE t (id int, v geometry(Point)); CREATE INDEX ON t USING gist (v);
+                 INSERT INTO t VALUES (1, 'POINT(1 1)'), (2, 'POINT(9 9)')",
+                "SELECT id FROM t ORDER BY v <-> 'POINT(8 8)'::geometry LIMIT 1",
+            ),
+        ] {
+            let db = sample(version);
+            let real = Container::start_image(&db, image);
+            let query = |on: &Container, sql: &str| on.query(&db, db.password.expose(), sql);
+            query(&real, &format!("CREATE EXTENSION IF NOT EXISTS {name}; {make}")).unwrap();
+            let copy = real.ok(&Postgres.dump(&db), b"");
+            query(&real, "DELETE FROM t WHERE id = 2").unwrap();
+            real.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(&real, ask).unwrap(), "2", "{image}");
+            // As in the check of a backup.
+            let empty = Container::start_image(&db, image);
+            empty.ok(&Postgres.restore(&db), &copy);
+            empty.ok(&Postgres.check(&db), b"");
+            assert_eq!(query(&empty, ask).unwrap(), "2", "{image}");
+        }
+    }
+
     /// What the tools of PostgreSQL write, from a server with other users and another database.
     #[test]
     fn postgres_reads_files_from_elsewhere() {
@@ -845,6 +896,14 @@ mod tests {
         }
         // This ends the app's connections, and so its locks.
         container.ok(&Postgres.restore(&db), &copy);
+    }
+
+    #[test]
+    fn it_shares_a_quarter_of_its_memory() {
+        for (memory_mb, shared_mb) in [(128, 64), (256, 64), (512, 128), (2048, 512)] {
+            let spec = Postgres.container(&DbSpec { memory_mb, ..sample("17") }).unwrap();
+            assert_eq!(spec.extras.shm_bytes, Some(shared_mb * 1024 * 1024), "{memory_mb}");
+        }
     }
 
     #[test]

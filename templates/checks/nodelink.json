@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.8.0",
-  "checked_at": "2026-12-31T07:49:08.986Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T08:17:32.809Z",
+  "seconds": 31,
+  "memory_mb": {
+    "nodelink": 377
+  }
 }

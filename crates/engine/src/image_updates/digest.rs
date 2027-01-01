@@ -19,7 +19,7 @@ use crate::host::registry;
 
 /// A list for several kinds of computers, or one image. In the same order always, because the
 /// answer depends on it.
-const KINDS: &str = "application/vnd.oci.image.index.v1+json, \
+pub(crate) const KINDS: &str = "application/vnd.oci.image.index.v1+json, \
                      application/vnd.docker.distribution.manifest.list.v2+json, \
                      application/vnd.oci.image.manifest.v1+json, \
                      application/vnd.docker.distribution.manifest.v2+json";
@@ -28,8 +28,8 @@ const MOST_BYTES: usize = 64 * 1024;
 
 /// Where to ask for an image.
 #[derive(Debug, PartialEq)]
-struct Place {
-    url: Url,
+pub(crate) struct Place {
+    pub(crate) url: Url,
     /// The name of the image inside its registry.
     repo: String,
 }
@@ -79,14 +79,14 @@ pub async fn newest(image: &str, reach: Reach, login: Option<&Login>) -> Result<
     digest.filter(|digest| is_digest(digest)).map(str::to_owned).ok_or_else(|| asker.odd())
 }
 
-struct Asker<'a> {
-    client: Client,
-    reach: Reach,
-    image: &'a str,
+pub(crate) struct Asker<'a> {
+    pub(crate) client: Client,
+    pub(crate) reach: Reach,
+    pub(crate) image: &'a str,
 }
 
 impl Asker<'_> {
-    async fn send(&self, request: RequestBuilder) -> Result<Response> {
+    pub(crate) async fn send(&self, request: RequestBuilder) -> Result<Response> {
         let request = request.build().internal()?;
         // The client checks names, but not an address that stands in the URL.
         self.reach.check_url(request.url()).map_err(|error| self.failed(Some(error)))?;
@@ -94,7 +94,7 @@ impl Asker<'_> {
     }
 
     /// Signs in as Docker does. With a login it goes only where nobody on the way can read it.
-    async fn token(
+    pub(crate) async fn token(
         &self,
         place: &Place,
         realm: &str,
@@ -138,7 +138,7 @@ impl Asker<'_> {
         token.token.or(token.access_token).ok_or_else(|| self.odd())
     }
 
-    fn refused(&self) -> Error {
+    pub(crate) fn refused(&self) -> Error {
         Error::conflict(format!(
             "The registry does not let Podnest read {}. If it is private, choose its connection in \
              the app's settings.",
@@ -146,7 +146,7 @@ impl Asker<'_> {
         ))
     }
 
-    fn odd(&self) -> Error {
+    pub(crate) fn odd(&self) -> Error {
         Error::conflict(format!(
             "The registry of {} gave an answer that makes no sense.",
             self.image
@@ -177,7 +177,7 @@ fn is_here(url: &Url) -> bool {
     }
 }
 
-fn place(image: &str) -> Result<Place> {
+pub(crate) fn place(image: &str) -> Result<Place> {
     let wrong = || {
         let message = format!("\"{image}\" is not a valid name. It looks like postgres:17.");
         Error::invalid("image", message)
@@ -212,13 +212,13 @@ fn place(image: &str) -> Result<Place> {
 }
 
 #[derive(Debug, PartialEq)]
-enum Challenge {
+pub(crate) enum Challenge {
     Basic,
     Bearer { realm: String, service: Option<String> },
 }
 
 /// How the registry wants to be asked.
-fn challenge(answer: &Response) -> Option<Challenge> {
+pub(crate) fn challenge(answer: &Response) -> Option<Challenge> {
     let all = answer.headers().get_all(header::WWW_AUTHENTICATE);
     all.iter().filter_map(|value| read_challenge(value.to_str().ok()?)).next()
 }

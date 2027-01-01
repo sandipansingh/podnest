@@ -48,5 +48,6 @@
       "path": "content/configuration.conf",
       "content": "bind-address = \"0.0.0.0\"\nport = 6379\nlog-level = \"info\"\n"
     }
-  ]
+  ],
+  "fixed": true
 }

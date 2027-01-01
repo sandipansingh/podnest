@@ -10,6 +10,7 @@ use url::Url;
 
 use super::{
     Choice, CloudOptions, CloudProvider, CloudServer, CloudSize, CloudState, NewServer, Offer,
+    can_set_up,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -64,7 +65,6 @@ struct Plan {
 struct Os {
     id: u64,
     name: String,
-    family: String,
 }
 
 #[derive(Deserialize)]
@@ -208,7 +208,7 @@ impl CloudProvider for Vultr {
             sizes: sizes.collect(),
             images: images
                 .into_iter()
-                .filter(|os| matches!(os.family.as_str(), "ubuntu" | "debian"))
+                .filter(|os| can_set_up(&os.name))
                 .map(|os| Choice { id: os.id.to_string(), name: os.name })
                 .collect(),
         })
@@ -385,13 +385,19 @@ mod tests {
         on(&server, "GET", "/plans", 200, page("plans", plans, "")).await;
         let os = json!([
             { "id": 2284, "name": "Ubuntu 24.04 LTS x64", "family": "ubuntu" },
+            { "id": 1743, "name": "Ubuntu 20.04 LTS x64", "family": "ubuntu" },
+            { "id": 2625, "name": "Debian 13 x64 (trixie)", "family": "debian" },
+            { "id": 477, "name": "Debian 11 x64 (bullseye)", "family": "debian" },
             { "id": 2076, "name": "Alpine Linux x64", "family": "alpinelinux" },
         ]);
         on(&server, "GET", "/os", 200, page("os", os, "")).await;
 
         let options = cloud(&server).options().await.unwrap();
         assert_eq!(options.locations, [choice("fra", "Frankfurt, DE")]);
-        assert_eq!(options.images, [choice("2284", "Ubuntu 24.04 LTS x64")]);
+        assert_eq!(
+            options.images,
+            [choice("2284", "Ubuntu 24.04 LTS x64"), choice("2625", "Debian 13 x64 (trixie)")]
+        );
         assert_eq!(
             options.sizes,
             [CloudSize {

@@ -534,6 +534,45 @@ fn a_person_lets_podnest_get_the_certificate_of_a_star() {
     });
 }
 
+/// At home or in a VPN, where nobody from outside reaches the ports 80 and 443.
+#[test]
+fn a_single_name_gets_its_certificate_through_the_dns_if_a_person_chooses_it() {
+    run(async {
+        let mut install = Install::new().await;
+        install.names.leads("deploy.test", &["127.0.0.99"]);
+        install.world.config.dashboard_domain = Some("deploy.test".into());
+        let outside = install.world.engine.outside.clone();
+        install.world.see(outside);
+        let world = &install.world;
+        let shop = world.app("shop").await;
+        shop.push_text("only inside");
+        shop.deploy().await;
+        install.names.leads("app.shop.test", &["127.0.0.99"]);
+        install.connect("shop.test", false).await;
+        let id = world.act(CreateDomain::new(&shop.id, "app.shop.test")).await.id;
+        let problem = install.problem(&id).await.unwrap();
+        assert!(problem.contains("private address"), "{problem}");
+        assert!(install.asked.lock().unwrap().is_empty(), "nobody chose it");
+
+        world.act(GetCertificate { id: id.clone() }).await;
+        install.problem(&id).await;
+        assert_eq!(install.problem(&id).await, None);
+        assert_eq!(install.names.texts("_acme-challenge.app.shop.test"), 0);
+        assert_eq!(install.visit("app.shop.test").await.unwrap(), "only inside");
+        // It is for this name alone.
+        install.visit("blue.app.shop.test").await.unwrap_err();
+
+        // It gets a new one in time.
+        world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
+        assert_eq!(install.problem(&id).await, None);
+        assert_eq!(install.visit("app.shop.test").await.unwrap(), "only inside");
+
+        world.act(StopCertificate { id: id.clone() }).await;
+        install.problem(&id).await;
+        assert!(!world.caddy_config().contains("PRIVATE KEY"));
+    });
+}
+
 #[test]
 fn a_base_domain_gives_the_apps_of_one_environment_a_name_and_the_certificate() {
     run(async {

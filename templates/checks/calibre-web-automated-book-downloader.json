@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v4.0.8",
-  "checked_at": "2026-12-30T23:10:58.038Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T07:18:13.316Z",
+  "seconds": 63,
+  "memory_mb": {
+    "calibre-web-automated": 170,
+    "calibre-web-downloader": 109
+  }
 }

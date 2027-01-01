@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Every app already has an address under your apps domain. You can add domains of your own too.
+Every app on Podnest's own server already has an address under your apps domain. You can add domains of your own too.
 
 ## Add a domain
 
@@ -82,6 +82,22 @@ Open an added domain to change:
   of this domain see.
 - **Headers:** added to every answer, one on each line, such as `X-Frame-Options: DENY`.
 
+## The main address of a one-click service
+
+Many one-click services put their own address in links, mails and sign-ins. After you add a domain,
+it leads to the service, but the service still uses the address it began with. To change that:
+
+1. Open the service and choose **Domains**.
+2. When your domain is live, choose **Use shop.example.org as the main address**.
+3. Confirm. The service is offline while its data is copied and it starts again.
+
+A service on [another server](/docs/servers/add-a-server/) has no address that works before you do
+this, so sign-ins and links in it may fail until then.
+
+Later updates keep it, and the old address still leads to the service. What the service itself saved
+with the old address, such as links in old posts, stays as it is. Before you remove the domain, choose
+the address from Podnest as the main one in the same place.
+
 ## Switch a domain off for a while
 
 Choose the power button next to a domain. Visitors then see a page that says the address is switched
@@ -90,9 +106,11 @@ switches it on again at once. Other addresses of the app stay as they are.
 
 ## Behind Cloudflare's proxy
 
-An app works behind Cloudflare's proxy, without a redirect loop. Set the record to "DNS only" until
-the domain is live, then switch the proxy on. Know this:
+An app works behind Cloudflare's proxy. Set the record to "DNS only" until the domain is live, then
+switch the proxy on. Know this:
 
+- At Cloudflare, set **SSL/TLS** to **Full (strict)**. With "Flexible", Cloudflare asks your server
+  without HTTPS, and browsers stop with "too many redirects". Podnest shows a message if it sees this.
 - The first visitors can see Cloudflare's error 525 for about half a minute, until Podnest has its
   certificate. This was seen with one domain.
 - Someone who knows your server's address can still reach the app directly, around Cloudflare. If you
@@ -103,9 +121,24 @@ the domain is live, then switch the proxy on. Know this:
 If your install has more than one team, Podnest also asks for a TXT record. It shows the record to
 add, and only your team's record counts.
 
+## A name that only your own DNS knows
+
+Podnest asks the public DNS, so it never finds a name that exists only at home or in your company. An
+Owner of the first team can open **What to do** at the waiting domain and choose **Use it anyway**.
+
+- Podnest then no longer tells you if the DNS of this name stops leading to your server.
+- Let's Encrypt usually cannot reach such a name. Get the certificate
+  [through a DNS account](/docs/domains/certificates/#a-server-that-the-internet-cannot-reach), or
+  add one of your own.
+- If your install has more than one team, the TXT record of your team must still be in the public DNS.
+- Names without a dot, such as `myserver`, are not possible.
+
 ## If it still does not work
 
-- Delete other A, AAAA or CNAME records with the same name.
+- Delete other A, AAAA or CNAME records with the same name. An old AAAA record often stays when you
+  change the A record, and then there is no certificate.
+- If the server is in a private network, Podnest does not know its public address and shows no record
+  to copy. Use the public address that leads to the server.
 - Check that ports 80 and 443 are open, also in your provider's firewall.
 - At Cloudflare, set the record to "DNS only" until the domain is live.
 - A name under your apps domain that no app uses shows a TLS error, not a page. With

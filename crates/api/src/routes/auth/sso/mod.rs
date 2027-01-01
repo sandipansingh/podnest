@@ -18,8 +18,8 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::sso::{
-        ChangeConnection, CreateConnection, DeleteConnection, Settings, describe, open, pack,
-        shown, target,
+        ChangeConnection, CreateConnection, DeleteConnection, JOIN_ROLE, Settings, describe, open,
+        pack, shown, target,
     },
 };
 use podnest_core::{Config, Error, Result, Secret, new_id};
@@ -67,6 +67,8 @@ pub struct SsoConnection {
     pub enabled: bool,
     /// Whether people can sign in with it. A SAML connection first needs the provider's metadata
     pub ready: bool,
+    /// The role of people who sign in here for the first time. Empty: they need an invite
+    pub join_role_id: Option<String>,
     /// Without the secret ones
     pub settings: BTreeMap<String, String>,
     /// Register exactly this address at the provider
@@ -92,6 +94,9 @@ pub struct EditSsoConnection {
     pub name: Option<String>,
     pub domains: Option<Vec<String>>,
     pub enabled: Option<bool>,
+    /// People with a checked email of one of the domains then join with this role, without an
+    /// invite. It cannot be one with every right. An empty text switches it off again
+    pub join_role_id: Option<String>,
     /// Only what is different. An empty value keeps the old one
     pub settings: Option<Value>,
 }
@@ -112,10 +117,12 @@ fn address(config: &Config, id: &str, page: &str) -> Option<String> {
 }
 
 fn view(state: &AppState, row: sso_connections::Model) -> Result<SsoConnection> {
-    let settings = open(&state.cx.secrets, &row)?;
+    let mut settings = open(&state.cx.secrets, &row)?;
+    let join_role_id = settings.remove(JOIN_ROLE).map(|role| role.expose().to_owned());
     let saml = row.kind == SsoKind::Saml;
     Ok(SsoConnection {
         ready: !saml || saml::is_ready(&settings),
+        join_role_id,
         settings: shown(&settings),
         callback_url: address(&state.config, &row.id, "callback"),
         metadata_url: address(&state.config, &row.id, "metadata").filter(|_| saml),
@@ -226,7 +233,14 @@ async fn change(
     let made_from = Some(describe(&row));
     let mut settings = open(&state.cx.secrets, &row)?;
     if let Some(new) = edit.settings {
+        let role = settings.remove(JOIN_ROLE);
         settings = merge(&state, row.kind, settings, new).await?;
+        settings.extend(role.map(|role| (JOIN_ROLE.to_owned(), role)));
+    }
+    match edit.join_role_id {
+        Some(none) if none.is_empty() => drop(settings.remove(JOIN_ROLE)),
+        Some(role) => drop(settings.insert(JOIN_ROLE.to_owned(), role.into())),
+        None => {}
     }
     let action = ChangeConnection {
         domains: edit.domains.unwrap_or_else(|| domains(&row)),
@@ -328,6 +342,9 @@ async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Re
 /// Opening it checks the settings, but does not connect. Only the first team's provider may be in a
 /// private network.
 fn oidc(settings: &Settings, first_team: bool) -> Result<Box<dyn SignInProvider>> {
-    let settings = settings.clone().into();
+    let mut settings = settings.clone();
+    // About our side only.
+    settings.remove(JOIN_ROLE);
+    let settings = settings.into();
     podnest_integrations::open_with::<dyn SignInProvider>("oidc", settings, first_team)
 }

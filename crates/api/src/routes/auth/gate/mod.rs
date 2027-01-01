@@ -28,19 +28,21 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use podnest_actions::{
-    Access, Actor,
+    Access, Actor, Target,
     areas::{
         app_sleep,
         deploys::{Addresses, Waking, can_open, is_stopped, port, wake},
         gate::{self, GateState, SetLoginGate},
+        outside_sites,
         services::Found,
+        system,
     },
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, sessions},
     kinds::DeployState,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use utoipa::ToSchema;
@@ -144,8 +146,8 @@ impl Token for Pass {
 async fn check(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let Some((door, deploy)) = place(&state, &headers).await? else { return Ok(nothing_here()) };
     let db = state.cx.db.read();
-    let target = Found::find_active(db, &door.service_id).await?.target();
-    if !gate::is_on(db, &door.service_id).await? {
+    let (target, on) = behind(db, &door.service_id).await?;
+    if !on {
         return Ok(go_on(deploy));
     }
     let pass = guard::cookie(&headers, PASS_COOKIE).and_then(|pass| Pass::open(&state, pass));
@@ -203,8 +205,8 @@ async fn start(
         let next = start_path(&query.ticket);
         return redirect(&format!("/sign-in?next={}", encode(&next)), None);
     };
-    let allowed = match Found::find_active(state.cx.db.read(), &ticket.door.service_id).await {
-        Ok(found) => caller.access.allows(gate::PERMISSION, &found.target()),
+    let allowed = match behind(state.cx.db.read(), &ticket.door.service_id).await {
+        Ok((target, _)) => caller.access.allows(gate::PERMISSION, &target),
         Err(Error::NotFound { .. }) => false,
         Err(error) => return Err(error.into()),
     };
@@ -319,6 +321,17 @@ async fn change(
     Body(gate): Body<LoginGate>,
 ) -> Result<ChangeAnswer<GateState>, ApiError> {
     caller.change(&state, plan, SetLoginGate { service_id, on: gate.on }).await
+}
+
+/// Whom a person must be allowed to see to get through, and whether the gate is on. Behind it is a
+/// service, or a program outside of Podnest, which belongs to the install.
+async fn behind(db: &impl ConnectionTrait, id: &str) -> Result<(Target, bool)> {
+    if outside_sites::is_one(id) {
+        let site = outside_sites::read(db, id).await?;
+        let site = site.ok_or_else(|| Error::not_found("outside site"))?;
+        return Ok((system::target(db).await?, site.gate));
+    }
+    Ok((Found::find_active(db, id).await?.target(), gate::is_on(db, id).await?))
 }
 
 fn text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {

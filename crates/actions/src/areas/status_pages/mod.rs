@@ -137,16 +137,24 @@ fn clean_text(field: &str, text: &str, longest: usize) -> Result<String> {
     Ok(text)
 }
 
-/// The apps as they are saved. Each one has to be a running part of this team.
-async fn checked_apps(tx: &WriteTx, team_id: &str, apps: &[ShownApp]) -> Result<Vec<ShownApp>> {
+/// The apps as they are saved. Each one has to be a part of this team. One that the page shows
+/// already may be in the bin, and leaves the page once it is gone for good.
+async fn checked_apps(tx: &WriteTx, page: &StatusPage, apps: &[ShownApp]) -> Result<Vec<ShownApp>> {
     if apps.len() > MOST_APPS {
         let message = format!("A status page shows at most {MOST_APPS} apps.");
         return Err(Error::invalid("apps", message));
     }
     let mut checked: Vec<ShownApp> = Vec::new();
     for app in apps {
-        let found = Found::find_active(&**tx, &app.service_id).await?;
-        if found.place.project.team_id != team_id {
+        let found = if page.apps.iter().any(|old| old.service_id == app.service_id) {
+            match Found::find(&**tx, &app.service_id).await {
+                Err(Error::NotFound { .. }) => continue,
+                found => found?,
+            }
+        } else {
+            Found::find_active(&**tx, &app.service_id).await?
+        };
+        if found.place.project.team_id != page.team_id {
             return Err(Error::not_found("service"));
         }
         if found.service.kind == ServiceKind::Database {
@@ -255,7 +263,7 @@ impl ChangeStatusPage {
             page.on = on;
         }
         if let Some(apps) = &self.apps {
-            page.apps = checked_apps(tx, &page.team_id, apps).await?;
+            page.apps = checked_apps(tx, &page, apps).await?;
         }
         Ok(page)
     }

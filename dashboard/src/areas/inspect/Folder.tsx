@@ -4,13 +4,15 @@ import {
   File as FileIcon,
   FilePlus,
   Folder as FolderIcon,
+  FolderPlus,
   HardDrive,
   Link2,
+  Pencil,
   Trash2,
   Upload,
 } from 'lucide-react'
 import { type ChangeEvent, type ReactNode, useRef, useState } from 'react'
-import { ApiError, api } from '../../api/client'
+import { api } from '../../api/client'
 import type { Volume } from '../../api/schema'
 import { Button, buttonLook, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
@@ -20,7 +22,8 @@ import { ago } from '../deploys/words'
 import { clean } from '../logs/clean'
 import { Editor } from './Editor'
 import { contentUrl, type Entry, inside, size, steps } from './place'
-import { LARGEST_FILE, toBase64 } from './text'
+import { NameFile } from './NameFile'
+import { useUploads } from './upload'
 
 type Props = {
   serviceId: string
@@ -39,8 +42,9 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
   const now = useNow()
   const [open, setOpen] = useState<{ path: string; isNew: boolean }>()
   const [doomed, setDoomed] = useState<Entry>()
-  const [upload, setUpload] = useState<File>()
-  const [tooLarge, setTooLarge] = useState<string>()
+  /** Files to send, of which some are there already. */
+  const [chosen, setChosen] = useState<{ files: File[]; replaced: string[] }>()
+  const [naming, setNaming] = useState<{ old?: string }>()
   const input = useRef<HTMLInputElement>(null)
   const params = { path: { id: serviceId }, query: { volume_id: volume.id, path: folder } }
   const files = api.useQuery('get', '/services/{id}/files', { params })
@@ -52,35 +56,23 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
     // Also after a failure, because half of a folder may be gone.
     onSettled: reload,
   })
-  const write = api.useMutation('post', '/services/{id}/files', {
-    gcTime: 0,
-    onSuccess: () => setUpload(undefined),
-    onSettled: reload,
-  })
-
-  async function send(file: File) {
-    const content_base64 = toBase64(new Uint8Array(await file.arrayBuffer()))
-    const body = { volume_id: volume.id, path: inside(folder, file.name), content_base64 }
-    write.mutate({ params: { path: { id: serviceId } }, body })
-  }
+  const uploads = useUploads({ serviceId, volumeId: volume.id, folder }, () => void reload())
 
   function choose(event: ChangeEvent<HTMLInputElement>, items: Entry[]) {
-    const file = event.target.files?.[0]
+    const picked = [...(event.target.files ?? [])]
     // So that the same file can be chosen again.
     event.target.value = ''
-    if (!file) return
-    write.reset()
-    setTooLarge(undefined)
-    if (file.size > LARGEST_FILE) setTooLarge(file.name)
-    else if (items.some(({ name }) => name === file.name)) setUpload(file)
-    else void send(file)
+    if (picked.length === 0) return
+    uploads.reset()
+    const replaced = picked.map(({ name }) => name).filter((it) => items.some((e) => e.name === it))
+    if (replaced.length > 0) setChosen({ files: picked, replaced })
+    else void uploads.send(picked)
   }
 
   function go(path: string) {
     setFolder(path)
     setSearch('')
-    write.reset()
-    setTooLarge(undefined)
+    uploads.reset()
   }
 
   if (open) {
@@ -140,6 +132,17 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
             <Download size={16} />
           </a>
         )}
+        {mayChange && (
+          <Button
+            look="plain"
+            aria-label={`Rename ${name}`}
+            title="Rename"
+            disabled={!!uploads.sending}
+            onClick={() => setNaming({ old: entry.name })}
+          >
+            <Pencil size={16} />
+          </Button>
+        )}
         {mayDelete && (
           <Button
             look="danger-soft"
@@ -159,20 +162,29 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
       <Tools label="Find in this folder" text={search} find={setSearch}>
         {children}
         {mayChange && files.data && (
-          <div className="flex gap-2 md:ml-auto">
+          <div className="flex flex-wrap gap-2 md:ml-auto">
+            <Button look="plain" onClick={() => setNaming({})}>
+              <FolderPlus size={16} />
+              New folder
+            </Button>
             <Button look="plain" onClick={() => setOpen({ path: folder, isNew: true })}>
               <FilePlus size={16} />
               New file
             </Button>
-            <Button look="plain" disabled={write.isPending} onClick={() => input.current?.click()}>
+            <Button
+              look="plain"
+              disabled={!!uploads.sending}
+              onClick={() => input.current?.click()}
+            >
               <Upload size={16} />
-              {write.isPending ? 'Uploading…' : 'Upload'}
+              Upload
             </Button>
             <input
               ref={input}
               type="file"
+              multiple
               hidden
-              aria-label="File to upload"
+              aria-label="Files to upload"
               onChange={(event) => choose(event, files.data!.items)}
             />
           </div>
@@ -200,14 +212,19 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
           ))}
         </ol>
       </nav>
-      {tooLarge && (
-        <Problem
-          error={
-            new ApiError('invalid', `${clean(tooLarge)} is larger than 5 MB, which is too much.`)
-          }
-        />
+      {uploads.sending && (
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <output className="wrap-anywhere">
+            Uploading {clean(uploads.sending.name)}
+            {uploads.sending.of > 1 && ` (${uploads.sending.at} of ${uploads.sending.of})`}:{' '}
+            {uploads.sending.percent}%
+          </output>
+          <Button look="warn-soft" onClick={uploads.stop}>
+            Stop
+          </Button>
+        </div>
       )}
-      {!upload && <Problem error={write.error} />}
+      <Problem error={uploads.error} />
       <Load query={files}>
         {({ items, complete }) => (
           <>
@@ -251,21 +268,37 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
           </p>
         </Confirm>
       )}
-      {upload && (
+      {chosen && (
         <Confirm
           look="danger"
-          title={`Replace ${clean(upload.name)}?`}
-          action="Replace file"
-          pending={write.isPending}
-          error={write.error}
-          onConfirm={() => void send(upload)}
-          close={() => {
-            setUpload(undefined)
-            write.reset()
+          title={
+            chosen.replaced.length === 1
+              ? `Replace ${clean(chosen.replaced[0]!)}?`
+              : `Replace ${chosen.replaced.length} files?`
+          }
+          action={chosen.replaced.length === 1 ? 'Replace file' : 'Replace files'}
+          onConfirm={() => {
+            void uploads.send(chosen.files)
+            setChosen(undefined)
           }}
+          close={() => setChosen(undefined)}
         >
-          <p>There is already a file with this name. Its content cannot be brought back.</p>
+          <p className="wrap-anywhere">
+            {chosen.replaced.length === 1
+              ? 'There is already a file with this name. Its content cannot be brought back.'
+              : `These are there already: ${chosen.replaced.map(clean).join(', ')}. Their content cannot be brought back.`}
+          </p>
         </Confirm>
+      )}
+      {naming && (
+        <NameFile
+          serviceId={serviceId}
+          volumeId={volume.id}
+          folder={folder}
+          old={naming.old}
+          reload={() => void reload()}
+          close={() => setNaming(undefined)}
+        />
       )}
     </section>
   )

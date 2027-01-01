@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.2.0-beta",
-  "checked_at": "2026-12-30T23:56:20.072Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T07:20:54.293Z",
+  "seconds": 26,
+  "memory_mb": {
+    "embystat": 101
+  }
 }

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{self, *},
@@ -366,7 +368,7 @@ async fn a_project_is_stopped_started_and_restarted() {
         let (_, event) = done(run(cx, &team.owner, StopCompose { id: id.clone() }).await);
         assert!(state().await.stopped);
         assert!(run(cx, &team.owner, StopCompose { id: id.clone() }).await.is_err());
-        assert!(run(cx, &team.owner, RestartCompose { id: id.clone() }).await.is_err());
+        assert!(run(cx, &team.owner, RestartCompose::new(&id)).await.is_err());
 
         // Taking back an older change does not start it.
         let mut change = ChangeCompose::new(&id);
@@ -379,8 +381,13 @@ async fn a_project_is_stopped_started_and_restarted() {
         assert!(undo(cx, &team.owner, &event).await.is_err());
 
         // A member may restart, but not stop.
-        done(run(cx, &team.member, RestartCompose { id: id.clone() }).await);
+        done(run(cx, &team.member, RestartCompose::new(&id)).await);
         assert!(state().await.restarted_at.is_some());
+        // Nothing runs yet, so there is no service to restart alone.
+        let part = Some("web".to_owned());
+        let alone = RestartCompose { id: id.clone(), part };
+        let error = run(cx, &team.member, alone).await.unwrap_err();
+        assert_eq!(error.code(), "not_found");
         assert!(run(cx, &team.member, StopCompose { id: id.clone() }).await.is_err());
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         let asked = run(cx, &ai, StopCompose { id: id.clone() }).await.unwrap();
@@ -658,6 +665,28 @@ async fn private_images_need_the_right_to_use_their_connection() {
 
 /// They are named one by one, so only a new one needs the right.
 #[tokio::test]
+async fn a_build_server_is_chosen_and_taken_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let place =
+            async || StackSettings::read(&shop.service(&id).await.settings.0).unwrap().build_on;
+        let change = |place| {
+            let mut change = ChangeCompose::new(&id);
+            change.build_on = Some(place);
+            run(&shop.cx, &shop.team.owner, change)
+        };
+        assert_eq!(place().await, BuildPlace::Server);
+        let (_, event) = done(change(BuildPlace::BuildServer).await);
+        assert_eq!(place().await, BuildPlace::BuildServer);
+        assert_eq!(change(BuildPlace::Github).await.unwrap_err().code(), "invalid");
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+        assert_eq!(place().await, BuildPlace::Server);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn private_base_images_need_the_right_to_use_their_connection() {
     both(|db| async move {
         let shop = Shop::new(db).await;
@@ -759,6 +788,33 @@ async fn a_project_moves_from_a_pasted_file_to_git_and_back() {
         assert!(shop.stack(&id).await.files.is_empty());
         undo(cx, admin, &event).await.unwrap();
         assert_eq!(from().await.0, SourceKind::Github);
+
+        // Files of its own, next to those from Git. None came over from the pasted one.
+        let shown = async || {
+            let show = ShowCompose { id: id.clone() };
+            let Outcome::Done { value: Shown { compose, files }, .. } =
+                run(cx, admin, show).await.unwrap()
+            else {
+                panic!("it was not shown")
+            };
+            assert_eq!(compose, "");
+            files
+        };
+        assert_eq!(shown().await, BTreeMap::new());
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("conf/a".to_owned(), "swordfish".into())].into());
+        done(run(cx, admin, change).await);
+        let own = BTreeMap::from([("conf/a".to_owned(), "swordfish".to_owned())]);
+        assert_eq!(shown().await, own);
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/other".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        done(run(cx, admin, change).await);
+        assert_eq!(shown().await, own, "another repository keeps them");
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("../a".to_owned(), "x".into())].into());
+        assert!(run(cx, admin, change).await.is_err());
     })
     .await;
 }

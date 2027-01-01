@@ -5,7 +5,7 @@
 use podnest_actions::areas::{
     base_domains::Bases,
     previews::{Details, OF_BRANCH, Page, Wanted, all_details, comment_on, pages, save_comment},
-    services::{Found, Reach, SourceSpec},
+    services::{Found, Reach, SourceSpec, free_domain},
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::{
     Engine,
-    git::{AGAIN_MS, host},
+    git::{AGAIN_MS, host, show_soon},
     work::Handler,
 };
 
@@ -54,7 +54,9 @@ async fn later(engine: &Engine, service_id: &str) -> Result<()> {
         .filter(previews::Column::EnvironmentId.eq(&copy.service.environment_id))
         .filter(previews::Column::PullRequest.ne(OF_BRANCH));
     let Some(row) = row.one(db).await? else { return Ok(()) };
-    save(engine, &copy.service.server_id, &CommentJob { preview_id: row.id, tries: 0 }, 0).await
+    let job = CommentJob { preview_id: row.id, tries: 0 };
+    save(engine, &copy.service.server_id, &job, 0).await?;
+    show_soon(engine, &copy, &job.preview_id).await
 }
 
 async fn save(engine: &Engine, server_id: &str, job: &CommentJob, wait_ms: i64) -> Result<()> {
@@ -133,9 +135,12 @@ async fn text(
     if Reach::of(&copy.service) != Reach::Public {
         return Ok(is_there.then(|| format!("The preview of {name} has no address.")));
     }
-    let bases = Bases::load(db).await?;
-    let domain = bases.of(&copy.service).or(engine.config.apps_domain.as_deref());
-    let Some(domain) = domain else { return Ok(None) };
+    let apps_domain = engine.config.apps_domain.as_deref();
+    let base = Bases::load(db).await?.of(&copy.service).map(str::to_owned);
+    if base.is_none() && apps_domain.is_none() {
+        return Ok(None);
+    }
+    let domain = base.as_deref().or(free_domain(apps_domain, &copy.service.server_id));
     let deploy = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&details.copy_id))
         .order_by_desc(deploys::Column::Number);
@@ -147,7 +152,10 @@ async fn text(
         None => None,
     };
     let old = live.is_some();
-    let pages = pages(&copy.service, Some(live.as_ref().unwrap_or(&deploy)), domain)?;
+    let pages = match domain {
+        Some(domain) => pages(&copy.service, Some(live.as_ref().unwrap_or(&deploy)), domain)?,
+        None => Vec::new(),
+    };
     let state = match deploy.state {
         DeployState::Ready => {
             format!("{}\n\nIt shows commit {commit}.", with_pages("Ready", &pages))

@@ -1,10 +1,12 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import type { Deploy } from '../../api/schema'
 import { Load, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { type Column, Table } from '../../ui/Table'
 import { AppTile } from '../notes/AppTile'
 import { useDeploys, useService } from './data'
+import { FilterBar } from './FilterBar'
+import { filtersOf, searchOf } from './filters'
 import { Commit, Older, Took, When } from './parts'
 import { statusOf, summaryOf, troubleOf, waitOf } from './words'
 
@@ -42,9 +44,19 @@ const columns: Column<Deploy>[] = [
 
 /** The deploys of every app this person can see. */
 export default function Deploys() {
-  const deploys = useDeploys()
+  // In the address, so that they are still there after looking at a deploy.
+  const filters = filtersOf(useSearch({ strict: false }))
+  const navigate = useNavigate()
+  const deploys = useDeploys(undefined, filters)
+  const chosen = Object.keys(filters).length > 0
   return (
     <Screen title="Deploys" about="What was built and published lately, in every project">
+      <FilterBar
+        filters={filters}
+        choose={(next) =>
+          void navigate({ to: '/deploys', search: searchOf(next) as never, replace: true })
+        }
+      />
       <Load query={deploys}>
         {({ pages }) => (
           <>
@@ -52,7 +64,11 @@ export default function Deploys() {
               label="Deploys"
               rows={pages.flatMap((page) => page.items)}
               id={(deploy) => deploy.id}
-              empty="There are no deploys yet. They show here when you deploy an app."
+              empty={
+                chosen
+                  ? 'No deploys fit these filters.'
+                  : 'There are no deploys yet. They show here when you deploy an app.'
+              }
               columns={columns}
             />
             <Older deploys={deploys} />

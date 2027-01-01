@@ -1,4 +1,4 @@
-import type { BaseImage, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
+import type { BaseImage, BuildPlace, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
 import { readName } from '../domains/host'
 import { baseImagesOf, editOf as editOfApp, type Form, inOrder } from '../projects/settings'
 
@@ -12,6 +12,8 @@ export type ComposeSettings = {
   registries?: string[]
   /** Left out if there are none. */
   base_images?: BaseImage[]
+  /** Left out if it is Podnest's own server. */
+  build_on?: BuildPlace
   memory_mb: number
   timeout_seconds: number
   stopped: boolean
@@ -113,10 +115,15 @@ export function editOf(
   if (next.memory_mb !== saved.memory_mb) edit.memory_mb = next.memory_mb
   if (next.timeout_seconds !== saved.timeout_seconds) edit.timeout_seconds = next.timeout_seconds
 
+  // Without its field, there is nothing to choose from.
+  const build_on = form.build_on as BuildPlace | undefined
+  if (build_on && build_on !== (saved.build_on ?? 'server')) edit.build_on = build_on
+
   if (form.repo !== undefined) {
     if ((form.path ?? '') !== (saved.path ?? '')) edit.path = form.path ?? ''
-    const { repo, branch, root_dir } = form
-    const source = editOfApp(service, { repo, branch, root_dir })?.source
+    const { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths } = form
+    const fields = { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths }
+    const source = editOfApp(service, fields)?.source
     if (source) edit.source = source
   }
   if (pasted) {

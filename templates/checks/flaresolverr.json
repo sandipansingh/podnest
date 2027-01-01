@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:15:13.628Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T07:17:57.296Z",
+  "seconds": 31,
+  "memory_mb": {
+    "flaresolverr": 40
+  }
 }

@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "confluence": {
+        "mem_limit": "3g"
+      }
+    }
+  }
+}

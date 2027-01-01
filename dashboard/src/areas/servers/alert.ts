@@ -8,7 +8,10 @@ export const GROUPS = [
     label:
       'An app keeps crashing, hangs, runs out of memory or processor time, takes too much disk space or has a new security hole, or is fine again',
   },
-  { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
+  {
+    event: 'backup.*',
+    label: 'A backup failed, leaves something out or cannot be restored, or works again',
+  },
   { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   {
     event: 'server.*',
@@ -81,12 +84,14 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   }
   const runsOut = RUNS_OUT[alert.rule]
   if (runsOut) return `${name ?? runsOut[0]} ${closed ? 'ran' : 'runs'} out of ${runsOut[1]}`
-  // A database inside a project has its name after a colon, and a scheduled job its ID.
+  // After a colon stands what it is about, such as the ID of a scheduled job. A backup has the
+  // database inside a project there, which may be empty, and then the plan.
   const [rule, part] = alert.rule.split(/:(.*)/)
   if (rule === 'backup.failed') {
     // Without a service it is Podnest's own backup.
     const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
-    const what = part ? `${part} in ${whole}` : whole
+    const database = part?.split(':')[0]
+    const what = database ? `${database} in ${whole}` : whole
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
   }
   if (rule === 'domain.away') {

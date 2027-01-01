@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "26.11.2",
-  "checked_at": "2026-12-31T07:20:44.965Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T06:50:55.619Z",
+  "seconds": 58,
+  "memory_mb": {
+    "grampsweb": 205,
+    "grampsweb_celery": 290,
+    "grampsweb_redis": 4
+  }
 }

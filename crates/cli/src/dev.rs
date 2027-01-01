@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::{net::TcpListener, process::Command};
 
 use crate::{
-    api::{Client, Connection, EnvVar, Environment, Service, has_code},
+    api::{Client, Connection, EnvVar, Environment, FromDatabase, Refused, Service, has_code},
     config::{dev_env, own_folder, write_private},
     env_file,
     rewrite::{Route, rewrite},
@@ -121,6 +121,14 @@ async fn vars(client: &Client, service: &Service, root: &Path) -> Result<BTreeMa
         Err(error) => bail!("{} could not be read: {error}", file.display()),
     };
     let own = env_file::read(&own_text);
+    let mut from = BTreeMap::new();
+    for var in &all {
+        // A nearer one of the same name can be an ordinary one.
+        from.remove(&var.name);
+        if let Some(database) = &var.database {
+            from.insert(var.name.clone(), database.clone());
+        }
+    }
     let by_name: BTreeMap<_, _> =
         all.into_iter().map(|var| (var.name.clone(), var.value)).collect();
     let mut missing: Vec<_> = by_name
@@ -139,25 +147,38 @@ async fn vars(client: &Client, service: &Service, root: &Path) -> Result<BTreeMa
     }
     vars.extend(own);
 
-    if !missing.is_empty() && is_person() {
+    let connected = connected(client, &from, &mut missing, &mut vars).await?;
+    if !(missing.is_empty() && connected.is_empty()) && is_person() {
         note("The server never shows secret values. Type them once, or press Enter to skip:");
         let mut text = own_text;
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
         let mut skipped = Vec::new();
-        for name in missing {
-            let value = secret(&format!("  {name}"))?;
-            if value.is_empty() {
-                skipped.push(name);
-                continue;
-            }
+        let mut keep = |name: String, value: String| {
             text.push_str(&env_file::line(&name, &value));
             vars.insert(name, value);
+        };
+        for name in missing {
+            let value = secret(&format!("  {name}"))?;
+            if value.is_empty() { skipped.push(name) } else { keep(name, value) }
+        }
+        for Connected { database, connection, waiting } in connected {
+            let names: Vec<_> = waiting.iter().map(|(name, _)| &**name).collect();
+            let question = format!("  Password of {database}, for {}", names.join(", "));
+            let password = secret(&question)?;
+            for (name, part) in waiting {
+                match value_of(&connection, &part, Some(&password)) {
+                    Some(value) if !password.is_empty() => keep(name, value),
+                    _ => skipped.push(name),
+                }
+            }
         }
         own_folder(root)?;
         write_private(&file, &text)?;
         missing = skipped;
+    } else {
+        missing.extend(connected.into_iter().flat_map(|one| one.waiting).map(|(name, _)| name));
     }
     if !missing.is_empty() {
         note(format!(
@@ -167,6 +188,88 @@ async fn vars(client: &Client, service: &Service, root: &Path) -> Result<BTreeMa
         ));
     }
     Ok(vars)
+}
+
+/// A database that a person connected to the app.
+struct Connected {
+    database: String,
+    connection: Connection,
+    /// The env vars that need its password, and what each one holds.
+    waiting: Vec<(String, String)>,
+}
+
+/// Takes out of `missing` what comes from a connected database, because there only the password is
+/// a secret. What needs no password goes into `vars`.
+async fn connected(
+    client: &Client,
+    from: &BTreeMap<String, FromDatabase>,
+    missing: &mut Vec<String>,
+    vars: &mut BTreeMap<String, String>,
+) -> Result<Vec<Connected>> {
+    let mut all: BTreeMap<&str, Option<Connected>> = BTreeMap::new();
+    let mut left = Vec::new();
+    for name in missing.drain(..) {
+        let Some(FromDatabase { database_id, part }) = from.get(&name) else {
+            left.push(name);
+            continue;
+        };
+        if !all.contains_key(&**database_id) {
+            all.insert(database_id, read_connected(client, database_id).await?);
+        }
+        let Some(Some(one)) = all.get_mut(&**database_id) else {
+            left.push(name);
+            continue;
+        };
+        if let Some(value) = value_of(&one.connection, part, None) {
+            vars.insert(name, value);
+        } else if value_of(&one.connection, part, Some("")).is_some() {
+            one.waiting.push((name, part.clone()));
+        } else {
+            left.push(name);
+        }
+    }
+    *missing = left;
+    Ok(all.into_values().flatten().filter(|one| !one.waiting.is_empty()).collect())
+}
+
+/// Nothing if this key may not see it, or if it is gone.
+async fn read_connected(client: &Client, id: &str) -> Result<Option<Connected>> {
+    let read = async {
+        let Service { name: database, .. } = client.get(&format!("/services/{id}")).await?;
+        let connection = client.get(&format!("/databases/{id}/connection")).await?;
+        anyhow::Ok(Connected { database, connection, waiting: Vec::new() })
+    };
+    match read.await {
+        Ok(one) => Ok(Some(one)),
+        Err(error) if error.is::<Refused>() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What an env var of a connected database holds. Nothing if it needs the password and there is
+/// none, or if this kind of database makes it in another way.
+fn value_of(connection: &Connection, part: &str, password: Option<&str>) -> Option<String> {
+    match part {
+        "host" => Some(connection.host.clone()),
+        "port" => Some(connection.port.to_string()),
+        "username" => connection.username.clone(),
+        "name" => connection.database_name.clone(),
+        "password" => password.map(str::to_owned),
+        "url" => {
+            let (before, after) = connection.url_without_password.split_once(":PASSWORD@")?;
+            Some(format!("{before}:{}@{after}", in_address(password?)))
+        }
+        _ => None,
+    }
+}
+
+/// A password as an address holds it.
+fn in_address(password: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
+    password
+        .bytes()
+        .map(|byte| if plain(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") })
+        .collect()
 }
 
 struct Database {
@@ -248,4 +351,38 @@ async fn run(command: &[String], at: &Path, vars: BTreeMap<String, String>) -> R
 
 fn code(status: ExitStatus) -> u8 {
     status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(u8::from(!status.success()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connection(url: &str) -> Connection {
+        serde_json::from_value(serde_json::json!({
+            "host": "main-db", "port": 5432, "username": "shop", "database_name": "orders",
+            "url_without_password": url
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_what_holds_the_password_waits_for_it() {
+        let postgres = connection("postgres://shop:PASSWORD@main-db:5432/orders");
+        let value = |part, password| value_of(&postgres, part, password);
+        assert_eq!(value("host", None).unwrap(), "main-db");
+        assert_eq!(value("port", None).unwrap(), "5432");
+        assert_eq!(value("username", None).unwrap(), "shop");
+        assert_eq!(value("name", None).unwrap(), "orders");
+        assert_eq!((value("url", None), value("password", None)), (None, None));
+        assert_eq!(value("password", Some("a/b@c")).unwrap(), "a/b@c");
+        assert_eq!(
+            value("url", Some("a/b@c")).unwrap(),
+            "postgres://shop:a%2Fb%40c@main-db:5432/orders"
+        );
+    }
+
+    #[test]
+    fn an_address_without_a_place_for_the_password_is_asked_as_a_whole() {
+        assert_eq!(value_of(&connection("http://main-db:8080"), "url", Some("x")), None);
+    }
 }

@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import type { ComposeService } from '../../api/schema'
+import type { ComposeService, Service } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 import { isStar } from './host'
 
@@ -54,7 +54,8 @@ export const addressOf = ({ host, path }: Domain): string | undefined =>
 export function certificateOf(domain: Domain, tunnel: boolean): string {
   if (tunnel) return 'From Cloudflare'
   if (domain.certificate_id) return 'Your own'
-  if (['no_account', 'possible'].includes(domain.star_certificate?.state ?? '')) {
+  const needsAccount = ['no_account', 'possible'].includes(domain.star_certificate?.state ?? '')
+  if (isStar(domain.host) && needsAccount) {
     return 'Needs a DNS account'
   }
   const { step } = stateOf(domain.status)
@@ -181,4 +182,26 @@ export function changesOf(now: Domain, wanted: Wanted): EditDomain {
   if (redirect !== (now.redirect_to ?? null)) changes.redirect_to = redirect
   if (writeHeaders(wanted.headers) !== writeHeaders(now.headers)) changes.headers = wanted.headers
   return changes
+}
+
+/**
+ * The main address of a one-click service, and what it can be changed to. Without `now` it is one
+ * that Podnest does not know.
+ */
+export function mainAddressChoices(
+  { kind, url, settings, live_deploy_id }: Service,
+  domains: Pick<Domain, 'host' | 'path' | 'redirect_to' | 'status'>[],
+): { now?: string; others: string[] } {
+  if (kind !== 'template' || !live_deploy_id) return { others: [] }
+  const ours = url?.replace(/^https?:\/\//, '')
+  const { main_addresses } = settings as { main_addresses?: Record<string, string> }
+  const main = Object.values(main_addresses ?? {})
+  const able = domains.filter(
+    ({ host, path, redirect_to, status }) =>
+      !isStar(host) && path === '/' && !redirect_to && stateOf(status).step === 'done',
+  )
+  const others = able.map(({ host }) => host).filter((host) => !main.includes(host))
+  // With several, Podnest's own address belongs to only one of them.
+  if (ours && main.length === 1) others.push(ours)
+  return { now: main[0] ?? ours, others }
 }

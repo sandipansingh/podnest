@@ -224,7 +224,9 @@ impl Copy {
         name: &str,
         environment_id: &str,
     ) -> Result<()> {
-        let slug = free_slug(tx, &old.slug).await?;
+        // A new name shows in the address too. Without one, the old address gets a number.
+        let wanted = if name == old.name { &old.slug } else { name };
+        let slug = free_slug(tx, wanted).await?;
         self.renamed.add(&old.slug, &slug);
         let mut settings = old.settings.clone();
         let mut own = BTreeSet::new();
@@ -368,7 +370,9 @@ async fn copy_stack(
     let mut content = settings.open(cx, &old.id)?;
     if settings.sealed.is_some() {
         settings.seal(cx, id, &content)?;
-    } else if let Some(live) = &old.live_deploy_id
+    }
+    if content.compose.expose().is_empty()
+        && let Some(live) = &old.live_deploy_id
         && let Some(live) = deploys::Entity::find_by_id(live).one(&**tx).await?
     {
         // The file is in Git, and here only in the versions that were deployed.
@@ -441,6 +445,7 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             overlap: Set(cron.overlap),
             limit_minutes: Set(cron.limit_minutes),
             next_at: Set(None),
+            run_as: Set(cron.run_as),
         })
         .exec_without_returning(&**tx)
         .await?;

@@ -1,0 +1,4 @@
+# Only used after "podnest-admin ipv6 on". It gives engine a way to servers that have only an IPv6
+# address. Most servers never need it, and Docker cannot make such a network where Linux has no IPv6.
+networks:
+  engine: { enable_ipv6: true }

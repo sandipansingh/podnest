@@ -270,7 +270,9 @@ test('the setup of a tunnel names the DNS records that are in the way', async ({
   )
   await page.goto(`${podnest.url}/domains/tunnel`)
   await page.getByRole('button', { name: 'Set up tunnel' }).click()
-  const window = page.getByRole('dialog', { name: 'Set up a Cloudflare Tunnel' })
+  const window = page.getByRole('dialog', {
+    name: 'Set up a Cloudflare Tunnel',
+  })
   await expect(window).toContainText('These addresses go offline when the tunnel connects.')
   await expect(window).toContainText('shop.example.com')
   await expect(window).toContainText('Leads to 203.0.113.7')
@@ -437,13 +439,17 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   await page.goto(podnest.url + app.path)
   await page.getByRole('button', { name: 'What to do for shop.example' }).click()
   const window = page.getByRole('dialog', { name: 'shop.example' })
-  const account = window.getByRole('region', { name: 'DNS account Our Cloudflare' })
+  const account = window.getByRole('region', {
+    name: 'DNS account Our Cloudflare',
+  })
   await expect(account.getByText(lead)).toBeVisible()
   await expect(account.getByText(proof)).toBeVisible()
   await expect(window.getByText('Or add this record yourself')).toHaveCount(2)
   expect(sent).toEqual([])
 
-  const create = account.getByRole('button', { name: 'Create the records at Our Cloudflare' })
+  const create = account.getByRole('button', {
+    name: 'Create the records at Our Cloudflare',
+  })
   await create.click()
   await expect(account.getByText('Working', { exact: true })).toBeVisible()
   await expect(create).toHaveCount(0)
@@ -475,7 +481,9 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   await page.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Details for shop.example' }).click()
   await account.getByRole('button', { name: 'Remove from Our Cloudflare' }).click()
-  const question = page.getByRole('dialog', { name: 'Remove the DNS records of shop.example?' })
+  const question = page.getByRole('dialog', {
+    name: 'Remove the DNS records of shop.example?',
+  })
   await expect(question).toContainText(lead)
   expect(sent).toEqual(['POST', 'POST'])
   await question.getByRole('button', { name: 'Remove records' }).click()
@@ -483,6 +491,26 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   expect(sent).toEqual(['POST', 'POST', 'DELETE'])
   Object.assign(domains[0] ?? {}, { dns_account: null })
   await expect(account).toHaveCount(0)
+})
+
+test('an owner uses a name that the public DNS does not know', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  await page.goto(podnest.url + app.path)
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByLabel('Domain', { exact: true }).fill('app.home.example')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  const window = page.getByRole('dialog', { name: 'app.home.example' })
+  const part = window.getByRole('region', { name: 'DNS check' })
+  await part.getByRole('button', { name: 'Use it anyway' }).click()
+  const question = page.getByRole('dialog', {
+    name: 'Use app.home.example without the DNS check?',
+  })
+  await expect(question.getByText('no longer checks whether the DNS')).toBeVisible()
+  await question.getByRole('button', { name: 'Use it anyway' }).click()
+  await expect(part.getByText('without the DNS check. Only people')).toBeVisible()
+  await part.getByRole('button', { name: 'Check the DNS again' }).click()
+  await expect(part.getByRole('button', { name: 'Use it anyway' })).toBeVisible()
 })
 
 test('a star gets its certificate only after a click, and can stop using the account', async ({
@@ -543,4 +571,14 @@ test('a star gets its certificate only after a click, and can stop using the acc
   await page.getByRole('button', { name: 'Throw away' }).click()
   await expect(part.getByRole('button', { name: 'Get the certificate' })).toBeVisible()
   expect(sent).toEqual(['POST', 'DELETE'])
+
+  // A single name only needs this if nobody from outside reaches the server.
+  Object.assign(star, { expires_at: null })
+  const home = { ...one, host: 'home.shop.example', status: 'waiting_for_dns' }
+  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, ...home }])
+  await page.reload()
+  await page.getByRole('button', { name: /What to do for home\.shop\.example/ }).click()
+  const offer = page.getByRole('dialog', { name: 'home.shop.example' })
+  await expect(offer.getByText('You only need this if the internet cannot reach')).toBeVisible()
+  await expect(offer.getByText('TXT record at _acme-challenge.home.shop.example')).toBeVisible()
 })

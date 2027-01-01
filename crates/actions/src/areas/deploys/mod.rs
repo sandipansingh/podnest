@@ -5,6 +5,7 @@
 
 mod address;
 mod all;
+mod from_hook;
 mod hide;
 mod paused;
 mod power;
@@ -48,6 +49,7 @@ use crate::{
 
 pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use all::{DeployAll, DeployedAll};
+pub use from_hook::{LetHookChoose, choosers, tag_of};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
 pub(super) use power::restart_later;
@@ -118,6 +120,9 @@ pub struct CreateDeploy {
     #[serde(default)]
     pub no_cache: bool,
     pub commit_message: Option<String>,
+    /// From now on the app runs its image with this tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
     pub trigger: DeployTrigger,
     /// The person or key that asked for it.
     pub actor_id: Option<String>,
@@ -140,6 +145,12 @@ impl CreateDeploy {
         self.commit_sha.as_deref()
     }
 
+    /// Only for a deploy hook that may choose the version. Everyone else changes the source, which
+    /// needs a permission of its own.
+    pub fn with_tag(self, tag: Option<String>) -> Self {
+        Self { tag, ..self }
+    }
+
     pub fn new(service_id: impl Into<String>, commit_sha: Option<String>) -> Self {
         Self {
             id: new_id("dep"),
@@ -148,6 +159,7 @@ impl CreateDeploy {
             commit_sha,
             no_cache: false,
             commit_message: None,
+            tag: None,
             trigger: DeployTrigger::Manual,
             actor_id: None,
             at_any_time: false,
@@ -166,7 +178,8 @@ impl Action for CreateDeploy {
 
     /// Whoever chooses the commit chooses the code, which may even be from a stranger's fork.
     fn risk(&self) -> Risk {
-        if self.commit_sha.is_some() { Risk::Risky } else { Self::RISK }
+        let chosen = self.commit_sha.is_some() || self.tag.is_some();
+        if chosen { Risk::Risky } else { Self::RISK }
     }
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -190,9 +203,12 @@ impl Action for CreateDeploy {
             refuse_while_going_back(&**tx, &service.id).await?;
         }
         previews::check_commit(&**tx, &self.service_id, self.commit_sha.as_deref()).await?;
-        let source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
+        let mut source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
             Error::conflict("Choose first where the code of this service comes from.")
         })?;
+        if let Some(tag) = &self.tag {
+            source = from_hook::with_tag(&source, tag)?;
+        }
         if source.kind == SourceKind::Upload && self.commit_sha.is_some() {
             return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
         }
@@ -206,13 +222,19 @@ impl Action for CreateDeploy {
                 return Err(Error::conflict(message));
             }
         }
-        let after = json!({
+        let mut after = json!({
             "service": service.name,
             "repo": source.repo,
             "branch": source.branch,
             "commit_sha": self.commit_sha,
             "no_cache": self.no_cache,
         });
+        // A push brings its commit, which says more.
+        if let (Some(message), DeployTrigger::Manual | DeployTrigger::Api) =
+            (&self.commit_message, self.trigger)
+        {
+            after["message"] = json!(message);
+        }
         let warnings = power::stays_stopped(tx, &self.service_id).await?;
         Ok(Change { after, warnings, ..Default::default() })
     }
@@ -221,7 +243,11 @@ impl Action for CreateDeploy {
         // Again, because previews start deploys from inside their own actions.
         previews::check_commit(&**tx, &self.service_id, self.commit_sha.as_deref()).await?;
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        let source = SourceSpec::find(&**tx, &self.service_id).await?;
+        let mut source = SourceSpec::find(&**tx, &self.service_id).await?;
+        if let (Some(now), Some(tag)) = (&mut source, &self.tag) {
+            *now = from_hook::with_tag(now, tag)?;
+            from_hook::save_image(tx, &self.service_id, now).await?;
+        }
         let last = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.eq(&*self.service_id))
             .order_by_desc(deploys::Column::Number)
@@ -289,6 +315,30 @@ pub const LARGEST_UPLOAD: u64 = 500 * 1024 * 1024;
 /// What the server's disk keeps free: uploads and builds end before it. Then Podnest and the sites
 /// go on.
 pub const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How many characters the message of a deploy may have.
+pub const LONGEST_MESSAGE: usize = 1000;
+
+/// The message that somebody gave a deploy. It is shown in place of the commit's. Without text
+/// there is none.
+pub fn message(text: Option<String>) -> Result<Option<String>> {
+    let Some(text) = text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > LONGEST_MESSAGE {
+        let why = format!("The message can have up to {LONGEST_MESSAGE} characters.");
+        return Err(Error::invalid("message", why));
+    }
+    // PostgreSQL cannot hold one of them, and nobody can see the others.
+    if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        return Err(Error::invalid("message", "The message has characters that nobody can see."));
+    }
+    // By it `engine` knows a deploy of files.
+    if text == UPLOADED {
+        return Err(Error::invalid("message", "Podnest uses this message itself. Choose another."));
+    }
+    Ok(Some(text))
+}
 
 /// What a deploy of files shows in place of a commit's message.
 pub const UPLOADED: &str = "Files from a computer";

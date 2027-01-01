@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:31:22.082Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:00:11.837Z",
+  "seconds": 20,
+  "memory_mb": {
+    "logseq": 5
+  }
 }

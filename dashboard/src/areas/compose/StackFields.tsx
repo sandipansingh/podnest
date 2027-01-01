@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
 import { type ComposeSettings, type FileRow, hostOf, type PageRow } from './form'
+import { CodeArea } from './CodeArea'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = ['server_folders', 'memory_mb', 'timeout_seconds']
@@ -100,12 +101,16 @@ export function Pages({ domains, ...props }: RowsProps<PageRow> & { domains?: st
 }
 
 /** Files that the Compose file uses with a path such as `./nginx.conf`. */
-export function Files(props: RowsProps<FileRow>) {
+export function Files(props: RowsProps<FileRow> & { git?: boolean }) {
   const { set, remove, add } = useRows(props)
   return (
     <fieldset className="flex w-full flex-col items-start gap-3">
-      <legend className="mb-1">Files next to it</legend>
-      <p className="text-muted">For a file that the Compose file uses, such as ./nginx.conf.</p>
+      <legend className="mb-1">{props.git ? 'Files of its own' : 'Files next to it'}</legend>
+      <p className="text-muted">
+        {props.git
+          ? 'For a file that is not in the repository, such as ./secret.conf. It is used in place of one with the same path there. Paths start at the folder of the Compose file.'
+          : 'For a file that the Compose file uses, such as ./nginx.conf.'}
+      </p>
       {props.rows.map((row, at) => (
         <fieldset key={at} aria-label={`File ${at + 1}`} className="flex w-full flex-col gap-2">
           <Field
@@ -116,7 +121,7 @@ export function Files(props: RowsProps<FileRow>) {
             value={row.path}
             onChange={(event) => set(at, { path: event.target.value })}
           />
-          <TextArea
+          <CodeArea
             label="Content"
             value={row.text}
             onChange={(event) => set(at, { text: event.target.value })}

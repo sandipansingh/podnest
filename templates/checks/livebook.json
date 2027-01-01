@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.19.10",
-  "checked_at": "2026-12-31T07:29:10.701Z",
-  "seconds": 62
+  "checked_at": "2027-01-01T07:28:03.597Z",
+  "seconds": 63,
+  "memory_mb": {
+    "livebook": 76,
+    "livebook-init": 0
+  }
 }

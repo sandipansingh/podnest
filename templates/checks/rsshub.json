@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-31T08:23:32.580Z",
-  "seconds": 99
+  "checked_at": "2027-01-01T07:37:53.592Z",
+  "seconds": 82,
+  "memory_mb": {
+    "browserless": 113,
+    "redis": 7,
+    "rsshub": 214
+  }
 }

@@ -11,6 +11,7 @@ use podnest_actions::{
         compose::{CreateCompose, Stack},
         deploys::{CancelDeploy, CreateDeploy},
         projects::CreateProject,
+        servers::UpdateServer,
         services::{ChangeService, CreateService},
     },
     run as act,
@@ -25,9 +26,11 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{World, run};
+use world::{World, docker, run};
 
 const HANGS: &str = "FROM busybox:1.37\nCMD exec sleep 600\n";
+const BUILD_HANGS: &str = "FROM busybox:1.37\nRUN sleep 654321\n";
+const BUILD_IS_HUNGRY: &str = "FROM busybox:1.37\nRUN head -c 600m /dev/zero | tail\n";
 const ANSWERS: &str =
     "FROM busybox:1.37\nRUN echo hello > /index.html\nCMD exec httpd -f -p $PORT -h /\n";
 
@@ -47,6 +50,13 @@ async fn until(world: &World, wanted: &[(&str, DeployState)]) {
         assert!(start.elapsed() < Duration::from_secs(90), "still {now:?}, wanted {wanted:?}");
         sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Changes what Podnest's own server gives to one build.
+async fn limit(world: &World, memory_mb: Option<i64>, minutes: Option<i64>) {
+    let id = LOCAL_SERVER.to_owned();
+    let (build_memory_mb, build_minutes) = (Some(memory_mb), Some(minutes));
+    world.act(UpdateServer { id, build_memory_mb, build_minutes, ..Default::default() }).await;
 }
 
 /// Gives a deploy that must not start the time to do it.
@@ -122,6 +132,39 @@ fn an_app_that_does_not_answer_does_not_hold_up_the_others() {
             sleep(Duration::from_millis(100)).await;
         }
     }));
+}
+
+#[test]
+fn a_build_that_never_ends_does_not_hold_up_the_others() {
+    run(async {
+        let world = World::new().await;
+        limit(&world, Some(3000), Some(1)).await;
+        let (team, env) = (&world.team, &world.environment);
+        let (_, hangs) = new_app(&world, team, env, "hangs", BUILD_HANGS).await;
+        let (_, good) = new_app(&world, team, env, "good", ANSWERS).await;
+        until(&world, &[(&hangs, DeployState::Building), (&good, DeployState::Queued)]).await;
+        until(&world, &[(&hangs, DeployState::Failed), (&good, DeployState::Ready)]).await;
+        let reason = world.deploy(&hangs).await.reason.unwrap();
+        assert!(reason.contains("not done after 1 minute, so it was stopped"), "{reason}");
+        // Both had the memory that the server gives to a build.
+        let memory = || docker(&["inspect", "-f", "{{.HostConfig.Memory}}", world.buildkit()]);
+        assert_eq!(memory(), (3000_u64 << 20).to_string());
+        // It also ended inside the builder, which would otherwise never sleep.
+        let start = Instant::now();
+        while docker(&["exec", world.buildkit(), "ps"]).contains("sleep 654321") {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        // Too little memory is explained with the names of what a person can change.
+        limit(&world, Some(256), None).await;
+        let (_, hungry) = new_app(&world, team, env, "hungry", BUILD_IS_HUNGRY).await;
+        until(&world, &[(&hungry, DeployState::Failed)]).await;
+        let reason = world.deploy(&hungry).await.reason.unwrap();
+        let wanted = "limit of 256 MB. Raise \"Memory for a build\" in the settings of the server";
+        assert!(reason.contains(wanted), "{reason}");
+        world.finish().await;
+    });
 }
 
 #[test]

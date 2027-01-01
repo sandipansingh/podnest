@@ -10,7 +10,7 @@ import { type At, changesOf, type Cron, isServer, placeOf, readForm } from './cr
 
 const ZONES = zoneNames()
 
-const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
+const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'user', 'limit_minutes']
 
 type Props = { at: At; cron?: Cron; close: () => void }
 
@@ -75,6 +75,19 @@ export function CronForm({ at, cron, close }: Props) {
         }
         error={error}
       />
+      {!isServer(at) && (
+        <Field
+          label="User (optional)"
+          name="user"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          defaultValue={old?.user ?? ''}
+          placeholder="www-data"
+          hint="A name or number in the container. Empty means the one the container has."
+          error={error}
+        />
+      )}
       <Field
         label="Schedule"
         name="schedule"

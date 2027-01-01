@@ -9,6 +9,7 @@ use url::Url;
 
 use super::{
     Choice, CloudOptions, CloudProvider, CloudServer, CloudSize, CloudState, NewServer, Offer,
+    can_set_up,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -218,10 +219,9 @@ impl CloudProvider for DigitalOcean {
         let sizes = sizes.collect();
         let images = images
             .into_iter()
-            .filter(|image| matches!(image.distribution.as_str(), "Ubuntu" | "Debian"))
             .filter_map(|image| {
                 let name = format!("{} {}", image.distribution, image.name);
-                Some(Choice { id: image.slug?, name })
+                can_set_up(&name).then_some(Choice { id: image.slug?, name })
             })
             .collect();
         Ok(CloudOptions { locations, sizes, images })
@@ -383,6 +383,9 @@ mod tests {
         };
         let images = json!({ "links": {}, "images": [
             image(json!("ubuntu-24-04-x64"), "Ubuntu", "24.04 (LTS) x64"),
+            image(json!("ubuntu-20-04-x64"), "Ubuntu", "20.04 (LTS) x64"),
+            image(json!("debian-13-x64"), "Debian", "13 x64"),
+            image(json!("debian-11-x64"), "Debian", "11 x64"),
             image(json!("fedora-43-x64"), "Fedora", "43 x64"),
             image(json!(null), "Debian", "13 x64"),
         ]});
@@ -390,7 +393,13 @@ mod tests {
 
         let options = cloud(&server).options().await.unwrap();
         assert_eq!(options.locations, [choice("fra1", "Frankfurt 1")]);
-        assert_eq!(options.images, [choice("ubuntu-24-04-x64", "Ubuntu 24.04 (LTS) x64")]);
+        assert_eq!(
+            options.images,
+            [
+                choice("ubuntu-24-04-x64", "Ubuntu 24.04 (LTS) x64"),
+                choice("debian-13-x64", "Debian 13 x64"),
+            ]
+        );
         assert_eq!(
             options.sizes,
             [CloudSize {

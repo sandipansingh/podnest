@@ -7,6 +7,7 @@ import { Status } from '../../ui/Status'
 import { Steps, Window } from '../../ui/Window'
 import { DnsAccount, RemoveRecords } from './DnsAccount'
 import { StarCertificate } from './StarCertificate'
+import { UseAnyway } from './UseAnyway'
 import {
   addressOf,
   type DnsRecord,
@@ -66,6 +67,9 @@ export function SetUpDomain({ app, domain, mayChange, close }: Props) {
       <StarCertificate app={app} domain={domain} mayChange={mayChange} />
       {steps.length > 0 && <Steps steps={steps} />}
       {!done && !tunnel && <StillNot domain={domain} step={step} />}
+      {(domain.used_anyway || (step === 'dns' && !tunnel)) && (
+        <UseAnyway app={app} domain={domain} mayChange={mayChange} />
+      )}
       <div className="flex justify-end gap-2 border-t border-line pt-4">
         <Button look="plain" onClick={close}>
           Close
@@ -167,7 +171,7 @@ function SetRecord({ domain }: { domain: Domain }) {
           {isOffered(domain, domain.dns_record) ? 'Or add this record yourself' : 'Add this record'}{' '}
           where you manage the DNS of {domain.host}, often where you bought it.
         </p>
-        <RecordParts record={record} />
+        <RecordParts record={record} zone={domain.dns_account?.zone} />
       </>
     )
   }
@@ -197,7 +201,11 @@ function Proof({ domain }: { domain: Domain }) {
         manage its DNS, besides any other record it needs. Without it, Podnest removes the domain
         after 7 days.
       </p>
-      {record ? <RecordParts record={record} /> : <Copy text={text} label="the record" />}
+      {record ? (
+        <RecordParts record={record} zone={domain.dns_account?.zone} />
+      ) : (
+        <Copy text={text} label="the record" />
+      )}
     </>
   )
 }
@@ -209,8 +217,8 @@ const ByPodnest = ({ account }: { account: string }) => (
   </p>
 )
 
-function RecordParts({ record }: { record: DnsRecord }) {
-  const [short, full] = recordNames(record.name)
+function RecordParts({ record, zone }: { record: DnsRecord; zone?: string }) {
+  const [short, full] = recordNames(record.name, zone)
   const of = `of the ${record.type} record`
   return (
     <dl className="flex flex-col gap-2">

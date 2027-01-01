@@ -353,6 +353,11 @@ async fn a_redirect_in_a_circle_over_an_own_domain_is_refused() {
         let said = run(&cx, &team.owner, circle).await.unwrap_err().public_message();
         assert!(said.contains("circle"), "{said}");
         act(&cx, &team.owner, leading(&id, &[("/a", "https://www.shop.com/b")])).await;
+
+        act(&cx, &team.owner, CreateDomain::new(&id, "*.cafe.com")).await;
+        let circle = leading(&id, &[("/*", "https://www.cafe.com/*")]);
+        let said = run(&cx, &team.owner, circle).await.unwrap_err().public_message();
+        assert!(said.contains("circle"), "{said}");
     })
     .await;
 }

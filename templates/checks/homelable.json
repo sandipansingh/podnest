@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.6.0",
-  "checked_at": "2026-12-30T23:33:43.257Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:51:10.664Z",
+  "seconds": 31,
+  "memory_mb": {
+    "homelable": 6,
+    "homelable-backend": 105
+  }
 }

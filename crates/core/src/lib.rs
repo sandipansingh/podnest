@@ -7,6 +7,7 @@ pub mod ids;
 pub mod secret;
 pub mod slug;
 pub mod time;
+pub mod version;
 
 pub use config::Config;
 pub use container::{
@@ -17,3 +18,4 @@ pub use ids::{created_at_ms, new_id};
 pub use secret::{Secret, SecretBox};
 pub use slug::{clean_name, slug};
 pub use time::{Clock, SystemClock, TestClock};
+pub use version::is_newer;

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.15.1",
-  "checked_at": "2026-12-31T00:06:18.476Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T07:15:25.593Z",
+  "seconds": 40,
+  "memory_mb": {
+    "db": 32,
+    "excaliself": 52
+  }
 }
