@@ -246,7 +246,6 @@ fn without_a_copy_the_command_does_not_run() {
     });
 }
 
-/// Waits until the command runs on the copy.
 #[test]
 fn a_busy_server_does_not_hold_up_other_deploys() {
     run(async {
@@ -303,6 +302,7 @@ fn a_busy_server_does_not_hold_up_other_deploys() {
     });
 }
 
+/// Waits until the command runs on the copy.
 async fn wait_for_command(world: &World, deploy: &str) {
     let name = format!("check-{deploy}-rehearsal-command");
     for _ in 0..600 {
