@@ -1,6 +1,7 @@
 //! Runs a scheduled job in a container of its own, made from the live version of its app.
 //!
-//! This is for apps that only have scheduled jobs: nothing of them runs in between. It is also for
+//! A person can choose it, so that a deploy does not cut the job off. It is also for apps that only
+//! have scheduled jobs, because nothing of them runs in between, and for
 //! images without a shell, where nothing could find or stop a command in the container that runs, and
 //! there it can be a service of a Compose project too. The container has
 //! the ID of the run as its name and goes on when this program ends, so after a restart it is found
@@ -59,7 +60,7 @@ pub(super) async fn is_for(
         let host = engine.host(&found.service.server_id).await?;
         return Ok(host.state(&run.id).await?.is_some());
     }
-    if cron.no_shell {
+    if cron.no_shell || cron.own_copy {
         return Ok(true);
     }
     // How the live version was made counts, and not what the app should be from its next deploy on.
@@ -180,7 +181,8 @@ async fn part(
 ) -> Result<ContainerSpec> {
     let version = Version::open(engine, found, live)?;
     if version.settings.swarm {
-        return Err(Error::conflict("A job without a shell cannot run on a Docker Swarm yet."));
+        let why = "A project on a Docker Swarm cannot run a job in a copy of its container yet.";
+        return Err(Error::conflict(why));
     }
     let volumes = compose::files::ensure_volumes(engine, found, &version).await?;
     let name = cron.part.as_deref().unwrap_or_default();

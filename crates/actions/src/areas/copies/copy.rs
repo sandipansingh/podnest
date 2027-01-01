@@ -443,6 +443,7 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             next_at: Set(None),
             run_as: Set(cron.run_as),
             no_shell: Set(cron.no_shell),
+            own_copy: Set(cron.own_copy),
         })
         .exec_without_returning(&**tx)
         .await?;

@@ -721,6 +721,38 @@ fn a_container_without_a_shell_says_so() {
 }
 
 #[test]
+fn a_deploy_does_not_cut_off_a_job_in_its_own_copy() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        let first = deploy(&app).await;
+        let command = "echo begin; while [ ! -e /go ]; do sleep 1; done; echo end";
+        let cron = world.cron(&app.id, CronSpec { own_copy: true, ..hourly(command) }).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+
+        app.push_text(&new_id("text"));
+        let second = world.act(CreateDeploy::new(&app.id, None)).await.id;
+        let start = Instant::now();
+        while app.live().await.as_deref() != Some(&*second) {
+            assert!(start.elapsed() < Duration::from_secs(90), "the deploy takes too long");
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert_ne!(first, second);
+        assert_eq!(runs(&id), Some(true), "the deploy ended it");
+        docker(&["exec", &id, "touch", "/go"]);
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.exit_code), (CronState::Done, Some(0)), "{run:?}");
+        assert_eq!(run.output.as_deref(), Some("begin\nend"));
+        assert_eq!(runs(&id), None);
+    }));
+}
+
+#[test]
 fn a_job_runs_without_a_shell_and_can_be_stopped() {
     run(both(|db| async move {
         let world = World::on(db).await;

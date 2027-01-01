@@ -134,6 +134,14 @@ export function CronForm({ at, cron, close }: Props) {
       />
       {!isServer(at) && at.kind !== 'database' && (
         <Check
+          label="Run in a fresh copy"
+          name="own_copy"
+          defaultChecked={old?.own_copy}
+          hint="A new container with the same env vars, volumes and limits, which is removed afterwards. A deploy does not cut off the job then."
+        />
+      )}
+      {!isServer(at) && at.kind !== 'database' && (
+        <Check
           label="Run without a shell"
           name="no_shell"
           defaultChecked={old?.no_shell}

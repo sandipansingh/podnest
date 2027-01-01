@@ -38,6 +38,7 @@ async fn on_server(db: &Db) -> String {
         next_at: None,
         run_as: None,
         no_shell: false,
+        own_copy: false,
     };
     crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
     tx.commit().await.unwrap();

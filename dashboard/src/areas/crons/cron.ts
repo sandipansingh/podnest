@@ -38,6 +38,7 @@ export const readForm = (form: FormData): Filled => {
     run_if_missed: form.has('run_if_missed'),
     overlap: form.has('overlap'),
     no_shell: form.has('no_shell'),
+    own_copy: form.has('own_copy'),
     enabled: form.has('enabled'),
   }
 }

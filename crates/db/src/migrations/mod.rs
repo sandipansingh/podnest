@@ -43,6 +43,10 @@ pub const MAIN: &[Step] = &[
         name: "m0015_cron_no_shell",
         sql: |_| include_str!("m0015_cron_no_shell.sql").to_owned(),
     },
+    Step {
+        name: "m0016_cron_own_copy",
+        sql: |_| include_str!("m0016_cron_own_copy.sql").to_owned(),
+    },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

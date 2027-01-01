@@ -22,6 +22,7 @@ const old: Filled = {
   run_if_missed: false,
   overlap: false,
   no_shell: false,
+  own_copy: false,
   enabled: true,
 }
 
