@@ -27,7 +27,7 @@ use podnest_actions::{
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, domains, jobs, services, settings},
+    entities::{deploys, domains, jobs, servers, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
@@ -103,7 +103,7 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        let facts = "$PODNEST_URL $PODNEST_COMMIT $PODNEST_BRANCH";
+        let facts = "$PODNEST_URL $PODNEST_COMMIT $PODNEST_BRANCH $PODNEST_SERVER";
         let dockerfile = SITE.replace(
             "CMD",
             &format!(
@@ -118,7 +118,8 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         let log = world.log(&deploy.id).await.join("\n");
         assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
         let url = "https://shop.apps.test";
-        assert_eq!(app.visit("/run").await.1, format!("{url} {commit} main\n"));
+        let server = servers::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().name;
+        assert_eq!(app.visit("/run").await.1, format!("{url} {commit} main {server}\n"));
         assert_eq!(app.visit("/build").await.1, format!("{url} {commit}\n"));
         // They are no secrets, so the log shows them.
         assert!(log.contains(&format!("{url} {commit}")), "{log}");
@@ -142,8 +143,14 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         tx.commit().await.unwrap();
         app.env("PODNEST_BRANCH", "mine").await;
         assert_eq!(app.deploy().await.state, DeployState::Ready);
-        assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine\n"));
+        assert_eq!(
+            app.visit("/run").await.1,
+            format!("https://shop.test {commit} mine {server}\n")
+        );
         assert_eq!(app.visit("/build").await.1, format!("https://shop.test {commit}\n"));
+        app.env("PODNEST_SERVER", "blue").await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine blue\n"));
     });
 }
 

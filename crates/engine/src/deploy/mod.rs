@@ -516,6 +516,10 @@ pub(crate) async fn spec(
     let mut env = values(&saved);
     let facts = facts::of(engine, found, row, &saved).await?;
     env.extend(facts.into_iter().map(|(name, value)| (name, value.into())));
+    // For a copy on one more server, `found` has that one.
+    if let Some(server) = facts::server(engine, found, &saved).await? {
+        env.insert(facts::SERVER.to_owned(), server.into());
+    }
     if settings.reach != Reach::Nobody {
         env.insert("PORT".to_owned(), port(row).to_string().into());
     }
