@@ -99,10 +99,11 @@ they were never tried with real accounts.
 
 ## Known gaps
 
-- **Three faults in the previews up to 0.1.5-preview.7** can cost data, and the docs warn about them: a
-  PostgreSQL with an image of your own can lose its data (D1), a MariaDB with a row over 8 MB cannot be
-  restored (D2), and a good backup of a PostgreSQL with a second user is called broken (D3). They are fixed in
-  `main` (#583, #560, #615). Take each warning off when its fix is in a public preview, not before.
+- **Three faults in the previews up to 0.1.5-preview.7** could cost data: a PostgreSQL with an image of your
+  own (D1), a MariaDB with a row over 8 MB (D2), and a good backup of a PostgreSQL with a second user that
+  was called broken (D3). They are fixed in 0.1.5-preview.8 (#583, #560, #615), and the docs ask people to
+  update first. A database that already has the fault of D1 goes on running, but needs a backup and a
+  restore into a new one.
 - **GitHub's full check leaves out 64 tests**, because they are marked `ignored`: moving services (14),
   safety settings of a server (13), one app on several servers (10), a full disk, low memory and others.
   **On 1 January all of them passed** on 45d66546, on a machine of our own and partly on GitHub, and no
@@ -134,10 +135,9 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.7**, made from 80f2d354 on 1 January for Intel and ARM. It
-  holds everything up to engine batch 38 and core batch 57. Its first release run failed on Intel, because
-  the test measured the memory during the start. Since #562 it waits for the end of the start. The limit is
-  still 150 MB.
+- The newest public preview is **0.1.5-preview.8**, made from 84b73001 on 1 January. It holds everything up to
+  core batch 61 and the dashboard and website batch 38. GitHub's full check and the `long` tests were green
+  on the same files.
 - Preview 6 installed with one line on six fresh servers.
 - On a real server, preview 7 passed for backup plans by day, week and month, and for messages that name the
   project and link to the page.
@@ -163,19 +163,18 @@ they were never tried with real accounts.
 
 ## What to do next
 
-1. Publish preview 8 from 7c2a6701, which holds D1 to D3 and has a green full check. The main project does it.
-2. Then merge the other pull requests in batches, bugs first. D4 to D11 and C1 have to be fixed or clearly
+1. Merge the finished pull requests in batches, bugs first. D4 to D11 and C1 have to be fixed or clearly
    refused before the beta.
-3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The main
+2. Try a real restart, power cuts, a second server and the firewall on two rented servers. The main
    project plans the first run with #568 for the evening of 1 January. Renting costs money, so each server
    needs the owner's yes.
-4. Decide on the evening of 3 January which features are switched off. That is one line in
+3. Decide on the evening of 3 January which features are switched off. That is one line in
    `crates/actions/src/features.rs`. All are on until then.
-5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
+4. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
-6. Keep the docs, the README and `site/src/data/features.json` in step with what lands.
-7. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
+5. Keep the docs, the README and `site/src/data/features.json` in step with what lands.
+6. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
    [design](design.md), switch off what fails, then ask the owner before the beta release.
 
 ## How lanes, reviews and merges work
