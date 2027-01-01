@@ -43,12 +43,18 @@ plan back, but not the backups.
 
 The newest good backup is always kept, even when it is older than the plan allows. If backups have
 stopped working, it is the only one left. The newest one that passed its check is kept too, until a
-newer one passes.
+newer one passes. Each place that a plan uses keeps its own newest, so a copy on the server never
+takes the place of the one outside it. If you switch a plan off or delete it, this ends for its place.
 
 A backup that was missed while Podnest was off is made once, when it is back. A stopped database is
-not backed up.
+not backed up. If you change the time of a plan or switch it on again, it waits for its next time.
 
-If a planned backup fails, your team is told once, and again when the next one works.
+If a planned backup fails, Podnest tries again after 10 minutes, then after 1 hour, then after
+4 hours. An app or project goes offline for its backup, so there it tries only once more, and not if
+the first try took over 10 minutes.
+
+Your team is told once that a plan fails, and again when this plan works. Another plan or a backup by
+hand does not count.
 Set up notifications to get that message.
 
 ## Before each new version of an app

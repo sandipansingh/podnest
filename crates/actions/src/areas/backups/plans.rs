@@ -469,8 +469,15 @@ impl Action for DeletePlan {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let by_time = ByTime::of(&**tx, &self.id).await?;
-        let before = describe(&find(tx, &self.id).await?.0, by_time);
-        let warnings = vec!["No more backups are made by this plan. Those it made stay.".into()];
+        let (plan, _) = find(tx, &self.id).await?;
+        let before = describe(&plan, by_time);
+        // Its place keeps the newest one only for a plan that is switched on.
+        let off = backup_plans::Model { enabled: false, ..plan };
+        let lost = Kept::load(&**tx).await?.lost(&off, by_time, SystemClock.now_ms());
+        let warnings = match warn_of_lost(&lost, &off.time_zone) {
+            None => vec!["No more backups are made by this plan. Those it made stay.".into()],
+            Some(lost) => vec!["No more backups are made by this plan.".into(), lost],
+        };
         Ok(Change { before, after: Value::Null, warnings })
     }
 

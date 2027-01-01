@@ -40,7 +40,10 @@ use podnest_db::{
     entities::{backup_plans, backups, databases as database_rows, environments, jobs, services},
     kinds::{BackupReason, BackupState, JobKind, JobState, StoreKind},
     queue,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
     testing::both,
     values::Json,
 };
@@ -1121,6 +1124,87 @@ async fn a_changed_plan_waits_for_its_next_time() {
         change(PlanEdit { keep_count: Some(5), ..Default::default() }).await;
         assert_eq!(started().await, 1);
         assert_eq!(started().await, 0);
+    })
+    .await;
+}
+
+/// The next planned time can be a week away.
+#[tokio::test]
+async fn a_failed_planned_backup_is_tried_again() {
+    const MINUTE: i64 = 60 * 1000;
+    both(|db| async move {
+        let shop = Shop::new(db, &REDIS).await;
+        let (clock, cx) = (&shop.team.clock, &shop.engine.cx);
+        let (service, store) = (shop.service.clone(), shop.store.clone());
+        let plan = CreatePlan::new(service, store, "0 3 * * 0".into(), None, None, None);
+        let plan = shop.run(plan).await.id;
+        let first = Schedule::parse("0 3 * * 0", "UTC").unwrap().after(clock.now_ms()).unwrap();
+        let week = 7 * 24 * 60 * MINUTE;
+        // Starts what is due so many minutes after this time, and says how it ended.
+        let at = async |minutes: i64| {
+            let now = first + minutes * MINUTE;
+            clock.advance(Duration::from_millis((now - clock.now_ms()).try_into().unwrap()));
+            shop.backups().start_due().await.unwrap();
+            let rows = shop.rows().await;
+            let row = rows.into_iter().find(|row| row.state == BackupState::Queued)?;
+            // New IDs have the real time.
+            let id = format!("bak_{}", ulid_at(now));
+            let tx = cx.db.begin_write().await.unwrap();
+            let all = jobs::Entity::find().all(&*tx).await.unwrap();
+            for job in all.into_iter().filter(|job| job.payload.0["backup_id"] == *row.id) {
+                jobs::Entity::delete_by_id(&job.id).exec(&*tx).await.unwrap();
+                let mut job = job.into_active_model().reset_all();
+                job.id = Set(format!("job_{}", ulid_at(now + 1)));
+                job.payload = Set(Json(json!({ "handler": "backups.make", "backup_id": id })));
+                job.insert(&*tx).await.unwrap();
+            }
+            backups::Entity::delete_by_id(&row.id).exec(&*tx).await.unwrap();
+            let mut row = row.into_active_model().reset_all();
+            row.id = Set(id.clone());
+            row.insert(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.work_on(&[JobKind::Backup]).await;
+            Some(shop.row(&id).await.state)
+        };
+        let failed = Some(BackupState::Failed);
+        let places = shop.folder.path().join("places");
+        let away = places.with_extension("away");
+        fs::rename(&places, &away).unwrap();
+
+        assert_eq!(at(0).await, failed);
+        assert_eq!(at(9).await, None);
+        assert_eq!(at(10).await, failed);
+        assert_eq!(at(69).await, None);
+        assert_eq!(at(70).await, failed);
+        assert_eq!(at(309).await, None);
+        assert_eq!(at(310).await, failed);
+        assert_eq!(at(3000).await, None, "then only at its next time");
+
+        let week = week / MINUTE;
+        assert_eq!(at(week).await, failed);
+        fs::rename(&away, &places).unwrap();
+        assert_eq!(at(week + 10).await, Some(BackupState::Done));
+        assert_eq!(at(week + 3000).await, None);
+
+        // Somebody who canceled it, or changed the plan, does not want it now.
+        fs::rename(&places, &away).unwrap();
+        assert_eq!(at(2 * week).await, failed);
+        let state = async |state| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let job = jobs::Entity::find()
+                .filter(jobs::Column::Kind.eq(JobKind::Backup))
+                .order_by_desc(jobs::Column::Id);
+            let mut job = job.one(&*tx).await.unwrap().unwrap().into_active_model();
+            job.state = Set(state);
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        state(JobState::Canceled).await;
+        assert_eq!(at(2 * week + 10).await, None);
+        state(JobState::Failed).await;
+        let edit = PlanEdit { time_zone: Some("Europe/Berlin".into()), ..Default::default() };
+        shop.run(ChangePlan { id: plan, edit }).await;
+        assert_eq!(at(2 * week + 11).await, None);
     })
     .await;
 }
