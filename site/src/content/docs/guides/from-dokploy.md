@@ -12,7 +12,7 @@ projects and values came over, and the apps went live after **Deploy**. Private 
 not tried.
 :::
 
-:::caution[Update to 0.1.5-preview.8 first]
+:::caution[Update to the newest version first]
 Three faults with databases are fixed in 0.1.5-preview.8. If your version is 0.1.5-preview.7 or older,
 [update Podnest](/docs/operate/update/) before you restart, change or restore a database:
 `sudo podnest-admin update`.

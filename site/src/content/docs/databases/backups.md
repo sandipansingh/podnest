@@ -9,7 +9,7 @@ leaves the server, so the place that keeps it cannot read it.
 An app's files are backed up separately: see [volumes](/docs/apps/volumes/). For a database that runs
 inside a Compose project, see [below](#a-database-inside-a-compose-project).
 
-:::caution[Update to 0.1.5-preview.8 first]
+:::caution[Update to the newest version first]
 Three faults with databases are fixed in 0.1.5-preview.8, and two of them could cost data. If your
 version is 0.1.5-preview.7 or older, [update Podnest](/docs/operate/update/) before you restart, change
 or restore a database. Don't go back to an older preview
