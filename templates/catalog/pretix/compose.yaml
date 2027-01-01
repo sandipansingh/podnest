@@ -39,7 +39,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    mem_limit: 6g
+    mem_limit: 4g
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
