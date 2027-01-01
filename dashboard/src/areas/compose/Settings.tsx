@@ -5,7 +5,6 @@ import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
@@ -16,6 +15,7 @@ import { formOf } from '../projects/settings'
 import SwarmSetting from '../swarm/SwarmSetting'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
+import { CodeArea } from './CodeArea'
 import {
   editOf,
   type FileRow,
@@ -158,7 +158,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           )}
           {toPaste && (
             <>
-              <TextArea label="Compose file" name="compose" required rows={16} error={error} />
+              <CodeArea label="Compose file" name="compose" required rows={16} error={error} />
               <Files rows={files} change={setFiles} />
             </>
           )}
@@ -194,7 +194,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           )}
           {pasted && !moves && (
             <>
-              <TextArea
+              <CodeArea
                 label="Compose file"
                 name="compose"
                 required

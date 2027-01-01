@@ -3,6 +3,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
+import { CodeArea } from './CodeArea'
 import type { ComposeSettings, FileRow, PageRow } from './form'
 
 /** The names of the fields here, which show their own errors. */
@@ -112,7 +113,7 @@ export function Files(props: RowsProps<FileRow>) {
             value={row.path}
             onChange={(event) => set(at, { path: event.target.value })}
           />
-          <TextArea
+          <CodeArea
             label="Content"
             value={row.text}
             onChange={(event) => set(at, { text: event.target.value })}
