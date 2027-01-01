@@ -101,6 +101,8 @@ fn a_service_in_the_bin_stops_and_comes_back() {
         app.push_text("one");
         let live = app.deploy().await.id;
         world.act(DeleteService { id: app.id.clone() }).await;
+        // It stops the app, but nothing was broken.
+        assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
         world.finish().await;
         assert_ne!(runs(&live), Some(true));
         assert!(app.visit_error().await);

@@ -31,13 +31,17 @@ use podnest_db::{
     kinds::{ConnectionKind, ServerKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_engine::domains::{
-    Acme, Dns, Outside, look, look_after_records, look_after_stars, look_after_wildcard,
+use podnest_engine::{
+    domain_alerts::check_own,
+    domains::{
+        Acme, Dns, Outside, look, look_after_records, look_after_stars, look_after_wildcard,
+    },
 };
 use podnest_integrations::{
     Field, Label, Provider,
     dns::{DnsProvider, Record, RecordKind, Zone},
 };
+use serde_json::json;
 use tokio::time::sleep;
 use world::{Names, World, docker, run, runs};
 
@@ -296,10 +300,21 @@ fn a_dns_account_gives_all_addresses_of_the_apps_domain_one_certificate() {
         assert_eq!(install.visit("shop.apps.test").await.unwrap(), "hello");
 
         // Without the account it stays until its end. Then Caddy asks for single ones again.
+        install.world.wants(json!(["server.*"])).await;
         install.world.act(DeleteConnection { id: connection }).await;
-        install.world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
+        install.world.team.clock.advance(Duration::from_secs(3 * 60 * 60));
         let third = install.look().await.unwrap();
         assert!(third.problem.unwrap().contains("DNS account"));
+        for _ in 0..3 {
+            check_own(&install.world.engine).await.unwrap();
+            install.world.team.clock.advance(Duration::from_secs(30 * 60));
+        }
+        let told = install.world.told_of("server.star_certificate").await;
+        let [notice] = &told[..] else { panic!("{told:?}") };
+        assert_eq!(notice["title"], "The certificate for *.apps.test is not renewed");
+        assert!(notice["text"].as_str().unwrap().contains("DNS account"), "{notice}");
+        install.world.team.clock.advance(Duration::from_secs(14 * 60 * 60));
+        install.look().await.unwrap();
         assert!(!install.world.engine.has_wildcard("srv_local").await.unwrap());
     });
 }

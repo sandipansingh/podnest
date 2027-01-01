@@ -44,6 +44,8 @@ for a moment.
 
 ## What it does not do
 
+- **Cleaning a full disk leaves these projects out**, by itself and with "Make room now", because other
+  servers run their versions too. Only the number of versions to keep counts for them.
 - Switch it off and deploy **before** you take the Swarm itself apart. The project's own server must
   answer then, so that two containers never use the same data.
 - It cannot move to another server of Podnest while it is on a Swarm.
