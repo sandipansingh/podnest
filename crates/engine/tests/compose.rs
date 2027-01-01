@@ -478,6 +478,45 @@ fn a_build_gets_only_the_env_vars_that_are_for_it() {
     });
 }
 
+#[test]
+fn a_service_gets_the_time_to_stop_that_it_asks_for() {
+    run(async {
+        let world = World::new().await;
+        let file = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    stop_grace_period: 40s
+    environment: { ROUND: "${ROUND}" }
+    command:
+      - sh
+      - -c
+      - |
+        trap 'kill $$!; sleep 12; echo $$ROUND >> /data/ended; exit' TERM
+        touch /data/ready
+        httpd -f -p 80 -h /data & wait
+    expose: [80]
+    volumes: [ "data:/data" ]
+volumes: { data: {} }
+"#;
+        let mut stack = Stack::new(file);
+        stack.env.insert("ROUND".into(), "one".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        assert!(shop.visit("/ready").await.0 == 200);
+        // Each way to end a container gives it the time.
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one");
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one\none");
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";

@@ -936,7 +936,8 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
     let running = state.running == Some(true) && state.restarting != Some(true);
     // Docker writes the year 1 for "never".
     let started = state.started_at.as_ref().is_some_and(|time| !time.starts_with("0001-"));
-    let labels = found.config.and_then(|config| config.labels).unwrap_or_default();
+    let config = found.config.unwrap_or_default();
+    let labels = config.labels.unwrap_or_default();
     ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
@@ -954,6 +955,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
             },
         ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
+        stop_seconds: config.stop_timeout.and_then(|seconds| seconds.try_into().ok()),
     }
 }
 

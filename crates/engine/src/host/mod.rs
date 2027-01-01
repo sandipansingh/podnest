@@ -279,6 +279,8 @@ pub struct ContainerState {
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+    /// How long it may take to stop, if it was made with a time of its own.
+    pub stop_seconds: Option<u32>,
 }
 
 impl ContainerState {
