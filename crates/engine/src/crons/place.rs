@@ -1,8 +1,8 @@
 //! Where a command runs, and how it is started, found again and stopped.
 //!
-//! Every process of a run has the ID of the run in its environment. Docker cannot stop a command
-//! that runs in a container, and after a restart nobody holds it any more, so this is how it is
-//! found.
+//! Docker cannot stop a command that runs in a container, and after a restart nobody holds it any
+//! more. So its first shell has the ID of the run in its name, and all its processes have it in
+//! their environment. This is how they are found.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -31,22 +31,81 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 const LONGEST_ANSWER: u64 = 64 * 1024;
 const LOOK: Duration = Duration::from_millis(500);
 
-/// `$1` is the ID of the run and `$2` the command. The last line says how it ended.
+/// `$1` is the ID of the run and `$2` the command. Its last line says how it ended.
+///
+/// This shell stays as long as anything of its session does. Without it, a program that the command
+/// left in the background as another user could not be found.
 const START: &str = r#"export PODNEST_RUN="$1"
 /bin/sh -c "$2" </dev/null 2>&1
-printf '\n%s %s\n' "$1" "$?""#;
+code=$?
+fields() { { read -r l <"$1/stat"; } 2>/dev/null && l=${l##*) }; }
+fields "/proc/$$"; set -- "$1" $l; own=$5
+left() {
+  for p in /proc/[0-9]*; do
+    fields "$p" || continue
+    set -- $l
+    if [ "$4" = "$own" ] && [ "$1" != Z ] && ! grep -q "$0" "$p/cmdline" 2>/dev/null
+    then return 0; fi
+  done
+  return 1
+}
+printf '\n%s %s\n' "$1" "$code"
+[ "${own:-0}" -gt 1 ] || exit 0
+while left; do sleep 1; done"#;
+/// The name of that shell, with the ID of the run after it.
+const NAME: &str = "podnest-run-";
 /// The small container it comes from has other values.
 const ON_SERVER: &str =
     "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 unset HOSTNAME; cd /root 2>/dev/null || cd /
 ";
 /// Prints the processes of the run `$1`, and sends each the signal `$2`.
-const SIGNAL: &str = r#"for p in /proc/[0-9]*; do
-  if grep -q "PODNEST_RUN=$1" "$p/environ" 2>/dev/null; then
-    echo "${p#/proc/}"; kill -"$2" "${p#/proc/}" 2>/dev/null
+///
+/// They are its first shell, those with the run in their environment, and everything that one of
+/// these started or that shares a session with them. The environment is not enough: root in a
+/// container cannot read that of another user, and `env -i` and `sudo` empty it.
+///
+/// - The first shell only gets the signal when it is alone, because the others are found by it.
+/// - On a server, the programs that step out of the small container have the name of the run too.
+///   They end by themselves, and ending them would end the command without asking it first.
+/// - A session of 0 or 1 is not one of ours. 0 stands for one that cannot be seen from here.
+/// - The brackets keep this from finding itself.
+const SIGNAL: &str = r#"run=$1 signal=$2 all= first= mine=' ' sessions=' '
+add() {
+  mine="$mine$1 "
+  if [ "$2" -gt 1 ]; then sessions="$sessions$2 "; fi
+}
+for p in /proc/[0-9]*; do
+  i=${p#/proc/}
+  { read -r l <"$p/stat"; } 2>/dev/null || continue
+  name=${l%)*}; name=${name#*(}; l=${l##*) }; set -- $l
+  case "$1" in Z|X) continue;; esac
+  if grep -q "[p]odnest-run-$run" "$p/cmdline" 2>/dev/null; then
+    [ "$name" = sh ] || continue
+    first="$first $i"; add "$i" "$4"
+  elif grep -q "[P]ODNEST_RUN=$run" "$p/environ" 2>/dev/null; then add "$i" "$4"
   fi
-done; echo looked"#;
-
+  all="$all $i:$2:$4"
+done
+more=yes
+while [ "$more" ]; do
+  more=
+  for one in $all; do
+    i=${one%%:*} session=${one##*:} parent=${one%:*}; parent=${parent#*:}
+    case "$mine" in *" $i "*) continue;; esac
+    case "$mine" in *" $parent "*) ;; *)
+      case "$sessions" in *" $session "*) ;; *) continue;; esac;;
+    esac
+    add "$i" "$session"; more=yes
+  done
+done
+others=
+for i in $mine; do
+  echo "$i"
+  case "$first " in *" $i "*) ;; *) others=yes; kill -"$signal" "$i" 2>/dev/null;; esac
+done
+[ "$others" ] || for i in $first; do kill -"$signal" "$i" 2>/dev/null; done
+echo looked"#;
 /// Not secret, and hiding them would make the output hard to read.
 const SHOWN: [&str; 9] =
     ["HOME", "HOSTNAME", "LANG", "OLDPWD", "PATH", "PODNEST_RUN", "PWD", "SHLVL", "TERM"];
@@ -120,13 +179,14 @@ impl Place {
     }
 
     pub async fn start(&self, run_id: &str, command: &str) -> Result<BoxRead> {
+        let name = format!("{NAME}{run_id}");
         match self {
             Self::Container { host, id } => {
-                host.exec_stream(id, &shell(START, &[run_id, command]), None).await
+                host.exec_stream(id, &named(&name, START, &[run_id, command]), None).await
             }
             Self::Server { host } => {
                 let script = format!("{ON_SERVER}{START}");
-                host.run_on_server(Task::Job, &shell(&script, &[run_id, command])).await
+                host.run_on_server(Task::Job, &named(&name, &script, &[run_id, command])).await
             }
         }
     }
@@ -216,7 +276,11 @@ async fn containers(host: &dyn Host, found: &Found) -> Result<Vec<ContainerState
 }
 
 fn shell(script: &str, values: &[&str]) -> Vec<String> {
-    ["/bin/sh", "-c", script, "podnest"]
+    named("podnest", script, values)
+}
+
+fn named(name: &str, script: &str, values: &[&str]) -> Vec<String> {
+    ["/bin/sh", "-c", script, name]
         .into_iter()
         .chain(values.iter().copied())
         .map(str::to_owned)

@@ -227,8 +227,12 @@ async fn a_run_can_be_stopped() {
         assert!(jobs.iter().all(|job| job.state == JobState::Canceled), "{jobs:?}");
         assert!(stop(&team.admin, &waits).await.unwrap_err().to_string().contains("over already"));
 
-        // `engine` ends the command of one that runs. Until then no other may start beside it.
+        // The history says which one, because several can go on at once.
         let runs = start().await;
+        let change = preview(&cx, &team.admin, StopCron::new(&runs)).await.unwrap();
+        assert_eq!([&change.before["run"], &change.after["run"]], [&*runs, &*runs]);
+
+        // `engine` ends the command of one that runs. Until then no other may start beside it.
         let tx = cx.db.begin_write().await.unwrap();
         let mut row = read(&runs).await.into_active_model();
         row.state = Set(CronState::Running);
