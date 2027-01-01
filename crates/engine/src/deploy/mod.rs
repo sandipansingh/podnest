@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never
 //! touched before the new version has passed its check.
 
+mod above;
 pub(crate) mod alert;
 mod before;
 pub mod check;
@@ -458,6 +459,9 @@ async fn build(
     if let Some(patch) = &settings.patch {
         patches::apply(code.path(), patch).await?;
         log.say("The patch is applied").await;
+    }
+    if let Some(hint) = above::hint(code.path(), &source.root_dir) {
+        log.say(&hint).await;
     }
     let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
     if !names.is_empty() {

@@ -44,7 +44,19 @@ After a deploy, visitors see the new pages at once: for files that have a date b
 or `Expires`, Podnest tells browsers to ask each time whether they changed. To let browsers keep some
 for longer, send your own `Cache-Control` from the app.
 
-For a repository with several apps, set **Folder of the app**, such as `apps/web`.
+For a repository with several apps, set **Folder of the app**, such as `apps/web`. The build then gets
+only this folder.
+
+If the apps share packages, such as in a pnpm, npm, Yarn or Bun workspace, leave the folder empty and
+tell Podnest what to run instead:
+
+| Field | Example |
+|---|---|
+| **Build command** | `pnpm --filter web build` |
+| **Start command** | `pnpm --filter web start` |
+
+With a Dockerfile, leave the folder empty too and write its path, such as `apps/web/Dockerfile`. If
+the build misses a lock file above the folder, the build log says so.
 
 ## Where to build
 
