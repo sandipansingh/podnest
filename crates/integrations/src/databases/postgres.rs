@@ -31,7 +31,8 @@ struct Postgres;
 const RESTORE: &str = r#"
 set -e
 user=$1 database=$2 new=podnest_restore
-export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C"
+# Without search_path, only what PostgreSQL itself brings is found.
+export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C -c search_path="
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 start=$folder/start all=$folder/all main=$folder/main late=$folder/late log=$folder/log
