@@ -2,6 +2,7 @@
 
 mod domains;
 mod logs;
+pub mod trouble;
 mod usage;
 pub mod usage_history;
 mod volumes;
@@ -47,6 +48,7 @@ use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
+use self::trouble::Trouble;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
@@ -79,6 +81,12 @@ pub struct Service {
     /// A person stopped it
     #[serde(default)]
     pub stopped: bool,
+    /// Its live version crashes again and again
+    #[serde(default)]
+    pub crashing: bool,
+    /// No server it runs on answers
+    #[serde(default)]
+    pub server_lost: bool,
     /// If set, new deploys do not go live by themselves. Only the very first one does, if it is not from
     /// a push.
     pub auto_deploy_paused_at: Option<i64>,
@@ -234,9 +242,11 @@ impl Service {
         source: Option<SourceSpec>,
         database: Option<Overview>,
         stopped: &HashSet<String>,
+        trouble: &Trouble,
         went_back: &HashSet<String>,
     ) -> Self {
         let Found { service, place } = found;
+        let (crashing, server_lost) = (trouble.is_crashing(&service), trouble.is_lost(&service));
         // Those that are no app keep it in their settings.
         let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
@@ -270,6 +280,8 @@ impl Service {
             live_deploy_id: service.live_deploy_id,
             version: service.version,
             stopped: is_stopped,
+            crashing,
+            server_lost,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
             auto_deploy_paused_why: service.auto_deploy_paused_at.map(|_| why),
         }
@@ -313,12 +325,13 @@ async fn list(
     let stopped = stopped_apps(db).await?;
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
+    let trouble = Trouble::load(db, &all, state.cx.clock.now_ms()).await?;
     let back = went_back(db, all).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database, &stopped, &back));
+        items.push(Service::new(&state, found, source, database, &stopped, &trouble, &back));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -337,8 +350,9 @@ async fn read(
     let source = SourceSpec::find(db, &id).await?;
     let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
+    let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
-    Ok(Json(Service::new(&state, found, source, database, &stopped, &back)))
+    Ok(Json(Service::new(&state, found, source, database, &stopped, &trouble, &back)))
 }
 
 /// Create a service. Only apps and databases for now
