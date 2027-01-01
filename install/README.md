@@ -60,8 +60,8 @@ name, because browsers and programs may still send their sign-ins there.
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
-its socket. A second line, `automatic`, means that nobody asked. The server then leaves out the last version that
-did not start, whose name is in `updates/did-not-start`, and waits for the next one. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+its socket. A second line, `automatic`, means that nobody asked. The server then leaves out a version that did
+not start, or that somebody went back from, and waits for the next one. Its name is in `updates/left-out`. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
 known. `web` sees that folder read-only, but it shares the database with

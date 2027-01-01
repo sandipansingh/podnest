@@ -7,7 +7,7 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
-refused=$copies/did-not-start # the last version that did not start. Automatic updates leave it out
+left_out=$copies/left-out # a version that automatic updates leave out, and why: "failed" or "back"
 units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
@@ -336,7 +336,7 @@ need_space() { # for two copies of the database and 1 GB more. Saved logs are no
   [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
 }
 
-is_refused() { [ "$(cat "$refused" 2>/dev/null)" = "$1" ]; } # version
+is_left_out() { [ "$(cut -d " " -f 1 "$left_out" 2>/dev/null)" = "$1" ]; } # version
 
 update() {
   local version=latest with_caddy=0 automatic=0 now name why
@@ -358,8 +358,8 @@ update() {
     say "Podnest is already on version $now."
   elif [ $automatic = 1 ] && is_older "$found" "$now"; then
     say "Podnest $now is newer than the newest release, $found."
-  elif [ $automatic = 1 ] && is_refused "$found"; then
-    say "$found did not start before, so it is left out."
+  elif [ $automatic = 1 ] && is_left_out "$found"; then
+    say "$found did not start before, or somebody went back from it, so it is left out."
   elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
@@ -378,7 +378,7 @@ update() {
     # The new version starts itself: only it knows what it needs.
     if ! "$app/podnest-admin" start; then
       # On a full disk nothing starts, which says nothing about the version.
-      [ "$(free_kb "$data")" -lt 102400 ] || echo "$found" >"$refused"
+      [ "$(free_kb "$data")" -lt 102400 ] || echo "$found failed" >"$left_out"
       why=$copies/failed-$found.log
       show_why | tee "$why"
       say "Version $found did not start. Going back to $now..."
@@ -388,7 +388,7 @@ update() {
       clean_up_copies
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
     fi
-    rm -f "$marker" "$refused"
+    rm -f "$marker" "$left_out"
     clean_up_copies
     trap - HUP INT TERM
     say "Podnest is now on version $found. To go back: podnest-admin back"
@@ -469,7 +469,9 @@ requested_update() {
   tell running "The update to $version is running."
   if output=$("$app/podnest-admin" update --version "$version" "${options[@]}" 2>&1); then
     found=$(cat "$app/.found")
-    if [ "$who" = automatic ] && is_refused "$found"; then
+    if [ "$who" = automatic ] && grep -qsxF "$found back" "$left_out"; then
+      tell "done" "Podnest is on version $(setting PODNEST_VERSION). Somebody went back from $found, so automatic updates leave it out and wait for the next one."
+    elif [ "$who" = automatic ] && is_left_out "$found"; then
       tell failed "Version $found did not start before, so automatic updates leave it out and wait for the next one."
     else
       tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
@@ -776,9 +778,22 @@ back() {
     rm -rf "$marker" "${copies:?}/$undone"
     fail "Version $old did not start. Podnest is still on $now."
   fi
+  leave_out_after_back "$now" "$old"
   rm -rf "$marker" "$dir"
   clean_up_copies
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
+}
+
+# Automatic updates must not bring back what somebody just left. They go on with the next version.
+leave_out_after_back() { # version before, version now
+  local other
+  if is_older "$1" "$2"; then # forward again, with "back --to"
+    ! is_left_out "$2" || rm -f "$left_out"
+    return 0
+  fi
+  # After going back twice, the newest one is what an update would bring.
+  other=$(cut -d " " -f 1 "$left_out" 2>/dev/null) || other=
+  [ "$1" = "$2" ] || { [ -n "$other" ] && is_older "$1" "$other"; } || echo "$1 back" >"$left_out" || true
 }
 
 # The program copies the data itself, because only it knows its tables. It fails unless everything
