@@ -5,7 +5,10 @@
 
 mod world;
 
-use std::time::Duration;
+use std::{
+    net::UdpSocket,
+    time::{Duration, Instant},
+};
 
 use podnest_actions::areas::outside_sites::{
     CreateOutsideSite, OutsideSite, Scheme, State, read, save_state, state,
@@ -153,6 +156,34 @@ fn a_domain_leads_to_a_program_on_another_machine_once_it_leads_here() {
 }
 
 #[test]
+fn without_an_answer_from_the_dns_nobody_gets_in() {
+    run(async {
+        let (mut world, names) = world().await;
+        names.leads("home.test", &[SERVER]);
+        // It takes the questions and says nothing.
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dns = Dns::only(silent.local_addr().unwrap());
+        world.see(Outside { dns, anywhere: true, ..Outside::default() });
+        // The public address of this server, which only the DNS knows.
+        let id = world.act(CreateOutsideSite::new(site("home.test", SERVER))).await.id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        save_state(&tx, &id, &State { active: true, ..State::default() }).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let started = Instant::now();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(4), "the routes wait for no DNS");
+        assert_eq!(opens(&world, "home.test").await.0, 503);
+        look(&world.engine, Some(&id)).await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert!(!world.caddy_config().contains(&format!("{SERVER}:8123")));
+        assert_eq!(opens(&world, "home.test").await.0, 503);
+        let problem = state(world.cx.db.read(), &id).await.unwrap().problem.unwrap();
+        assert!(problem.contains("does not know yet"), "{problem}");
+    });
+}
+
+#[test]
 fn nothing_on_this_server_answers_whatever_the_database_says() {
     run(async {
         let (world, names) = world().await;
@@ -200,6 +231,7 @@ fn nothing_on_this_server_answers_whatever_the_database_says() {
             let saved = read(world.cx.db.read(), &id).await.unwrap().unwrap();
             assert_eq!(saved.address.to_string(), address);
 
+            // Another network of Docker is known at once, and the rest was looked up before.
             world.engine.apply_routes("srv_local").await.unwrap();
             let (status, text) = opens(&world, "home.test").await;
             assert_eq!(status, 503, "{address}: {text}");

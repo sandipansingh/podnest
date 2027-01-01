@@ -137,7 +137,15 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, OutsideSite)>
 }
 
 pub async fn state(db: &impl ConnectionTrait, id: &str) -> Result<State> {
-    Ok(get(db, STATE, id).await?.unwrap_or_default())
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(format!("{STATE}{id}")));
+    let Some(value) = row.one(db).await?.and_then(|row| row.value) else {
+        return Ok(State::default());
+    };
+    // One damaged row must not hold up the routes of all apps. `engine` writes it again.
+    Ok(serde_json::from_value(value.0).unwrap_or_else(|error| {
+        tracing::error!("the state of {id} cannot be read, so it is closed: {error}");
+        State::default()
+    }))
 }
 
 /// Only for `engine`. One that is gone by now gets none.

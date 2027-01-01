@@ -59,6 +59,9 @@ pub struct OutsideSite {
 #[utoipa::path(get, path = "/outside-sites", operation_id = "list_outside_sites",
     responses((status = 200, body = Page<OutsideSite>)))]
 async fn list(State(state): State<AppState>, caller: Caller) -> Answer<Page<OutsideSite>> {
+    // The addresses say what is in the server's network, so only an Owner sees them here. The
+    // history shows them too, to those of the first team who may read it: who changed what has to
+    // stay clear.
     let db = state.cx.db.read();
     // They tell what is in the network of the server.
     caller.require("*", &system::target(db).await?)?;

@@ -8,15 +8,16 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     net::{IpAddr, Ipv4Addr},
-    time::{Duration, Instant},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use anyhow::anyhow;
 use bollard::{
-    Docker,
     models::{ContainerCreateBody, HostConfig},
     query_parameters::ListNetworksOptions,
 };
+use futures_util::future::join_all;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
@@ -30,7 +31,7 @@ use podnest_db::{
     queue::JobKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use tokio::{sync::Mutex, time::timeout};
+use tokio::time::timeout;
 
 use crate::{
     Engine, domains,
@@ -41,29 +42,56 @@ use crate::{
 };
 
 /// The server's own addresses change rarely, and asking for them starts a small container.
-const KEPT: Duration = Duration::from_secs(10 * 60);
+const KEPT: i64 = 10 * MINUTE;
 const LIMIT: Duration = Duration::from_secs(30);
+const PULL_LIMIT: Duration = Duration::from_secs(60);
 const DNS_LIMIT: Duration = Duration::from_secs(5);
+const DOCKER_LIMIT: Duration = Duration::from_secs(5);
 const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
 
-const NOT_LOOKED: &str = "Podnest could not look which addresses this server has, so nobody gets in. \
-                          It tries again every minute.";
+const NOT_LOOKED: &str = "Podnest does not know yet which addresses this server and the others have, so nobody \
+                          gets in. It tries again every minute.";
 
-/// What was found last. Every change of every app asks for it, and must not wait for the DNS.
+/// What was found last. Only `look` asks for it again. Every change of every app builds the routes
+/// from it, and must not wait for the DNS or for a download.
 #[derive(Default)]
-pub(crate) struct Memory(Mutex<Option<Found>>);
+pub(crate) struct Memory(Mutex<Known>);
 
-struct Found {
-    at: Instant,
-    /// The addresses of the server.
-    own: HashSet<Ipv4Addr>,
-    /// Where the names of this server and of the others lead.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Known {
+    /// Not asked again before this.
+    until: i64,
+    /// The addresses of the server. `None` if nobody could read them yet.
+    own: Option<HashSet<Ipv4Addr>>,
+    /// Where the names of this server and of the others lead. One without an answer is not here.
     names: HashMap<String, Vec<Ipv4Addr>>,
 }
 
+impl Known {
+    fn has_all(&self, names: &HashSet<String>) -> bool {
+        self.own.is_some() && names.iter().all(|name| self.names.contains_key(name))
+    }
+
+    /// Takes over what is new. `None` stands for no answer: then the last one still counts, because
+    /// an empty one would open what it closed.
+    fn learn(
+        &mut self,
+        own: Option<HashSet<Ipv4Addr>>,
+        names: Vec<(String, Option<Vec<Ipv4Addr>>)>,
+    ) {
+        self.own = own.or(self.own.take());
+        let mut before = std::mem::take(&mut self.names);
+        for (name, found) in names {
+            if let Some(found) = found.or_else(|| before.remove(&name)) {
+                self.names.insert(name, found);
+            }
+        }
+    }
+}
+
 inventory::submit! {
-    Every { name: "outside_sites", seconds: 60, run: |engine| Box::pin(async move { look(&engine, None).await }) }
+    Every { name: "outside_sites", seconds: 15, run: |engine| Box::pin(async move { look(&engine, None).await }) }
 }
 
 inventory::submit! {
@@ -71,7 +99,7 @@ inventory::submit! {
         kind: JobKind::Update,
         name: APPLY,
         run: |engine, job, _| Box::pin(async move {
-            // First who gets in, which must not wait for the DNS.
+            // First who gets in, which waits for nothing outside.
             engine.apply_routes(LOCAL_SERVER).await?;
             look(&engine, job.payload["site_id"].as_str()).await
         }),
@@ -89,36 +117,26 @@ struct Forbidden {
 }
 
 impl Forbidden {
-    async fn read(engine: &Engine) -> Result<Self> {
+    /// From what is known. It fails if anything of it is missing, and then no site is open.
+    async fn now(engine: &Engine) -> Result<Self> {
+        let hosts = Hosts::read(engine).await?;
+        let known = engine.outside_sites.known().clone();
+        let Some(mut own) = known.own.clone().filter(|_| known.has_all(&hosts.names())) else {
+            return Err(anyhow!("not all addresses of the servers are known yet").into());
+        };
+        // Behind the router of a provider, the public address is not on the server itself.
+        let of = |host: &String| known.names.get(host).cloned().unwrap_or_default();
+        own.extend(hosts.own.iter().flat_map(of));
+        let mut servers: HashSet<Ipv4Addr> = hosts.others.iter().flat_map(of).collect();
+        servers.extend(hosts.addresses);
+
+        // Docker makes new ones all the time, so these are never remembered.
         let docker = engine.caddy(LOCAL_SERVER).await?.docker()?;
-        let networks = docker.list_networks(None::<ListNetworksOptions>).await.internal()?;
+        let networks = docker.list_networks(None::<ListNetworksOptions>);
+        let networks = timeout(DOCKER_LIMIT, networks).await.internal()?.internal()?;
         let ranges = networks.into_iter().filter_map(|one| one.ipam?.config).flatten();
         let networks = ranges.filter_map(|one| one.subnet).map(|range| network::ends(&range));
-        let networks = networks.collect::<Result<_>>()?;
-
-        let rows = servers::Entity::find().filter(servers::Column::Host.is_not_null());
-        let rows = rows.all(engine.cx.db.read()).await?;
-
-        let mut memory = engine.outside_sites.0.lock().await;
-        let mut found = match memory.take().filter(|found| found.at.elapsed() < KEPT) {
-            Some(found) => found,
-            None => Found {
-                own: own_addresses(engine, &docker).await?,
-                names: HashMap::new(),
-                at: Instant::now(),
-            },
-        };
-        let mut own = found.own.clone();
-        // Behind the router of a provider, the public address is not on the server itself.
-        if let Some(name) = &engine.config.dashboard_domain {
-            own.extend(found.addresses_of(engine, name).await);
-        }
-        let mut others = HashSet::new();
-        for host in rows.into_iter().filter_map(|row| row.host) {
-            others.extend(found.addresses_of(engine, &host).await);
-        }
-        *memory = Some(found);
-        Ok(Self { own, networks, servers: others })
+        Ok(Self { own, networks: networks.collect::<Result<_>>()?, servers })
     }
 
     /// Why no visitor may get there, for people.
@@ -155,26 +173,78 @@ fn v4(addresses: Vec<IpAddr>) -> impl Iterator<Item = Ipv4Addr> {
     })
 }
 
-impl Found {
-    async fn addresses_of(&mut self, engine: &Engine, host: &str) -> Vec<Ipv4Addr> {
-        if let Ok(ip) = host.parse() {
-            return v4(vec![ip]).collect();
+/// What has to be known about this server and the others.
+struct Hosts {
+    /// The name of the dashboard.
+    own: Option<String>,
+    /// The names of the other servers.
+    others: Vec<String>,
+    /// Those that are an address already.
+    addresses: Vec<Ipv4Addr>,
+}
+
+impl Hosts {
+    async fn read(engine: &Engine) -> Result<Self> {
+        let rows = servers::Entity::find().filter(servers::Column::Host.is_not_null());
+        let rows = rows.all(engine.cx.db.read()).await?;
+        let (mut others, mut addresses) = (Vec::new(), Vec::new());
+        for host in rows.into_iter().filter_map(|row| row.host) {
+            match host.parse() {
+                Ok(ip) => addresses.extend(v4(vec![ip])),
+                Err(_) => others.push(host),
+            }
         }
-        if let Some(known) = self.names.get(host) {
-            return known.clone();
+        Ok(Self { own: engine.config.dashboard_domain.clone(), others, addresses })
+    }
+
+    fn names(&self) -> HashSet<String> {
+        self.own.iter().chain(&self.others).cloned().collect()
+    }
+}
+
+impl Memory {
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks again if it is time, or if something is missing. Says whether the answer is another one.
+    async fn refresh(&self, engine: &Engine) -> Result<bool> {
+        let names = Hosts::read(engine).await?.names();
+        let now = engine.cx.clock.now_ms();
+        let before = self.known().clone();
+        let is_new = names.iter().any(|name| !before.names.contains_key(name));
+        if now < before.until && !is_new {
+            return Ok(false);
         }
-        let asked = timeout(DNS_LIMIT, engine.outside.dns.addresses(host)).await;
-        let found: Vec<_> =
-            v4(asked.ok().and_then(|found| found.ok()).unwrap_or_default()).collect();
-        self.names.insert(host.to_owned(), found.clone());
-        found
+        let own = async {
+            if now < before.until {
+                return None;
+            }
+            let found = own_addresses(engine).await;
+            found.inspect_err(|error| tracing::warn!("outside sites: {error:?}")).ok()
+        };
+        let ask = |name: String| async move {
+            let found = timeout(DNS_LIMIT, engine.outside.dns.addresses(&name)).await;
+            let found = found.ok().and_then(|found| found.ok());
+            (name, found.map(|found| v4(found).collect()))
+        };
+        let (own, found) = tokio::join!(own, join_all(names.iter().cloned().map(ask)));
+        let is_whole =
+            (own.is_some() || now < before.until) && found.iter().all(|(_, one)| one.is_some());
+
+        let mut known = self.known();
+        known.learn(own, found);
+        known.until = now + if is_whole { KEPT } else { MINUTE };
+        Ok((&known.own, &known.names) != (&before.own, &before.names))
     }
 }
 
 /// All addresses of the server. `engine` is in a network of its own and does not see them, so a
 /// small container without any rights reads them in the server's network.
-async fn own_addresses(engine: &Engine, docker: &Docker) -> Result<HashSet<Ipv4Addr>> {
-    engine.host(LOCAL_SERVER).await?.pull_image(beside::IMAGE).await?;
+async fn own_addresses(engine: &Engine) -> Result<HashSet<Ipv4Addr>> {
+    let docker = engine.caddy(LOCAL_SERVER).await?.docker()?;
+    let host = engine.host(LOCAL_SERVER).await?;
+    timeout(PULL_LIMIT, host.pull_image(beside::IMAGE)).await.internal()??;
     let body = ContainerCreateBody {
         image: Some(beside::IMAGE.into()),
         cmd: Some(vec!["cat".into(), "/proc/net/fib_trie".into()]),
@@ -192,7 +262,7 @@ async fn own_addresses(engine: &Engine, docker: &Docker) -> Result<HashSet<Ipv4A
         }),
         ..Default::default()
     };
-    let helper = beside::Helper::new(docker, new_id("podnest-own-addresses"));
+    let helper = beside::Helper::new(&docker, new_id("podnest-own-addresses"));
     let result = timeout(LIMIT, beside::run_to_end(&helper, body)).await;
     helper.end().await;
     let output = result.internal()??;
@@ -230,7 +300,7 @@ pub(crate) async fn sites(engine: &Engine) -> Result<Vec<Site>> {
     if all.is_empty() {
         return Ok(Vec::new());
     }
-    let forbidden = Forbidden::read(engine).await;
+    let forbidden = Forbidden::now(engine).await;
     if let Err(error) = &forbidden {
         tracing::error!("the sites outside of Podnest are closed: {error:?}");
     }
@@ -272,18 +342,20 @@ pub(crate) async fn sites(engine: &Engine) -> Result<Vec<Site>> {
 pub async fn look(engine: &Engine, id: Option<&str>) -> Result<()> {
     let db = engine.cx.db.read();
     let now = engine.cx.clock.now_ms();
+    let all = area::all(db).await?;
+    if all.is_empty() {
+        return Ok(());
+    }
+    // Also without a site that is due: this server or another one may have a new address.
+    let mut new = engine.outside_sites.refresh(engine).await?;
     let mut due = Vec::new();
-    for (one, site) in area::all(db).await? {
+    for (one, site) in all {
         let state = area::state(db, &one).await?;
         if id.map_or_else(|| is_due(&one, &state, now), |id| id == one) {
             due.push((one, site, state));
         }
     }
-    if due.is_empty() {
-        return Ok(());
-    }
-    let forbidden = Forbidden::read(engine).await;
-    let mut new = false;
+    let forbidden = Forbidden::now(engine).await;
     for (id, site, before) in due {
         let refused = match &forbidden {
             Ok(forbidden) => forbidden.why(&site),
@@ -319,6 +391,25 @@ fn is_due(id: &str, state: &State, now: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_answer_never_counts_as_no_address() {
+        let ip = |text: &str| text.parse::<Ipv4Addr>().unwrap();
+        let names = HashSet::from(["a.test".to_owned()]);
+        let mut known = Known::default();
+        known.learn(Some([ip("192.168.1.5")].into()), vec![("a.test".into(), None)]);
+        assert!(!known.has_all(&names), "so every site is closed");
+        known.learn(None, vec![("a.test".into(), Some(vec![ip("10.0.0.9")]))]);
+        assert!(known.has_all(&names));
+
+        let good = known.clone();
+        known.learn(None, vec![("a.test".into(), None)]);
+        assert_eq!(known, good);
+        known.learn(None, vec![("a.test".into(), Some(Vec::new()))]);
+        assert!(known.has_all(&names) && known.names["a.test"].is_empty(), "it has none now");
+        known.learn(None, Vec::new());
+        assert!(known.names.is_empty(), "the server is gone");
+    }
 
     fn site(address: &str) -> OutsideSite {
         OutsideSite {
