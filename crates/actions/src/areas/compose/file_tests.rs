@@ -617,3 +617,30 @@ services:
         assert_eq!(project.built_by(own), None, "{own}");
     }
 }
+
+#[test]
+fn a_service_need_not_wait_for_one_that_is_left_out() {
+    let file = r#"
+services:
+  web:
+    image: a
+    depends_on:
+      db: { condition: service_started }
+      mail: { condition: service_healthy, required: false }
+      gone: { required: false }
+  db: { image: a }
+  mail: { image: a, profiles: [dev, test] }
+"#;
+    let without = read(file);
+    assert_eq!(without.services["web"].after.keys().collect::<Vec<_>>(), ["db"]);
+    assert!(!without.services.contains_key("mail"));
+    for chosen in ["dev", "other, test", "*"] {
+        let with = read_with(file, &[("COMPOSE_PROFILES", chosen)]).unwrap();
+        assert_eq!(with.services["web"].after["mail"], After::Healthy, "{chosen}");
+        assert!(with.notes.is_empty(), "{:?}", with.notes);
+    }
+    assert!(!read_with(file, &[("COMPOSE_PROFILES", "de")]).unwrap().services.contains_key("mail"));
+    // One that it does need.
+    let needs = file.replace(", required: false }", " }");
+    assert!(read_with(&needs, &[]).unwrap_err().public_message().contains("left out"));
+}

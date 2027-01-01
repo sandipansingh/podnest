@@ -21,7 +21,8 @@ and what `args` names.
 
 When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
 
-A service in a profile is left out.
+A service in a profile is left out, unless the environment variable `COMPOSE_PROFILES` names the
+profile. It can name several, as in `debug,mail`, or all with `*`.
 
 Some keys are left out with a note, because Podnest decides them or they make no difference. Examples
 are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`. Each service runs as one

@@ -4,7 +4,7 @@
 //! thought of is refused too, so a new one in Docker Compose can never open a hole here.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, LazyCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
@@ -24,6 +24,9 @@ const MOST_SERVICES: usize = 100;
 /// Of one service, on Docker Swarm.
 const MOST_COPIES: u32 = 100;
 const LONGEST_MESSAGE: usize = 1000;
+
+/// The env var with the profiles that start.
+pub(in crate::areas) const PROFILES: &str = "COMPOSE_PROFILES";
 
 /// Rights every container has anyway, so asking for them changes nothing.
 pub(in crate::areas) const USUAL_RIGHTS: &[&str] = &[
@@ -122,6 +125,8 @@ pub struct Service {
     pub ports: Vec<PublishedPort>,
     pub expose: Vec<u16>,
     pub after: BTreeMap<String, After>,
+    /// Those in `after` that may be missing.
+    optional: BTreeSet<String>,
     pub health: Option<Health>,
     /// Other names of this service inside the project.
     pub names: Vec<String>,
@@ -345,11 +350,20 @@ impl Project {
             return Err(wrong(format!("The file has more than {MOST_SERVICES} services.")));
         }
         let known = Known::read(raw, env)?;
+        // As in Docker Compose, this variable says which profiles start.
+        let chosen = LazyCell::new(|| env(PROFILES).unwrap_or_default());
+        let starts = |raw: &Value| {
+            let own = raw.get("profiles").and_then(Value::as_array).filter(|all| !all.is_empty());
+            own.is_none_or(|own| {
+                let mut chosen = chosen.split(',').map(str::trim);
+                chosen.any(|one| one == "*" || own.iter().any(|own| own == one))
+            })
+        };
         for (name, raw) in services {
             check_name(name)?;
             let mut reader = Reader { name, env, known: &known, project: &mut project };
             // Not started by Docker Compose either, unless a person asks for its profile.
-            if raw.get("profiles").and_then(Value::as_array).is_some_and(|all| !all.is_empty()) {
+            if !starts(raw) {
                 reader.note("is left out, because it is in a profile");
                 continue;
             }
@@ -363,6 +377,7 @@ impl Project {
         if project.services.is_empty() {
             return Err(wrong("The file has no services that start by themselves."));
         }
+        project.forget_optional();
         project.check_order(services)?;
         project.mark_tasks();
         for kind in ["secrets", "configs"] {
@@ -498,6 +513,15 @@ impl Project {
         match only(&|service| service.expose.clone()) {
             (1, web) => web,
             _ => None,
+        }
+    }
+
+    /// Nobody waits for a service that does not start, if the file says that it may be missing.
+    fn forget_optional(&mut self) {
+        let there: BTreeSet<_> = self.services.keys().cloned().collect();
+        for service in self.services.values_mut() {
+            let optional = &service.optional;
+            service.after.retain(|name, _| there.contains(name) || !optional.contains(name));
         }
     }
 
@@ -674,7 +698,14 @@ impl Reader<'_> {
                         service.expose.push(port.ok_or_else(|| self.not_right(key))?);
                     }
                 }
-                "depends_on" => service.after = self.after(value)?,
+                "depends_on" => {
+                    service.after = self.after(value)?;
+                    let may_be_missing = |(name, options): (&String, &Value)| {
+                        (options.get("required")? == false).then(|| name.clone())
+                    };
+                    let all = value.as_object().into_iter().flatten();
+                    service.optional = all.filter_map(may_be_missing).collect();
+                }
                 "healthcheck" => service.health = Some(self.health(value)?),
                 "container_name" => {
                     let name = self.text(key, value)?;
