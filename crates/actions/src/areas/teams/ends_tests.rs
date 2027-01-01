@@ -319,7 +319,7 @@ async fn only_an_owner_who_stays_gets_around_the_company_login() {
         let soon = Some(cx.clock.now_ms() + DAY);
         let leaves = ChangeMember { ends_at: Some(soon), ..ChangeMember::new(id) };
         run(&cx, &team.owner, leaves).await.unwrap();
-        assert_eq!(strict().await, [team.id.clone()]);
+        assert_eq!(strict().await, std::slice::from_ref(&team.id));
         assert!(strict_teams(db.read(), &team.owner.id).await.unwrap().is_empty());
     })
     .await;
