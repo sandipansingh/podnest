@@ -66,8 +66,9 @@ Open the project's **Backups** tab. Under **What of it**, choose the files of al
 one database. The files are copied while the project is offline. A single database is backed up while
 everything runs.
 
-This works for PostgreSQL, MySQL, MariaDB and MongoDB from their official images, also pgvector and
-PostGIS. It does not work for an image that the project builds from a Dockerfile.
+This works for PostgreSQL, MySQL, MariaDB and MongoDB from their official images, also for pgvector,
+PostGIS, the PostgreSQL of Immich and the MariaDB of linuxserver.io. It does not work for an image that
+the project builds from a Dockerfile.
 
 - A restore replaces that database only, and saves the data of now first.
 - Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a

@@ -270,6 +270,8 @@ impl DatabaseEngine for Postgres {
                 "ssl_key_file",
                 "ssl_ca_file",
                 "ssl_crl_*",
+                // With `md5`, nobody could sign in any more after a new password.
+                "password_encryption",
                 // The usual log, which Podnest shows, would be empty.
                 "logging_collector",
             ],
