@@ -105,7 +105,7 @@ function Found({ all, own }: { all: Template[]; own: TeamTemplate[] }) {
 
 /** Up to all of Podnest's list. A browser draws only the cards that are near the screen. */
 const Services = memo(({ found }: { found: Template[] }) => (
-  <div className="contents [&_li]:[contain-intrinsic-height:auto_7.5rem] [&_li]:[content-visibility:auto]">
+  <div className="contents [&_li]:[contain-intrinsic-height:auto_118px] [&_li]:[content-visibility:auto]">
     <Cards label="Services">
       {found.map((one) => (
         <Service key={one.slug} one={one} />
