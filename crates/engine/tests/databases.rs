@@ -1389,6 +1389,7 @@ async fn only_some_addresses_reach_a_database_from_outside() {
     shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[1])] })).await;
     shop.databases.repair(&shop.server).await.unwrap();
     assert_eq!(both(), (false, true));
+    assert_eq!(shop.container().await.unwrap(), first);
 
     // A list that is longer than one command may be.
     let mut many: Vec<_> = (0..2600)

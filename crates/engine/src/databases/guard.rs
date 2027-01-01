@@ -264,7 +264,7 @@ mod tests {
             "ip saddr 203.0.113.7 accept",
             "ip6 saddr 2001:db8::/32 accept",
             "ip saddr 10.0.0.0/8 accept",
-            "fib daddr type local tcp dport 20001 jump port_20001",
+            "ct direction original fib daddr type local tcp dport 20001 jump port_20001",
         ] {
             assert!(rules.contains(line), "{rules}");
         }

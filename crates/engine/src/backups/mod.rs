@@ -211,7 +211,7 @@ impl<'a> Backups<'a> {
         let service = services::Entity::find_by_id(service_id).one(cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
         let host = self.engine.host(&service.server_id).await?;
-        let shell = databases::shell(&self.engine, &service.server_id, host.clone()).await?;
+        let shell = databases::shell(self.engine, &service.server_id, host.clone()).await?;
         let databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
         let mut databases = databases.with_shell(shell);
         databases.patience = self.patience;
