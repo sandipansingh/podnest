@@ -4,7 +4,7 @@
 use podnest_actions::{
     Actor,
     areas::{
-        previews::{PULL, PullJob, SKIP_PREVIEW, Wanted, make},
+        previews::{PULL, PullJob, SKIP_PREVIEW, Wanted},
         services::{Found, SourceSpec},
     },
 };
@@ -30,7 +30,8 @@ inventory::submit! {
 }
 
 async fn look(engine: &Engine, job: Job) -> Result<()> {
-    let mut job: PullJob = serde_json::from_value(job.payload).internal()?;
+    let id = job.id;
+    let job: PullJob = serde_json::from_value(job.payload).internal()?;
     let db = engine.cx.db.read();
     // It may be gone or changed since the message.
     let Ok(found) = Found::find_active(db, &job.service_id).await else { return Ok(()) };
@@ -45,18 +46,15 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
             Ok(false) => return Ok(()),
             Err(error) => {
                 if let Some(wait) = AGAIN_MS.get(job.tries) {
-                    job.tries += 1;
                     let at = engine.cx.clock.now_ms() + wait;
-                    job.save(&engine.cx, &found.service.server_id, at).await?;
-                    return Ok(());
+                    return job.again(&engine.cx, &id, at).await;
                 }
                 // One preview too many is better than one that is missing.
                 tracing::warn!("could not compare pull request {}: {error}", job.pull.number);
             }
         }
     }
-    let actor = Actor::system("git");
-    make(&engine.cx, &actor, &job.service_id, &job.provider, &job.pull).await.map(drop)
+    job.make(&engine.cx, &Actor::system("git"), &id).await.map(drop)
 }
 
 /// Whether the pull request itself changed something there. What others changed in its target since
