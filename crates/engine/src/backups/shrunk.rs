@@ -90,6 +90,9 @@ async fn at_plan(
         // One that cannot be restored has a message of its own, and its size says nothing.
         .filter(backups::Column::VerifyResult.is_null())
         .filter(backups::Column::SizeBytes.is_not_null())
+        // Without one, it was found again after a server was lost (`recover`), and nobody knows how
+        // large its files were before they were made smaller.
+        .filter(backups::Column::Checksum.is_not_null())
         .order_by_desc(backups::Column::Id)
         .limit(BEFORE as u64 + 1)
         .all(db)
