@@ -57,7 +57,7 @@ export function PermissionPicker({ value, onChange, place, error }: PickerProps)
               {thing.verbs.map((verb) =>
                 box(`${thing.name}.${verb}`, verbInWords(verb, thing.name)),
               )}
-              {thing.verbs.length > 1 && box(`${thing.name}.*`, 'everything')}
+              {thing.verbs.length > 1 && box(`${thing.name}.*`, verbInWords('*', thing.name))}
             </div>
           </fieldset>
         ))}

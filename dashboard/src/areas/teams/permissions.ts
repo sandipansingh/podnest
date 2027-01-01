@@ -52,6 +52,7 @@ const VERBS: Record<string, string> = {
   run: 'run commands',
   purge: 'delete forever',
   // Whoever has one of these controls the whole server.
+  'servers.*': 'everything (full control)',
   'servers.mount': 'use its folders (full control)',
   'servers.run': 'run commands as root',
 }

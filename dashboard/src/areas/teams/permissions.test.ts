@@ -38,6 +38,7 @@ test('permissions are said in words', () => {
   expect(inWords('deploys.rollback')).toBe('Deploys: go back')
   expect(inWords('sandboxes.run')).toBe('Sandboxes: run commands')
   expect(inWords('servers.run')).toBe('Servers: run commands as root')
+  expect(inWords('servers.*')).toBe('Servers: everything (full control)')
   // One that this page does not know yet is still shown.
   expect(inWords('robots.dance')).toBe('robots.dance')
 })
