@@ -190,7 +190,10 @@ async fn nothing_is_left_in_postgres(version: &str) {
     let dump = copy.dump().await;
     // Only the kept list of migrations may hold one.
     assert_eq!(dump.to_lowercase().matches("zebra").count(), 1, "{dump}");
-    assert!(!dump.contains("4711") && !dump.contains("10.9.8.7") && !dump.contains("1990-07"));
+    assert!(
+        !holds(&dump, "4711") && !dump.contains("10.9.8.7") && !dump.contains("1990-07"),
+        "{dump}"
+    );
     let rest =
         "SELECT id, size, sizes, numbers, plan, ok, more, born, tags, made::date, pay, name = ''
         FROM ONLY people ORDER BY id";
@@ -199,7 +202,10 @@ async fn nothing_is_left_in_postgres(version: &str) {
         "1|large|{small}|{1,2}|pro|t|{}|1990-01-01|{}|2026-05-04||f\n\
          2||||free|f|{}|||2026-05-04||t"
     );
-    assert!(!["deadbeef", "868686", "4343"].iter().any(|one| dump.contains(one)), "{dump}");
+    assert!(
+        !dump.contains("deadbeef") && !holds(&dump, "868686") && !holds(&dump, "4343"),
+        "{dump}"
+    );
     assert_eq!(copy.get("SELECT count(*) FROM links JOIN clicks ON link = token").await, "1");
     // What belonged together still does.
     let joined =
@@ -226,6 +232,11 @@ async fn postgres_says_why_there_is_no_copy() {
         .await;
     let error = copy.hide(&["*"], &[]).await.unwrap_err();
     assert!(error.contains("another database"), "{error}");
+}
+
+/// Whether the number is in the dump as a value of its own. A new random ID can have it as a part.
+fn holds(dump: &str, number: &str) -> bool {
+    dump.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|value| value == number)
 }
 
 const MYSQL: &str = r#"
@@ -269,8 +280,14 @@ async fn nothing_is_left_in(engine: &'static str, version: &str) {
     let dump = copy.dump().await;
     let hex = |text: &str| text.bytes().map(|b| format!("{b:02X}")).collect::<String>();
     assert_eq!(dump.to_lowercase().matches("zebra").count(), 1, "{dump}");
-    assert!(!dump.contains("4711") && !dump.contains(&hex("Zebra")) && !dump.contains("1990-07"));
-    assert!(!["deadbeef", "868686", "4343"].iter().any(|one| dump.contains(one)), "{dump}");
+    assert!(
+        !holds(&dump, "4711") && !dump.contains(&hex("Zebra")) && !dump.contains("1990-07"),
+        "{dump}"
+    );
+    assert!(
+        !dump.contains("deadbeef") && !holds(&dump, "868686") && !holds(&dump, "4343"),
+        "{dump}"
+    );
     assert_eq!(copy.get("SELECT count(*) FROM links JOIN clicks ON link = token").await, "1");
     assert_eq!(copy.get("SELECT sms_code, pin IS NULL, code FROM links").await, "0\t1\tNULL");
     let rest =
