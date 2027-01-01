@@ -85,6 +85,9 @@ pub struct Pull {
     /// Whether the message is only about its labels, so that there is nothing new to build.
     #[serde(default)]
     pub relabeled: bool,
+    /// The main branch of the repository, if the host told it.
+    #[serde(default)]
+    pub main: Option<String>,
 }
 
 /// The apps and Compose projects whose code comes from this repository of a connection, or from any

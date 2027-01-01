@@ -262,6 +262,7 @@ fn pull_request(pull: PullRequestResource, created: Option<&str>) -> Result<Opti
         changed_at: moment(created),
         labels: None,
         relabeled: false,
+        main: None,
     })))
 }
 
@@ -640,6 +641,7 @@ mod tests {
             changed_at: Some(1_798_675_201_000),
             labels: None,
             relabeled: false,
+            main: None,
         };
         let read = hook(&body, Some(HOOK)).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));

@@ -212,6 +212,8 @@ pub struct PullRequest {
     pub labels: Option<Vec<String>>,
     /// Whether the message is only about its labels, so that there is nothing new to build.
     pub relabeled: bool,
+    /// The main branch of the repository. `None` if the message does not say it.
+    pub main: Option<String>,
 }
 
 /// A label of a pull request.

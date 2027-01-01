@@ -72,7 +72,14 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
   return connection.id
 }
 
-type Pull = { number: number; commit: string; from?: string; title?: string; labels?: string[] }
+type Pull = {
+  number: number
+  commit: string
+  from?: string
+  title?: string
+  labels?: string[]
+  into?: string
+}
 
 /** The signed message of the Git host about a pull request. */
 async function pull(page: Page, { url }: Podnest, connection: string, one: Pull, accepted = true) {
@@ -88,7 +95,7 @@ async function pull(page: Page, { url }: Podnest, connection: string, one: Pull,
         sha: one.commit,
         repo: { full_name: one.from ?? 'acme/shop' },
       },
-      base: { ref: 'main', sha: ONE, repo: { full_name: 'acme/shop' } },
+      base: { ref: one.into ?? 'main', sha: ONE, repo: { full_name: 'acme/shop' } },
     },
     repository: { full_name: 'acme/shop' },
   })
@@ -413,6 +420,20 @@ test('a preview comes with a label, or when somebody asks', async ({ page, podne
   await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
   await page.reload()
   await expect(label).toHaveValue('preview')
+})
+
+test('a stacked pull request gets a preview after a tick', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await switchOn(page)
+  const tick = page.getByRole('checkbox', { name: 'Also pull requests into other branches' })
+  await expect(tick).not.toBeChecked()
+  await pull(page, podnest, git, { number: 7, commit: ONE, into: 'search' }, false)
+  await tick.click()
+  await expect(page.getByText('for pull requests into any branch')).toBeVisible()
+  await expect(tick).toBeChecked()
+  await pull(page, podnest, git, { number: 7, commit: ONE, into: 'search' })
+  await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
 })
 
 test('an image gets a preview by its tag and a number', async ({ page, podnest }) => {

@@ -307,6 +307,7 @@ impl Bitbucket {
             changed_at: moment(pull.updated_on.as_deref()),
             labels: None,
             relabeled: false,
+            main: None,
             repo,
         })))
     }
@@ -690,6 +691,7 @@ mod tests {
             changed_at: Some(1_798_675_201_000),
             labels: None,
             relabeled: false,
+            main: None,
         };
         let event = read(&server, "pullrequest:created", pull("OPEN", own.clone())).await;
         assert_eq!(event.unwrap(), Some(HookEvent::PullRequest(expected)));

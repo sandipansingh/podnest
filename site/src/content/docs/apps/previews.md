@@ -30,6 +30,11 @@ This works from version 0.1.5-preview.8.
   settings. Then tick **Only for pull requests that change what this app watches** on its **Previews**
   tab. A later push that touches the app still brings its preview.
 
+## Previews of stacked pull requests
+
+Only pull requests into the branch of the app get a preview. If yours build on each other, tick **Also pull
+requests into other branches** on the **Previews** tab. This works from version 0.1.5-preview.8.
+
 ## Make a preview only when you ask for it
 
 This works from version 0.1.5-preview.8.

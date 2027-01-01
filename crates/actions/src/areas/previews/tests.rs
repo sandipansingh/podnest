@@ -165,6 +165,7 @@ fn pull(commit: &str) -> Pull {
         changed_at: None,
         labels: None,
         relabeled: false,
+        main: None,
     }
 }
 
@@ -1009,10 +1010,12 @@ async fn undo_brings_back_what_was_wanted() {
             comments: Some(false),
             only_touched: Some(true),
             label: None,
+            any_base: Some(true),
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
-        let quiet = Wanted { comments: false, only_touched: true, ..Wanted::default() };
+        let quiet =
+            Wanted { comments: false, only_touched: true, any_base: true, ..Wanted::default() };
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), quiet);
         crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);

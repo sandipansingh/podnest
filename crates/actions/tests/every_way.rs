@@ -253,6 +253,7 @@ impl Shop {
                     changed_at: None,
                     labels: None,
                     relabeled: false,
+                    main: None,
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
             }

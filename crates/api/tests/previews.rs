@@ -81,6 +81,7 @@ impl Shop {
             changed_at: None,
             labels: None,
             relabeled: false,
+            main: None,
         };
         previews::received(&self.web.cx, &Actor::system("git"), &self.connection, &pull)
             .await

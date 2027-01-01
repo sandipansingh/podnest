@@ -165,5 +165,6 @@ fn pull_of(pull: PullRequest) -> Pull {
         changed_at: pull.changed_at,
         labels: pull.labels,
         relabeled: pull.relabeled,
+        main: pull.main,
     }
 }

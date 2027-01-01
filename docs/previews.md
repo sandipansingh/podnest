@@ -42,6 +42,17 @@ the app's settings. The tick is off at first, because a frontend may need the pr
 - If Podnest cannot compare them, it makes the preview.
 - Branches without a pull request are not compared.
 
+## Pull requests into other branches
+
+An app gets previews of the pull requests into its own branch. If it has no branch, that is the main one
+of the repository. Bitbucket and Azure DevOps do not say which one that is, so there an app without a
+branch takes all pull requests.
+
+With the tick **Also pull requests into other branches** (`any_base`), it takes those into every branch.
+That is for stacked pull requests, where one goes into the branch of another. The tick is off at first.
+Apps without a branch that had previews before this choice existed took all of them, so it is on for them
+until somebody changes the preview settings.
+
 ## Only when somebody asks for one
 
 - **A label.** With a text in **Only with this label**, a pull request gets its preview when it gets that
