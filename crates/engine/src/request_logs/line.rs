@@ -20,7 +20,7 @@ pub(super) struct Line {
     pub method: String,
     host: String,
     pub path: String,
-    client: String,
+    pub client: String,
     neighbor: String,
     agent: String,
     accept: String,
